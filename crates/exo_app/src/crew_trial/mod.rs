@@ -124,6 +124,10 @@ pub struct TrialSnapshot {
     pub delivered_kw: f64,
     pub power_fraction: f64,
     pub constraint: Constraint,
+    /// `constraint` is `Cut` only because of the self-ending shed after a full command from idle
+    /// (`reactor_core::drive_link::Cut::Shed`, `!is_outage()`): not an outage, nobody is told.
+    /// Added by #344; the integration fills it from `Supply::cut`.
+    pub shed: bool,
     pub temperature: f64,
     /// °C/s, smoothed.
     pub temperature_trend: f64,

@@ -34,7 +34,7 @@ pub fn plugin(start: TrialStart) -> impl Fn(&mut App) {
         let step = crate::dev_area::reactor::reactor_step;
         app.add_systems(FixedUpdate, (run::retry_key, run::retry, run::power_feed).chain().after(crate::controls::resolve_actions).before(step).in_set(Fx::Input));
         app.add_systems(FixedUpdate, run::power_read.after(step).in_set(Fx::Input));
-        app.add_systems(FixedUpdate, run::snapshot.in_set(Fx::Effects));
+        app.add_systems(FixedUpdate, (run::snapshot, run::client_snapshot).in_set(Fx::Effects));
         rig::plugin(app);
         pump::plugin(app);
         feedback::plugin(app);

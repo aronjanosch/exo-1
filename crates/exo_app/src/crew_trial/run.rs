@@ -341,3 +341,55 @@ pub fn retry_key(mut actions: ResMut<crate::controls::Actions>, items: Res<Items
         ask.pending = true;
     }
 }
+
+/// Guest: the engineer's half of the snapshot from the host's reactor news (no wire change). The
+/// pilot's half (range, braking) stays unknown: the guest does not fly.
+pub fn client_snapshot(time: Res<Time>, items: Res<Items>, trial: Res<CrewTrial>, mut snap: ResMut<TrialSnapshot>, mut result: ResMut<Result>) {
+    if is_host(&items) {
+        return;
+    }
+    let Some(n) = items.reactor else { return };
+    // `Group::ALL` order: Engines first.
+    const ENGINES: usize = 0;
+    let dt = time.delta_secs_f64();
+    let t = n.temp;
+    if let Some(p) = result.temp_prev
+        && dt > 0.0
+    {
+        let k = (dt / 2.0).min(1.0);
+        result.trend += ((t - p) / dt - result.trend) * k;
+    }
+    result.temp_prev = Some(t);
+    result.tick += 1;
+    let (requested, delivered) = (n.demand_kw[ENGINES], n.delivered_kw[ENGINES]);
+    let fraction = if requested > 1.0 { (delivered / requested).clamp(0.0, 1.0) } else if n.breakers[ENGINES] && n.powered { 1.0 } else { 0.0 };
+    let constraint = if !n.breakers[ENGINES] || !n.powered {
+        Constraint::Cut
+    } else if fraction < 0.9 {
+        Constraint::Limited
+    } else {
+        Constraint::None
+    };
+    *snap = TrialSnapshot {
+        generation: trial.generation,
+        tick: result.tick,
+        braking_accel: None,
+        requested_kw: requested,
+        delivered_kw: delivered,
+        power_fraction: fraction,
+        constraint,
+        temperature: t,
+        temperature_trend: result.trend,
+        flow: n.flow,
+        pump_condition: n.pump.share * 100.0,
+        pump_functioning: n.pump.working,
+        tank: n.coolant,
+        ecool_allowed: n.ecool_ok,
+        // The news has no seconds left: 1 only marks "running".
+        ecool_active_s: if n.ecool_active { 1.0 } else { 0.0 },
+        ecool_cooldown_s: n.ecool_ready_in_s,
+        peak_temperature: snap.peak_temperature.max(t),
+        closest: f64::INFINITY,
+        ..snap.clone()
+    };
+}

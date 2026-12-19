@@ -24,6 +24,7 @@ mod boost;
 mod camera_g;
 mod cargo;
 mod coolant;
+mod crew_approach;
 mod rods;
 mod dev_area;
 mod dev_menu;
@@ -633,6 +634,7 @@ pub fn build(name: &str, out_dir: &std::path::Path, windowed: bool, swap_rounds:
         "fire_grid" => fire_grid::fire_grid_steps(&mut s),
         "extinguisher" => extinguisher::extinguisher_steps(&mut s),
         "repair" => repair::repair_steps(&mut s),
+        "crew_approach" => crew_approach::crew_approach_steps(&mut s),
         "savefile" => savefile::savefile_steps(&mut s),
         "licence" => licence::licence_steps(&mut s),
         "map" => mapview::map_steps(&mut s, out_dir, windowed),

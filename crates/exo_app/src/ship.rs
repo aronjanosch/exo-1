@@ -210,7 +210,7 @@ pub fn ship_control(
         if let Some(p) = trial_power.as_deref()
             && linked
         {
-            ship.sc.set_power(p.fraction);
+            ship.sc.set_power(if p.linked { p.fraction } else { 1.0 });
         }
         // Contact physics uses the same type/cargo mass as the flight model, also after reloads.
         let cargo: f64 = crates.iter().filter(|c| c.locked && c.ship == Some(e)).map(|c| table.0.sizes[c.size].mass).sum();

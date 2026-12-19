@@ -43,7 +43,7 @@ pub fn plugin(start: TrialStart) -> impl Fn(&mut App) {
 
 /// Window-only parts of the lanes (views, sound).
 pub fn window_plugin(app: &mut App) {
-    let _ = app;
+    feedback::window_plugin(app);
 }
 
 /// Which start of the approach (#339 A and B). Both share orientation, mass, speed, seed, target.
@@ -84,11 +84,13 @@ pub struct TrialPower {
     /// Available fraction from the last completed engine-room step. 1 at powered idle.
     pub fraction: f64,
     pub constraint: Constraint,
+    /// false: the trial ship flies at full authority (the uncoupled baseline of the scenario).
+    pub linked: bool,
 }
 
 impl Default for TrialPower {
     fn default() -> Self {
-        TrialPower { effort: 0.0, fraction: 1.0, constraint: Constraint::None }
+        TrialPower { effort: 0.0, fraction: 1.0, constraint: Constraint::None, linked: true }
     }
 }
 

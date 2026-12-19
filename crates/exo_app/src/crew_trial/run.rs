@@ -144,7 +144,9 @@ pub fn retry(
         rot.0 = a.rot;
         lv.0 = a.axis * approach::SPEED;
         av.0 = DVec3::ZERO;
+        // A parked ship is a static body; the attempt flies.
         ship.parked = false;
+        commands.entity(e).insert(RigidBody::Dynamic);
         ship.sc.reset_state();
         // A glide: decoupled, so the ship keeps its speed until the pilot brakes (#345: no
         // automatic brake). Gravity compensation holds the height. TODO(initiator): start mode.
@@ -162,7 +164,7 @@ pub fn retry(
     }
     // Queued controls of the earlier attempt are not replayed.
     items.reactor_asks.clear();
-    *power = TrialPower::default();
+    *power = TrialPower { linked: power.linked, ..TrialPower::default() };
     *snap = TrialSnapshot { generation: trial.generation, ..Default::default() };
     *result = Result::default();
     for m in &marker {

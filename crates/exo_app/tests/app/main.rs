@@ -4,6 +4,7 @@ mod common;
 mod collision_t1;
 mod contacts;
 mod crew_feedback;
+mod scenario_crew_approach;
 mod headless_ticks;
 mod mouse_look;
 mod out_dirs;

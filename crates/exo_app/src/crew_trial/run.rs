@@ -22,8 +22,8 @@ pub mod approach {
     pub const SPEED: f64 = 100.0;
     /// Preparation flight before the stopping distance: v × 30 s (#345).
     pub const PREP_S: f64 = 30.0;
-    /// Measured full-power stopping distance at `SPEED` (decoupled, firm brake, G-safe on),
-    /// see the #345 report. The start lies `STOP_DISTANCE + SPEED × PREP_S` before the marker.
+    /// Stopping distance at `SPEED` (decoupled, firm brake, G-safe on), measured: 135 m at full
+    /// authority, 136 m on the reactor after a glide, 172 m right after a fresh start (#345). The start lies `STOP_DISTANCE + SPEED × PREP_S` before the marker.
     pub const STOP_DISTANCE: f64 = 160.0;
     /// Goal: within this of the marker …
     pub const GOAL_RADIUS: f64 = 100.0;
@@ -400,11 +400,11 @@ pub fn client_snapshot(time: Res<Time>, items: Res<Items>, trial: Res<CrewTrial>
 pub fn dress_marker(mut commands: Commands, mut meshes: ResMut<Assets<Mesh>>, mut materials: ResMut<Assets<StandardMaterial>>, bare: Query<Entity, (With<Marker>, Without<Mesh3d>)>) {
     for e in &bare {
         let mat = materials.add(StandardMaterial { base_color: Color::srgb(1.0, 0.75, 0.1), emissive: LinearRgba::rgb(4.0, 2.5, 0.3), unlit: true, ..default() });
-        let block = meshes.add(Cuboid::from_size(Vec3::splat(4.0)));
-        commands.entity(e).insert((Mesh3d(meshes.add(Cuboid::new(1.0, 40.0, 1.0))), MeshMaterial3d(mat.clone()))).with_children(|c| {
+        let block = meshes.add(Cuboid::from_size(Vec3::splat(8.0)));
+        commands.entity(e).insert((Mesh3d(meshes.add(Cuboid::new(2.0, 120.0, 2.0))), MeshMaterial3d(mat.clone()))).with_children(|c| {
             for i in 0..8 {
                 let a = i as f32 * std::f32::consts::TAU / 8.0;
-                c.spawn((Mesh3d(block.clone()), MeshMaterial3d(mat.clone()), Transform::from_xyz(0.0, 12.0 * a.cos(), 12.0 * a.sin())));
+                c.spawn((Mesh3d(block.clone()), MeshMaterial3d(mat.clone()), Transform::from_xyz(0.0, 30.0 * a.cos(), 30.0 * a.sin())));
             }
         });
     }

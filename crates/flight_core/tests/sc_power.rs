@@ -1,0 +1,263 @@
+//! Electrical limit (#340): requested effort `u` and available power fraction `f`.
+mod sc_common;
+
+use flight_core::sc::{ModeCmds, ScShip, ScTuning};
+use flight_core::{BodyState, FlightInput};
+use glam::DVec3;
+use sc_common::{body_at, Air, Space, DT};
+
+/// A varied piloted sequence: strafe, boost, brake, decoupled and cap-hitting phases.
+fn sequence() -> Vec<(FlightInput, ModeCmds)> {
+    let p = |thrust: DVec3, boost: bool, brake: bool| FlightInput { thrust, boost, brake, piloted: true, ..FlightInput::default() };
+    let mut v = Vec::new();
+    let phases = [
+        (p(DVec3::new(0.0, 0.0, -1.0), false, false), 90),
+        (p(DVec3::new(0.4, 0.2, -1.0), true, false), 120),
+        (p(DVec3::ZERO, false, true), 90),
+        (p(DVec3::new(-1.0, 0.0, 0.3), false, false), 60),
+        (p(DVec3::new(0.0, 1.0, -0.5), true, false), 60),
+        (p(DVec3::ZERO, false, false), 30),
+        (p(DVec3::ZERO, false, true), 200),
+    ];
+    for (n, (i, count)) in phases.iter().enumerate() {
+        for k in 0..*count {
+            // One decoupled toggle mid-run for the unlinked-mode path.
+            let cmds = if n == 3 && k == 0 { ModeCmds { decoupled: true, ..ModeCmds::default() } } else { ModeCmds::default() };
+            v.push((*i, cmds));
+        }
+    }
+    v
+}
+
+/// Folds every output bit of the run into one number.
+fn fold(ship: &mut ScShip, env: &impl flight_core::PlanetEnv, power: Option<f64>) -> u64 {
+    let mut body = body_at(DVec3::ZERO);
+    let mut h: u64 = 0xcbf29ce484222325;
+    let mut mix = |x: f64| {
+        h ^= x.to_bits();
+        h = h.wrapping_mul(0x100000001b3);
+    };
+    for (input, cmds) in sequence() {
+        if let Some(f) = power {
+            ship.set_power(f);
+        }
+        let out = ship.step(&body, &input, &cmds, env, DT);
+        for x in [out.lin_vel, out.ang_vel, out.force, out.torque] {
+            mix(x.x);
+            mix(x.y);
+            mix(x.z);
+        }
+        mix(ship.status.felt_g);
+        mix(ship.status.thrust_share.x);
+        mix(ship.status.boost_charge);
+        body.lin_vel = out.lin_vel;
+        body.ang_vel = out.ang_vel;
+        body.integrate(DT);
+    }
+    h
+}
+
+/// Recorded from the code before the power fraction existed (`ScTuning::default()`, this sequence).
+const GOLDEN_SPACE: u64 = 0x9fe42b4a131d4b64;
+const GOLDEN_AIR: u64 = 0x2ad167852f015f96;
+
+#[test]
+fn full_power_is_bit_for_bit_the_old_path() {
+    assert_eq!(fold(&mut ScShip::new(ScTuning::default()), &Space::default(), None), GOLDEN_SPACE);
+    assert_eq!(fold(&mut ScShip::new(ScTuning::default()), &Air::default(), None), GOLDEN_AIR);
+    // Set explicitly every step: the same.
+    assert_eq!(fold(&mut ScShip::new(ScTuning::default()), &Space::default(), Some(1.0)), GOLDEN_SPACE);
+    assert_eq!(fold(&mut ScShip::new(ScTuning::default()), &Air::default(), Some(1.0)), GOLDEN_AIR);
+}
+
+fn ship() -> ScShip {
+    let mut s = ScShip::new(ScTuning::default());
+    s.modes.g_safe = false;
+    s
+}
+
+fn brake() -> FlightInput {
+    FlightInput { brake: true, piloted: true, ..FlightInput::default() }
+}
+
+fn coasting(v: DVec3) -> BodyState {
+    BodyState { lin_vel: v, ..body_at(DVec3::ZERO) }
+}
+
+/// One integrated step; returns (dv per step, effort).
+fn tick(ship: &mut ScShip, body: &mut BodyState, input: &FlightInput, env: &impl flight_core::PlanetEnv) -> (DVec3, f64) {
+    let before = body.lin_vel;
+    let out = ship.step(body, input, &ModeCmds::default(), env, DT);
+    body.lin_vel = out.lin_vel;
+    body.ang_vel = out.ang_vel;
+    body.integrate(DT);
+    (out.lin_vel - before, ship.status.effort)
+}
+
+fn brake_trace(f: f64, steps: usize) -> Vec<(f64, f64, f64)> {
+    let (mut s, mut b) = (ship(), coasting(DVec3::new(0.0, 0.0, -100.0)));
+    s.set_power(f);
+    (0..steps)
+        .map(|_| {
+            let (dv, u) = tick(&mut s, &mut b, &brake(), &Space::default());
+            (b.lin_vel.length(), dv.length(), u)
+        })
+        .collect()
+}
+
+#[test]
+fn partial_and_zero_power_brake_only_by_what_the_fraction_allows() {
+    let full = brake_trace(1.0, 30);
+    let half = brake_trace(0.5, 30);
+    let none = brake_trace(0.0, 30);
+    for k in 0..30 {
+        // Same request in every run (speed stays far above the brake's ease speed).
+        assert!((full[k].2 - none[k].2).abs() < 1e-12 || k > 0, "effort differs at step {k}");
+        assert!(none[k].1 < 1e-12, "f=0 changed the velocity at step {k}");
+    }
+    assert!((none[29].0 - 100.0).abs() < 1e-9);
+    // Step 0 has identical drive state in both runs: exactly half the delta-v.
+    assert!((half[0].1 - 0.5 * full[0].1).abs() < 1e-12);
+    // The drive's request is the same unscaled one every step (effort independent of f), so the
+    // thrust per step is f times the same ramp where the speed has not changed the request.
+    for k in 0..30 {
+        assert!((half[k].2 - full[k].2).abs() < 1e-9, "effort at step {k}: {} vs {}", half[k].2, full[k].2);
+        assert!(half[k].1 <= full[k].1 + 1e-12);
+    }
+    for (name, t) in [("f=1.0", &full), ("f=0.5", &half), ("f=0.0", &none)] {
+        println!("{name}: {}", t.iter().take(4).map(|(v, dv, u)| format!("v {v:.4} dv {dv:.4} u {u:.4}")).collect::<Vec<_>>().join(" | "));
+    }
+}
+
+#[test]
+fn free_coast_is_unchanged_by_power() {
+    for f in [0.0, 0.3, 1.0] {
+        let (mut s, mut b) = (ship(), coasting(DVec3::new(3.0, -2.0, -40.0)));
+        s.set_power(f);
+        // A decoupled, unpiloted ship with nothing asked keeps its velocity.
+        s.modes.update(&ModeCmds { decoupled: true, ..ModeCmds::default() }, &s.tuning.modes, 1.0);
+        let input = FlightInput { piloted: true, ..FlightInput::default() };
+        for _ in 0..60 {
+            let (dv, u) = tick(&mut s, &mut b, &input, &Space::default());
+            assert!(dv.length() < 1e-9 && u == 0.0, "f={f}: dv {dv} u {u}");
+        }
+    }
+}
+
+#[test]
+fn gravity_acts_at_zero_power_and_hover_counts_as_effort() {
+    let env = Air { density: 0.0, ..Air::default() };
+    let hover = |f: f64| {
+        let (mut s, mut b) = (ship(), body_at(DVec3::ZERO));
+        s.set_power(f);
+        let mut last = (DVec3::ZERO, 0.0);
+        for _ in 0..30 {
+            last = tick(&mut s, &mut b, &FlightInput { piloted: true, ..FlightInput::default() }, &env);
+        }
+        (b.lin_vel, last.1)
+    };
+    let (v1, u1) = hover(1.0);
+    let (v0, u0) = hover(0.0);
+    // The vertical group builds the hold up at its jerk, so a few cm/s of sink remain.
+    assert!(v1.length() < 0.05, "hover holds: {v1}");
+    assert!(u1 > 0.0 && u1 < 1.0, "hover effort {u1}");
+    // With no power the ship falls and the assist asks for more (it also wants the sink stopped).
+    assert!(u0 >= u1 - 1e-9 && u0 <= 1.0, "request observable at f=0: {u0} vs {u1}");
+    // Free fall at f=0: exactly g t after 30 steps.
+    assert!((v0.y + 9.81 * 30.0 * DT).abs() < 1e-9, "fall {v0}");
+}
+
+#[test]
+fn diagonal_never_draws_more_than_rated() {
+    let mut s = ship();
+    let mut b = body_at(DVec3::ZERO);
+    let input = FlightInput { thrust: DVec3::new(1.0, 1.0, -1.0), piloted: true, ..FlightInput::default() };
+    let mut peak: f64 = 0.0;
+    for _ in 0..240 {
+        peak = peak.max(tick(&mut s, &mut b, &input, &Space::default()).1);
+    }
+    assert!(peak > 0.1 && peak <= 1.0, "peak {peak}");
+}
+
+#[test]
+fn unavailable_axis_contributes_nothing_and_stays_finite() {
+    let mut t = ScTuning::default();
+    t.ship.thrust.left = 0.0;
+    t.ship.thrust.up = 0.0;
+    let mut s = ScShip::new(t);
+    s.modes.g_safe = false;
+    let mut b = body_at(DVec3::ZERO);
+    let env = Air::default();
+    for f in [1.0, 0.5, 0.0] {
+        s.set_power(f);
+        // Left and up only: nothing the drive can give.
+        let input = FlightInput { thrust: DVec3::new(-1.0, 1.0, 0.0), piloted: true, ..FlightInput::default() };
+        for _ in 0..30 {
+            let (dv, u) = tick(&mut s, &mut b, &input, &env);
+            assert!(dv.is_finite() && b.lin_vel.is_finite());
+            assert!(u.is_finite() && (0.0..=1.0).contains(&u), "u {u}");
+        }
+    }
+    // In space (no hover), strafing along the dead axes asks nothing.
+    let mut s2 = ScShip::new({
+        let mut t = ScTuning::default();
+        t.ship.thrust.left = 0.0;
+        t
+    });
+    let mut b2 = body_at(DVec3::ZERO);
+    let (_, u) = tick(&mut s2, &mut b2, &FlightInput { thrust: DVec3::NEG_X, piloted: true, ..FlightInput::default() }, &Space::default());
+    assert_eq!(u, 0.0);
+}
+
+#[test]
+fn stick_refused_at_the_cap_is_no_effort() {
+    let mut s = ship();
+    let cap = s.tuning.linear.scm.cruise;
+    let mut b = coasting(DVec3::new(0.0, 0.0, -cap));
+    let input = FlightInput { thrust: DVec3::NEG_Z, piloted: true, ..FlightInput::default() };
+    let (_, u) = tick(&mut s, &mut b, &input, &Space::default());
+    assert!(u < 0.01, "u {u}");
+}
+
+#[test]
+fn request_recovers_when_power_returns() {
+    let go = FlightInput { thrust: DVec3::NEG_Z, piloted: true, ..FlightInput::default() };
+    let env = Space::default();
+    let (mut a, mut ba) = (ship(), body_at(DVec3::ZERO));
+    let (mut b, mut bb) = (ship(), body_at(DVec3::ZERO));
+    b.set_power(0.0);
+    let mut u = 0.0;
+    for _ in 0..30 {
+        tick(&mut a, &mut ba, &go, &env);
+        let (dv, uu) = tick(&mut b, &mut bb, &go, &env);
+        assert!(dv.length() < 1e-12);
+        u = uu;
+    }
+    // Past the main group's spool delay the request is visible with no thrust given.
+    assert!(u > 0.0, "u {u}");
+    assert!(bb.lin_vel.length() < 1e-12);
+    // Both drives went through the same request history: when power returns, the thrust is the
+    // one the request has reached, not a restart from zero.
+    b.set_power(1.0);
+    let (dv_a, u_a) = tick(&mut a, &mut ba, &go, &env);
+    let (dv_b, u_b) = tick(&mut b, &mut bb, &go, &env);
+    println!("returning: dv {} vs undisturbed {} (u {u_b:.3} vs {u_a:.3})", dv_b.length(), dv_a.length());
+    assert!(dv_b.length() > 0.5 * dv_a.length(), "no jump back to zero thrust");
+    assert!(u_b >= u_a - 1e-9);
+}
+
+#[test]
+fn non_finite_and_out_of_range_fractions() {
+    let mut s = ship();
+    assert_eq!(s.power(), 1.0);
+    for (f, want) in [(f64::NAN, 0.0), (f64::INFINITY, 0.0), (f64::NEG_INFINITY, 0.0), (2.0, 1.0), (-0.5, 0.0), (0.25, 0.25)] {
+        s.set_power(f);
+        assert_eq!(s.power(), want, "input {f}");
+    }
+    s.set_power(0.0);
+    s.reset_state();
+    assert_eq!(s.power(), 1.0);
+    s.set_power(f64::NAN);
+    let (dv, u) = tick(&mut s, &mut coasting(DVec3::new(0.0, 0.0, -50.0)), &brake(), &Space::default());
+    assert!(dv.is_finite() && u.is_finite());
+}

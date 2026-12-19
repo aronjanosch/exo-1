@@ -40,6 +40,9 @@ pub const GUEST_START: DVec3 = DVec3::new(0.5, crate::cargo::FLOOR_Y + 0.02, 1.5
 
 /// A pose older than this (s) is not trusted: the peer went quiet.
 pub const POSE_MAX_AGE_S: f64 = 1.0;
+/// m in one tick: the host ship cannot fly this far (SCM boost tops out near 340 m/s); only a
+/// retry moves it so.
+pub const RETRY_JUMP_M: f64 = 200.0;
 /// Cabin margin (m) a reported position may be outside the box and still count as aboard.
 const CABIN_MARGIN: f64 = 0.3;
 /// Remembered refusals, newest last (for logs and tests).
@@ -71,6 +74,8 @@ pub struct Verdict {
 pub struct RigState {
     seated_generation: Option<u32>,
     boarded_generation: Option<u32>,
+    /// Guest: where the host's ship was last tick; a jump means the host started a new attempt.
+    proxy_last: Option<DVec3>,
     generation: Option<u32>,
     /// Slot -> the snapshot counter at the last retry: only a newer snapshot proves the guest's
     /// place after the retry, until then its requests are `Denied::Stale`.
@@ -309,15 +314,29 @@ fn guest_tick(
     trial: Res<CrewTrial>,
     net: Option<Res<Net>>,
     mut state: ResMut<RigState>,
+    mut stations: ResMut<TrialStations>,
     mut players: Query<&mut Player>,
-    ships: Query<(&Rotation, Has<Furnished>), With<RemoteShip>>,
+    ships: Query<(&Position, &Rotation, Has<Furnished>), With<RemoteShip>>,
 ) {
     let Some(net) = net.as_deref().filter(|n| !n.cfg.host && n.connected()) else { return };
     let (Ok(mut pl), Some(proxy)) = (players.single_mut(), net.proxy_of(1)) else { return };
-    let Ok((rot, furnished)) = ships.get(proxy) else { return };
+    let Ok((pos, rot, furnished)) = ships.get(proxy) else { return };
+    // The guest does not hear of the host's retry (no wire change), but it sees the ship jump
+    // back to the start: board again at the start spot, before the walker steps in the moved
+    // cabin (a jump of kilometres would throw it out).
+    let jumped = state.proxy_last.is_some_and(|p| p.distance(pos.0) > RETRY_JUMP_M);
+    state.proxy_last = Some(pos.0);
+    if jumped {
+        state.boarded_generation = None;
+    }
     if !furnished {
         furnish(&mut commands, proxy);
         commands.entity(proxy).insert(TrialShip);
+    }
+    // The guest's own aim (panel, pump) needs the stations on the proxy; the host still decides.
+    if stations.ship != Some(proxy) || stations.stations != station_list() {
+        stations.ship = Some(proxy);
+        stations.stations = station_list();
     }
     if state.boarded_generation != Some(trial.generation) {
         state.boarded_generation = Some(trial.generation);

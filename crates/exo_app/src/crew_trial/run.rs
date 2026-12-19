@@ -251,7 +251,8 @@ pub fn snapshot(
     result.tick += 1;
     let to = a.target - pos.0;
     let signed = to.dot(a.axis);
-    let closing = lv.0.dot(a.axis);
+    // Towards the marker, wherever the ship is: past it, flying on is receding (negative).
+    let closing = if to.length_squared() > 1e-9 { lv.0.dot(to.normalize()) } else { 0.0 };
     let distance = to.length();
     let speed = lv.0.length();
     // Shed (the short self-ending drop after a full command) is not lost authority for the
@@ -392,4 +393,19 @@ pub fn client_snapshot(time: Res<Time>, items: Res<Items>, trial: Res<CrewTrial>
         closest: f64::INFINITY,
         ..snap.clone()
     };
+}
+
+/// Window: the marker as a beacon the pilot sees from the start (a ring of bright blocks, open in
+/// the middle so the goal reads as "stop here", and a mast). Sizes m; TODO(initiator): the look.
+pub fn dress_marker(mut commands: Commands, mut meshes: ResMut<Assets<Mesh>>, mut materials: ResMut<Assets<StandardMaterial>>, bare: Query<Entity, (With<Marker>, Without<Mesh3d>)>) {
+    for e in &bare {
+        let mat = materials.add(StandardMaterial { base_color: Color::srgb(1.0, 0.75, 0.1), emissive: LinearRgba::rgb(4.0, 2.5, 0.3), unlit: true, ..default() });
+        let block = meshes.add(Cuboid::from_size(Vec3::splat(4.0)));
+        commands.entity(e).insert((Mesh3d(meshes.add(Cuboid::new(1.0, 40.0, 1.0))), MeshMaterial3d(mat.clone()))).with_children(|c| {
+            for i in 0..8 {
+                let a = i as f32 * std::f32::consts::TAU / 8.0;
+                c.spawn((Mesh3d(block.clone()), MeshMaterial3d(mat.clone()), Transform::from_xyz(0.0, 12.0 * a.cos(), 12.0 * a.sin())));
+            }
+        });
+    }
 }

@@ -45,6 +45,7 @@ pub fn plugin(start: TrialStart) -> impl Fn(&mut App) {
 pub fn window_plugin(app: &mut App) {
     feedback::window_plugin(app);
     pump::window_plugin(app);
+    app.add_systems(Update, run::dress_marker);
 }
 
 /// Which start of the approach (#339 A and B). Both share orientation, mass, speed, seed, target.
@@ -116,7 +117,7 @@ pub struct TrialSnapshot {
     pub phase: Phase,
     /// Along the initial approach axis, positive before the marker.
     pub signed_range: f64,
-    /// Along the approach axis, positive while closing in.
+    /// Towards the marker, positive while closing in, negative while moving away.
     pub closing_speed: f64,
     /// Actual 3D distance to the marker and speed relative to it.
     pub distance: f64,

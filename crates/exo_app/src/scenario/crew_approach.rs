@@ -177,7 +177,7 @@ fn approach_run(steps: &mut Vec<Step>, row: &'static str, start: TrialStart, pre
     steps.push(await_result("result", row));
 }
 
-pub(super) fn crew_approach_steps(s: &mut Vec<Step>) {
+pub(super) fn crew_approach_steps(s: &mut Vec<Step>, out_dir: &std::path::Path, windowed: bool) {
     // The rig seats the pilot at the helm for every attempt.
     s.push(Box::new(|w, c| {
         let seated = w.resource::<CrewTrial>().generation >= 1 && with_player(w, |p| p.seated);
@@ -214,7 +214,20 @@ pub(super) fn crew_approach_steps(s: &mut Vec<Step>) {
     }));
 
     // A: the approach with a late brake, nobody at the panel.
-    approach_run(s, "A solo", TrialStart::Healthy, None);
+    let dir = out_dir.to_path_buf();
+    s.push(restart("A solo", TrialStart::Healthy, true));
+    s.push(Box::new(move |w, c| {
+        shot(w, c, &dir, windowed, "pilot-approach-start");
+        true
+    }));
+    s.push(glide_to_brake_point("glide", 20.0));
+    s.push(brake_to_rest("brake", 20.0));
+    let dir = out_dir.to_path_buf();
+    s.push(Box::new(move |w, c| {
+        shot(w, c, &dir, windowed, "pilot-stopped");
+        true
+    }));
+    s.push(await_result("result", "A solo"));
 
     // A power cut takes real braking, its return gives it back.
     s.push(restart("cut", TrialStart::Healthy, true));

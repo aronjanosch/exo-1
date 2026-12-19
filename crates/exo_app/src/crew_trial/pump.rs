@@ -185,6 +185,7 @@ fn wrench_selected(items: &Items) -> bool {
 #[allow(clippy::too_many_arguments)]
 fn update_view(
     items: Res<Items>, aim: Res<PumpAim>, play: Res<RepairPlay>, sessions: Res<RepairSessions>, stations: Res<TrialStations>, snapshot: Option<Res<TrialSnapshot>>, trial: Res<CrewTrial>, mut view: ResMut<PumpView>,
+    players: Query<&crate::walker::Player>,
 ) {
     let Some(news) = items.reactor else {
         *view = PumpView::default();
@@ -203,7 +204,9 @@ fn update_view(
     // guest without one still sees that it runs.
     let left = snapshot.filter(|s| s.generation == trial.generation).map(|s| s.ecool_active_s).filter(|s| *s > 0.0);
     let cool = EcoolFacts { pump_working: news.pump.working, active: news.ecool_active, active_left_s: left, cooldown_s: news.ecool_ready_in_s, allowed: news.ecool_ok };
-    let near = |id: StationId| stations.station(id).is_some_and(|(at, _)| aim.eye.distance(at) <= VIEW_RANGE_M);
+    // The pilot's view stays clear: the labels are for the crew on foot.
+    let seated = players.single().is_ok_and(|p| p.seated);
+    let near = |id: StationId| !seated && stations.station(id).is_some_and(|(at, _)| aim.eye.distance(at) <= VIEW_RANGE_M);
     let next = PumpView {
         pump_visible: near(StationId::Pump),
         panel_visible: near(StationId::PumpPanel),

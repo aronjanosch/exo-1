@@ -5,6 +5,7 @@ pub mod avian_crates;
 pub mod cargo;
 pub mod controls;
 pub mod crew_hud;
+pub mod crew_trial;
 pub mod daynight;
 pub mod dev;
 pub mod dev_area;

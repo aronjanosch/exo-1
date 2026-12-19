@@ -2,6 +2,7 @@
 mod common;
 
 mod collision_t1;
+mod crew_pump;
 mod contacts;
 mod crew_feedback;
 mod scenario_crew_approach;

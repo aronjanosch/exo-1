@@ -198,9 +198,20 @@ pub fn ship_control(
     colliders: Query<(Entity, &ColliderOf)>,
     crates: Query<&crate::cargo::Crate>,
     table: Res<crate::cargo::Crates>,
+    mut trial_power: Option<ResMut<crate::crew_trial::TrialPower>>,
+    trial_stations: Option<Res<crate::crew_trial::TrialStations>>,
 ) {
     let dt = time.delta_secs_f64();
+    // Crew trial (#345): only the trial ship draws on the reactor; every other ship keeps full
+    // authority. The rig names the ship; until it does, the first local ship is it.
+    let trial_ship = trial_power.as_ref().and(trial_stations.as_ref().and_then(|s| s.ship).or_else(|| q.iter().next().map(|r| r.0)));
     for (e, mut ship, pos, rot, mut lv, mut av, mut mass, mut inertia) in &mut q {
+        let linked = trial_ship == Some(e);
+        if let Some(p) = trial_power.as_deref()
+            && linked
+        {
+            ship.sc.set_power(p.fraction);
+        }
         // Contact physics uses the same type/cargo mass as the flight model, also after reloads.
         let cargo: f64 = crates.iter().filter(|c| c.locked && c.ship == Some(e)).map(|c| table.0.sizes[c.size].mass).sum();
         ship.sc.set_cargo_mass(cargo);
@@ -231,6 +242,11 @@ pub fn ship_control(
                 ship.stick = VirtualStick::default();
             }
             ship.sc.skip_step(dt);
+            if let Some(p) = trial_power.as_deref_mut()
+                && linked
+            {
+                p.effort = 0.0;
+            }
             continue;
         }
         let mut cmds = ModeCmds::default();
@@ -285,6 +301,11 @@ pub fn ship_control(
         };
         lv.0 = v;
         av.0 = w;
+        if let Some(p) = trial_power.as_deref_mut()
+            && linked
+        {
+            p.effort = ship.sc.status.effort;
+        }
     }
 }
 

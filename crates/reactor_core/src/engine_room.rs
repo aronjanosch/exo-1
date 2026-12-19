@@ -486,6 +486,11 @@ impl EngineRoom {
     }
 
     /// Seconds until the emergency cooling can be pressed again (0 when it can).
+    /// s left of the running emergency cooling, 0 when off.
+    pub fn ecool_left_s(&self) -> f64 {
+        self.ecool_left
+    }
+
     pub fn ecool_ready_in_s(&self) -> f64 {
         self.ecool_cd
     }

@@ -22,6 +22,29 @@ use bevy::prelude::*;
 pub mod feedback;
 pub mod pump;
 pub mod rig;
+pub mod run;
+
+use crate::phases::Fx;
+
+/// The trial's systems and the lanes' plugins, host and guest alike (host-only work checks
+/// `Items::role` inside). Registered by `--crew-approach=<healthy|worn>`.
+pub fn plugin(start: TrialStart) -> impl Fn(&mut App) {
+    move |app: &mut App| {
+        app.insert_resource(CrewTrial { start, generation: 0 }).init_resource::<TrialPower>().init_resource::<TrialSnapshot>().init_resource::<TrialStations>().init_resource::<CrewPoses>().init_resource::<run::RetryAsk>().init_resource::<run::Result>();
+        let step = crate::dev_area::reactor::reactor_step;
+        app.add_systems(FixedUpdate, (run::retry_key, run::retry, run::power_feed).chain().after(crate::controls::resolve_actions).before(step).in_set(Fx::Input));
+        app.add_systems(FixedUpdate, run::power_read.after(step).in_set(Fx::Input));
+        app.add_systems(FixedUpdate, run::snapshot.in_set(Fx::Effects));
+        rig::plugin(app);
+        pump::plugin(app);
+        feedback::plugin(app);
+    }
+}
+
+/// Window-only parts of the lanes (views, sound).
+pub fn window_plugin(app: &mut App) {
+    let _ = app;
+}
 
 /// Which start of the approach (#339 A and B). Both share orientation, mass, speed, seed, target.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

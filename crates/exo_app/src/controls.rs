@@ -97,6 +97,8 @@ pub enum Tap {
     /// Landing mode (K, SC model). TODO(initiator): the key (K for now).
     LandingMode,
     TurnCap,
+    /// Crew trial (#345): the host starts the approach again.
+    TrialRetry,
     Help,
     DevMenu,
     Dev1,
@@ -171,7 +173,7 @@ impl Button {
 }
 
 impl Tap {
-    pub const ALL: [Tap; 47] = [
+    pub const ALL: [Tap; 48] = [
         Tap::Help,
         Tap::DevMenu,
         Tap::Dev1,
@@ -195,6 +197,7 @@ impl Tap {
         Tap::DebugHud,
         Tap::LandingMode,
         Tap::TurnCap,
+        Tap::TrialRetry,
         Tap::CameraFx,
         Tap::MasterMode,
         Tap::Comstab,
@@ -237,6 +240,7 @@ impl Tap {
             Tap::DebugHud => "debug_hud",
             Tap::LandingMode => "landing_mode",
             Tap::TurnCap => "turn_cap",
+            Tap::TrialRetry => "trial_retry",
             Tap::Help => "help",
             Tap::DevMenu => "dev_menu",
             Tap::Dev1 => "dev_1",
@@ -458,6 +462,7 @@ impl Bindings {
                 (Tap::Throw, None) => Ok(vec![Input::Key(KeyCode::KeyR)]),
                 (Tap::LandingMode, None) => Ok(vec![Input::Key(KeyCode::KeyK)]),
                 (Tap::TurnCap, None) => Ok(vec![Input::Key(KeyCode::F8)]),
+                (Tap::TrialRetry, None) => Ok(vec![Input::Key(KeyCode::F5)]),
                 (Tap::Help, None) => Ok(vec![Input::Key(KeyCode::F1)]),
                 (Tap::DevMenu, None) => Ok(vec![Input::Key(KeyCode::F10)]),
                 (Tap::Dev1, None) => Ok(vec![Input::Key(KeyCode::Digit1)]),

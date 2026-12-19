@@ -117,6 +117,8 @@ pub struct Options {
     pub dev_area: bool,
     pub warm_reactor: bool,
     pub showcase: bool,
+    /// `--crew-approach=<healthy|worn>`: the crew flight trial (#339).
+    pub crew_approach: Option<crew_trial::TrialStart>,
     pub system_seed: Option<u64>,
     pub system_kind: campaign_core::SystemKind,
 }
@@ -151,6 +153,7 @@ impl Default for Options {
             dev_area: false,
             warm_reactor: false,
             showcase: false,
+            crew_approach: None,
             system_seed: None,
             system_kind: campaign_core::SystemKind::Normal,
         }
@@ -168,6 +171,13 @@ impl Options {
                     net_args.push((k.to_string(), v.to_string()))
                 }
                 "--scenario" => o.scenario = Some(v.to_string()),
+                "--crew-approach" => {
+                    o.crew_approach = Some(match v {
+                        "healthy" | "" => crew_trial::TrialStart::Healthy,
+                        "worn" => crew_trial::TrialStart::Worn,
+                        _ => panic!("--crew-approach: healthy or worn, not '{v}'"),
+                    })
+                }
                 "--headless" => o.headless = true,
                 "--hidden" => o.hidden = true,
                 "--no-vsync" => o.no_vsync = true,
@@ -216,8 +226,16 @@ impl Options {
                 o.scenario = Some("net".into());
             }
         }
+        // The crew trial flies in open space; it needs the one reactor (the dev area's) and its
+        // scenario runs the trial.
+        if o.scenario.as_deref() == Some("crew_approach") && o.crew_approach.is_none() {
+            o.crew_approach = Some(crew_trial::TrialStart::Healthy);
+        }
+        if o.crew_approach.is_some() {
+            o.dev_area = true;
+        }
         // A run without a scenario starts on the dev area, with its reactor warm and the ship models beside it.
-        if o.scenario.is_none() && o.start.is_none() {
+        if o.scenario.is_none() && o.start.is_none() && o.crew_approach.is_none() {
             o.start = Some(dev_area::PLACE.into());
             o.warm_reactor = true;
             o.showcase = true;
@@ -231,7 +249,7 @@ impl Options {
         self.dev_area || self.start.as_deref() == Some(dev_area::PLACE)
     }
     pub fn menu(&self) -> bool {
-        !self.headless && (self.force_menu || self.scenario.is_none() && self.net.is_none())
+        !self.headless && (self.force_menu || self.scenario.is_none() && self.net.is_none() && self.crew_approach.is_none())
     }
 }
 
@@ -391,6 +409,9 @@ pub fn build_app(o: &Options) -> App {
     if o.dev_area() {
         app.add_plugins(dev_area::plugin);
     }
+    if let Some(start) = o.crew_approach {
+        app.add_plugins(crew_trial::plugin(start));
+    }
     // The save belongs to players: scripted and headless runs keep theirs in the output
     let player_run = o.scenario.is_none() && !o.headless;
     savefile::plugin(&mut app, if player_run { savefile::SaveDir::default_dir() } else { o.out_dir.join("saves") }, player_run);
@@ -416,6 +437,9 @@ pub fn build_app(o: &Options) -> App {
         app.add_plugins((view::plugin, controls::window_plugin, settings::window_plugin, terrain::plugin, daynight::window_plugin, grab::window_plugin, cargo::window_plugin));
         app.add_plugins((audio::plugin, scatter::plugin, terrain_material::plugin, sky::plugin, sites::plugin, town::window_plugin, named_material::window_plugin, gameplay::window_plugin, notices::window_plugin, map::window_plugin, help::window_plugin, dev::window_plugin));
         app.add_plugins((displays::window_plugin, items::window_plugin, crew_hud::window_plugin, items_net::window_plugin, health::window_plugin, repair_hud::window_plugin, effects::window_plugin, public_status::window_plugin, health_view::window_plugin));
+        if o.crew_approach.is_some() {
+            app.add_plugins(crew_trial::window_plugin);
+        }
         if o.dev_area() {
             app.add_plugins(dev_area::window_plugin);
         }

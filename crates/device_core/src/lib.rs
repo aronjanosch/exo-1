@@ -3,6 +3,7 @@
 use gameplay_core::rng::Rng;
 
 pub mod minigame;
+pub mod pump_trial;
 
 #[cfg(test)]
 mod tests;

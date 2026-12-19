@@ -2,6 +2,7 @@
 mod common;
 
 mod collision_t1;
+mod crew_pump;
 mod contacts;
 mod headless_ticks;
 mod mouse_look;

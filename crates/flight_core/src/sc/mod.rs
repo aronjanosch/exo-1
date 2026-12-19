@@ -95,6 +95,12 @@ pub struct ScStatus {
     /// 0..1: how hard the air shakes the ship (camera trauma source).
     pub turbulence: f64,
     pub rate_capped: bool,
+    /// 0..1: the requested translational effort `u` of the last step, before the electrical limit
+    /// (`ScShip::set_power`): the largest per-axis share of the commanded powered acceleration
+    /// (automatic braking, assist, hover, boost, gravity compensation) over what the thrust box
+    /// gives that way at the current mode. Zero for an axis with no capacity, and for a skipped
+    /// step. Gravity, drag and stick input refused at the speed cap do not count.
+    pub effort: f64,
 }
 
 impl Default for ScStatus {
@@ -122,6 +128,7 @@ impl Default for ScStatus {
             wind: DVec3::ZERO,
             turbulence: 0.0,
             rate_capped: false,
+            effort: 0.0,
         }
     }
 }
@@ -149,6 +156,8 @@ pub struct ScShip {
     pub cargo_mass: f64,
     /// kg m² the cargo adds about the ship's axes (a point mass at `ShipBody::cargo_point`).
     pub cargo_inertia: Rot,
+    /// 0..1: share of the commanded powered linear acceleration the electrical supply delivers.
+    power: f64,
 }
 
 impl Default for ScShip {
@@ -169,7 +178,21 @@ impl ScShip {
             status: ScStatus::default(),
             cargo_mass: 0.0,
             cargo_inertia: Rot { pitch: 0.0, yaw: 0.0, roll: 0.0 },
+            power: 1.0,
         }
+    }
+
+    /// The available power fraction for the next steps (0..1, default 1 = full authority).
+    /// Non-finite counts as 0. It scales the commanded powered linear acceleration once, brake
+    /// paths included, after the drive's spool and jerk state: that state keeps following the
+    /// request, so a returning supply gives the requested thrust at once, with no jump. Velocity,
+    /// gravity, air, collisions and angular motion are never scaled.
+    pub fn set_power(&mut self, fraction: f64) {
+        self.power = if fraction.is_finite() { fraction.clamp(0.0, 1.0) } else { 0.0 };
+    }
+
+    pub fn power(&self) -> f64 {
+        self.power
     }
 
     /// Cargo locked on the plates, kg: the mass and the inertia of the cargo, as a
@@ -210,6 +233,7 @@ impl ScShip {
         self.status.saturated = false;
         self.status.braking = false;
         self.status.rate_capped = false;
+        self.status.effort = 0.0;
     }
 
     /// The thrust box per direction (m/s²): the thrusters' force over the mass, times what the air
@@ -248,6 +272,14 @@ impl ScShip {
             // A safety toggle must also constrain residual spool/jerk output immediately.
             shaped.linear = limit_length(shaped.linear, G_SAFE_MAX_G * G0);
         }
+
+        // The request, before the electrical limit: the drive's own output measured against what
+        // the thrust box gives that way (full power at this mode). Max over axes, so a diagonal
+        // at the rated per-axis thrust is 1, not more.
+        let effort = effort_of(shaped.linear, &thrust_box);
+        // The one place the supply acts. `shaped.linear` becomes the powered thrust; the drive
+        // state above was advanced with the unscaled request.
+        shaped.linear *= self.power;
 
         let (mass, inertia) = (self.mass(), self.inertia());
         let linear_world = f.rot * shaped.linear;
@@ -307,7 +339,22 @@ impl ScShip {
             wind: air.wind,
             turbulence: air.turbulence,
             rate_capped: ang.rate_capped,
+            effort,
         };
         ScOut { lin_vel: v, ang_vel: w, force: linear_world * mass, torque: f.rot * torque_local }
     }
+}
+
+/// 0..1: the largest per-axis share of `accel` (ship space) over the box capacity in that
+/// direction; an axis with no (or non-finite) capacity gives 0.
+fn effort_of(accel: DVec3, b: &Dirs) -> f64 {
+    let share = |a: f64, pos: f64, neg: f64| {
+        let cap = if a >= 0.0 { pos } else { neg };
+        if cap > 0.0 && cap.is_finite() && a.is_finite() {
+            (a.abs() / cap).min(1.0)
+        } else {
+            0.0
+        }
+    };
+    share(accel.x, b.right, b.left).max(share(accel.y, b.up, b.down)).max(share(accel.z, b.backward, b.forward))
 }

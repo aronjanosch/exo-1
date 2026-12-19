@@ -87,6 +87,7 @@ The switches of Star Citizen's flight control (the flight model is the SC model,
 |---|---|---|
 | F3 | `debug_hud` | Debug lines under the HUD: frame time, chunks, flight values, model |
 | F9 | `camera_fx` | Camera effects on/off: shake, lag, field of view from G |
+| F5 | `trial_retry` | Crew trial (`--crew-approach`) only, host: start the approach again (ship, reactor, crew, result) |
 | V | `debug_fly` | Debug flight on foot |
 | O | `orbit_camera` | Orbit camera |
 | F10 | `dev_menu` | Dev menu (dev builds only): cheats for playtests |

@@ -106,6 +106,7 @@ Scenarios (`--scenario=<name>`), reports and screenshots go to `--out=<dir>` (de
 | `site-walk` | The walker walks from outside a ruin into it and stands on its flattened pad. |
 | `daynight` | One day runs in 12 s on every planet: sun against `daynight_core`, brightness order, night light, lit side agrees with the star. |
 | `space` | Fly to space, stop, walk out of the ship and drift, the suit, and back into the cabin. |
+| `crew_approach` | Crew flight trial (#339): the open-space approach with the engines on the reactor; uncoupled stop, A healthy, a power cut and its return, a coast then a burn, 180 s of routine flight, B (worn pump) unattended, E-COOL first and repair first, a retry with stale input. Prints one `ROW` per run. |
 | `full` | The whole run: walk, board, take off, fly to space and back, land, walk out and in. |
 
 Other options: `--radius=<m>` (first planet, overrides the file), `--start=<place>` (start beside a place's pad instead of the dev area, e.g. `drip_rock`; a run without a scenario starts on the dev area: a small level test ground with the devices, displays, a warm reactor and the ship models beside it), `--system-seed=<u64>` (debug: fly a generated star system instead of the file; `--system-kind=<harbour|normal|hostile>`, default normal, picks its template), `--record=<file>` (write the run's ship and walker path for the replay matrix), `--no-vsync` (frame-time measurements; with vsync every frame reads the display's period).

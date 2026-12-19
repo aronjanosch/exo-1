@@ -400,6 +400,9 @@ pub struct EngineRoom {
     level: AlarmLevel,
     engines_full_kw: f64,
     throttle: f64,
+    /// The pilot's requested effort, 0..1, before any smoothing of the electrical demand (the drive
+    /// link's `feed`); `throttle` is what the grid is asked for.
+    drive_effort: f64,
     wander: bool,
     wander_rng: Rng,
     wander_target: f64,
@@ -443,6 +446,7 @@ impl EngineRoom {
             level: AlarmLevel::None,
             engines_full_kw: t.grid.engines.demand_kw,
             throttle: 1.0,
+            drive_effort: 0.0,
             wander: t.room.engine_wander,
             wander_rng: Rng::new(seed ^ 0x7a1d_e51a),
             wander_target: 1.0,
@@ -549,6 +553,20 @@ impl EngineRoom {
 
     pub fn engine_throttle(&self) -> f64 {
         self.throttle
+    }
+
+    /// kW the Engines group asks for at full throttle (the grid's start demand).
+    pub fn engines_full_kw(&self) -> f64 {
+        self.engines_full_kw
+    }
+
+    /// The pilot's requested effort of the last `drive_link::feed`, 0..1 (0 before the first).
+    pub fn drive_effort(&self) -> f64 {
+        self.drive_effort
+    }
+
+    pub(crate) fn set_drive_effort(&mut self, u: f64) {
+        self.drive_effort = u.clamp(0.0, 1.0);
     }
 
     /// Sets the engines' throttle, 0..1, and the Engines demand with it. While wander is on, the

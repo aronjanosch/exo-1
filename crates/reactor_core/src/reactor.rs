@@ -107,6 +107,11 @@ pub struct ReactorTuning {
     /// at `temp_rate` towards its target, fission lags 1 s, no output heat), for the oracle tests.
     #[serde(default = "inertia_on")]
     pub inertia: bool,
+    /// Auto adds a feed-forward: the fission the heat balance needs at the middle of the band for the
+    /// load now (turbine target, coolant, output heat, decay heat); the feedback only trims it. Off
+    /// in `reactor.json`; the crew flight trial turns it on (`drive_link::trial_room`).
+    #[serde(default)]
+    pub auto_feed_forward: bool,
     /// The reactor's own condition: repair threshold and wear floor (Barotrauma style, the floor
     /// is the lowest that normal wear reaches; the broken limit is the floor at least).
     pub condition: DeviceTuning,
@@ -144,6 +149,7 @@ impl Default for ReactorTuning {
             eject_arm_s: 5.0,
             blast: Blast::default(),
             inertia: true,
+            auto_feed_forward: false,
             condition: DeviceTuning { repair_threshold: 50.0, wear_floor: 10.0, ..DeviceTuning::default() },
         }
     }
@@ -155,6 +161,8 @@ const AUTO_DEAD_BAND: f64 = 1.0;
 /// nearer, it is proportional. TODO(initiator): 5 did not settle with the spring (the swing stayed
 /// about 10 degrees); 20 settles.
 const AUTO_FULL_SPEED_AT: f64 = 20.0;
+/// The feedback trim on the feed-forward never moves fission more than this (percentage points).
+const FF_TRIM_MAX: f64 = 15.0;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct FuelRod {
@@ -359,6 +367,8 @@ pub struct Reactor {
     /// Extra cooling in degrees of target, on top of the pump's (`cooling_max`). The engine room sets
     /// it while an emergency cooling runs (`EngineRoom::emergency_cool`), 0 otherwise.
     extra_cool: f64,
+    /// Feedback trim on top of the feed-forward fission target (`auto_feed_forward`), percentage points.
+    ff_trim: f64,
 }
 
 /// The lamps of the panel (Barotrauma's warning lights, client Reactor.cs 621-632). Each is on
@@ -433,6 +443,7 @@ impl Reactor {
             output_boost_kw: 0.0,
             auto_boost: 1.0,
             extra_cool: 0.0,
+            ff_trim: 0.0,
         }
     }
 
@@ -512,6 +523,8 @@ impl Reactor {
 
     pub fn set_auto_boost(&mut self, factor: f64) {
         self.auto_boost = factor.max(0.0);
+        // A trim wound up at a boosted speed (the warm start) would be wrong at the normal one.
+        self.ff_trim = 0.0;
     }
 
     /// The life of every rod, in slot order (for a warm start to put back).
@@ -800,7 +813,10 @@ impl Reactor {
         self.load = load_kw;
         if t.max_output_kw > 0.0 {
             let want = load_kw / t.max_output_kw * 100.0;
-            self.turbine_for_load += (want - self.turbine_for_load).clamp(-20.0, 20.0) * dt;
+            // Feed-forward Auto leads the load: the turbine's reference is the load itself, so only the
+            // turbine's own lag (1 s) is left between a demand step and the output.
+            let step = if t.auto_feed_forward { want - self.turbine_for_load } else { (want - self.turbine_for_load).clamp(-20.0, 20.0) * dt };
+            self.turbine_for_load += step;
         }
         let bands = Bands::new(self.skill, self.turbine_for_load, fuel);
 
@@ -918,12 +934,25 @@ impl Reactor {
     fn auto(&mut self, dt: f64, b: &Bands, load_kw: f64) {
         let st = self.tuning.auto_turbine_speed * self.auto_boost;
         let s = self.tuning.auto_fission_speed * self.auto_boost;
-        self.target_turbine += (b.turbine_optimal.mid() - self.target_turbine).clamp(-st, st) * dt;
+        if self.tuning.auto_feed_forward {
+            self.target_turbine = b.turbine_optimal.mid();
+        } else {
+            self.target_turbine += (b.turbine_optimal.mid() - self.target_turbine).clamp(-st, st) * dt;
+        }
         self.target_turbine = self.target_turbine.clamp(0.0, 100.0);
         let mid = b.temp_optimal.mid();
         let pred = self.temp + self.temp_vel * self.tuning.auto_lookahead_s;
         let gain = ((pred - mid).abs() / AUTO_FULL_SPEED_AT).min(1.0);
-        if pred > mid + AUTO_DEAD_BAND {
+        if self.tuning.auto_feed_forward {
+            // The feedback moves a trim; the target is the balance for the load plus the trim.
+            if pred > mid + AUTO_DEAD_BAND {
+                self.ff_trim -= s * gain * dt;
+            } else if pred < mid - AUTO_DEAD_BAND || self.output < load_kw - 1.0 {
+                self.ff_trim += (if pred < mid - AUTO_DEAD_BAND { s * gain } else { s }) * dt;
+            }
+            self.ff_trim = self.ff_trim.clamp(-FF_TRIM_MAX, FF_TRIM_MAX);
+            self.target_fission = (self.feed_forward_fission(mid, load_kw) + self.ff_trim).min(b.fission_allowed.hi.max(0.0));
+        } else if pred > mid + AUTO_DEAD_BAND {
             self.target_fission = (self.target_fission - s * gain * dt).min(b.fission_allowed.hi);
         } else if pred < mid - AUTO_DEAD_BAND || self.output < load_kw - 1.0 {
             let rate = if pred < mid - AUTO_DEAD_BAND { s * gain } else { s };
@@ -931,6 +960,19 @@ impl Reactor {
         }
         // Not far from the actual rate, or it overshoots while the temperature catches up.
         self.target_fission = self.target_fission.clamp(0.0, 100.0).clamp(self.fission - 5.0, self.fission + 5.0).max(0.0);
+    }
+
+    /// The fission (0..100) at which the temperature target equals `mid` for the load now: the heat
+    /// balance of `step` solved for fission, with the turbine at its target, the coolant flow as it is,
+    /// the output heat of the load and the decay heat as it is.
+    fn feed_forward_fission(&self, mid: f64, load_kw: f64) -> f64 {
+        let t = &self.tuning;
+        let per_fission = (self.fuel / 100.0 * 2.0).max(1e-9);
+        let flow = self.coolant;
+        let cool = t.cooling_max * flow + self.extra_cool;
+        let output_heat = if t.inertia && t.max_output_kw > 0.0 { t.heat_output_factor * load_kw / t.max_output_kw } else { 0.0 };
+        let residual = if t.inertia { t.decay_heat * (1.0 - flow) * self.decay } else { 0.0 };
+        ((mid + self.target_turbine + cool - output_heat - residual - self.boost) / per_fission).clamp(0.0, 100.0)
     }
 
     fn overheat(&mut self, dt: f64, b: &Bands, ev: &mut Vec<ReactorEvent>) {

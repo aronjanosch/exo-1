@@ -17,8 +17,15 @@ use exo_app::{build_app, Options};
 use device_core::pump_trial::{EcoolState, RepairState};
 use item_core::wire::{ReactorAsk, RepairAsk, RepairDevice, RepairTool};
 
-const PUMP_AT: DVec3 = DVec3::new(0.0, 1.4, -3.0);
-const PANEL_AT: DVec3 = DVec3::new(1.2, 1.4, -3.0);
+// Stations are floor points, as the rig has them; the aim boxes sit on them.
+const PUMP_AT: DVec3 = DVec3::new(0.0, 0.0, -3.0);
+const PUMP_LOOK: DVec3 = DVec3::new(-0.1, 0.35, -3.0);
+const PANEL_AT: DVec3 = DVec3::new(1.5, 0.0, -1.4);
+const PANEL_REACH: f64 = 1.4;
+/// Centres of the panel's two targets (upper: pump mode, lower: E-COOL), and where to stand.
+const MODE_LOOK: DVec3 = DVec3::new(1.85, 1.025, -1.4);
+const ECOOL_LOOK: DVec3 = DVec3::new(1.85, 0.575, -1.4);
+const AT_PANEL: DVec3 = DVec3::new(0.8, 0.0, -1.4);
 const FEET: DVec3 = DVec3::new(0.0, 0.0, -1.6);
 const REACH: f64 = 2.4;
 const DT: f64 = 1.0 / 60.0;
@@ -83,14 +90,36 @@ impl Rig {
         }
         let w = rig.app.world_mut();
         w.insert_resource(CrewTrial { start: TrialStart::Worn, generation: 1 });
-        w.insert_resource(TrialStations { ship: Some(ship), stations: vec![(StationId::Pump, PUMP_AT, REACH), (StationId::PumpPanel, PANEL_AT, REACH)] });
+        w.insert_resource(TrialStations { ship: Some(ship), stations: vec![(StationId::Pump, PUMP_AT, REACH), (StationId::PumpPanel, PANEL_AT, PANEL_REACH)] });
         w.insert_resource(CrewPoses::default());
         w.insert_resource(Pin { ship, pos: FEET, forward: DVec3::NEG_Z, pitch: 0.0 });
         rig.app.add_systems(FixedUpdate, pin_player.after(exo_app::phases::Fx::Effects));
         rig.knock_pump(worn_to);
         rig.give("wrench");
-        rig.look_at(PUMP_AT);
+        rig.look_at(PUMP_LOOK);
         rig
+    }
+
+    /// The engineer's feet, ship-local, at once.
+    fn stand(&mut self, at: DVec3) {
+        self.app.world_mut().resource_mut::<Pin>().pos = at;
+        let w = self.app.world_mut();
+        let mut q = w.query::<&mut Player>();
+        q.single_mut(w).unwrap().w.pos = at;
+    }
+
+    /// F, once.
+    fn tap_f(&mut self) {
+        self.app.world_mut().resource_mut::<Controls>().taps.push(KeyCode::KeyF);
+        self.tick();
+    }
+
+    fn mode(&self) -> item_core::wire::PumpMode {
+        self.app.world().resource::<Items>().reactor.unwrap().pump_mode
+    }
+
+    fn prompt(&self) -> String {
+        self.app.world().resource::<exo_app::interact::Interaction>().prompt.clone()
     }
 
     fn give(&mut self, def: &str) {
@@ -218,7 +247,7 @@ fn hold_repair_on_a_moving_turning_ship_and_the_restored_flow() {
     assert!(v.pump_text().contains("WORN") && v.pump_text().contains("HOLD LMB TO REPAIR"), "{}", v.pump_text());
 
     // Looking away from the pump: no repair offered, a click starts nothing.
-    rig.look_at(PUMP_AT + DVec3::new(3.0, 0.0, 0.0));
+    rig.look_at(PUMP_LOOK + DVec3::new(3.0, 0.0, 0.0));
     rig.until(1.0, "look away reads LOOK AT THE PUMP", |r| r.view().repair == Some(RepairState::LookAt));
     rig.start_hold();
     for _ in 0..30 {
@@ -226,7 +255,7 @@ fn hold_repair_on_a_moving_turning_ship_and_the_restored_flow() {
     }
     assert!(!rig.attempt_on() && rig.sessions() == 0, "no attempt when not looking at the pump");
     rig.hold(false, false);
-    rig.look_at(PUMP_AT);
+    rig.look_at(PUMP_LOOK);
 
     // Hold: the attempt runs at the machine, the condition rises, no ring.
     let before = rig.share();
@@ -458,4 +487,79 @@ fn route_b_ecool_before_braking_then_repair_while_it_runs() {
     rig.start_hold();
     rig.until(5.0, "the repair rises during the extra cooling", |r| r.share() > before + 0.02);
     assert!(rig.app.world().resource::<ReactorSim>().room.ecool_active() || rig.view().ecool != Some(EcoolState::Ready));
+}
+
+fn cycle(m: item_core::wire::PumpMode) -> item_core::wire::PumpMode {
+    exo_app::crew_trial::pump::next_mode(m)
+}
+
+#[test]
+fn f_at_the_panel_cycles_the_mode_and_presses_e_cool_once_on_a_moving_ship() {
+    let mut rig = Rig::new(0.25);
+    rig.stand(AT_PANEL);
+
+    // Not aimed at the panel: F does nothing there.
+    rig.look_at(MODE_LOOK + DVec3::new(0.0, 0.0, 2.5));
+    rig.tick();
+    let (mode0, tank0) = (rig.mode(), rig.tank());
+    rig.tap_f();
+    for _ in 0..20 {
+        rig.tick();
+    }
+    assert_eq!(rig.mode(), mode0, "F does nothing when the panel is not aimed at");
+
+    // Far from the panel (the look is right, the reach is not): nothing.
+    rig.stand(AT_PANEL - DVec3::new(0.0, 0.0, 3.5) + DVec3::new(-1.0, 0.0, 0.0));
+    rig.look_at(MODE_LOOK);
+    rig.tick();
+    rig.tap_f();
+    for _ in 0..20 {
+        rig.tick();
+    }
+    assert_eq!(rig.mode(), mode0, "out of reach, F does nothing");
+    rig.stand(AT_PANEL);
+
+    // The upper target cycles High, Low, Off, High; each F is one step.
+    rig.look_at(MODE_LOOK);
+    rig.until(1.0, "the prompt names the mode step", |r| r.prompt().contains("pump mode"));
+    let mut want = mode0;
+    for _ in 0..3 {
+        want = cycle(want);
+        rig.tap_f();
+        rig.until(3.0, "the mode follows one step", |r| r.mode() == want);
+    }
+    assert_eq!(rig.mode(), mode0, "three presses come round");
+
+    // The lower target is E-COOL: ready on the prompt, one press spends one charge.
+    rig.look_at(ECOOL_LOOK);
+    rig.until(1.0, "the prompt offers E-COOL", |r| r.prompt().contains("E-COOL") && !r.prompt().contains('('));
+    let before = rig.tank();
+    rig.tap_f();
+    rig.until(2.0, "E-COOL runs", |r| matches!(r.view().ecool, Some(EcoolState::Active { .. })));
+    let after = rig.tank();
+    assert!((before - after - 25.0).abs() < 1.0, "one charge of 25 points ({before:.2} to {after:.2}, tank0 {tank0:.2})");
+    // Presses within the effect and the cooldown take nothing; the prompt says why.
+    for _ in 0..3 {
+        rig.tap_f();
+    }
+    for _ in 0..30 {
+        rig.tick();
+    }
+    assert!(after - rig.tank() < 0.5, "a second press in the cooldown charges nothing");
+    assert!(rig.prompt().contains("E-COOL (") && rig.prompt().contains("E-COOL ON"), "{}", rig.prompt());
+    assert_eq!(rig.app.world().resource::<exo_app::dev_area::reactor::ReactorCounts>().ecools, 1);
+}
+
+#[test]
+fn f_at_e_cool_with_a_broken_pump_says_so_and_asks_nothing() {
+    let mut rig = Rig::new(0.1);
+    rig.stand(AT_PANEL);
+    rig.look_at(ECOOL_LOOK);
+    rig.until(2.0, "the prompt names the broken pump", |r| r.prompt().contains("PUMP BROKEN"));
+    let tank = rig.tank();
+    rig.tap_f();
+    for _ in 0..30 {
+        rig.tick();
+    }
+    assert!(tank - rig.tank() < 0.5 && rig.app.world().resource::<exo_app::dev_area::reactor::ReactorCounts>().ecools == 0);
 }

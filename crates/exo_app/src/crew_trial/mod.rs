@@ -120,3 +120,59 @@ pub struct TrialSnapshot {
     pub closest: f64,
     pub peak_temperature: f64,
 }
+
+/// A crew station aboard the trial ship. Stable across retries; the pump lane (#343) addresses
+/// targets by this id, the rig (#342) places them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum StationId {
+    Helm,
+    /// The panel with pump mode, tank and E-COOL.
+    PumpPanel,
+    /// The pump itself (the repair target).
+    Pump,
+}
+
+/// Why the host refuses a crew action at a station.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Denied {
+    /// The slot is not aboard the trial ship (another ship, outside, unknown, disconnected).
+    NotAboard,
+    OutOfReach,
+    /// The control is not one the trial lets a crew member use (debug faults, reset, eject).
+    NotPermitted,
+    /// The request belongs to an earlier attempt (`CrewTrial::generation`).
+    Stale,
+}
+
+/// Where the stations are, written by the rig (#342) on the host. Positions are ship-local (m,
+/// the trial ship's frame), so they hold on a moving, turning ship.
+#[derive(Resource, Clone, Debug, Default)]
+pub struct TrialStations {
+    pub ship: Option<Entity>,
+    /// (id, ship-local position m, reach radius m).
+    pub stations: Vec<(StationId, bevy::math::DVec3, f64)>,
+}
+
+/// Host-side pose of every crew member aboard the trial ship, ship-local m, refreshed each fixed
+/// tick by the rig (#342) from the host's own walker and the guests' snapshots. A slot missing
+/// here is not aboard. Never taken from a client's claim inside a request.
+#[derive(Resource, Clone, Debug, Default)]
+pub struct CrewPoses {
+    pub aboard: Vec<(u32, bevy::math::DVec3)>,
+}
+
+impl TrialStations {
+    pub fn station(&self, id: StationId) -> Option<(bevy::math::DVec3, f64)> {
+        self.stations.iter().find(|s| s.0 == id).map(|s| (s.1, s.2))
+    }
+
+    /// The one check every crew action at a station goes through on the host.
+    pub fn authorize(&self, poses: &CrewPoses, slot: u32, id: StationId) -> Result<(), Denied> {
+        let pos = poses.aboard.iter().find(|p| p.0 == slot).map(|p| p.1).ok_or(Denied::NotAboard)?;
+        let (at, reach) = self.station(id).ok_or(Denied::NotPermitted)?;
+        if !pos.is_finite() || pos.distance(at) > reach {
+            return Err(Denied::OutOfReach);
+        }
+        Ok(())
+    }
+}

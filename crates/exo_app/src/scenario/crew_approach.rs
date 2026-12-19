@@ -178,12 +178,15 @@ fn approach_run(steps: &mut Vec<Step>, row: &'static str, start: TrialStart, pre
 }
 
 pub(super) fn crew_approach_steps(s: &mut Vec<Step>) {
-    s.push(Box::new(|w, c| w.resource::<CrewTrial>().generation >= 1 || c.t > 5.0));
-    s.push(Box::new(|w, _| {
-        put_at_seat(w);
-        true
+    // The rig seats the pilot at the helm for every attempt.
+    s.push(Box::new(|w, c| {
+        let seated = w.resource::<CrewTrial>().generation >= 1 && with_player(w, |p| p.seated);
+        if seated || c.t > 5.0 {
+            check(c, seated, "the pilot starts seated at the helm".into());
+            return true;
+        }
+        false
     }));
-    s.extend(sit());
 
     // Uncoupled: the same ship at full authority, brake at once from the approach speed.
     s.push(restart("uncoupled", TrialStart::Healthy, false));

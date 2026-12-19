@@ -233,6 +233,7 @@ impl Options {
         }
         if o.crew_approach.is_some() {
             o.dev_area = true;
+            o.warm_reactor = true;
         }
         // A run without a scenario starts on the dev area, with its reactor warm and the ship models beside it.
         if o.scenario.is_none() && o.start.is_none() && o.crew_approach.is_none() {

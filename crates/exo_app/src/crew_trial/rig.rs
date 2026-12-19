@@ -32,9 +32,11 @@ pub const PUMP_PANEL_POS: DVec3 = DVec3::new(1.5, crate::cargo::FLOOR_Y, -1.4);
 pub const PUMP_POS: DVec3 = DVec3::new(-1.5, crate::cargo::FLOOR_Y, 0.0);
 pub const HELM_REACH: f64 = 1.2;
 pub const PANEL_REACH: f64 = 1.4;
-pub const PUMP_REACH: f64 = 1.4;
+/// The repair aim (#343) reaches the pump box from about 1.8 m plus its half size; the host must
+/// not refuse what the aim allows.
+pub const PUMP_REACH: f64 = 2.2;
 /// Where a guest first stands aboard: clear floor, out of reach of both stations.
-pub const GUEST_START: DVec3 = DVec3::new(0.0, crate::cargo::FLOOR_Y + 0.02, -0.6);
+pub const GUEST_START: DVec3 = DVec3::new(0.5, crate::cargo::FLOOR_Y + 0.02, 1.5);
 
 /// A pose older than this (s) is not trusted: the peer went quiet.
 pub const POSE_MAX_AGE_S: f64 = 1.0;
@@ -132,6 +134,15 @@ impl GuestGate<'_> {
             state.record(Verdict { slot, ask: *ask, generation, result });
         }
         result.is_ok()
+    }
+
+    /// The rod brake changes the reactor: during the trial only the host pulls it.
+    pub fn pull(&mut self, slot: u32, host: u32) -> bool {
+        let ok = self.trial.is_none() || slot == host;
+        if !ok {
+            info!("crew trial: slot {slot}'s rod pull refused: {:?}", Denied::NotPermitted);
+        }
+        ok
     }
 }
 

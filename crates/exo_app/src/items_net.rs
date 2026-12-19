@@ -148,7 +148,9 @@ pub fn items_net_in(mut commands: Commands, time: Res<Time>, mut net: ResMut<Net
                         true
                     }
                     Some(ToHost::Pull) => {
-                        items.pull_asks.push(slot);
+                        if gate.pull(slot, net.cfg.slot) {
+                            items.pull_asks.push(slot);
+                        }
                         true
                     }
                     Some(ToHost::Treat(t)) => {

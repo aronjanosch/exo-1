@@ -44,6 +44,7 @@ pub fn plugin(start: TrialStart) -> impl Fn(&mut App) {
 /// Window-only parts of the lanes (views, sound).
 pub fn window_plugin(app: &mut App) {
     feedback::window_plugin(app);
+    pump::window_plugin(app);
 }
 
 /// Which start of the approach (#339 A and B). Both share orientation, mass, speed, seed, target.

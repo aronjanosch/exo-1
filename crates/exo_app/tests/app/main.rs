@@ -52,6 +52,7 @@ mod scenario_slope_landing;
 mod scenario_space;
 mod scenario_swap;
 mod items_net;
+mod crew_rig;
 mod session;
 
 #[test]

@@ -82,6 +82,10 @@ pub struct ViewState {
     last_pos: DVec3,
     /// its age (s). The eye sits on "up", so a turned up moves it too.
     horizon: Option<(DQuat, DVec3, f64)>,
+    /// #369: the last camera pose in the own ship's space, and the sit/stand blend at a
+    /// first-person helm (turn and eye offsets in ship space, age): a moving ship carries it.
+    last_local: (DVec3, DQuat),
+    helm_blend: Option<(DQuat, DVec3, f64)>,
 }
 
 /// Time the horizon takes to turn into the new frame. Start value, tune by feel.
@@ -1023,10 +1027,30 @@ pub fn update_camera(
         // Entering or leaving a cabin or the weightless body frame turns "up": the walker keeps
         // its look direction, the horizon turns over HORIZON_BLEND_SECS from where it was.
         // Sitting down at or standing up from a first-person helm blends the same way.
-        if (pl.ship, pl.body.is_some(), helm_view.is_some()) != view.cabin {
+        let key = (pl.ship, pl.body.is_some(), helm_view.is_some());
+        let (sp, sr) = si.at(f);
+        if key != view.cabin && key.0 == view.cabin.0 && key.1 == view.cabin.1 && pl.ship.is_some() {
+            // At the helm: the blend lives in ship space, so the ship's motion does not leave it behind.
+            let (lp, lr) = view.last_local;
+            let (pl_, rl) = (sr.inverse() * (pos - sp), sr.inverse() * rot);
+            view.helm_blend = Some((lr * rl.inverse(), lp - pl_, 0.0));
+            view.horizon = None;
+        } else if key != view.cabin {
             // Keep the frame/up transition smooth, but include fresh mouse movement immediately.
             view.horizon = Some((view.mouse_rotation * view.last_rot * rot.inverse(), view.last_pos - pos, 0.0));
+            view.helm_blend = None;
         }
+        let (pos, rot) = match view.helm_blend {
+            Some((offset, eye, age)) if age < HORIZON_BLEND_SECS => {
+                view.helm_blend = Some((offset, eye, age + time.delta_secs_f64()));
+                let (lp, lr) = (sr.inverse() * (pos - sp), sr.inverse() * rot);
+                (sp + sr * (lp + eye * horizon_weight(age)), sr * horizon_offset(offset, age) * lr)
+            }
+            _ => {
+                view.helm_blend = None;
+                (pos, rot)
+            }
+        };
         (pose.pos, pose.rot) = match view.horizon {
             Some((offset, eye, age)) if age < HORIZON_BLEND_SECS => {
                 view.horizon = Some((offset, eye, age + time.delta_secs_f64()));
@@ -1051,6 +1075,8 @@ pub fn update_camera(
     view.cabin = (pl.ship, pl.body.is_some(), helm_view.is_some());
     view.last_rot = pose.rot;
     view.last_pos = pose.pos;
+    let (sp, sr) = si.at(f);
+    view.last_local = (sr.inverse() * (pose.pos - sp), sr.inverse() * pose.rot);
     if shaken {
         let (shake, rot) = (&fx.0, pose.rot);
         let offset = rot * shake.shake_offset;

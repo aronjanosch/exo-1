@@ -519,6 +519,7 @@ def views():
         'exterior_bow': dict(eye=(-16.0, 1.7, -28.0), tgt=(0.0, 4.5, 0.0), lens=24),
         'stern_opening': dict(eye=(0.6, 1.7, 24.0), tgt=(0.0, 2.8, 12.0), lens=24),
         'top_three_quarter': dict(eye=(26.0, 22.0, 26.0), tgt=(0.0, 3.0, 0.0), lens=30),
+        'cutaway_three_quarter': dict(eye=(20.0, 24.0, 22.0), tgt=(0.0, 2.5, 0.5), lens=30),
         'cargo_from_ramp': dict(eye=(-0.5, 2.9, 15.5), tgt=(0.8, 3.0, 4.0), lens=18),
         'stair_from_foot': dict(eye=(-1.5, 2.9, 12.5), tgt=(2.4, 4.6, 4.6), lens=18),
         'gallery_from_stair_top': dict(eye=(2.3, 5.8, 3.6), tgt=(-1.5, 3.0, 11.0), lens=18),
@@ -533,6 +534,7 @@ CUTS = {   # view -> (point, normal) in Blender coordinates; the side the normal
     'plan_main': ((0, 0, 6.75 - L.MAIN), (0, 0, 1)),
     'plan_lower': ((0, 0, 3.75 - L.MAIN), (0, 0, 1)),
     'section_side': ((0, 0.0, 0), (0, 1, 0)),      # keep game x > 0 (starboard: the stair side)
+    'cutaway_three_quarter': ((0, 0, 6.75 - L.MAIN), (0, 0, 1)),
 }
 
 
@@ -588,7 +590,7 @@ def do_renders(objs, rdir, compare=None):
         bpy.ops.import_scene.gltf(filepath=str(compare))
         # Same convention as ours (bow +X, up +Z, main deck at z 0): no offset, the decks line up.
         study = [o for o in bpy.data.objects if o not in before]
-        names = ('exterior_apron', 'top_three_quarter', 'stern_opening', 'plan_main', 'plan_lower', 'section_side')
+        names = ('exterior_apron', 'top_three_quarter', 'stern_opening', 'plan_main', 'plan_lower', 'section_side', 'cutaway_three_quarter')
         for name in names:
             if name in CUTS:
                 g.hide_render = True

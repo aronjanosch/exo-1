@@ -67,6 +67,9 @@ pub struct Pad {
     pub radius: f64,
 }
 
+/// The trial's way-home cue shows only farther than this from the port (m).
+const TRIAL_HOME_CUE_M: f64 = 300.0;
+
 /// The second abandon press must come within this time (s). TODO(initiator).
 const ABANDON_CONFIRM_S: f64 = 3.0;
 
@@ -112,6 +115,8 @@ pub struct Gameplay {
     briefings: std::collections::BTreeMap<JobId, (jobs_core::Mood, Briefing)>,
     abandon_asked: Option<(JobId, f64)>,
     pub arrow: Option<Arrow>,
+    /// The T key hides the navigation cue without dropping the tracked job.
+    pub nav_hidden: bool,
     pub seed: u64,
     pub save_wanted: bool,
 }
@@ -129,6 +134,8 @@ pub struct Arrow {
     /// Turn from where the player looks to the target, degrees, + to the left, on the ground.
     pub bearing_deg: f64,
     pub dist_m: f64,
+    /// The place's name as the player reads it.
+    pub name: String,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -176,7 +183,7 @@ impl Gameplay {
         }
         let progress = Progress::new(&kernel);
         let jobs = Jobs::default();
-        let mut g = Gameplay { kernel, jobs_content, text, picker: Picker::new(NEW_GAME_SEED), notices: NoticeQueue::default(), shown: Vec::new(), progress, jobs, dedup: Dedup::default(), seq: 0, next_crate: 1, pads: Vec::new(), pads_for: None, queue: Vec::new(), log: Vec::new(), readout: String::new(), clock: 0.0, panel: None, tracked: None, briefings: Default::default(), abandon_asked: None, arrow: None, seed: NEW_GAME_SEED, save_wanted: false };
+        let mut g = Gameplay { kernel, jobs_content, text, picker: Picker::new(NEW_GAME_SEED), notices: NoticeQueue::default(), shown: Vec::new(), progress, jobs, dedup: Dedup::default(), seq: 0, next_crate: 1, pads: Vec::new(), pads_for: None, queue: Vec::new(), log: Vec::new(), readout: String::new(), clock: 0.0, panel: None, tracked: None, briefings: Default::default(), abandon_asked: None, arrow: None, nav_hidden: false, seed: NEW_GAME_SEED, save_wanted: false };
         g.refresh_offers();
         g
     }
@@ -324,12 +331,16 @@ impl Gameplay {
         self.tracked = self.jobs.active().next().map(|j| j.id);
     }
 
+    /// With several active jobs T steps to the next; with one (or none) it hides and shows the
+    /// navigation cue, since there is nothing else to step to.
     pub fn track_next(&mut self) {
         let active: Vec<JobId> = self.jobs.active().map(|j| j.id).collect();
-        if active.is_empty() {
-            self.tracked = None;
+        if active.len() <= 1 {
+            self.tracked = active.first().copied();
+            self.nav_hidden = !self.nav_hidden;
             return;
         }
+        self.nav_hidden = false;
         let at = self.tracked.and_then(|t| active.iter().position(|j| *j == t));
         self.tracked = Some(active[at.map_or(0, |i| (i + 1) % active.len())]);
     }
@@ -613,10 +624,12 @@ pub fn update_readout(
     players: Query<&crate::walker::Player>,
     ships: Query<(&avian3d::prelude::Position, &avian3d::prelude::Rotation), With<crate::ship::Ship>>,
     planet: Res<PlanetRes>,
+    trial: Option<Res<crate::home_run::Port>>,
 ) {
+    // Seated, the compass shows the bow, so the cue is measured from the bow as well.
     let view = players.single().ok().zip(ships.iter().next()).map(|(pl, (p, r))| {
         let f = crate::walker::ship_frame(p, r);
-        (pl.world_pos(f), pl.world_look(f))
+        (pl.world_pos(f), if pl.seated { r.0 * DVec3::NEG_Z } else { pl.world_look(f) })
     });
     let point = |gp: &Gameplay, l: &LocationId| -> Option<String> {
         let (pos, look) = view?;
@@ -624,12 +637,31 @@ pub fn update_readout(
         let name = gp.kernel.locations.get(l).map(|r| gp.text(&r.record.name))?;
         Some(pointer(&name, pos, look, pad.centre, planet.up(pos)))
     };
-    let arrow = gp.tracked.and_then(|t| gp.jobs.get(t)).filter(|j| j.state == JobState::Active).and_then(jobs_core::map::next_stop).and_then(|(target, stop)| {
+    let name_of = |gp: &Gameplay, l: &LocationId| gp.kernel.locations.get(l).map(|r| gp.text(&r.record.name)).unwrap_or_default();
+    let mut arrow = gp.tracked.and_then(|t| gp.jobs.get(t)).filter(|j| j.state == JobState::Active).and_then(jobs_core::map::next_stop).and_then(|(target, stop)| {
         let (pos, look) = view?;
         let pad = gp.pad_of(&target)?;
         let (bearing_deg, dist_m) = bearing(pos, look, pad.centre, planet.up(pos));
-        Some(Arrow { target, stop, bearing_deg, dist_m })
+        let name = name_of(&gp, &target);
+        Some(Arrow { target, stop, bearing_deg, dist_m, name })
     });
+    // After the receipt the trial points home; the jobs model has no return stop.
+    if arrow.is_none()
+        && trial.is_some()
+        && gp.jobs.active().next().is_none()
+        && gp.jobs.all().any(|j| j.state == JobState::Completed)
+        && let Some((pos, look)) = view
+        && let home = LocationId::new(crate::home_run::PORT_PLACE)
+        && let Some(pad) = gp.pad_of(&home)
+    {
+        let (bearing_deg, dist_m) = bearing(pos, look, pad.centre, planet.up(pos));
+        if dist_m > TRIAL_HOME_CUE_M {
+            arrow = Some(Arrow { target: home.clone(), stop: jobs_core::map::Stop::Dropoff, bearing_deg, dist_m, name: name_of(&gp, &home) });
+        }
+    }
+    if gp.nav_hidden {
+        arrow = None;
+    }
     gp.arrow = arrow;
     let money = gp.progress.wallet();
     let mut s = format!("{money} {}", gp.text(&TextKey::new("track.wallet.name")));
@@ -690,7 +722,7 @@ fn update_panel(mut gp: ResMut<Gameplay>, bindings: Res<crate::controls::Binding
 #[derive(Resource, Default)]
 pub struct PadRings(Option<warp_core::PlanetId>);
 
-fn update_pad_rings(mut commands: Commands, planet: Res<PlanetRes>, gp: Res<Gameplay>, mut rings: ResMut<PadRings>, mut meshes: ResMut<Assets<Mesh>>, mut mats: ResMut<Assets<StandardMaterial>>, assets: Res<AssetServer>) {
+fn update_pad_rings(mut commands: Commands, trial: Option<Res<crate::home_run::Port>>, planet: Res<PlanetRes>, gp: Res<Gameplay>, mut rings: ResMut<PadRings>, mut meshes: ResMut<Assets<Mesh>>, mut mats: ResMut<Assets<StandardMaterial>>, assets: Res<AssetServer>) {
     if rings.0 == Some(planet.id) || gp.pads_for != Some(planet.id) {
         return;
     }
@@ -698,6 +730,11 @@ fn update_pad_rings(mut commands: Commands, planet: Res<PlanetRes>, gp: Res<Game
     let mat = mats.add(StandardMaterial { base_color: Color::srgb(1.0, 0.85, 0.3), emissive: LinearRgba::rgb(4.0, 2.6, 0.6), ..default() });
     let pad_model = assets.load(GltfAssetLabel::Scene(0).from_asset("props/landing_pad.glb"));
     for p in &gp.pads {
+        // The trial's port art has its own pad paint; the pad stays for the rules, only the ring goes.
+        let at_port = gp.kernel.locations.get(&p.location).is_some_and(|l| l.record.place.as_str() == crate::home_run::PORT_PLACE);
+        if trial.is_some() && at_port {
+            continue;
+        }
         // The disc's deck is 0.4 m up; sink it so the deck sits just above the flattened ground.
         commands.spawn((
             WorldAssetRoot(pad_model.clone()),

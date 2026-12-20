@@ -73,7 +73,7 @@ The switches of Star Citizen's flight control (the flight model is the SC model,
 | Key | Action | What it does | Pad |
 |---|---|---|---|
 | M | `map` | Open or close the map | – |
-| T | `track_job` | Track the next active job (arrow and map target) | – |
+| T | `track_job` | Step to the next active job (compass marker and map target); with one job, hide or show the marker | – |
 | Y, Y | `abandon_job` | Drop the tracked job: the first press asks, the second drops it | – |
 | – | `next_offer` | Next offer at the counter. No key: jobs move to a terminal or a talk; scripts fire it | – |
 | Backspace | `decline` | Close the counter without taking the job | – |

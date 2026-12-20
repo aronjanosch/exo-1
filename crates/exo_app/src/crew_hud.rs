@@ -16,7 +16,7 @@ use avian3d::prelude::{Position, Rotation};
 use bevy::math::{DVec2, DVec3};
 use bevy::prelude::*;
 use display_core::hud::{
-    compass_ticks, credits_number, delta_text, heading_deg, heading_text, display_hints, hint_label, hints, north_at, prompt_anchor, reference, vital_lines, BarIdle, CreditsFlash, CreditsView, Hint, HintAction, HudLook,
+    compass_ticks, nav_label, nav_marker, NavEdge, NavMarker, credits_number, delta_text, heading_deg, heading_text, display_hints, hint_label, hints, north_at, prompt_anchor, reference, vital_lines, BarIdle, CreditsFlash, CreditsView, Hint, HintAction, HudLook,
     display_prompt_top, health_segments, PromptKind, Reference, TickLen, VitalKind, VitalLine, VitalSymbol, VitalsIn,
 };
 use display_core::hud::Costs;
@@ -64,11 +64,19 @@ pub struct CrewHud {
     pub contrast: f64,
     pub hints: Vec<Hint>,
     pub held_name: String,
+    /// The tracked job's destination on the strip, with its label; None when nothing is tracked.
+    pub nav: Option<NavView>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct NavView {
+    pub marker: NavMarker,
+    pub label: String,
 }
 
 impl Default for CrewHud {
     fn default() -> Self {
-        CrewHud { heading: 0.0, reference: Reference::True, vitals: Vec::new(), credits: None, contrast: 1.0, hints: Vec::new(), held_name: String::new() }
+        CrewHud { heading: 0.0, reference: Reference::True, vitals: Vec::new(), credits: None, contrast: 1.0, hints: Vec::new(), held_name: String::new(), nav: None }
     }
 }
 
@@ -83,7 +91,13 @@ fn update_compass(
     players: Query<&Player>,
     ships: Query<(&Ship, &Position, &Rotation)>,
     mut hud: ResMut<CrewHud>,
+    gp: Option<Res<crate::gameplay::Gameplay>>,
+    look_theme: Option<Res<DisplayLook>>,
 ) {
+    let nav = gp.as_deref().and_then(|g| g.arrow.as_ref()).zip(look_theme.as_deref()).and_then(|(a, l)| Some(NavView { marker: nav_marker(a.bearing_deg, l.0.hud.compass.span_deg)?, label: nav_label(&a.name, a.dist_m) }));
+    if hud.nav != nav {
+        hud.nav = nav;
+    }
     let (Ok(pl), Some((ship, sp, sr))) = (players.single(), ships.iter().next()) else { return };
     let frame = walker_core::Frame { origin: sp.0, rot: sr.0 };
     let near = |p: DVec3| (p - planet.centre).length() < crate::sky::impostor_from(planet.radius, planet.field.atmosphere_height);
@@ -357,7 +371,7 @@ pub fn window_plugin(app: &mut App) {
         Update,
         (
             build_hud,
-            (update_scrims, update_compass_ui, update_vitals_ui, update_prompt_ui, update_hints_ui, update_reticle, update_credits_ui, update_readout_row),
+            (update_scrims, update_compass_ui, update_nav_ui, update_vitals_ui, update_prompt_ui, update_hints_ui, update_reticle, update_credits_ui, update_readout_row),
         )
             .chain()
             .in_set(Frame::Hud),
@@ -395,6 +409,20 @@ enum CompassPart {
     LabelBox(usize),
     Label(usize),
 }
+
+/// The navigation cue: a diamond on the strip (with a `<` or `>` when pinned to an edge) and
+/// the label under it.
+#[derive(Component, Clone, Copy, PartialEq, Eq)]
+enum NavPart {
+    Marker,
+    Arrow,
+    ArrowText,
+    Label,
+}
+
+/// Width of the marker's box (px); the diamond sits in its middle.
+const NAV_BOX: f32 = 24.0;
+const NAV_DIAMOND: f32 = 9.0;
 
 #[derive(Component, Clone, Copy, PartialEq, Eq)]
 enum VitalPart {
@@ -530,6 +558,26 @@ fn spawn_hud(commands: &mut Commands, theme: &display_core::Theme, fonts: &HudFo
                     });
                 });
             }
+            // Target marker: above the ticks, in the accent colour, so it reads against the strip.
+            let accent = col(k.accent);
+            let mid_y = c.line_y as f32;
+            root.spawn((NavPart::Marker, Node { top: px(0), left: px(0), width: px(NAV_BOX), height: percent(100.0), display: Display::None, ..abs() })).with_children(|m| {
+                // A diamond of one-pixel rows: an outline one row and one pixel wider, then the fill.
+                let d = NAV_DIAMOND as i32;
+                for (grow, colour) in [(2.0, dark(0.75)), (0.0, accent)] {
+                    for i in 0..2 * d {
+                        let rw = 2.0 * (i.min(2 * d - 1 - i) as f32) + 2.0 + grow;
+                        let top = mid_y - d as f32 + i as f32 - grow * 0.5;
+                        m.spawn((Node { position_type: PositionType::Absolute, left: px(NAV_BOX * 0.5 - rw * 0.5), top: px(top), width: px(rw), height: px(1.0 + grow), ..default() }, BackgroundColor(colour)));
+                    }
+                }
+                m.spawn((NavPart::Arrow, Node { left: px(0), top: px(mid_y - 11.0), width: px(NAV_BOX), justify_content: JustifyContent::Center, display: Display::None, ..abs() })).with_children(|a| {
+                    a.spawn((NavPart::ArrowText, hud_text(&fonts.bold, "", 18.0, accent, h)));
+                });
+            });
+            root.spawn(Node { left: px(0), top: px(c.height as f32 + 2.0), width: percent(100.0), justify_content: JustifyContent::Center, ..abs() }).with_children(|b| {
+                b.spawn((NavPart::Label, hud_caps(&fonts.semibold, "", 16.0, accent, h, 0.08)));
+            });
         });
 
     // health bars; each only while it applies, the health always.
@@ -769,6 +817,47 @@ fn update_compass_ui(
                 set_text_colour(&mut tc, colour);
                 set_font(&mut f, font, size);
             }
+            _ => {}
+        }
+    }
+}
+
+fn update_nav_ui(
+    hud: Res<CrewHud>,
+    look: Res<DisplayLook>,
+    mut nodes: Query<(&NavPart, &mut Node)>,
+    mut texts: Query<(&NavPart, &mut Text)>,
+) {
+    let c = &look.0.hud.compass;
+    let nav = hud.nav.as_ref();
+    for (part, mut n) in &mut nodes {
+        match *part {
+            NavPart::Marker => match nav {
+                Some(v) => edit(&mut n, |n| {
+                    n.display = Display::Flex;
+                    n.left = px((c.width * (0.5 + v.marker.x)) as f32 - NAV_BOX * 0.5);
+                }),
+                None => set_display(&mut n, Display::None),
+            },
+            NavPart::Arrow => match nav.and_then(|v| v.marker.edge) {
+                // The arrow sits on the outer side of the diamond, pointing off the strip.
+                Some(e) => edit(&mut n, |n| {
+                    n.display = Display::Flex;
+                    n.left = px(if e == NavEdge::Left { -NAV_BOX * 0.75 } else { NAV_BOX * 0.75 });
+                }),
+                None => set_display(&mut n, Display::None),
+            },
+            _ => {}
+        }
+    }
+    for (part, mut t) in &mut texts {
+        match *part {
+            NavPart::ArrowText => set_text(&mut t, match nav.and_then(|v| v.marker.edge) {
+                Some(NavEdge::Left) => "<",
+                Some(NavEdge::Right) => ">",
+                None => "",
+            }),
+            NavPart::Label => set_text(&mut t, nav.map_or("", |v| v.label.as_str())),
             _ => {}
         }
     }

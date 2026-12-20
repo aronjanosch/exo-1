@@ -5,7 +5,7 @@ description: Turn one room of the ship into a player journal and a walkthrough s
 
 # exo-room-journey
 
-The ship is designed room by room along the player's **journey**, from the airlock inward. Each room becomes a **player journal** (a first-person scene in German, the initiator's voice) and then a **station** in the concept repo's `docs/WALKTHROUGH.md` (English, what the journey says, plus open questions). The epic with per-department tasks comes after, usually in a fresh session.
+Use a room journey to document a player's experience. Playable situations determine development order. Each room becomes a **player journal** (a first-person scene in German, the initiator's voice) and then a **station** in the concept repo's `docs/design/WALKTHROUGH.md` (English, what the journey says, plus open questions). The epic with per-department tasks comes after, usually in a fresh session.
 
 All paths below are in the concept repo (`docs/`). Commits there go straight to `main`; stage only your own files and leave other unstaged changes alone.
 

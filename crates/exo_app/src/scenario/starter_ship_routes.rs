@@ -121,6 +121,15 @@ pub(super) fn routes_steps(s: &mut Vec<Step>) {
         note(c, format!("ROUTE setup: walker walk speed {speed:.2} m/s (W, no Shift); study assumed 5.0 m/s and a ladder at 0.8 m/s; here a stair"));
         true
     }));
+    // The ramp starts closed (#368): lower it at the post, then start R1 from the player start.
+    super::starter_ship_mech::lower_from_outside(s, "routes: to the ramp post");
+    // The service door starts closed (#368): open it once, untimed, so R3/R4 measure walking.
+    s.push(super::starter_ship::go_to("routes: to the ramp foot", |w| ramp_foot(w, 0.8), 0.6));
+    s.push(super::starter_ship::go_to("routes: up the ramp", |w| anchor(w, "cargo_bay") + DVec3::Z * 3.0, 0.6));
+    super::starter_ship_verify::open_service_door(s, "routes: to the service door panel");
+    s.push(super::starter_ship::go_to("routes: back to the ramp head", ramp_head, 0.5));
+    s.push(super::starter_ship::go_to("routes: down the ramp", |w| ramp_foot(w, 3.0), 0.6));
+    s.push(super::starter_ship::go_to("routes: back to the player start", |w| w.resource::<StarterShip>().geo.anchor("player_start").at, 0.6));
     legs(s, false);
     // Fetch the small case from its apron spot.
     s.push(route("to the small case", "-", vec![("case", |w| {

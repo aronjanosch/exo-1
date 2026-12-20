@@ -385,6 +385,8 @@ pub(super) fn physics_steps(s: &mut Vec<Step>) {
     s.push(go_to("mess to the main deck", |w| anchor_or(w, "bridge_portal", "mess") + DVec3::Z * 3.0, 0.6));
     s.push(go_to("mess to stair top", |w| anchor(w, "stair_top") - DVec3::Z * 1.0, 0.5));
     s.push(go_to("down the stair", |w| anchor(w, "stair_foot") + DVec3::Z * 0.6, 0.5));
+    // The ramp is closed (#368): lower it from the stern panel.
+    super::starter_ship_mech::lower_from_inside(s, "to the stern panel (landed)");
     s.push(go_to("bay to the ramp head", |w| {
         let h = w.resource::<StarterShip>().geo.anchor("ramp_hinge");
         h.at - h.forward * 1.0

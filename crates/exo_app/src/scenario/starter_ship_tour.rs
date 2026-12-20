@@ -50,36 +50,6 @@ fn ship_centre(_: &World) -> DVec3 {
     DVec3::new(0.0, 3.5, 0.0)
 }
 
-fn ramp_usable(w: &mut World) -> Option<(Entity, DVec3, Option<Entity>)> {
-    w.query::<(Entity, &crate::interact::Usable)>().iter(w).find(|(_, u)| u.name.to_lowercase().contains("ramp")).map(|(e, u)| (e, u.at, u.ship))
-}
-
-/// Uses the ramp control with F if the build has one (look at it, tap F, wait).
-fn use_ramp(s: &mut Vec<Step>, what: &'static str) {
-    s.push(Box::new(move |w, c| {
-        match ramp_usable(w) {
-            Some((_, at, ship)) => {
-                let f = ship_frame_of(w);
-                look_at(w, if ship.is_some() { f.to_world(at) } else { at });
-                c.v.insert("ramp", 1.0);
-            }
-            None => {
-                note(c, format!("SKIP tour {what}: no ramp control on this build (#368)"));
-                c.v.insert("ramp", 0.0);
-            }
-        }
-        true
-    }));
-    s.push(wait(0.3));
-    s.push(Box::new(|w, c| {
-        if c.v["ramp"] == 1.0 {
-            tap(w, KeyCode::KeyF);
-        }
-        true
-    }));
-    s.push(Box::new(|_, c| c.v["ramp"] == 0.0 || c.t >= 6.0));
-}
-
 fn small_case(w: &mut World) -> Option<Entity> {
     let mut v: Vec<(Entity, usize)> = w.query::<(Entity, &Crate)>().iter(w).filter(|(_, c)| !c.item).map(|(e, c)| (e, c.size)).collect();
     v.sort_by_key(|x| x.1);
@@ -107,6 +77,18 @@ fn case_f(s: &mut Vec<Step>, what: &'static str, pick: bool) {
     }));
     s.push(wait(1.0));
     s.push(Box::new(move |w, c| {
+        if pick && held(w).is_none() {
+            note(c, format!("TOUR {what}: first F did not pick it up (prompt \"{}\"), one more F", super::cargo::prompt(w)));
+            if let Some(e) = small_case(w) {
+                let at = crate_world_pos(w, e);
+                look_at(w, at);
+            }
+            tap(w, KeyCode::KeyF);
+        }
+        true
+    }));
+    s.push(wait(1.0));
+    s.push(Box::new(move |w, c| {
         with_player(w, |p| p.pitch = 0.0);
         let h = held(w).is_some();
         note(c, format!("TOUR {what}: holding a case {h} (prompt \"{}\")", super::cargo::prompt(w)));
@@ -124,27 +106,12 @@ pub(super) fn tour_steps(s: &mut Vec<Step>, out_dir: &std::path::Path, windowed:
         true
     }));
     view(s, &dir, windowed, "01-exterior-apron", ship_centre, 1.0);
+    // The ramp starts closed (#368).
     s.push(go_to("tour: toward the ramp", |w| ramp_foot(w, 6.0), 0.8));
-    view(s, &dir, windowed, "02-ramp-lowered", |w| anchor(w, "cargo_bay") + DVec3::Y * 1.5, 1.0);
-    use_ramp(s, "raise the ramp");
-    s.push(Box::new(|w, c| {
-        if c.v["ramp"] == 1.0 {
-            let t = ramp_foot(w, 0.0) + DVec3::Y * 2.0;
-            let f = ship_frame_of(w);
-            look_at(w, f.to_world(t));
-        }
-        true
-    }));
-    s.push(wait(0.5));
-    let d2 = dir.clone();
-    s.push(Box::new(move |w, c| {
-        if c.v["ramp"] == 1.0 {
-            note(c, "TOUR 03-ramp-raised: after F at the ramp control".into());
-            shot(w, c, &d2, windowed, "03-ramp-raised");
-        }
-        true
-    }));
-    use_ramp(s, "lower the ramp again");
+    view(s, &dir, windowed, "02-ramp-closed", |w| ramp_foot(w, 0.0) + DVec3::Y * 2.0, 1.0);
+    super::starter_ship_mech::lower_from_outside(s, "tour: to the ramp post");
+    s.push(go_to("tour: back in front of the ramp", |w| ramp_foot(w, 6.0), 0.8));
+    view(s, &dir, windowed, "03-ramp-lowered", |w| anchor(w, "cargo_bay") + DVec3::Y * 1.5, 1.0);
     // The case on the apron, carried aboard.
     s.push(go_to("tour: to the small case", |w| w.resource::<StarterShip>().geo.anchor("case_small").at + DVec3::Z * 1.2, 0.4));
     case_f(s, "pick up the small case", true);
@@ -159,9 +126,14 @@ pub(super) fn tour_steps(s: &mut Vec<Step>, out_dir: &std::path::Path, windowed:
     // From the bay side of the service door, looking through it into the reactor space
     // (standing inside, the camera only met the bare fore wall).
     s.push(go_to("tour: to the bay centre", |w| anchor(w, "cargo_bay"), 0.6));
+    super::starter_ship_verify::open_service_door(s, "tour: to the service door panel");
     s.push(go_to("tour: to the service door", |w| anchor(w, "door_service") + DVec3::Z * 1.6, 0.5));
     view(s, &dir, windowed, "07-reactor-service-through-door", |w| anchor(w, "reactor_service") + DVec3::Y * 1.0, 0.8);
     s.push(go_to("tour: back into the bay", |w| anchor(w, "cargo_bay") + DVec3::Z * 3.0, 0.6));
+    // Closed from the stern panel before lift-off (#368), seen from the bay.
+    super::starter_ship_mech::close_from_inside(s, "tour: to the stern panel");
+    s.push(go_to("tour: bay centre for the closed ramp", |w| anchor(w, "cargo_bay"), 0.6));
+    view(s, &dir, windowed, "07b-ramp-closed-from-bay", |w| ramp_head(w) + DVec3::Y * 1.2, 0.8);
     s.push(go_to("tour: to the stair foot", |w| anchor(w, "stair_foot") + DVec3::Z * 0.8, 0.5));
     view(s, &dir, windowed, "08-stair-bottom", |w| anchor(w, "stair_top") + DVec3::Y * 1.6, 0.8);
     s.push(go_to("tour: up the stair", |w| anchor(w, "stair_top"), 0.5));
@@ -213,6 +185,7 @@ pub(super) fn tour_steps(s: &mut Vec<Step>, out_dir: &std::path::Path, windowed:
     s.push(wait(0.5));
     s.push(go_to("tour: helm to the gallery", |w| anchor(w, "stair_top") - DVec3::Z * 1.0, 0.5));
     s.push(go_to("tour: down the stair", |w| anchor(w, "stair_foot") + DVec3::Z * 0.6, 0.5));
+    super::starter_ship_mech::lower_from_inside(s, "tour: to the stern panel (landed)");
     s.push(go_to("tour: to the case", |w| anchor(w, "clamp") + DVec3::Z * 1.2, 0.5));
     case_f(s, "pick the case up for unloading", true);
     // Timed with drop detection (`DROPPED` line): after a landing the case has slipped out here.
@@ -222,7 +195,7 @@ pub(super) fn tour_steps(s: &mut Vec<Step>, out_dir: &std::path::Path, windowed:
     ]));
     // Reported, not failed, until the cargo fix lands (#371): the headless tour stays a smoke test.
     s.push(Box::new(|w, c| {
-        if held(w).is_none() {
+        if held(w).is_none() && c.v.get("dropped").copied() == Some(1.0) {
             note(c, "FINDING tour: the case is no longer in the hands after carrying it out of the landed ship (see DROPPED above). TODO(#371)".into());
         }
         true

@@ -105,6 +105,13 @@ pub(super) fn audit_step(name: &'static str, log: Audits) -> Step {
         let d = f.origin - first;
         let lip = pl.above_ground(f.to_world(ramp_foot(w, 0.0)));
         let (agl, _, grounded, tilt) = ship_state(w);
+        // Cases in the ship frame: a drifting landing can put the ramp's sweep onto an apron case.
+        let ids: Vec<Entity> = w.query::<(Entity, &crate::cargo::Crate)>().iter(w).filter(|(_, k)| !k.item).map(|(e, _)| e).collect();
+        let cases: Vec<String> = ids.into_iter().map(|e| {
+            let p = f.to_local(super::cargo::crate_world_pos(w, e));
+            format!("({:.1} {:.1} {:.1})", p.x, p.y, p.z)
+        }).collect();
+        note(c, format!("AUDIT {name}: cases at {} (ship frame)", cases.join(" ")));
         note(c, format!(
             "AUDIT {name}: entities {}, cases {}, colliders {} (ship {}), walker feet {:.2} {:.2} {:.2} (ship), in cabin {inside} | ship {:.2} m sideways from the first audit, support {agl:.2} m above ground, tilt {tilt:.2} deg, grounded {grounded}, ramp foot {lip:.2} m above ground",
             a.entities, a.crates, a.colliders, a.ship_colliders, feet.x, feet.y, feet.z, (d - up * d.dot(up)).length()
@@ -177,15 +184,17 @@ pub(super) fn tap_f(name: &'static str, want_seated: bool) -> Vec<Step> {
 
 /// From the apron (ramp foot) to the helm on foot.
 pub(super) fn board_to_helm(s: &mut Vec<Step>, tag: &'static str) {
-    let names: [&'static str; 5] = match tag {
-        "rot" => ["rot: apron to ramp foot", "rot: up the ramp", "rot: to the stair", "rot: up the stair", "rot: to the helm"],
-        "c1" => ["cycle 1: apron to ramp foot", "cycle 1: up the ramp", "cycle 1: to the stair", "cycle 1: up the stair", "cycle 1: to the helm"],
-        "c2" => ["cycle 2: apron to ramp foot", "cycle 2: up the ramp", "cycle 2: to the stair", "cycle 2: up the stair", "cycle 2: to the helm"],
-        "c3" => ["cycle 3: apron to ramp foot", "cycle 3: up the ramp", "cycle 3: to the stair", "cycle 3: up the stair", "cycle 3: to the helm"],
-        _ => ["apron to ramp foot", "up the ramp", "to the stair", "up the stair", "to the helm"],
+    let names: [&'static str; 6] = match tag {
+        "rot" => ["rot: apron to ramp foot", "rot: up the ramp", "rot: to the stair", "rot: up the stair", "rot: to the helm", "rot: to the stern panel"],
+        "c1" => ["cycle 1: apron to ramp foot", "cycle 1: up the ramp", "cycle 1: to the stair", "cycle 1: up the stair", "cycle 1: to the helm", "cycle 1: to the stern panel"],
+        "c2" => ["cycle 2: apron to ramp foot", "cycle 2: up the ramp", "cycle 2: to the stair", "cycle 2: up the stair", "cycle 2: to the helm", "cycle 2: to the stern panel"],
+        "c3" => ["cycle 3: apron to ramp foot", "cycle 3: up the ramp", "cycle 3: to the stair", "cycle 3: up the stair", "cycle 3: to the helm", "cycle 3: to the stern panel"],
+        _ => ["apron to ramp foot", "up the ramp", "to the stair", "up the stair", "to the helm", "to the stern panel"],
     };
     s.push(go_to(names[0], |w| ramp_foot(w, 0.8), 0.6));
     s.push(go_to(names[1], |w| anchor(w, "cargo_bay") + DVec3::Z * 3.0, 0.6));
+    // No lift-off with the ramp down (#368): close it from the stern panel.
+    super::starter_ship_mech::close_from_inside(s, names[5]);
     s.push(go_to(names[2], |w| anchor(w, "stair_foot"), 0.5));
     s.push(go_to(names[3], |w| anchor(w, "stair_top"), 0.5));
     s.push(go_to(names[4], |w| anchor(w, "seat_stand"), 0.4));
@@ -193,18 +202,27 @@ pub(super) fn board_to_helm(s: &mut Vec<Step>, tag: &'static str) {
 
 /// From standing at the helm down and out to the apron.
 pub(super) fn helm_to_apron(s: &mut Vec<Step>, tag: &'static str) {
-    let names: [&'static str; 4] = match tag {
-        "rot" => ["rot: helm to the gallery", "rot: down the stair", "rot: to the ramp head", "rot: down the ramp"],
-        "c1" => ["cycle 1: helm to the gallery", "cycle 1: down the stair", "cycle 1: to the ramp head", "cycle 1: down the ramp"],
-        "c2" => ["cycle 2: helm to the gallery", "cycle 2: down the stair", "cycle 2: to the ramp head", "cycle 2: down the ramp"],
-        "c3" => ["cycle 3: helm to the gallery", "cycle 3: down the stair", "cycle 3: to the ramp head", "cycle 3: down the ramp"],
-        _ => ["helm to the gallery", "down the stair", "to the ramp head", "down the ramp"],
+    let names: [&'static str; 5] = match tag {
+        "rot" => ["rot: helm to the gallery", "rot: down the stair", "rot: to the ramp head", "rot: down the ramp", "rot: to the stern panel (landed)"],
+        "c1" => ["cycle 1: helm to the gallery", "cycle 1: down the stair", "cycle 1: to the ramp head", "cycle 1: down the ramp", "cycle 1: to the stern panel (landed)"],
+        "c2" => ["cycle 2: helm to the gallery", "cycle 2: down the stair", "cycle 2: to the ramp head", "cycle 2: down the ramp", "cycle 2: to the stern panel (landed)"],
+        "c3" => ["cycle 3: helm to the gallery", "cycle 3: down the stair", "cycle 3: to the ramp head", "cycle 3: down the ramp", "cycle 3: to the stern panel (landed)"],
+        _ => ["helm to the gallery", "down the stair", "to the ramp head", "down the ramp", "to the stern panel (landed)"],
     };
     s.push(go_to(names[0], |w| anchor(w, "stair_top") - DVec3::Z * 1.0, 0.5));
     s.push(go_to(names[1], |w| anchor(w, "stair_foot") + DVec3::Z * 0.6, 0.5));
+    super::starter_ship_mech::lower_from_inside(s, names[4]);
     s.push(go_to(names[2], ramp_head, 0.5));
     s.push(go_to(names[3], |w| ramp_foot(w, 4.0), 0.6));
     s.push(wait(0.5));
+}
+
+/// From the bay: walk to the service door's aft panel and open the door (#368). It stays open.
+pub(super) fn open_service_door(s: &mut Vec<Step>, tag: &'static str) {
+    use crate::starter_ship::mechanisms::{Which, DOOR_TRAVEL_S};
+    s.push(go_to(tag, |w| anchor(w, "door_service") + DVec3::new(0.5, 0.0, 1.2), 0.3));
+    s.push(super::starter_ship_mech::press("door panel (aft): open", |m| m.door_aft));
+    s.push(super::starter_ship_mech::wait_leaf("service door open", Which::Door, device_core::leaf::Motion::Open, DOOR_TRAVEL_S + 1.0));
 }
 
 /// Walk halfway up the ramp, turn back to the foot, then the normal route boards. With a moving
@@ -221,10 +239,7 @@ fn ramp_retry(s: &mut Vec<Step>) {
         let p = feet_local(w);
         let ok = p.is_finite() && p.y > 0.1;
         check(c, ok, format!("ramp retry: standing on the ramp (feet y {:.2} ship, in cabin {})", p.y, in_ship(w)));
-        let ramp = w.query::<&crate::interact::Usable>().iter(w).any(|u| u.name.to_lowercase().contains("ramp"));
-        if !ramp {
-            note(c, "SKIP ramp retry: raise the ramp with the walker on it (no ramp control `Usable` on this build, #368)".into());
-        }
+        note(c, "ramp retry: raising the ramp with a walker on it is covered by starter_ship_mech (#368), not repeated here".into());
         true
     }));
     s.push(go_to("ramp retry: back down to the foot", |w| ramp_foot(w, 1.5), 0.6));
@@ -264,75 +279,10 @@ fn push_wall(name: &'static str, dir: fn(&World) -> DVec3, secs: f64) -> Step {
     })
 }
 
-/// The stern in flight. Without a ramp control the checkpoint's static ramp stays lowered in
-/// flight and the walker would walk off it, so the step is skipped; with one (#368) the walker
-/// raises it from inside and then pushes against it.
+/// The stern in flight: the ramp is closed for lift-off (#368); walk into it from the ramp head.
 fn stern_push(s: &mut Vec<Step>) {
-    s.push(Box::new(|w, c| {
-        let ramp = w.query::<&crate::interact::Usable>().iter(w).find(|u| u.name.to_lowercase().contains("ramp")).map(|u| (u.at, u.ship.is_some()));
-        match ramp {
-            None => {
-                note(c, "SKIP far: walk out over the stern in flight (no ramp control on this build: the proxy ramp stays lowered in flight, #368)".into());
-                c.v.insert("stern", 0.0);
-            }
-            Some((at, in_ship_frame)) => {
-                c.v.insert("stern", 1.0);
-                c.p.insert("ramp_ctl", at);
-                c.v.insert("ramp_ctl_ship", in_ship_frame as u8 as f64);
-            }
-        }
-        true
-    }));
-    s.push(Box::new(|w, c| {
-        if c.v["stern"] == 0.0 {
-            return true;
-        }
-        // Walk to the control (inside), look at it, F: the ramp should rise.
-        let target = anchor(w, "ramp_control_inside") - DVec3::Z * 0.8;
-        let f = ship_frame_of(w);
-        let p = feet_local(w);
-        if c.t == 0.0 {
-            begin(w, c, "far: to the inside ramp control");
-        }
-        face_towards(w, f.to_world(target + DVec3::Y));
-        keys(w, &[KeyCode::KeyW], true);
-        if DVec2::new(p.x - target.x, p.z - target.z).length() < 0.5 || c.t > 10.0 {
-            keys(w, &[KeyCode::KeyW], false);
-            let at = c.p["ramp_ctl"];
-            let at = if c.v["ramp_ctl_ship"] == 1.0 { f.to_world(at) } else { at };
-            super::cargo::look_at(w, at);
-            end(w, c, format!("{:.1} s", c.t));
-            return true;
-        }
-        false
-    }));
-    s.push(wait(0.3));
-    s.push(Box::new(|w, c| {
-        if c.v["stern"] == 1.0 {
-            tap(w, KeyCode::KeyF);
-            note(c, format!("far: F at the ramp control (prompt \"{}\")", super::cargo::prompt(w)));
-        }
-        true
-    }));
-    s.push(Box::new(|_, c| c.v["stern"] == 0.0 || c.t > 8.0));
-    s.push(Box::new(|w, c| {
-        if c.v["stern"] == 0.0 {
-            return true;
-        }
-        let t = ramp_head(w);
-        let f = ship_frame_of(w);
-        let p = feet_local(w);
-        face_towards(w, f.to_world(t + DVec3::Y));
-        keys(w, &[KeyCode::KeyW], true);
-        DVec2::new(p.x - t.x, p.z - t.z).length() < 0.5 || c.t > 8.0
-    }));
-    let mut push = Some(push_wall("far: walk into the raised ramp in flight", |w| w.resource::<StarterShip>().geo.anchor("ramp_hinge").forward, 3.0));
-    s.push(Box::new(move |w, c| {
-        if c.v["stern"] == 0.0 {
-            return true;
-        }
-        (push.as_mut().unwrap())(w, c)
-    }));
+    s.push(go_to("far: to the closed ramp", ramp_head, 0.5));
+    s.push(push_wall("far: walk into the closed ramp in flight", |w| w.resource::<StarterShip>().geo.anchor("ramp_hinge").forward, 3.0));
 }
 
 /// Unpiloted roll through the flight model (`Ship::test_input`, a test hook: one player cannot
@@ -494,9 +444,10 @@ pub(super) fn verify_steps(s: &mut Vec<Step>) {
         c.p.insert("park_fwd", f.rot * DVec3::NEG_Z);
         true
     }));
-    ramp_retry(s);
-    // The whole checkpoint route at the turned heading: board, sit, stand, back out.
+    // The whole checkpoint route at the turned heading: lower the ramp, board, sit, stand, back out.
     super::starter_ship::walk_steps(s);
+    // The ramp is down after the walk: halfway up, turn, back to the foot.
+    ramp_retry(s);
     s.push(outside_with_gravity("rot: after the walk"));
     s.push(audit_step("rot: after the walk", log.clone()));
     board_to_helm(s, "rot");
@@ -580,6 +531,7 @@ pub(super) fn verify_steps(s: &mut Vec<Step>) {
     s.extend(tap_f("return: stand up", false));
     s.push(go_to("return: helm to the gallery", |w| anchor(w, "stair_top") - DVec3::Z * 1.0, 0.5));
     s.push(go_to("return: down the stair", |w| anchor(w, "stair_foot") + DVec3::Z * 0.6, 0.5));
+    super::starter_ship_mech::lower_from_inside(s, "return: to the stern panel");
     s.push(go_to("return: to the ramp head", ramp_head, 0.5));
     s.push(go_to("return: down the ramp", |w| ramp_foot(w, 4.0), 0.6));
     s.push(wait(0.5));
@@ -592,6 +544,14 @@ pub(super) fn verify_steps(s: &mut Vec<Step>) {
 pub(super) fn cycle_steps(s: &mut Vec<Step>) {
     let log: Audits = Arc::default();
     s.push(audit_step("cycle 0 (spawn)", log.clone()));
+    // The ramp starts closed (#368); each landing lowers it again from inside.
+    super::starter_ship_mech::lower_from_outside(s, "cycles: to the ramp post");
+    s.push(Box::new(|w, c| {
+        let f = ship_frame_of(w);
+        c.p.insert("park", f.origin);
+        c.p.insert("park_fwd", f.rot * DVec3::NEG_Z);
+        true
+    }));
     for tag in ["c1", "c2", "c3"] {
         let (lift, down, landed, out, aud): (&'static str, &'static str, &'static str, &'static str, &'static str) = match tag {
             "c1" => ("cycle 1: lift off", "cycle 1: descend", "cycle 1: landed", "cycle 1: on the apron", "cycle 1"),
@@ -602,6 +562,19 @@ pub(super) fn cycle_steps(s: &mut Vec<Step>) {
         s.extend(tap_f(lift, true));
         s.push(hold_until(lift, &[KeyCode::Space], 8.0, |w| ship_state(w).0 > 25.0));
         s.push(wait(3.0));
+        // Each vertical hop lands ~4 m off; after two the ramp sweeps onto the apron cases and
+        // reverses (correct obstruction: a play note). Put the ship back over its spawn spot.
+        s.push(Box::new(|w, c| {
+            let (park, fwd) = (c.p["park"], c.p["park_fwd"]);
+            let pl = planet(w);
+            let up = pl.up(park);
+            let off = ship_frame_of(w).origin - park;
+            let side = (off - up * off.dot(up)).length();
+            teleport_ship(w, park + up * 25.0, level_rot(up, fwd));
+            shortcut(c, &format!("cycles: ship put back 25 m over its spawn spot after lift-off ({side:.1} m sideways drift removed; Position/Rotation set)"));
+            true
+        }));
+        s.push(wait(1.0));
         s.push(hold_until(down, &[KeyCode::ControlLeft], 40.0, |w| {
             let (agl, _, grounded, _) = ship_state(w);
             grounded || agl < 0.3

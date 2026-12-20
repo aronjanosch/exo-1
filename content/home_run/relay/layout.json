@@ -1,0 +1,909 @@
+{
+ "_comment": "Place-local frame of ridge_relay: x east (along the crest), y north, z up, origin on the ground at the centre of the receiver intake mouth (the place origin). Headings (heading_deg, turn_deg) are counter-clockwise seen from above, 0 = facing south (-north): heading h faces (sin h, -cos h) in (east, north). z is relative to the ground at the piece. 'colliders' are oriented boxes (half = half extents before the turn, turn_deg about up) already composed into this frame; 'piece' says which piece they belong to, 'local_centre' is the centre in the piece's own frame. Colliders are asserted inside the plateau |east| <= 95, |north| <= 26.",
+ "pieces": [
+  {
+   "model": "relay",
+   "at": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "turn_deg": 0.0
+  },
+  {
+   "model": "pad_broad",
+   "at": [
+    75.0,
+    0.0,
+    0.0
+   ],
+   "turn_deg": -90.0
+  },
+  {
+   "model": "pad_clearing",
+   "at": [
+    -20.0,
+    0.0,
+    0.0
+   ],
+   "turn_deg": -90.0
+  }
+ ],
+ "colliders": [
+  {
+   "piece": "relay",
+   "centre": [
+    0.0,
+    6.0,
+    1.1
+   ],
+   "half": [
+    9.0,
+    3.8,
+    1.1
+   ],
+   "turn_deg": 0.0,
+   "local_centre": [
+    0,
+    6.0,
+    1.1
+   ]
+  },
+  {
+   "piece": "relay",
+   "centre": [
+    -1.0,
+    6.6,
+    2.9
+   ],
+   "half": [
+    6.6,
+    2.6,
+    0.7
+   ],
+   "turn_deg": 8.0,
+   "local_centre": [
+    -1.0,
+    6.6,
+    2.9
+   ]
+  },
+  {
+   "piece": "relay",
+   "centre": [
+    -3.2,
+    7.0,
+    4.1
+   ],
+   "half": [
+    3.8,
+    2.0,
+    0.5
+   ],
+   "turn_deg": -12.0,
+   "local_centre": [
+    -3.2,
+    7.0,
+    4.1
+   ]
+  },
+  {
+   "piece": "relay",
+   "centre": [
+    6.2,
+    6.0,
+    3.3
+   ],
+   "half": [
+    3.0,
+    2.0,
+    0.4
+   ],
+   "turn_deg": 20.0,
+   "local_centre": [
+    6.2,
+    6.0,
+    3.3
+   ]
+  },
+  {
+   "piece": "relay",
+   "centre": [
+    9.4,
+    2.4,
+    0.9
+   ],
+   "half": [
+    1.4,
+    1.8,
+    0.9
+   ],
+   "turn_deg": -25.0,
+   "local_centre": [
+    9.4,
+    2.4,
+    0.9
+   ]
+  },
+  {
+   "piece": "relay",
+   "centre": [
+    -6.8,
+    0.2,
+    0.4
+   ],
+   "half": [
+    1.0,
+    0.8,
+    0.4
+   ],
+   "turn_deg": 15.0,
+   "local_centre": [
+    -6.8,
+    0.2,
+    0.4
+   ]
+  },
+  {
+   "piece": "relay",
+   "centre": [
+    0.0,
+    0.3,
+    0.06
+   ],
+   "half": [
+    2.4,
+    2.7,
+    0.06
+   ],
+   "turn_deg": 0.0,
+   "local_centre": [
+    0.0,
+    0.3,
+    0.06
+   ]
+  },
+  {
+   "piece": "relay",
+   "centre": [
+    -2.55,
+    3.5,
+    1.5
+   ],
+   "half": [
+    1.45,
+    2.5,
+    1.5
+   ],
+   "turn_deg": 0.0,
+   "local_centre": [
+    -2.55,
+    3.5,
+    1.5
+   ]
+  },
+  {
+   "piece": "relay",
+   "centre": [
+    2.55,
+    3.5,
+    1.5
+   ],
+   "half": [
+    1.45,
+    2.5,
+    1.5
+   ],
+   "turn_deg": 0.0,
+   "local_centre": [
+    2.55,
+    3.5,
+    1.5
+   ]
+  },
+  {
+   "piece": "relay",
+   "centre": [
+    0.0,
+    4.5,
+    1.5
+   ],
+   "half": [
+    1.1,
+    1.5,
+    1.5
+   ],
+   "turn_deg": 0.0,
+   "local_centre": [
+    0.0,
+    4.5,
+    1.5
+   ]
+  },
+  {
+   "piece": "relay",
+   "centre": [
+    0.0,
+    2.0,
+    2.3
+   ],
+   "half": [
+    1.1,
+    1.0,
+    0.7
+   ],
+   "turn_deg": 0.0,
+   "local_centre": [
+    0.0,
+    2.0,
+    2.3
+   ]
+  },
+  {
+   "piece": "relay",
+   "centre": [
+    -1.0,
+    1.15,
+    0.86
+   ],
+   "half": [
+    0.1,
+    0.15,
+    0.74
+   ],
+   "turn_deg": 0.0,
+   "local_centre": [
+    -1.0,
+    1.15,
+    0.86
+   ]
+  },
+  {
+   "piece": "relay",
+   "centre": [
+    1.0,
+    1.15,
+    0.86
+   ],
+   "half": [
+    0.1,
+    0.15,
+    0.74
+   ],
+   "turn_deg": 0.0,
+   "local_centre": [
+    1.0,
+    1.15,
+    0.86
+   ]
+  },
+  {
+   "piece": "relay",
+   "centre": [
+    0.0,
+    3.5,
+    3.125
+   ],
+   "half": [
+    4.3,
+    2.8,
+    0.125
+   ],
+   "turn_deg": 0.0,
+   "local_centre": [
+    0.0,
+    3.5,
+    3.125
+   ]
+  },
+  {
+   "piece": "relay",
+   "centre": [
+    0.0,
+    -0.8,
+    2.635
+   ],
+   "half": [
+    2.6,
+    1.8,
+    0.085
+   ],
+   "turn_deg": 0.0,
+   "local_centre": [
+    0.0,
+    -0.8,
+    2.635
+   ]
+  },
+  {
+   "piece": "relay",
+   "centre": [
+    -2.4,
+    -2.42,
+    1.335
+   ],
+   "half": [
+    0.08,
+    0.08,
+    1.215
+   ],
+   "turn_deg": 0.0,
+   "local_centre": [
+    -2.4,
+    -2.42,
+    1.335
+   ]
+  },
+  {
+   "piece": "relay",
+   "centre": [
+    2.4,
+    -2.42,
+    1.335
+   ],
+   "half": [
+    0.08,
+    0.08,
+    1.215
+   ],
+   "turn_deg": 0.0,
+   "local_centre": [
+    2.4,
+    -2.42,
+    1.335
+   ]
+  },
+  {
+   "piece": "relay",
+   "centre": [
+    -5.3,
+    3.2,
+    0.95
+   ],
+   "half": [
+    0.9,
+    0.9,
+    0.95
+   ],
+   "turn_deg": 0.0,
+   "local_centre": [
+    -5.3,
+    3.2,
+    0.95
+   ]
+  },
+  {
+   "piece": "relay",
+   "centre": [
+    3.4,
+    -1.25,
+    0.35
+   ],
+   "half": [
+    0.4,
+    0.35,
+    0.35
+   ],
+   "turn_deg": 0.0,
+   "local_centre": [
+    3.4,
+    -1.25,
+    0.35
+   ]
+  },
+  {
+   "piece": "relay",
+   "centre": [
+    3.45,
+    -1.25,
+    0.9
+   ],
+   "half": [
+    0.25,
+    0.25,
+    0.2
+   ],
+   "turn_deg": 0.0,
+   "local_centre": [
+    3.45,
+    -1.25,
+    0.9
+   ]
+  },
+  {
+   "piece": "relay",
+   "centre": [
+    6.2,
+    0.6,
+    3.25
+   ],
+   "half": [
+    0.2,
+    0.2,
+    3.25
+   ],
+   "turn_deg": 0.0,
+   "local_centre": [
+    6.2,
+    0.6,
+    3.25
+   ]
+  },
+  {
+   "piece": "relay",
+   "centre": [
+    0.0,
+    12.0,
+    11.0
+   ],
+   "half": [
+    0.6,
+    0.6,
+    11.0
+   ],
+   "turn_deg": 0.0,
+   "local_centre": [
+    0.0,
+    12.0,
+    11.0
+   ]
+  },
+  {
+   "piece": "relay",
+   "centre": [
+    0.0,
+    -12.0,
+    9.5
+   ],
+   "half": [
+    0.6,
+    0.6,
+    9.5
+   ],
+   "turn_deg": 0.0,
+   "local_centre": [
+    0.0,
+    -12.0,
+    9.5
+   ]
+  },
+  {
+   "piece": "pad_broad",
+   "centre": [
+    80.051,
+    -12.195,
+    1.8
+   ],
+   "half": [
+    0.5,
+    0.5,
+    1.8
+   ],
+   "turn_deg": -90.0,
+   "local_centre": [
+    12.195,
+    5.051,
+    1.8
+   ]
+  },
+  {
+   "piece": "pad_broad",
+   "centre": [
+    87.195,
+    -5.051,
+    1.8
+   ],
+   "half": [
+    0.5,
+    0.5,
+    1.8
+   ],
+   "turn_deg": -90.0,
+   "local_centre": [
+    5.051,
+    12.195,
+    1.8
+   ]
+  },
+  {
+   "piece": "pad_broad",
+   "centre": [
+    87.195,
+    5.051,
+    1.8
+   ],
+   "half": [
+    0.5,
+    0.5,
+    1.8
+   ],
+   "turn_deg": -90.0,
+   "local_centre": [
+    -5.051,
+    12.195,
+    1.8
+   ]
+  },
+  {
+   "piece": "pad_broad",
+   "centre": [
+    80.051,
+    12.195,
+    1.8
+   ],
+   "half": [
+    0.5,
+    0.5,
+    1.8
+   ],
+   "turn_deg": -90.0,
+   "local_centre": [
+    -12.195,
+    5.051,
+    1.8
+   ]
+  },
+  {
+   "piece": "pad_broad",
+   "centre": [
+    69.949,
+    12.195,
+    1.8
+   ],
+   "half": [
+    0.5,
+    0.5,
+    1.8
+   ],
+   "turn_deg": -90.0,
+   "local_centre": [
+    -12.195,
+    -5.051,
+    1.8
+   ]
+  },
+  {
+   "piece": "pad_broad",
+   "centre": [
+    62.805,
+    5.051,
+    1.8
+   ],
+   "half": [
+    0.5,
+    0.5,
+    1.8
+   ],
+   "turn_deg": -90.0,
+   "local_centre": [
+    -5.051,
+    -12.195,
+    1.8
+   ]
+  },
+  {
+   "piece": "pad_broad",
+   "centre": [
+    62.805,
+    -5.051,
+    1.8
+   ],
+   "half": [
+    0.5,
+    0.5,
+    1.8
+   ],
+   "turn_deg": -90.0,
+   "local_centre": [
+    5.051,
+    -12.195,
+    1.8
+   ]
+  },
+  {
+   "piece": "pad_broad",
+   "centre": [
+    69.949,
+    -12.195,
+    1.8
+   ],
+   "half": [
+    0.5,
+    0.5,
+    1.8
+   ],
+   "turn_deg": -90.0,
+   "local_centre": [
+    12.195,
+    -5.051,
+    1.8
+   ]
+  },
+  {
+   "piece": "pad_clearing",
+   "centre": [
+    -30.4,
+    -0.0,
+    1.4
+   ],
+   "half": [
+    0.4,
+    0.4,
+    1.4
+   ],
+   "turn_deg": -90.0,
+   "local_centre": [
+    0.0,
+    -10.4,
+    1.4
+   ]
+  },
+  {
+   "piece": "pad_clearing",
+   "centre": [
+    -9.6,
+    0.0,
+    1.4
+   ],
+   "half": [
+    0.4,
+    0.4,
+    1.4
+   ],
+   "turn_deg": -90.0,
+   "local_centre": [
+    0.0,
+    10.4,
+    1.4
+   ]
+  },
+  {
+   "piece": "pad_clearing",
+   "centre": [
+    -23.2,
+    6.9,
+    1.0
+   ],
+   "half": [
+    0.85,
+    2.0,
+    1.0
+   ],
+   "turn_deg": -102.0,
+   "local_centre": [
+    -6.9,
+    -3.2,
+    1.0
+   ]
+  },
+  {
+   "piece": "pad_clearing",
+   "centre": [
+    -19.4,
+    7.0,
+    1.2
+   ],
+   "half": [
+    0.9,
+    1.7,
+    1.2
+   ],
+   "turn_deg": -82.0,
+   "local_centre": [
+    -7.0,
+    0.6,
+    1.2
+   ]
+  },
+  {
+   "piece": "pad_clearing",
+   "centre": [
+    -15.8,
+    6.8,
+    0.9
+   ],
+   "half": [
+    0.8,
+    1.9,
+    0.9
+   ],
+   "turn_deg": -105.0,
+   "local_centre": [
+    -6.8,
+    4.2,
+    0.9
+   ]
+  },
+  {
+   "piece": "pad_clearing",
+   "centre": [
+    -23.2,
+    6.9,
+    2.15
+   ],
+   "half": [
+    0.5,
+    1.1,
+    0.15
+   ],
+   "turn_deg": -102.0,
+   "local_centre": [
+    -6.9,
+    -3.2,
+    2.15
+   ]
+  },
+  {
+   "piece": "pad_clearing",
+   "centre": [
+    -23.2,
+    -6.9,
+    1.0
+   ],
+   "half": [
+    0.85,
+    2.0,
+    1.0
+   ],
+   "turn_deg": -78.0,
+   "local_centre": [
+    6.9,
+    -3.2,
+    1.0
+   ]
+  },
+  {
+   "piece": "pad_clearing",
+   "centre": [
+    -19.4,
+    -7.0,
+    1.2
+   ],
+   "half": [
+    0.9,
+    1.7,
+    1.2
+   ],
+   "turn_deg": -98.0,
+   "local_centre": [
+    7.0,
+    0.6,
+    1.2
+   ]
+  },
+  {
+   "piece": "pad_clearing",
+   "centre": [
+    -15.8,
+    -6.8,
+    0.9
+   ],
+   "half": [
+    0.8,
+    1.9,
+    0.9
+   ],
+   "turn_deg": -75.0,
+   "local_centre": [
+    6.8,
+    4.2,
+    0.9
+   ]
+  },
+  {
+   "piece": "pad_clearing",
+   "centre": [
+    -23.2,
+    -6.9,
+    2.15
+   ],
+   "half": [
+    0.5,
+    1.1,
+    0.15
+   ],
+   "turn_deg": -78.0,
+   "local_centre": [
+    6.9,
+    -3.2,
+    2.15
+   ]
+  }
+ ],
+ "anchors": {
+  "receiver": {
+   "centre": [
+    0.0,
+    1.3,
+    0.87
+   ],
+   "half": [
+    1.0,
+    1.6,
+    0.75
+   ],
+   "heading_deg": 0.0,
+   "note": "oriented box (half extents across the mouth, along its depth, up; turned by heading_deg): a released case whose centre is inside counts as in the bay: the cell behind the mouth plus the lit mat in front of it. A case rests at z 0.37"
+  },
+  "receiver_use": {
+   "at": [
+    0.5,
+    -0.55,
+    0.12
+   ],
+   "heading_deg": 180.0,
+   "note": "stand here, facing the mouth, for F; 1.5 m from the mouth plane"
+  },
+  "screen": {
+   "at": [
+    1.7,
+    0.99,
+    1.45
+   ],
+   "heading_deg": 0.0,
+   "size_m": [
+    0.9,
+    0.6
+   ],
+   "note": "flat dark rectangle on the wall beside the mouth, faces out like the mouth"
+  },
+  "masts": [
+   [
+    0.0,
+    12.0,
+    0.0
+   ],
+   [
+    0.0,
+    -12.0,
+    0.0
+   ]
+  ],
+  "mast_tops": [
+   [
+    0.0,
+    12.0,
+    22.0
+   ],
+   [
+    0.0,
+    -12.0,
+    19.0
+   ]
+  ],
+  "wind_sock": {
+   "at": [
+    6.2,
+    0.6,
+    6.4
+   ]
+  },
+  "landings": [
+   {
+    "id": "broad",
+    "at": [
+     75.0,
+     0.0,
+     0.0
+    ],
+    "radius_m": 14.0,
+    "approach_from_deg": 209.0,
+    "ship_heading_deg": 90.0,
+    "note": "~75 m walk to receiver_use; any ship orientation works; five low guide lights run from the pad west along the walk to the receiver"
+   },
+   {
+    "id": "clearing",
+    "at": [
+     -20.0,
+     0.0,
+     0.0
+    ],
+    "radius_m": 9.0,
+    "approach_from_deg": 209.0,
+    "ship_heading_deg": 90.0,
+    "ramp_heading_deg": 270.0,
+    "note": "~20 m walk. Boulder flanks leave 12 m crossways: land with the ship's long axis east-west, nose west, so the ramp faces east towards the receiver (ramp heading 270 faces +east). approach_from_deg is the terrain lane's value for the approach from Drip Rock."
+   }
+  ]
+ }
+}

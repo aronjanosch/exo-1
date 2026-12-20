@@ -14,7 +14,7 @@ use super::*;
 use crate::cargo::{crate_bundle, Crate, Crates};
 use crate::gameplay::{Gameplay, Goods};
 use crate::home_run::anchors::{PlaceFrame, SitePose};
-use crate::home_run::cases::{Secured, ShipRestraint};
+use crate::restraint::{Secured, ShipRestraint};
 use crate::home_run::flow::{Flow, TrialCase};
 use crate::home_run::port::PortWorld;
 use crate::home_run::relay::RelayWorld;
@@ -334,7 +334,7 @@ fn hand_in(which: &'static str, wait_for_bay: usize) -> Vec<Step> {
 pub fn home_run_steps(s: &mut Vec<Step>) {
     s.push(Box::new(|w, _| {
         w.init_resource::<Hr>();
-        w.init_resource::<crate::home_run::cases::FragileLog>();
+        w.init_resource::<crate::restraint::FragileLog>();
         true
     }));
     s.push(wait(1.0));
@@ -382,7 +382,7 @@ pub fn home_run_steps(s: &mut Vec<Step>) {
     s.push(Box::new(|w, c| {
         let (e, _) = inst(w);
         cond_trace(w, c, "after securing");
-        for sm in &w.resource::<crate::home_run::cases::FragileLog>().samples {
+        for sm in &w.resource::<crate::restraint::FragileLog>().samples {
             println!("TRACE fragile sample t {:.2}: impact {:.2} m/s, loss {:.2}", sm.t, sm.speed, sm.loss);
         }
         check(c, restraint_state(w) == RestraintState::Secured(e.to_bits()) && w.get::<Secured>(e).is_some(), "restraint: the instrument is secured".into());
@@ -579,7 +579,7 @@ pub fn home_run_steps(s: &mut Vec<Step>) {
         let cond = hr(w).cond;
         // A careful pilot delivers both intact: carry, secure, flight, release, carry, hand in.
         check(c, cond >= 0.99, format!("run 1: the instrument arrives intact (condition {cond:.3})"));
-        let fragile_hits: Vec<_> = w.resource::<crate::home_run::cases::FragileLog>().samples.iter().filter(|s| s.loss > 0.0).map(|s| (s.t, s.speed, s.loss)).collect();
+        let fragile_hits: Vec<_> = w.resource::<crate::restraint::FragileLog>().samples.iter().filter(|s| s.loss > 0.0).map(|s| (s.t, s.speed, s.loss)).collect();
         check(c, fragile_hits.is_empty(), format!("run 1: no impact cost the instrument anything {fragile_hits:?}"));
         let expect = 1000;
         check_paid(w, c, "run 1", Some(expect));
@@ -811,7 +811,7 @@ pub fn home_run_steps(s: &mut Vec<Step>) {
         let pos = pl.centre + dir * (pl.surface(dir) + 0.25 + 1.0);
         let table = w.resource::<Crates>().0.clone();
         let profile = w.resource::<crate::tuning::Tuning>().grab.fragile;
-        let e = w.spawn((crate_bundle(&table, "small", None, pos, DVec3::X), crate::home_run::cases::Fragile(grab_core::fragility::ImpactMeter::new(profile)))).id();
+        let e = w.spawn((crate_bundle(&table, "small", None, pos, DVec3::X), crate::restraint::Fragile(grab_core::fragility::ImpactMeter::new(profile)))).id();
         hr(w).stray = Some(e);
         true
     }));
@@ -822,10 +822,75 @@ pub fn home_run_steps(s: &mut Vec<Step>) {
     s.push(Box::new(|w, c| {
         let e = hr(w).stray.unwrap();
         let cond = crate_of(w, e).map_or(f64::NAN, |k| k.condition);
-        let mine: Vec<_> = w.resource::<crate::home_run::cases::FragileLog>().samples.iter().filter(|s| s.e == e).map(|s| (s.t, s.speed, s.loss)).collect();
+        let mine: Vec<_> = w.resource::<crate::restraint::FragileLog>().samples.iter().filter(|s| s.e == e).map(|s| (s.t, s.speed, s.loss)).collect();
         println!("TRACE drop samples {mine:?}, pos {:?}", crate_of(w, e).map(|k| (k.body.pos, k.body.asleep, k.ship.is_some())));
         check(c, cond < 0.9 && cond > 0.0, format!("drop: a 1 m drop onto the ground costs condition ({cond:.3})"));
         w.despawn(e);
+        end(w, c, "done".into());
+        true
+    }));
+    // (11) Flyover: a case resting on the relay's broad pad (outside the receiver volume) while
+    // the ship lands there too must not count as delivered.
+    s.push(Box::new(|w, c| {
+        end(w, c, "done".into());
+        begin(w, c, "home_run (11): a case on the broad pad, the ship lands beside it");
+        to_port(w);
+        true
+    }));
+    s.push(settle());
+    s.push(Box::new(|w, _| {
+        let d = w.resource::<PortWorld>().desk_world;
+        stand_at(w, d);
+        true
+    }));
+    s.push(wait(1.0));
+    for _ in 0..2 {
+        // NEXT, then ACCEPT.
+        s.push(Box::new(|w, _| {
+            tap(w, KeyCode::KeyF);
+            true
+        }));
+        s.push(wait(0.6));
+    }
+    s.push(Box::new(|w, c| trial_cases(w).len() == 2 || c.t > 3.0));
+    s.push(wait(0.3));
+    s.push(Box::new(|w, c| {
+        let job = active_trial(w);
+        check(c, job.is_some() && trial_cases(w).len() == 2, "flyover: a fresh job with two cases".into());
+        let (i, _) = case_named(w, "instrument").expect("instrument");
+        let w0 = wallet(w);
+        c.v.insert("fly_wallet", w0 as f64);
+        {
+            let mut h = hr(w);
+            h.job = job;
+            h.stray = Some(i);
+        }
+        // The case lies on the broad pad's ground, a few metres from where the ship will settle.
+        let rw = w.resource::<RelayWorld>().clone();
+        let pad = rw.anchors.landings.iter().find(|l| l.id == "broad").expect("broad pad").pose;
+        let (ship_pos, rot) = ship_pose(w, RELAY_PLACE, pad, None);
+        let pl = planet(w);
+        let frame = PlaceFrame::of(&pl, RELAY_PLACE).expect("relay");
+        let at = frame.world_pos(&pl, SitePose { at: pad.at + DVec3::new(0.0, 8.0, 0.0), heading_deg: pad.heading_deg });
+        let dir = pl.up(at);
+        let pos = pl.centre + dir * (pl.surface(dir) + 0.25);
+        let mut cr = w.get_mut::<Crate>(i).unwrap();
+        cr.ship = None;
+        cr.body.pos = pos;
+        cr.body.vel = DVec3::ZERO;
+        cr.body.wake();
+        teleport_ship(w, ship_pos, rot);
+        true
+    }));
+    s.push(settle());
+    s.push(wait(5.5));
+    s.push(Box::new(|w, c| {
+        let job = job_of(w);
+        let j = gp(w).jobs.get(job);
+        check(c, j.is_some_and(|j| j.delivered() == 0) && active_trial(w) == Some(job), "flyover: the job is still active with nothing delivered".into());
+        check(c, wallet(w) as f64 == c.v["fly_wallet"], format!("flyover: the wallet is unchanged ({})", wallet(w)));
+        let e = hr(w).stray.unwrap();
+        check(c, w.get_entity(e).is_ok() && w.get::<TrialCase>(e).is_some(), "flyover: the case on the pad still exists".into());
         end(w, c, "done".into());
         true
     }));

@@ -1,7 +1,7 @@
 //! The hull is a solid obstacle for bodies; the ramp counts as ship: a crate on or over it stays a `CrateBody`.
 use crate::cargo::{bottom_world, CargoStats, Crate};
 use crate::env::PlanetRes;
-use crate::home_run::cases::{apply_impact, Fragile, FragileLog, Sturdy};
+use crate::restraint::{apply_impact, Fragile, FragileLog, Sturdy};
 use crate::ring::Ring;
 use crate::ship::{cabin_contains, Ship};
 use crate::walker::{cabin_frame, CabinFloor, Player};

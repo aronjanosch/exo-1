@@ -12,7 +12,7 @@ use avian3d::character_controller::move_and_slide::DepenetrationConfig;
 use avian3d::prelude::*;
 use bevy::math::{DQuat, DVec3};
 use bevy::prelude::*;
-use crate::home_run::cases::{apply_impact, CaseLook, Fragile, FragileLog, Secured, Sturdy};
+use crate::restraint::{apply_impact, CaseLook, Fragile, FragileLog, Secured, Sturdy};
 use grab_core::{BoxWorld, CrateBody, CrateSize, CrateTable};
 use walker_core::{Frame, Hit};
 
@@ -20,7 +20,7 @@ pub fn window_plugin(app: &mut App) {
     use crate::phases::Frame;
     app.add_systems(Update, (add_crate_visuals, update_crate_visuals).chain().in_set(Frame::Sync));
     app.add_systems(Update, (add_lock_plates, update_lock_plates).chain().in_set(Frame::Sync));
-    crate::home_run::cases::window_plugin(app);
+    crate::restraint::window_plugin(app);
 }
 
 pub fn plugin(app: &mut App) {
@@ -28,7 +28,7 @@ pub fn plugin(app: &mut App) {
     app.add_systems(FixedUpdate, (crate_step, budget_step).chain().in_set(crate::phases::Fx::Cargo));
     app.add_systems(FixedUpdate, crate_watch.run_if(resource_exists::<CrateWatch>).after(budget_step).in_set(crate::phases::Fx::Cargo));
     app.add_systems(FixedLast, record_crate_interp);
-    crate::home_run::cases::plugin(app);
+    crate::restraint::plugin(app);
 }
 
 pub const CRATES: &str = include_str!("../../../content/cargo/crates.json");
@@ -499,7 +499,6 @@ pub fn add_crate_visuals(
     mut commands: Commands,
     q: Query<(Entity, &Crate, Option<&CaseLook>), Added<Crate>>,
     table: Res<Crates>,
-    assets: Res<AssetServer>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
 ) {
@@ -507,12 +506,8 @@ pub fn add_crate_visuals(
         if c.item {
             continue; // `items` dresses its own
         }
-        if let Some(look) = look {
-            // A trial case shows its model instead of the box.
-            commands.entity(e).insert(crate::origin::WorldPose::default()).with_children(|p| {
-                p.spawn(crate::home_run::cases::case_scene(look.kind, false, &assets));
-            });
-            continue;
+        if look.is_some() {
+            continue; // a case dresses itself (`home_run::cases`)
         }
         let s = &table.0.sizes[c.size];
         let (r, g, b) = CRATE_COLOURS[c.size % CRATE_COLOURS.len()];

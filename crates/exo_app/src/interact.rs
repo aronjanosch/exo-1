@@ -4,7 +4,7 @@ use crate::dev_area::DevBox;
 use crate::controls::{Actions, Bindings, Input, Tap};
 use crate::displays::{ActiveDisplay, DisplayPanel, USE_RANGE};
 use crate::grab::Grab;
-use crate::home_run::cases::{self, CaseLook, SecureRequest, Secured, ShipRestraint};
+use crate::restraint::{self, CaseLook, SecureRequest, Secured, ShipRestraint};
 use crate::home_run::flow::{DeskAction, Flow, FlowRequest, DESK_REACH, RECEIVER_REACH};
 use crate::items::{Items, LooseItem};
 use crate::ship::{Ship, SEAT_POS};
@@ -185,10 +185,10 @@ pub fn interaction(
         let r = restraints.iter().next()?;
         case_q.get(h.crate_e).ok()?.0?;
         let (_, c) = crates.get(h.crate_e).ok()?;
-        let clear = cases::pose_clear(&r.def, h.crate_e, ship_e, in_own_cabin.then_some(pl.w.pos), crates.iter());
-        Some(cases::secure_verdict(r, ship_e, h.crate_e, c, true, actor_local, clear))
+        let clear = restraint::pose_clear(&r.def, h.crate_e, ship_e, in_own_cabin.then_some(pl.w.pos), crates.iter());
+        Some(restraint::secure_verdict(r, ship_e, h.crate_e, c, true, actor_local, clear))
     });
-    let release_err = restraints.iter().next().and_then(|r| cases::release_verdict(r, actor_local).err());
+    let release_err = restraints.iter().next().and_then(|r| restraint::release_verdict(r, actor_local).err());
     let is_secured = |e: Entity| case_q.get(e).is_ok_and(|(_, s)| s);
     let crate_or_release = |e: Entity, r: Reach| if is_secured(e) { Target::Release(e) } else { Target::Crate(e, r) };
     let panel_offer = if on_foot && grab.held.is_none() { gp.panel_offer() } else { None };
@@ -373,7 +373,7 @@ pub fn interaction(
                 v.verb = verb.into();
                 v.name = name;
             };
-            let case_name = |e: Entity| case_q.get(e).ok().and_then(|(l, _)| l).map_or("case", |l| cases::name_of(l.kind)).to_string();
+            let case_name = |e: Entity| case_q.get(e).ok().and_then(|(l, _)| l).map_or("case", |l| restraint::name_of(l.kind)).to_string();
             let mut note = (String::new(), Tone::Normal);
             match t {
                 Target::Seat => set("Sit", "Pilot seat".into()),
@@ -399,7 +399,7 @@ pub fn interaction(
                     if let Some(Err(r)) = verdict_held
                         && !matches!(r, SecureRefusal::OutOfReach | SecureRefusal::NotInThisShip)
                     {
-                        note = (format!("▲ {} · {throw_key} throw", cases::refusal_text(r)), Tone::Warn);
+                        note = (format!("▲ {} · {throw_key} throw", restraint::refusal_text(r)), Tone::Warn);
                     }
                 }
                 Target::Secure(e) => {

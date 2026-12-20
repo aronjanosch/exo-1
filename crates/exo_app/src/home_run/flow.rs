@@ -2,7 +2,8 @@
 //! at the port's pickup spots, the receiver at the relay counts them in, the receipt pays once.
 //! The jobs rules live in `jobs_core`; this module only turns a press of F into events for the
 //! host's gameplay queue and turns the jobs state into the two screens. Nothing here computes money.
-use super::cases::{CaseKind, CaseLook, Secured, ShipRestraint, CASE_SIZE};
+use super::cases::CASE_SIZE;
+use crate::restraint::{CaseKind, CaseLook, Secured, ShipRestraint};
 use super::port::{PortWorld, DISPATCH_PANEL};
 use super::relay::{RelayWorld, RECEIVER_PANEL};
 use super::anchors::{PlaceFrame, SitePose};

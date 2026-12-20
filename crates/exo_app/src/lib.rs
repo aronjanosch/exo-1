@@ -39,6 +39,7 @@ pub mod repair;
 pub mod rescue;
 pub mod public_status;
 pub mod repair_hud;
+pub mod restraint;
 pub mod ring;
 pub mod savefile;
 pub mod scatter;
@@ -273,6 +274,17 @@ pub fn content_files(sub: &str) -> Vec<content_core::File> {
     out
 }
 
+/// Where this run keeps its save. Players keep `saves/`; scripted and headless runs keep theirs in
+/// the output. A trial gets a subfolder of its own: it raises content flags that must never be
+/// loaded into a normal game, nor a normal save into the trial.
+pub fn save_dir(o: &Options, player_run: bool) -> std::path::PathBuf {
+    let base = if player_run { savefile::SaveDir::default_dir() } else { o.out_dir.join("saves") };
+    match o.trial.as_deref() {
+        Some(t) => base.join(format!("trial-{t}")),
+        None => base,
+    }
+}
+
 pub fn build_app(o: &Options) -> App {
     let mut app = App::new();
     if o.headless {
@@ -408,7 +420,7 @@ pub fn build_app(o: &Options) -> App {
     }
     // The save belongs to players: scripted and headless runs keep theirs in the output
     let player_run = o.scenario.is_none() && !o.headless;
-    savefile::plugin(&mut app, if player_run { savefile::SaveDir::default_dir() } else { o.out_dir.join("saves") }, player_run);
+    savefile::plugin(&mut app, save_dir(o, player_run), player_run);
     app.add_plugins((flight_events::plugin, map::plugin, help::plugin, dev::plugin));
     // Scenarios start with the licences earned (their pilots are not the examinees), except the
     // one about the licence itself and the dev menu's, which grants them.
@@ -457,7 +469,7 @@ pub fn build_app(o: &Options) -> App {
 
 #[cfg(test)]
 mod option_tests {
-    use super::Options;
+    use super::{save_dir, Options};
 
     fn parse(list: &[&str]) -> Options {
         Options::from_args(list.iter().map(|s| s.to_string()))
@@ -474,6 +486,18 @@ mod option_tests {
     fn a_scenario_or_an_explicit_start_keeps_its_own_place() {
         assert_eq!(parse(&["--scenario=full"]).start, None);
         assert_eq!(parse(&["--start=drip_rock"]).start.as_deref(), Some("drip_rock"));
+    }
+
+    #[test]
+    fn a_trial_keeps_its_own_save_folder() {
+        // The trial raises a content flag that is saved; it must never reach a normal game's slot.
+        let normal = save_dir(&parse(&[]), true);
+        let trial = save_dir(&parse(&["--trial=home_run"]), true);
+        assert_ne!(normal, trial);
+        assert_eq!(trial, normal.join("trial-home_run"));
+        let scripted_normal = save_dir(&parse(&["--scenario=full"]), false);
+        let scripted_trial = save_dir(&parse(&["--trial=home_run", "--scenario=home_run"]), false);
+        assert_ne!(scripted_normal, scripted_trial);
     }
 
     #[test]

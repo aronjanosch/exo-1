@@ -27,7 +27,7 @@ impl FragileProfile {
         if ok(self.safe_mps) && ok(self.setdown_safe_mps) && ok(self.loss_per_mps) && ok(self.max_loss_per_hit) {
             Ok(())
         } else {
-            Err("safe_mps, loss_per_mps and max_loss_per_hit must be finite and not negative".into())
+            Err("safe_mps, setdown_safe_mps, loss_per_mps and max_loss_per_hit must be finite and not negative".into())
         }
     }
 

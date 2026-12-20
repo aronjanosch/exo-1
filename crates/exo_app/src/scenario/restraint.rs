@@ -4,7 +4,8 @@ use super::cargo::{clear_crates, crate_of, crate_world_pos, held, look_at, promp
 use super::warp::teleport_ship;
 use super::*;
 use crate::cargo::{cabin_floor_pos, Crate, Crates};
-use crate::home_run::cases::{spawn_case, CaseKind, FragileLog, SecureRequest, Secured, ShipRestraint};
+use crate::home_run::cases::spawn_case;
+use crate::restraint::{CaseKind, FragileLog, SecureRequest, Secured, ShipRestraint};
 use bevy::math::DVec3;
 use grab_core::restraint::{Restraint, RestraintState};
 
@@ -375,7 +376,7 @@ pub fn restraint_steps(s: &mut Vec<Step>) {
         let ok = cr.is_some_and(|c| c.body.vel.length() < 1e-9 && !c.locked && c.ship.is_some() && c.body.pos.distance(def.pose) < 0.01);
         check(c, restraint_state(w) == RestraintState::Empty && w.get::<Secured>(i1).is_none(), "restraint: F released the case".into());
         check(c, ok, "restraint: the released case rests in the cabin with zero cabin-relative velocity".into());
-        check(c, n == c.v["n_crates"] && w.get::<crate::home_run::cases::CaseLook>(i1).is_some(), format!("restraint: same entity, no duplicates after release ({n} crates)"));
+        check(c, n == c.v["n_crates"] && w.get::<crate::restraint::CaseLook>(i1).is_some(), format!("restraint: same entity, no duplicates after release ({n} crates)"));
         end(w, c, "done".into());
         true
     }));

@@ -1,5 +1,5 @@
 //! The hull is a solid obstacle for bodies; the ramp counts as ship: a crate on or over it stays a `CrateBody`.
-use crate::cargo::{bottom_world, CargoStats, Crate};
+use crate::cargo::{bottom_world, CargoHull, CargoStats, Crate};
 use crate::env::PlanetRes;
 use crate::restraint::{apply_impact, Fragile, FragileLog, Sturdy};
 use crate::ring::Ring;
@@ -57,11 +57,15 @@ const RAMP_MARGIN: f64 = 0.4;
 
 type BodyParts = (AvianCrate, RigidBody, Collider, ColliderDensity, LinearVelocity, AngularVelocity, CollisionLayers, Friction, Restitution, SweptCcd);
 
-/// True if a crate centre `p` (ship space) is on, over or at the ramp (the wedge of `add_hull`) or
-/// at the cabin's open end, within `margin` of it; `r` is the crate's largest half extent.
-fn over_ramp(p: DVec3, r: f64, margin: f64) -> bool {
+/// True if a crate centre `p` (ship space) is on, over or at the ramp (the wedge of `add_hull`, or
+/// the hull's `CargoHull` box) or at the cabin's open end, within `margin` of it; `r` is the crate's
+/// largest half extent.
+fn over_ramp(hull: Option<&CargoHull>, p: DVec3, r: f64, margin: f64) -> bool {
     let m = r + margin;
-    p.x.abs() < 1.5 + m && p.z > 3.0 && p.z < 6.6 + m && p.y > -1.5 - m && p.y < 3.5 + m
+    match hull {
+        None => p.x.abs() < 1.5 + m && p.z > 3.0 && p.z < 6.6 + m && p.y > -1.5 - m && p.y < 3.5 + m,
+        Some(h) => p.cmpgt(h.ramp_min - DVec3::splat(m)).all() && p.cmplt(h.ramp_max + DVec3::splat(m)).all(),
+    }
 }
 
 #[allow(clippy::type_complexity, clippy::too_many_arguments)]
@@ -71,12 +75,12 @@ pub fn avian_pre(
     ring: Res<Ring>,
     mut stats: ResMut<AvianStats>,
     players: Query<&Player>,
-    ships: Query<(Entity, &Position, &Rotation), With<Ship>>,
+    ships: Query<(Entity, &Position, &Rotation, Option<&CargoHull>), With<Ship>>,
     floors: Query<(&ChildOf, &Position, &Rotation, &ColliderTransform), With<CabinFloor>>,
     mut crates: Query<(Entity, &mut Crate, Option<&mut AvianCrate>, Option<Forces>), Without<crate::items_net::LooseView>>,
 ) {
     let Ok(pl) = players.single() else { return };
-    let Some((ship_e, sp, sr)) = ships.iter().next() else { return };
+    let Some((ship_e, sp, sr, hull)) = ships.iter().next() else { return };
     let ship = cabin_frame(ship_e, (sp, sr), &floors);
     let wf = if pl.ship.is_some() { ship } else { Frame::IDENTITY };
     let walker = pl.world_pos(wf);
@@ -86,7 +90,7 @@ pub fn avian_pre(
         let near = c.body.pos.distance(walker) < WAKE_RADIUS;
         let patch = ring.has_patch_near(c.body.pos);
         let r = c.body.half.max_element();
-        let at_ramp = |margin| over_ramp(ship.to_local(c.body.pos), r, margin);
+        let at_ramp = |margin| over_ramp(hull, ship.to_local(c.body.pos), r, margin);
         let up = planet.up(c.body.pos);
         let g = flight_core::PlanetEnv::gravity_at(planet.as_ref(), c.body.pos).length();
         match (marker, forces) {

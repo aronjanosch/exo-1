@@ -266,6 +266,8 @@ pub(super) fn steps(s: &mut Vec<Step>, shot: &dyn Fn(&'static str) -> Step) {
     s.push(wait_leaf("lowered after retry", Which::Ramp, Motion::Open, RAMP_TRAVEL_S + 1.0));
     look_shot(s, ramp_mid, "ramp-lowered");
     // Up the ramp on foot to its middle; a crewmate at the post raises it: it must reopen.
+    // From the foot: the leaf's sides stand up to 1.2 m above the apron.
+    s.push(go_to("to the ramp foot", |w| ramp_point(w, 4.3) - DVec3::Y * ramp_point(w, 4.3).y, 0.5));
     s.push(go_to("onto the ramp", |w| ramp_point(w, 1.6), 0.5));
     s.push(wait(0.5));
     s.push(Box::new(|w, c| {

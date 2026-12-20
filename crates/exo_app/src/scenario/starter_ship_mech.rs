@@ -389,6 +389,8 @@ pub(super) fn steps(s: &mut Vec<Step>, shot: &dyn Fn(&'static str) -> Step, shot
     s.push(wait_leaf("door closed from the forward side", Which::Door, Motion::Closed, DOOR_TRAVEL_S + 1.0));
     look_shot(s, |w| anchor(w, "door_service") + DVec3::Y * 1.2, "door-closed");
     if shots_only {
+        // The last picture is written a few slow frames later.
+        s.push(wait(3.0));
         return;
     }
     s.push(press("door panel (fwd): open", |m| m.door_fwd));

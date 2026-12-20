@@ -26,6 +26,8 @@ pub struct PortAnchors {
     pub desk: SitePose,
     pub desk_screen: ScreenMount,
     pub pickups: [SitePose; 2],
+    /// Rectangle of the port's yard (metres east, north of the place) where the old city plan's placements are dropped.
+    pub town_exclude: ([f64; 2], [f64; 2]),
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -113,6 +115,11 @@ fn screen(v: &Value, what: &str) -> Result<ScreenMount, String> {
     Ok(ScreenMount { at: pose(v, what)?, size_m: [num(&s[0], what)?, num(&s[1], what)?] })
 }
 
+fn range(v: &Value, what: &str) -> Result<[f64; 2], String> {
+    let a = v.as_array().filter(|a| a.len() == 2).ok_or_else(|| format!("{what}: expected 2 numbers"))?;
+    Ok([num(&a[0], what)?, num(&a[1], what)?])
+}
+
 fn field<'a>(v: &'a Value, key: &str) -> Result<&'a Value, String> {
     v.get(key).ok_or_else(|| format!("{key}: missing"))
 }
@@ -155,6 +162,10 @@ pub fn parse_port(text: &str) -> Result<Layout<PortAnchors>, String> {
         desk: pose(field(a, "desk")?, "desk")?,
         desk_screen: screen(field(a, "desk_screen")?, "desk_screen")?,
         pickups: [pose(&pk[0], "pickups[0]")?, pose(&pk[1], "pickups[1]")?],
+        town_exclude: {
+            let t = field(a, "town_exclude")?;
+            (range(&t["east"], "town_exclude.east")?, range(&t["north"], "town_exclude.north")?)
+        },
     };
     Ok(Layout { pieces, colliders, anchors })
 }
@@ -193,7 +204,7 @@ pub fn parse_relay(text: &str) -> Result<Layout<RelayAnchors>, String> {
     Ok(Layout { pieces, colliders, anchors })
 }
 
-/// Built-in port layout, used while `content/home_run/port/layout.json` does not exist.
+/// Built-in port layout for unit tests (the shipped file is the real one).
 pub const PORT_FIXTURE: &str = r#"{
   "pieces": [],
   "colliders": [],
@@ -202,7 +213,8 @@ pub const PORT_FIXTURE: &str = r#"{
     "player_start": { "at": [-10, 0, 0], "heading_deg": 90 },
     "desk": { "at": [-30, 12, 0], "heading_deg": 0 },
     "desk_screen": { "at": [-30, 13, 1.6], "heading_deg": 0, "size_m": [1.2, 0.7] },
-    "pickups": [ { "at": [-12, -8, 0], "heading_deg": 0 }, { "at": [-12, 8, 0], "heading_deg": 0 } ]
+    "pickups": [ { "at": [-12, -8, 0], "heading_deg": 0 }, { "at": [-12, 8, 0], "heading_deg": 0 } ],
+    "town_exclude": { "east": [-20, 80], "north": [-45, 40] }
   }
 }"#;
 
@@ -222,9 +234,14 @@ pub const RELAY_FIXTURE: &str = r#"{
   }
 }"#;
 
+/// The layout file of a site. A missing file is an error in the log (once, each site loads once);
+/// the fixture then keeps the run going so the rest of the game still starts.
 fn read_or(sub: &str, fixture: &str) -> String {
     let path = format!("{}/home_run/{sub}/layout.json", crate::content_dir());
-    std::fs::read_to_string(&path).unwrap_or_else(|_| fixture.to_string())
+    std::fs::read_to_string(&path).unwrap_or_else(|e| {
+        bevy::log::error!("home run: {path} is missing ({e}); using the built-in fixture");
+        fixture.to_string()
+    })
 }
 
 pub fn load_port() -> Layout<PortAnchors> {

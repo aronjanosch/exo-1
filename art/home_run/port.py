@@ -533,6 +533,8 @@ ANCHORS = {
     "desk_screen": {"at": [22.0, -13.12, 1.9], "heading_deg": 180.0, "size_m": [1.6, 1.0]},
     "pickups": [{"at": [15.6, 4.5, 0.0], "heading_deg": 0.0}, {"at": [14.0, -9.0, 0.0], "heading_deg": 0.0}],
     "beacon": {"at": [8.0, -38.0, 0.0], "heading_deg": 0.0},
+    # Old city placements inside this yard (metres east, north of the pad) are dropped in the trial.
+    "town_exclude": {"east": [-20.0, 80.0], "north": [-45.0, 40.0]},
 }
 
 

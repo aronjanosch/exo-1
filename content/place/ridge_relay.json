@@ -1,5 +1,5 @@
 {
-  "_comment": "The relay on the ridge (round 349, #350): a crest 4.3 km from Drip Rock, found by the survey in crates/planet_core/tests/ridge_survey.rs. Invented name. Place frame: x runs along the crest (turn 60 deg), the receiver mast stands at the origin; one level plateau for both pads, because a place levels to the ground at its centre. clearing (r 9) is 20 m from the receiver on the -x side and a ship there heads +x to face it; broad (r 14) is 75 m out on the +x side. TODO(initiator): the position is a starting value.",
+  "_comment": "The relay on the ridge (round 349, #350): a crest 4.3 km from Drip Rock, found by the survey in the ignored survey in crates/planet_core/tests/relay_site.rs. Invented name. Place frame: x runs along the crest (turn 60 deg), the receiver mast stands at the origin; one level plateau for both pads, because a place levels to the ground at its centre. clearing (r 9) is 20 m from the receiver on the -x side and a ship there heads +x to face it; broad (r 14) is 75 m out on the +x side. TODO(initiator): the position is a starting value.",
   "id": "ridge_relay",
   "planet": "hearth",
   "near": {

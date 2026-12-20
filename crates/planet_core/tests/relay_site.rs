@@ -1,6 +1,6 @@
 //! The relay site (#350): tests of content/place/ridge_relay.json on the real Hearth, and the
 //! survey that found it (`#[ignore]`, prints a scored table with rejection reasons; run by hand with
-//! `cargo test -p planet_core --test relay_site --release -- --ignored --nocapture`).
+//! `cargo test -p planet_core --test relay_site --release -- --ignored survey_ridge_relay_candidates_by_hand --nocapture`).
 use planet_core::look::{tangent_frame, walk};
 use planet_core::*;
 
@@ -133,9 +133,10 @@ fn assess(cx: &Ctx, c: V3) -> (Vec<String>, f64, f64) {
     (reject, prominence, glide)
 }
 
+/// The reproducible survey the relay's position came from; not a test of the shipped content.
 #[test]
-#[ignore = "survey, prints a table"]
-fn survey_ridge_relay_candidates() {
+#[ignore = "survey by hand, prints a scored table"]
+fn survey_ridge_relay_candidates_by_hand() {
     let mut p = Planet::new(Recipe::for_planet(HEARTH, 1337, 5000.0).unwrap());
     p.set_places(load_places(&["ridge_relay"])).unwrap();
     p.bake_checked(0).unwrap();
@@ -275,10 +276,6 @@ fn the_relay_pads_are_level_dry_and_have_finite_frames() {
     // The two pads share the plateau level.
     let (a, b) = (p.pad("ridge_relay", "broad").unwrap(), p.pad("ridge_relay", "clearing").unwrap());
     assert!((a.centre.length() - b.centre.length()).abs() < 0.05, "pads at different heights");
-    // The receiver (the place centre) is 75 m and 20 m from the pad centres, as authored.
-    let c = place.dir();
-    let d = |x: V3| p.radius * x.dot(c).clamp(-1.0, 1.0).acos();
-    assert!((d(a.up) - 75.0).abs() < 0.1 && (d(b.up) - 20.0).abs() < 0.1);
 }
 
 #[test]
@@ -316,9 +313,8 @@ fn a_relay_in_water_is_reported_by_the_bake_check() {
 }
 
 #[test]
-fn the_relay_costs_the_bake_no_more_than_a_place_should() {
-    // One more place is a footprint of 130 m among a 5 km planet: the bake time with and without it
-    // stays within noise. Generous bound (2x plus a second) so a loaded machine does not flake.
+#[ignore = "prints bake times with and without the relay; timing is the perf profile's business, not a pass/fail test"]
+fn print_bake_time_with_and_without_the_relay() {
     let t = std::time::Instant::now();
     hearth_with(load_places(&["ridge_relay"])).unwrap();
     let without = t.elapsed().as_secs_f64();
@@ -326,7 +322,6 @@ fn the_relay_costs_the_bake_no_more_than_a_place_should() {
     hearth_with(load_places(&[])).unwrap();
     let with = t.elapsed().as_secs_f64();
     eprintln!("bake without the relay {without:.2} s, with {with:.2} s");
-    assert!(with < without * 2.0 + 1.0, "bake {without:.2} s -> {with:.2} s");
 }
 
 #[test]

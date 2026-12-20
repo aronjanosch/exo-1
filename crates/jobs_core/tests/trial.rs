@@ -2,7 +2,7 @@
 use std::path::Path;
 
 use gameplay_core::save::{Envelope, KernelState};
-use gameplay_core::{ClientId, Content, CrateId, Dedup, Event, File, LocationId, Progress, WorldEvent};
+use gameplay_core::{ClientId, Content, CrateId, Dedup, Event, File, Flag, LocationId, Progress, WorldEvent};
 use jobs_core::trial::{example_manifest, example_receipt_damaged, example_receipt_partial};
 use jobs_core::*;
 
@@ -42,6 +42,12 @@ fn relay() -> LocationId {
     LocationId::new("ridge_relay")
 }
 
+const TRIAL_FLAG: &str = "trial_home_run";
+
+fn raise_trial_flag(k: &Content, progress: &mut Progress) {
+    progress.apply(k, &Event::new(HOST, 1, WorldEvent::FlagRaised { flag: Flag::new(TRIAL_FLAG) })).unwrap();
+}
+
 struct Host {
     k: Content,
     jc: JobContent,
@@ -59,7 +65,8 @@ impl Host {
     fn new() -> Host {
         let k = kernel();
         let jc = JobContent::load(&job_files(), &k).unwrap();
-        let progress = Progress::new(&k);
+        let mut progress = Progress::new(&k);
+        raise_trial_flag(&k, &mut progress);
         let start_wallet = progress.wallet();
         Host { start_wallet, k, jc, progress, jobs: Jobs::default(), dedup: Dedup::default(), seq: 1000, next_crate: 1, log: Vec::new() }
     }
@@ -462,4 +469,31 @@ fn ordinary_jobs_keep_their_rules() {
     // Out of range but finite is clamped, as before.
     h.world(ANA, WorldEvent::CrateDelivered { crate_id: c[0], at: drip(), condition: 3.0 });
     assert_eq!(h.jobs.get(j).unwrap().legs[0].crates[&c[0]], CrateMark::Delivered { condition: 1.0 });
+}
+
+#[test]
+fn a_normal_start_never_offers_the_trial() {
+    let k = kernel();
+    let jc = JobContent::load(&job_files(), &k).unwrap();
+    let progress = Progress::new(&k);
+    let at_drip: Vec<_> = board::templates_for_location(&jc, &k, &progress, "drip_rock").iter().map(|t| t.id.as_str().to_string()).collect();
+    assert!(!at_drip.contains(&"relay_instrument".to_string()), "{at_drip:?}");
+    // A job that was offered anyway cannot be accepted.
+    let mut jobs = Jobs::default();
+    let j = jobs.offer_fixed(&jc.templates[&TemplateId::new("relay_instrument")].record).unwrap();
+    let r = jobs.apply_job(&jc, &k, &progress, &Event::new(ANA, 5, JobEvent::OfferAccepted { job: j }));
+    assert_eq!(r.err(), Some(Refusal::NotAvailable));
+}
+
+#[test]
+fn the_trial_flag_opens_the_desk_and_the_template() {
+    let k = kernel();
+    let jc = JobContent::load(&job_files(), &k).unwrap();
+    let mut progress = Progress::new(&k);
+    raise_trial_flag(&k, &mut progress);
+    let at_drip: Vec<_> = board::templates_for_location(&jc, &k, &progress, "drip_rock").iter().map(|t| t.id.as_str().to_string()).collect();
+    assert!(at_drip.contains(&"relay_instrument".to_string()), "{at_drip:?}");
+    let mut jobs = Jobs::default();
+    let j = jobs.offer_fixed(&jc.templates[&TemplateId::new("relay_instrument")].record).unwrap();
+    assert!(jobs.apply_job(&jc, &k, &progress, &Event::new(ANA, 5, JobEvent::OfferAccepted { job: j })).is_ok());
 }

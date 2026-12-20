@@ -252,6 +252,7 @@ const BURN_CLEAR: f32 = 72.0;
 const VIGNETTE_CLEAR: f32 = 55.0;
 
 pub fn window_plugin(app: &mut App) {
+    // The blast flash is a dev-area resource that the screen overlay reads in every run; idle (no flash) outside the dev area.
     app.init_resource::<Emitters>().init_resource::<ScreenState>().init_resource::<crate::dev_area::blast::BlastFlash>();
     app.add_systems(Update, (spawn_assets, device_fx, steam_fx, critical_lamp_sync, particles_step).chain().in_set(Frame::Sync));
     app.add_systems(Update, screen_sync.in_set(Frame::Hud));

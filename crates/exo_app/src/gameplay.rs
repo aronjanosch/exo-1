@@ -67,6 +67,9 @@ pub struct Pad {
     pub radius: f64,
 }
 
+/// Flag only the home-run trial start raises; the trial's giver and template are gated on it.
+pub const TRIAL_FLAG: &str = "trial_home_run";
+
 /// The trial's way-home cue shows only farther than this from the port (m).
 const TRIAL_HOME_CUE_M: f64 = 300.0;
 
@@ -221,8 +224,26 @@ impl Gameplay {
         self.abandon_asked = None;
         self.save_wanted = false;
         self.note("loaded the save".into());
+        // A save from a normal start lacks the flag; the trial run needs it for its desk.
+        if self.trial_mode {
+            self.raise_trial_flag();
+        }
         self.refresh_offers();
         Ok(())
+    }
+
+    /// The trial's content (giver `drip_dispatch`, template `relay_instrument`) is offered only while this flag is raised;
+    /// a normal start never raises it.
+    pub fn enter_trial(&mut self) {
+        self.trial_mode = true;
+        self.raise_trial_flag();
+        self.refresh_offers();
+    }
+
+    fn raise_trial_flag(&mut self) {
+        let ev = Event::new(HOST, 0, WorldEvent::FlagRaised { flag: gameplay_core::Flag::new(TRIAL_FLAG) });
+        // Raising a flag cannot be refused.
+        let _ = self.progress.apply(&self.kernel, &ev);
     }
 
     /// One above every crate id the jobs know (a save without a world section).
@@ -259,7 +280,9 @@ impl Gameplay {
         for id in ids {
             let t = &self.jobs_content.templates[&id].record;
             let open = self.jobs.all().any(|j| j.template == id && matches!(j.state, JobState::Offered | JobState::Active));
-            let done = t.once_only && self.progress.has_flag(&gameplay_core::Flag::new(format!("job_completed:{id}")));
+            // A trial template whose condition does not hold (a normal start) makes no job at all.
+            let closed = t.trial_pay.is_some() && t.available.as_ref().is_some_and(|c| !c.holds(&self.kernel, &self.progress, Some(HOST)));
+            let done = closed || t.once_only && self.progress.has_flag(&gameplay_core::Flag::new(format!("job_completed:{id}")));
             if !open && !done {
                 let t = t.clone();
                 self.jobs.offer_fixed(&t);
@@ -269,7 +292,8 @@ impl Gameplay {
 
     pub fn counter_at(&self, p: DVec3) -> Option<GiverId> {
         let pad = self.pad_at(p)?;
-        self.jobs_content.givers.values().find(|g| g.record.location == pad.location).map(|g| g.record.id.clone())
+        // The trial's giver has its own desk, so the counter at a shared pad is always the other giver (deterministic).
+        self.jobs_content.givers.values().find(|g| g.record.location == pad.location && !self.is_trial_giver(&g.record.id)).map(|g| g.record.id.clone())
     }
 
     /// Whether a job comes from a template that pays by the trial rule.
@@ -673,7 +697,15 @@ pub fn update_readout(
         Some(pointer(&name, pos, look, pad.centre, planet.up(pos)))
     };
     let name_of = |gp: &Gameplay, l: &LocationId| gp.kernel.locations.get(l).map(|r| gp.text(&r.record.name)).unwrap_or_default();
-    let mut arrow = gp.tracked.and_then(|t| gp.jobs.get(t)).filter(|j| j.state == JobState::Active).and_then(jobs_core::map::next_stop).and_then(|(target, stop)| {
+    let mut arrow = gp.tracked.and_then(|t| gp.jobs.get(t)).filter(|j| j.state == JobState::Active).and_then(|j| {
+        let (target, stop) = jobs_core::map::next_stop(j)?;
+        // The trial's cases stand in plain sight at the port, so once they exist the cue leads to the relay, not to the pickup stop.
+        let cases_out = gp.trial_mode && gp.is_trial_job(j.id) && j.legs.iter().all(|l| !l.crates.is_empty());
+        match (cases_out, stop) {
+            (true, jobs_core::map::Stop::Pickup) => j.legs.iter().find(|l| !l.resolved()).map(|l| (l.to.clone(), jobs_core::map::Stop::Dropoff)),
+            _ => Some((target, stop)),
+        }
+    }).and_then(|(target, stop)| {
         let (pos, look) = view?;
         let pad = gp.pad_of(&target)?;
         let (bearing_deg, dist_m) = bearing(pos, look, pad.centre, planet.up(pos));
@@ -705,6 +737,10 @@ pub fn update_readout(
         s += &format!("   {xp} {}", gp.text(&TextKey::new("track.freight_xp.name")));
     }
     for j in gp.jobs.active() {
+        // In the trial the HUD and the desk screen tell the job; the debug row stays silent.
+        if gp.trial_mode && gp.is_trial_job(j.id) {
+            continue;
+        }
         let Some(t) = gp.jobs_content.templates.get(&j.template) else { continue };
         let to = j.legs.first().map(|l| gp.kernel.locations.get(&l.to).map(|r| gp.text(&r.record.name)).unwrap_or_default()).unwrap_or_default();
         s += &format!("\n{}: {}/{} delivered to {to}", gp.text(&t.record.title), j.delivered(), j.asked());

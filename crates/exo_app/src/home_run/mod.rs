@@ -43,10 +43,12 @@ pub struct HomeRunPlugin;
 
 impl Plugin for HomeRunPlugin {
     fn build(&self, app: &mut App) {
-        app.insert_resource(Port(anchors::load_port()));
+        let port = Port(anchors::load_port());
+        // Old city placements inside the yard would stand in the new port; the layout says where the yard is.
+        let (east, north) = port.0.anchors.town_exclude;
+        app.insert_resource(crate::town::TownExclude(vec![crate::town::ExcludeRect { place: PORT_PLACE.into(), east, north }]));
+        app.insert_resource(port);
         app.insert_resource(Relay(anchors::load_relay()));
-        // Old city placements inside the yard would stand in the new port.
-        app.insert_resource(crate::town::TownExclude(vec![crate::town::ExcludeRect { place: PORT_PLACE.into(), east: [-20.0, 80.0], north: [-45.0, 40.0] }]));
         app.add_systems(Startup, (port::build, relay::build, report_port));
         app.add_plugins(flow::plugin);
         app.add_systems(Update, port::park_ship_and_player.in_set(crate::phases::Frame::Sync));

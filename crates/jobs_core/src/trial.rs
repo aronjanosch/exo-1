@@ -102,6 +102,7 @@ fn row(id: u64, commodity: &str, fragile: bool, mark: CrateMark) -> ManifestRow 
 }
 
 /// Screens fixture: the instrument is received, the bolts are still carried.
+#[doc(hidden)]
 pub fn example_manifest() -> Manifest {
     Manifest {
         job: JobId(1),
@@ -117,12 +118,14 @@ fn example_pay() -> TrialPay {
 }
 
 /// Screens fixture: both arrived, the instrument at condition 0.35 -> total 870.
+#[doc(hidden)]
 pub fn example_receipt_damaged() -> Receipt {
     trial_receipt(JobId(1), &example_pay(), 2, 2, 1, 1, 0.35)
 }
 
 /// Screens fixture: one of two cases arrived (the bolts), the instrument is still out -> total 0.
 /// The job is still active, so no payout yet; once it ends short it stays at 0.
+#[doc(hidden)]
 pub fn example_receipt_partial() -> Receipt {
     trial_receipt(JobId(1), &example_pay(), 1, 2, 1, 0, 0.0)
 }

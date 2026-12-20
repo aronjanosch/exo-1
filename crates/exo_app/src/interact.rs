@@ -194,8 +194,15 @@ pub fn interaction(
     let panel_offer = if on_foot && grab.held.is_none() { gp.panel_offer() } else { None };
     // The home-run desk and receiver: one F where the crew stands at them, ahead of whatever
     // the view happens to rest on.
+    // A case on the ground that the crew looks at within reach of the hands wins over the receiver, so a case left near the intake can be taken up again.
+    let aiming_at_case = on_foot && grab.held.is_none() && own_frame && {
+        let eye = pl.world_pos(Frame::IDENTITY) + pl.world_up(Frame::IDENTITY) * EYE_HEIGHT;
+        let look = pl.world_look(Frame::IDENTITY);
+        let half = cfg.cone_half_angle_deg.to_radians();
+        crates.iter().any(|(e, c)| case_q.get(e).is_ok_and(|(l, _)| l.is_some()) && in_cone(eye, look, crate_world(c, &frame).0, half, cfg.hand_range + c.body.half.max_element()).is_some())
+    };
     let flow_target = flow.as_deref().filter(|_| on_foot && grab.held.is_none()).and_then(|f| {
-        if f.receiver_at.is_some_and(|r| here.distance(r) <= RECEIVER_REACH) {
+        if !aiming_at_case && f.receiver_at.is_some_and(|r| here.distance(r) <= RECEIVER_REACH) {
             Some(Target::Receiver)
         } else {
             f.desk_at.filter(|d| here.distance(*d) <= DESK_REACH).map(|_| Target::Desk(f.desk.clone()))

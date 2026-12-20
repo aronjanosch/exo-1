@@ -4,6 +4,7 @@
   "name": "giver.drip_dispatch.name",
   "kind": "legal",
   "location": "drip_rock",
+  "available": { "flag_set": "trial_home_run" },
   "standing": "standing_courier",
   "gain": 10,
   "loss": 15,

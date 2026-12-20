@@ -511,6 +511,7 @@ pub(crate) fn loop_volume(level: f32, settings: &crate::settings::Settings) -> f
 }
 
 pub fn plugin(app: &mut App) {
+    // The dev area's alarm state is read by `alarm_tone` in every run; the resource is harmless (level 0) outside the dev area.
     app.add_audio_source::<SynthAudio>().init_resource::<Clicks>().init_resource::<Heard>().init_resource::<crate::dev_area::engine_room::ShipAlarm>();
     app.add_systems(Startup, setup);
     // Before anyone consumes the taps: the Drive phase and the view toggles come after.

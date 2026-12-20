@@ -82,7 +82,7 @@ pub const RECEIVER_REACH: f64 = 1.6;
 pub fn plugin(app: &mut App) {
     use crate::gameplay::gameplay_step;
     app.init_resource::<Flow>();
-    app.add_systems(Startup, |mut gp: ResMut<Gameplay>| gp.trial_mode = true);
+    app.add_systems(Startup, |mut gp: ResMut<Gameplay>| gp.enter_trial());
     app.add_systems(FixedUpdate, flow_requests.before(gameplay_step).in_set(crate::phases::Fx::Cargo));
     app.add_systems(FixedUpdate, (flow_events, flow_views).chain().after(gameplay_step).in_set(crate::phases::Fx::Cargo));
 }

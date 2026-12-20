@@ -210,7 +210,7 @@ fn drop_excluded(planet: &PlanetRes, city: &Frame, plan: &mut Plan, exclude: &To
             let (e, n) = (w.dot(f.east), w.dot(f.north));
             !((r.east[0]..=r.east[1]).contains(&e) && (r.north[0]..=r.north[1]).contains(&n))
         });
-        println!("town: {} placements dropped inside the {} yard", before - plan.placements.len(), r.place);
+        debug!("town: {} placements dropped inside the {} yard", before - plan.placements.len(), r.place);
     }
 }
 

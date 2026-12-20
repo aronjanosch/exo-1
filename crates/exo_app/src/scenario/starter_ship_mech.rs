@@ -218,7 +218,8 @@ fn ramp_mid(w: &World) -> DVec3 {
     ramp_point(w, 1.2) + DVec3::Y * 0.8
 }
 
-pub(super) fn steps(s: &mut Vec<Step>, shot: &dyn Fn(&'static str) -> Step) {
+/// `shots_only`: stop after the door's pictures (window review runs must fit 25 min on the NAS).
+pub(super) fn steps(s: &mut Vec<Step>, shot: &dyn Fn(&'static str) -> Step, shots_only: bool) {
     let look_shot = |s: &mut Vec<Step>, at: fn(&World) -> DVec3, tag: &'static str| {
         s.push(look(at));
         s.push(wait(0.15));
@@ -384,6 +385,9 @@ pub(super) fn steps(s: &mut Vec<Step>, shot: &dyn Fn(&'static str) -> Step) {
     s.push(press("door panel (fwd): close", |m| m.door_fwd));
     s.push(wait_leaf("door closed from the forward side", Which::Door, Motion::Closed, DOOR_TRAVEL_S + 1.0));
     look_shot(s, |w| anchor(w, "door_service") + DVec3::Y * 1.2, "door-closed");
+    if shots_only {
+        return;
+    }
     s.push(press("door panel (fwd): open", |m| m.door_fwd));
     s.push(wait_leaf("door open from the forward side", Which::Door, Motion::Open, DOOR_TRAVEL_S + 1.0));
     s.push(go_to("into the doorway", |w| anchor(w, "door_service") + DVec3::Y * 0.0, 0.15));

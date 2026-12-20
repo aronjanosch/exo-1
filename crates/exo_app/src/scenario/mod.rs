@@ -586,7 +586,8 @@ pub fn build(name: &str, out_dir: &std::path::Path, windowed: bool, swap_rounds:
             starter_ship::walk_steps(&mut s);
             starter_ship::flight_steps(&mut s);
         }
-        "starter_ship_mech" => starter_ship_mech::steps(&mut s, &shot_step),
+        "starter_ship_mech" => starter_ship_mech::steps(&mut s, &shot_step, false),
+        "starter_ship_mech_shots" => starter_ship_mech::steps(&mut s, &shot_step, true),
         "walk" => {
             s.extend(stand_still("stand still 5 s (walker)"));
             s.push(walk("walk 20 s (run)", 20.0, true));

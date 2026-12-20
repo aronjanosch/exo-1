@@ -28,6 +28,17 @@ pub struct StarterShip {
     pub airborne: bool,
     /// The trial's ship, once spawned.
     pub ship: Option<Entity>,
+    /// Heading of the parked ship, degrees about the local up (0: bow to -z). Scenarios turn the
+    /// ship to test that nothing assumes the ship frame is the world's (`scenario_heading`).
+    pub heading_deg: f64,
+}
+
+/// Scenarios named `starter_ship…_turned` park the ship turned by this much (#367 fixture).
+pub const TURNED_HEADING_DEG: f64 = 135.0;
+
+/// The heading a scenario asks for by its name.
+pub fn scenario_heading(scenario: Option<&str>) -> f64 {
+    if scenario.is_some_and(|n| n.starts_with(TRIAL) && n.ends_with("_turned")) { TURNED_HEADING_DEG } else { 0.0 }
 }
 
 /// The walker-only ramp of checkpoint 1 (a static wedge at the lowered pose). The mechanism lane
@@ -37,13 +48,14 @@ pub struct ProxyRamp;
 
 pub struct StarterShipPlugin {
     pub airborne: bool,
+    pub heading_deg: f64,
 }
 
 impl Plugin for StarterShipPlugin {
     fn build(&self, app: &mut App) {
         let geo = Geometry::load();
         println!("starter_ship: geometry '{}' with {} boxes, {} volumes, {} anchors", geo.source, geo.boxes.len(), geo.volumes.len(), geo.anchors.len());
-        app.insert_resource(StarterShip { geo, airborne: self.airborne, ship: None });
+        app.insert_resource(StarterShip { geo, airborne: self.airborne, ship: None, heading_deg: self.heading_deg });
         app.add_systems(Startup, spawn);
     }
 }
@@ -67,7 +79,7 @@ fn on_ground(planet: &PlanetRes, pos: DVec3, rot: DQuat, p: DVec3, lift: f64) ->
 
 pub fn spawn(mut commands: Commands, planet: Res<PlanetRes>, tuning: Res<crate::tuning::Tuning>, crates: Res<Crates>, mut trial: ResMut<StarterShip>) {
     let up = DVec3::Y;
-    let rot = basis_for_up(up);
+    let rot = basis_for_up(up) * DQuat::from_rotation_y(trial.heading_deg.to_radians());
     let geo = trial.geo.clone();
     // Support plane on the highest ground under the feet.
     let ground = geo
@@ -80,8 +92,8 @@ pub fn spawn(mut commands: Commands, planet: Res<PlanetRes>, tuning: Res<crate::
         .fold(f64::MIN, f64::max);
     let lift = if trial.airborne { AIRBORNE_HEIGHT } else { 0.02 };
     let pos = planet.centre + up * (planet.radius + ground + lift);
-    // Centre of mass in the hull's middle, between the decks (contact response only; flight uses the type's values).
-    let ship = spawn_ship_body(&mut commands, &tuning, pos, rot, Vec3::new(0.0, 3.0, 0.0));
+    // Centre of mass of the hull's structure (contact response and the turning point; flight uses the type's mass and inertia).
+    let ship = spawn_ship_body(&mut commands, &tuning, pos, rot, hull::centre_of_mass(&geo).as_vec3());
     hull::add_hull(&mut commands, ship, &geo);
     trial.ship = Some(ship);
     if !trial.airborne {

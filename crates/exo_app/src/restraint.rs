@@ -54,11 +54,13 @@ pub struct Secured;
 pub struct ShipRestraint {
     pub def: Restraint,
     pub state: RestraintState,
+    /// Model (asset path) placed under the ship at the pocket's floor point; it carries the node `latch`.
+    pub model: &'static str,
 }
 
 impl ShipRestraint {
     pub fn kackfass_1() -> ShipRestraint {
-        ShipRestraint { def: Restraint::KACKFASS_1, state: RestraintState::Empty }
+        ShipRestraint { def: Restraint::KACKFASS_1, state: RestraintState::Empty, model: "home_run/cases/restraint.glb" }
     }
 }
 
@@ -254,9 +256,9 @@ fn mount_restraint(mut commands: Commands, assets: Res<AssetServer>, ships: Quer
         // The model's origin is the floor point under the case centre; its back plate is on +Z
         // and the case faces -Z, which turns to the restraint's forward.
         let rot = Quat::from_rotation_arc(Vec3::NEG_Z, r.def.forward.as_vec3());
-        let at = Vec3::new(r.def.pose.x as f32, crate::cargo::FLOOR_Y as f32, r.def.pose.z as f32);
+        let at = r.def.floor().as_vec3();
         commands.entity(ship).with_children(|c| {
-            c.spawn((RestraintVisual { angle: LATCH_OPEN }, WorldAssetRoot(assets.load(GltfAssetLabel::Scene(0).from_asset("home_run/cases/restraint.glb"))), Transform { translation: at, rotation: rot, scale: Vec3::ONE }, Visibility::default()));
+            c.spawn((RestraintVisual { angle: LATCH_OPEN }, WorldAssetRoot(assets.load(GltfAssetLabel::Scene(0).from_asset(r.model))), Transform { translation: at, rotation: rot, scale: Vec3::ONE }, Visibility::default()));
         });
     }
 }

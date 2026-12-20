@@ -309,6 +309,18 @@ mod restraint_tests {
     const NEAR: DVec3 = DVec3::new(-0.5, 0.9, 0.5);
 
     #[test]
+    fn on_floor_reproduces_the_kackfass_pocket() {
+        let r = Restraint::on_floor(DVec3::new(-1.75, 0.3, 0.5), DVec3::new(2.0, 0.3, 0.0), [0.25; 3]);
+        assert!((r.pose - R.pose).length() < 1e-12);
+        assert_eq!(r.forward, DVec3::X);
+        assert_eq!(r.reach_m, R.reach_m);
+        assert!((r.floor() - DVec3::new(-1.75, 0.3, 0.5)).length() < 1e-12);
+        // A medium case (half 0.5) does not fit a small pocket.
+        let medium = CaseQuery { half: DVec3::splat(0.5), ..case(3) };
+        assert_eq!(try_secure(&r, &RestraintState::Empty, medium, NEAR).unwrap_err(), SecureRefusal::WrongSize);
+    }
+
+    #[test]
     fn secure_then_release_keeps_identity_and_pose() {
         let a = try_secure(&R, &RestraintState::Empty, case(7), NEAR).unwrap();
         assert_eq!(a.pose, R.pose);

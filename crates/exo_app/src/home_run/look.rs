@@ -35,6 +35,10 @@ pub struct View {
     pub fov_deg: Option<f64>,
     /// Local hour of the clock's sun (12 = noon); a fixed noon when absent.
     pub time_of_day: Option<f64>,
+    /// A job template to accept before the shot (windowed runs), so the HUD has a tracked job to show.
+    pub track: Option<String>,
+    /// The player sits in the pilot seat for the shot: the HUD reads the bow, not the head.
+    pub seat: bool,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -68,6 +72,8 @@ pub fn parse_views(text: &str) -> Result<Vec<View>, String> {
             look_at: a3(&e["look_at"], format!("views[{i}].look_at"))?,
             fov_deg: e["fov_deg"].as_f64(),
             time_of_day: e["time_of_day"].as_f64(),
+            track: e["track"].as_str().map(str::to_string),
+            seat: e["seat"].as_bool().unwrap_or(false),
         });
     }
     Ok(out)
@@ -103,6 +109,18 @@ fn pose_of(pl: &PlanetRes, v: &View) -> Option<(DVec3, DQuat)> {
     };
     let rot = walker_core::look_rot((target - eye).normalize(), up);
     Some((eye, rot))
+}
+
+/// Accepts the first open offer of `template`, as the counter's accept action would.
+fn accept_offer(w: &mut World, template: &str) {
+    let mut gp = w.resource_mut::<crate::gameplay::Gameplay>();
+    let t = jobs_core::TemplateId::new(template);
+    let Some(job) = gp.jobs.all().find(|j| j.template == t && j.state == jobs_core::JobState::Offered).map(|j| j.id) else {
+        println!("home_run_look: no open offer of '{template}' to accept");
+        return;
+    };
+    gp.push_job(crate::gameplay::HOST, jobs_core::JobEvent::OfferAccepted { job });
+    gp.nav_hidden = false;
 }
 
 fn settled(w: &World) -> bool {
@@ -172,6 +190,17 @@ fn shoot(out: PathBuf, view: View, n: usize, windowed: bool) -> Step {
             }
             w.resource_mut::<ViewState>().look = Some((eye, rot));
             place_walker(w, pl.centre + ground_dir * pl.surface(ground_dir));
+            if view.hud {
+                // The HUD reads the player's heading, not the shot camera's: line the two up.
+                if let Some(f) = PlaceFrame::of(&pl, &view.place) {
+                    crate::scenario::face_towards(w, f.world_point(&pl, DVec3::from_array(view.look_at)));
+                }
+                let seat = view.seat;
+                crate::scenario::with_player(w, |p| p.seated = seat);
+            }
+            if let Some(template) = &view.track {
+                accept_offer(w, template);
+            }
             c.v.insert("hr_stage", 0.0);
             c.phase = "home_run_look settle".into();
             return false;
@@ -238,6 +267,7 @@ mod tests {
         assert_eq!(v[2].toward.as_ref().map(|t| t.dist_m), Some(10.0));
         assert_eq!(v[0].time_of_day, Some(18.0));
         assert_eq!(v[1].fov_deg, Some(60.0));
+        assert!(!v[0].seat && v[0].track.is_none());
         assert!(parse_views(r#"[{"id":"a"}]"#).is_err());
     }
 }

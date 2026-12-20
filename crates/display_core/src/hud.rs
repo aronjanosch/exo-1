@@ -313,6 +313,58 @@ pub struct Tick {
     pub alpha: f64,
 }
 
+/// Which strip edge a target marker is pinned to when it is off the strip.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NavEdge {
+    Left,
+    Right,
+}
+
+/// A navigation target on the compass strip.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct NavMarker {
+    /// Position across the strip, -0.5 (left edge) to 0.5 (right edge), pinned inside `NAV_PIN`.
+    pub x: f64,
+    /// Set when the target lies outside the strip's span, so the marker shows an arrow there.
+    pub edge: Option<NavEdge>,
+}
+
+/// An off-strip marker stops here (share of the strip width, from the centre): inside the end fade.
+pub const NAV_PIN: f64 = 0.43;
+
+/// The marker for a target `bearing_deg` away from where the player looks (+ to the left, as
+/// `gameplay::bearing`). None for a bearing that is not a number.
+pub fn nav_marker(bearing_deg: f64, span_deg: f64) -> Option<NavMarker> {
+    if !bearing_deg.is_finite() || !span_deg.is_finite() || span_deg <= 0.0 {
+        return None;
+    }
+    // Wrap to -180..180 so a target behind pins to the side of the shorter turn.
+    let b = (bearing_deg + 180.0).rem_euclid(360.0) - 180.0;
+    let x = -b / span_deg;
+    if x.abs() <= NAV_PIN {
+        Some(NavMarker { x, edge: None })
+    } else if x < 0.0 {
+        Some(NavMarker { x: -NAV_PIN, edge: Some(NavEdge::Left) })
+    } else {
+        Some(NavMarker { x: NAV_PIN, edge: Some(NavEdge::Right) })
+    }
+}
+
+/// "RIDGE RELAY · 4.2 KM" from 1 km up, "RIDGE RELAY · 850 M" below. A distance that is not a
+/// number leaves the name alone.
+pub fn nav_label(name: &str, dist_m: f64) -> String {
+    let name = name.to_uppercase();
+    if !dist_m.is_finite() || dist_m < 0.0 {
+        return name;
+    }
+    let m = dist_m.round();
+    if m >= 1000.0 {
+        format!("{name} \u{b7} {:.1} KM", dist_m / 1000.0)
+    } else {
+        format!("{name} \u{b7} {m:.0} M")
+    }
+}
+
 pub fn compass_ticks(heading: f64, reference: Reference, c: &CompassLook) -> Vec<Tick> {
     let half = c.span_deg * 0.5;
     let first = ((heading - half) / c.tick_every_deg).ceil() as i64;
@@ -791,6 +843,32 @@ pub fn display_prompt_top(edge: Option<[DVec2; 2]>, window: DVec2, look: &HudLoo
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn nav_marker_pins_off_strip_targets_and_survives_bad_input() {
+        let m = nav_marker(0.0, 128.0).unwrap();
+        assert_eq!((m.x, m.edge), (0.0, None));
+        // + bearing is to the left.
+        assert!(nav_marker(32.0, 128.0).unwrap().x < 0.0);
+        let far = nav_marker(-100.0, 128.0).unwrap();
+        assert_eq!((far.x, far.edge), (NAV_PIN, Some(NavEdge::Right)));
+        let left = nav_marker(170.0, 128.0).unwrap();
+        assert_eq!(left.edge, Some(NavEdge::Left));
+        assert_eq!(nav_marker(350.0, 128.0).unwrap().edge, None, "350 is 10 to the right");
+        assert!(nav_marker(f64::NAN, 128.0).is_none());
+        assert!(nav_marker(f64::INFINITY, 128.0).is_none());
+        assert!(nav_marker(10.0, 0.0).is_none());
+    }
+
+    #[test]
+    fn nav_label_formats_km_and_m_and_tolerates_nan() {
+        assert_eq!(nav_label("Ridge Relay", 4210.0), "RIDGE RELAY \u{b7} 4.2 KM");
+        assert_eq!(nav_label("Drip Rock", 850.4), "DRIP ROCK \u{b7} 850 M");
+        assert_eq!(nav_label("a", 0.0), "A \u{b7} 0 M");
+        assert_eq!(nav_label("a", 999.6), "A \u{b7} 1.0 KM");
+        assert_eq!(nav_label("a", f64::NAN), "A");
+        assert_eq!(nav_label("a", -5.0), "A");
+    }
 
     fn look() -> HudLook {
         crate::Theme::from_json(include_str!("../../../content/ui/displays.json")).unwrap().hud

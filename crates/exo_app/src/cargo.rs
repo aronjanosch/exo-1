@@ -341,6 +341,9 @@ pub fn crate_step(
     // The box clamp and the plates assume the Kackfass-1 cabin; another hull's colliders hold its crates.
     let old_cabin = shape.is_none() && hull.is_none();
     let stern_z = hull.map_or(4.0, |h| h.stern_z);
+    // The trial ship can settle a little above the ground without `landed` (#365 checkpoint 1):
+    // there the ramp is down and walkable, so the field needs the ship clear of the ground.
+    let flying = !ship.lag.landed && (hull.is_none() || planet.above_ground(sp.0) > 1.0);
     let ship_frame = cabin_frame(ship_e, (sp, sr), &floors);
     // Held from the pre-ramp until the drive has braked the ship back down (PostRampDown).
     let held = wd.drive.phase.holds_ship() || wd.drive.phase == warp_core::Phase::PostRampDown;
@@ -432,7 +435,7 @@ pub fn crate_step(
             Some(_) => {
                 // Ramp field: in flight a loose crate (nobody pushes it) does not slide out over
                 // the ramp edge. TODO(initiator): a starting rule; the cabin has no rear wall.
-                if !ship.lag.landed && push == DVec3::ZERO {
+                if flying && push == DVec3::ZERO {
                     let r = c.body.rot();
                     let reach = (r * DVec3::X).z.abs() * c.body.half.x + (r * DVec3::Z).z.abs() * c.body.half.z;
                     let max_z = stern_z - reach;

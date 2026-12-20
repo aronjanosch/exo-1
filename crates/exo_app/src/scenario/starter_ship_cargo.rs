@@ -87,6 +87,14 @@ fn track(w: &mut World, c: &mut Ctx) {
     if inside != was_inside && c.ticks > 0 {
         *c.v.entry(if inside { "boardings" } else { "exits" }).or_insert(0.0) += 1.0;
     }
+    // Close trace while the case goes down or up the ramp.
+    if (c.phase.starts_with("unload") || c.phase.starts_with("reload")) && c.ticks % 6 == 0 {
+        let cr = w.get::<Crate>(e).unwrap();
+        let (lp, b) = (cr.body.pos, w.get::<crate::avian_crates::AvianCrate>(e).is_some());
+        let feet = feet_local(w);
+        let br = w.resource::<crate::grab::Grab>().breaks;
+        println!("CARRY {} t{} case ship {} local? ({:.2},{:.2},{:.2}) avian {b} held {} breaks {br} feet ({:.2},{:.2},{:.2})", c.phase, c.ticks, cr.ship.is_some(), lp.x, lp.y, lp.z, held(w) == Some(e), feet.x, feet.y, feet.z);
+    }
     c.v.insert("inside", inside as u8 as f64);
     if let Some((lp, lv)) = local {
         c.p.insert("small_lprev", lp);
@@ -267,12 +275,16 @@ fn to_helm(s: &mut Vec<Step>, tag: &'static str) {
     s.push(walk_to("to the helm", |w| anchor(w, "seat_stand"), 0.4, 25.0));
 }
 
-/// Window runs: a screenshot (PNG in `dir`), nothing headless.
+/// Window runs: a screenshot (PNG in `dir`), nothing headless. The picture is taken at the next
+/// rendered frame, and a slow (software) frame runs many fixed ticks, so the step then holds the
+/// scene still (the walker does nothing) for 2 s of simulation.
 fn snap(dir: &std::path::Path, windowed: bool, tag: &'static str) -> Step {
     let dir = dir.to_path_buf();
     step(move |w, c| {
-        shot(w, c, &dir, windowed, tag);
-        true
+        if c.t == 0.0 {
+            shot(w, c, &dir, windowed, tag);
+        }
+        !windowed || c.t >= 2.0
     })
 }
 
@@ -468,7 +480,10 @@ pub fn steps(s: &mut Vec<Step>, dir: &std::path::Path, windowed: bool) {
         true
     }));
     s.push(step(|w, c| {
-        c.p.insert("takeoff_at", ship_frame_of(w).origin);
+        let f = ship_frame_of(w);
+        c.p.insert("takeoff_at", f.origin);
+        c.p.insert("takeoff_rot", DVec3::new(f.rot.x, f.rot.y, f.rot.z));
+        c.v.insert("takeoff_rot_w", f.rot.w);
         true
     }));
     s.push(manoeuvre("take-off (Space)", &[KeyCode::Space], 8.0, 2.0, |w| ship_agl(w) > 25.0));
@@ -477,9 +492,52 @@ pub fn steps(s: &mut Vec<Step>, dir: &std::path::Path, windowed: bool) {
     s.push(manoeuvre("hard brake (X)", &[KeyCode::KeyX], 8.0, 2.0, speed_below));
     s.push(manoeuvre("back run (S)", &[KeyCode::KeyS], 1.0, 0.0, never));
     s.push(manoeuvre("hard brake back (X)", &[KeyCode::KeyX], 8.0, 2.0, speed_below));
-    s.push(manoeuvre("roll left (Q)", &[KeyCode::KeyQ], 2.0, 0.5, never));
-    s.push(manoeuvre("roll right (E)", &[KeyCode::KeyE], 4.0, 0.5, never));
-    s.push(manoeuvre("roll back (Q)", &[KeyCode::KeyQ], 2.0, 2.0, never));
+    s.push(manoeuvre("roll left (Q)", &[KeyCode::KeyQ], 2.0, 2.0, never));
+    s.push(manoeuvre("roll right (E)", &[KeyCode::KeyE], 2.0, 2.0, never));
+    // Level the wings again (a leftover roll tilts the hover thrust and the ship drifts off the plot).
+    s.push(step(|w, c| {
+        let f = ship_frame_of(w);
+        let up = planet(w).up(f.origin);
+        // Starboard side up: roll right (E); down: roll left (Q).
+        let r = (f.rot * DVec3::X).dot(up);
+        let level = r.abs() < 0.01;
+        // Short taps (4 ticks of 12), so the roll does not overshoot.
+        let on = !level && c.ticks % 12 < 4;
+        keys(w, &[KeyCode::KeyE], on && r > 0.0);
+        keys(w, &[KeyCode::KeyQ], on && r < 0.0);
+        if level && c.t > 1.0 || c.t > 15.0 {
+            keys(w, &[KeyCode::KeyE, KeyCode::KeyQ], false);
+            let line = format!("level out: roll {:.2} deg after {:.1} s", r.asin().to_degrees(), c.t);
+            println!("{line}");
+            c.report.push(line);
+            return true;
+        }
+        false
+    }));
+    s.push(wait_t(2.0));
+    // Direct (a test shortcut, not a game path): if the ship is still rolled or has drifted off the
+    // plot's flat, put it back level over the take-off spot, at rest. The cases ride along in the
+    // ship's frame; the report says whether this happened.
+    s.push(step(|w, c| {
+        let f = ship_frame_of(w);
+        let pl = planet(w);
+        let up = pl.up(f.origin);
+        let tilt = (f.rot * DVec3::Y).angle_between(up).to_degrees();
+        let d = f.origin - c.p["takeoff_at"];
+        let off = (d - up * d.dot(up)).length();
+        let moved = tilt > 2.0 || off > 15.0;
+        let line = format!("before landing: tilt {tilt:.1} deg, {off:.1} m from the take-off spot; {}", if moved { "DIRECT: ship put back level over the take-off spot" } else { "flown back, no shortcut" });
+        println!("{line}");
+        c.report.push(line);
+        if moved {
+            let at = c.p["takeoff_at"];
+            let rot = c.p["takeoff_rot"];
+            let rot = DQuat::from_xyzw(rot.x, rot.y, rot.z, c.v["takeoff_rot_w"]);
+            super::warp::teleport_ship(w, at + pl.up(at) * 30.0, rot);
+        }
+        true
+    }));
+    s.push(wait_t(2.0));
     s.push(manoeuvre("landing (Ctrl)", &[KeyCode::ControlLeft], 40.0, 3.0, |w| ship_agl(w) < 0.3 || with_ship(w, |s| s.grounded)));
     s.push(step(|w, c| {
         let agl = ship_agl(w);

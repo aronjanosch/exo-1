@@ -3,6 +3,7 @@
 //! Geometry and anchors come from `content/ship/starter_trial/geometry.json` (ship body frame,
 //! README there).
 pub mod geometry;
+pub mod helm;
 pub mod hull;
 
 use crate::cargo::{crate_bundle, Crates};
@@ -45,12 +46,14 @@ impl Plugin for StarterShipPlugin {
         println!("starter_ship: geometry '{}' with {} boxes, {} volumes, {} anchors", geo.source, geo.boxes.len(), geo.volumes.len(), geo.anchors.len());
         app.insert_resource(StarterShip { geo, airborne: self.airborne, ship: None });
         app.add_systems(Startup, spawn);
+        app.add_plugins(helm::plugin);
     }
 }
 
 /// Window runs: the hull model.
 pub fn window_plugin(app: &mut App) {
     app.add_systems(PostStartup, add_model);
+    helm::window(app);
 }
 
 fn add_model(mut commands: Commands, trial: Res<StarterShip>, assets: Res<AssetServer>) {

@@ -468,3 +468,38 @@ pub(super) fn steps(s: &mut Vec<Step>, shot: &dyn Fn(&'static str) -> Step, shot
         true
     }));
 }
+
+/// Window review: the refused lift-off as the seated pilot sees it (short, fits a window run).
+pub(super) fn refusal_steps(s: &mut Vec<Step>, shot: &dyn Fn(&'static str) -> Step) {
+    s.push(Box::new(|w, _| {
+        with_mech(w, Which::Ramp, |m| m.leaf.toggle(true)).ok();
+        true
+    }));
+    s.push(wait_leaf("ramp lowered (crewmate)", Which::Ramp, Motion::Open, RAMP_TRAVEL_S + 2.0));
+    s.push(Box::new(|w, _| {
+        let e = ship_e(w);
+        let f = ship_frame_of(w);
+        let v = ship_vel(w);
+        let stand = anchor(w, "seat_stand") + DVec3::Y * 0.02;
+        with_player(w, |p| {
+            if p.ship.is_none() {
+                p.w.change_frame(&Frame::IDENTITY, &f, -v);
+                p.ship = Some(e);
+            }
+            p.w.pos = stand;
+            p.w.halt();
+        });
+        true
+    }));
+    s.push(wait(0.5));
+    s.extend(sit());
+    s.push(hold_until("lift off with the ramp down (Space)", &[KeyCode::Space], 4.5, |_| false));
+    s.push(shot("takeoff-refused"));
+    s.push(wait(1.0));
+    s.push(Box::new(|w, c| {
+        let agl = planet(w).above_ground(ship_frame_of(w).origin);
+        let shown = notice_shown(w, HOLD_NOTICE_KEY);
+        check(c, agl < 0.5 && shown, format!("take-off refused while the ramp is down: support {agl:.2} m above ground, notice shown {shown}"));
+        true
+    }));
+}

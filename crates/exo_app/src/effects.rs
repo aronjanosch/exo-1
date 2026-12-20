@@ -252,7 +252,7 @@ const BURN_CLEAR: f32 = 72.0;
 const VIGNETTE_CLEAR: f32 = 55.0;
 
 pub fn window_plugin(app: &mut App) {
-    app.init_resource::<Emitters>().init_resource::<ScreenState>();
+    app.init_resource::<Emitters>().init_resource::<ScreenState>().init_resource::<crate::dev_area::blast::BlastFlash>();
     app.add_systems(Update, (spawn_assets, device_fx, steam_fx, critical_lamp_sync, particles_step).chain().in_set(Frame::Sync));
     app.add_systems(Update, screen_sync.in_set(Frame::Hud));
 }
@@ -347,8 +347,8 @@ fn device_fx(time: Res<Time>, items: Res<Items>, planet: Res<PlanetRes>, area: O
     }
 }
 
-fn steam_fx(time: Res<Time>, items: Res<Items>, planet: Res<PlanetRes>, area: Option<Res<DevArea>>, cfg: Res<crate::dev_area::fire::FireConfig>, assets: Option<Res<FxAssets>>, mut mats: ResMut<Assets<StandardMaterial>>, mut em: ResMut<Emitters>, mut commands: Commands) {
-    let (Some(news), Some(area), Some(assets)) = (items.fire.as_ref(), area.as_deref(), assets) else { return };
+fn steam_fx(time: Res<Time>, items: Res<Items>, planet: Res<PlanetRes>, area: Option<Res<DevArea>>, cfg: Option<Res<crate::dev_area::fire::FireConfig>>, assets: Option<Res<FxAssets>>, mut mats: ResMut<Assets<StandardMaterial>>, mut em: ResMut<Emitters>, mut commands: Commands) {
+    let (Some(news), Some(area), Some(assets), Some(cfg)) = (items.fire.as_ref(), area.as_deref(), assets, cfg) else { return };
     em.steam += time.delta_secs_f64();
     if em.steam < 0.12 {
         return;

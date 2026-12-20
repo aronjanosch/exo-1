@@ -511,7 +511,7 @@ pub(crate) fn loop_volume(level: f32, settings: &crate::settings::Settings) -> f
 }
 
 pub fn plugin(app: &mut App) {
-    app.add_audio_source::<SynthAudio>().init_resource::<Clicks>().init_resource::<Heard>();
+    app.add_audio_source::<SynthAudio>().init_resource::<Clicks>().init_resource::<Heard>().init_resource::<crate::dev_area::engine_room::ShipAlarm>();
     app.add_systems(Startup, setup);
     // Before anyone consumes the taps: the Drive phase and the view toggles come after.
     app.add_systems(FixedUpdate, count_clicks.after(crate::controls::resolve_actions).in_set(crate::phases::Fx::Input));

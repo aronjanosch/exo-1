@@ -31,9 +31,10 @@ pub struct PortAnchors {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Landing {
     pub id: String,
+    /// Pad centre; `heading_deg` is the ship's heading when parked there (layout `ship_heading_deg`).
     pub pose: SitePose,
     pub radius_m: f64,
-    /// Heading the ship flies along on final approach (deg, same convention as poses).
+    /// The layout's `approach_from_deg`, as the terrain lane measured it.
     pub approach_heading_deg: f64,
 }
 
@@ -63,6 +64,8 @@ pub struct RelayAnchors {
     pub receiver_use: SitePose,
     pub screen: ScreenMount,
     pub masts: [DVec3; 2],
+    /// Top of each mast (beacon height); the layout's `mast_tops`, else 20 m over the base.
+    pub mast_tops: [DVec3; 2],
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -104,9 +107,10 @@ fn pose(v: &Value, what: &str) -> Result<SitePose, String> {
     Ok(SitePose { at: dvec(&v["at"], &format!("{what}.at"))?, heading_deg: num(&v["heading_deg"], &format!("{what}.heading_deg"))? })
 }
 
+/// A screen is a pose with `size_m` beside `at` and `heading_deg`.
 fn screen(v: &Value, what: &str) -> Result<ScreenMount, String> {
     let s = v["size_m"].as_array().filter(|a| a.len() == 2).ok_or_else(|| format!("{what}.size_m: expected 2 numbers"))?;
-    Ok(ScreenMount { at: pose(&v["at"], &format!("{what}.at"))?, size_m: [num(&s[0], what)?, num(&s[1], what)?] })
+    Ok(ScreenMount { at: pose(v, what)?, size_m: [num(&s[0], what)?, num(&s[1], what)?] })
 }
 
 fn field<'a>(v: &'a Value, key: &str) -> Result<&'a Value, String> {
@@ -163,9 +167,11 @@ pub fn parse_relay(text: &str) -> Result<Layout<RelayAnchors>, String> {
     for (i, l) in list(a, "landings")?.iter().enumerate() {
         landings.push(Landing {
             id: l["id"].as_str().ok_or_else(|| format!("landings[{i}].id: expected text"))?.to_string(),
-            pose: pose(&l["pose"], &format!("landings[{i}].pose"))?,
+            // The layout's `ship_heading_deg` names the ramp side (+z of the ship); a pose's heading is
+            // the nose, as at the port, so it is turned half a circle.
+            pose: SitePose { at: dvec(&l["at"], &format!("landings[{i}].at"))?, heading_deg: (num(&l["ship_heading_deg"], &format!("landings[{i}].ship_heading_deg"))? + 180.0 + 180.0).rem_euclid(360.0) - 180.0 },
             radius_m: num(&l["radius_m"], &format!("landings[{i}].radius_m"))?,
-            approach_heading_deg: num(&l["approach_heading_deg"], &format!("landings[{i}].approach_heading_deg"))?,
+            approach_heading_deg: num(&l["approach_from_deg"], &format!("landings[{i}].approach_from_deg"))?,
         });
     }
     let r = field(a, "receiver")?;
@@ -179,6 +185,10 @@ pub fn parse_relay(text: &str) -> Result<Layout<RelayAnchors>, String> {
         receiver_use: pose(field(a, "receiver_use")?, "receiver_use")?,
         screen: screen(field(a, "screen")?, "screen")?,
         masts: [dvec(&m[0], "masts[0]")?, dvec(&m[1], "masts[1]")?],
+        mast_tops: match a.get("mast_tops").and_then(|t| t.as_array()).filter(|t| t.len() == 2) {
+            Some(t) => [dvec(&t[0], "mast_tops[0]")?, dvec(&t[1], "mast_tops[1]")?],
+            None => [dvec(&m[0], "masts[0]")? + DVec3::Z * 20.0, dvec(&m[1], "masts[1]")? + DVec3::Z * 20.0],
+        },
     };
     Ok(Layout { pieces, colliders, anchors })
 }
@@ -191,7 +201,7 @@ pub const PORT_FIXTURE: &str = r#"{
     "ship_park": { "at": [0, 0, 0], "heading_deg": 0 },
     "player_start": { "at": [-10, 0, 0], "heading_deg": 90 },
     "desk": { "at": [-30, 12, 0], "heading_deg": 0 },
-    "desk_screen": { "at": { "at": [-30, 13, 1.6], "heading_deg": 0 }, "size_m": [1.2, 0.7] },
+    "desk_screen": { "at": [-30, 13, 1.6], "heading_deg": 0, "size_m": [1.2, 0.7] },
     "pickups": [ { "at": [-12, -8, 0], "heading_deg": 0 }, { "at": [-12, 8, 0], "heading_deg": 0 } ]
   }
 }"#;
@@ -202,12 +212,12 @@ pub const RELAY_FIXTURE: &str = r#"{
   "colliders": [],
   "anchors": {
     "landings": [
-      { "id": "a", "pose": { "at": [0, 0, 0], "heading_deg": 0 }, "radius_m": 12, "approach_heading_deg": 0 },
-      { "id": "b", "pose": { "at": [40, 0, 0], "heading_deg": 0 }, "radius_m": 12, "approach_heading_deg": 0 }
+      { "id": "a", "at": [0, 0, 0], "ship_heading_deg": 0, "radius_m": 12, "approach_from_deg": 0 },
+      { "id": "b", "at": [40, 0, 0], "ship_heading_deg": 0, "radius_m": 12, "approach_from_deg": 0 }
     ],
     "receiver": { "centre": [-15, 10, 1], "half": [1.5, 1.5, 1.5], "heading_deg": 0 },
     "receiver_use": { "at": [-15, 7, 0], "heading_deg": 0 },
-    "screen": { "at": { "at": [-15, 12, 2], "heading_deg": 0 }, "size_m": [2.0, 1.2] },
+    "screen": { "at": [-15, 12, 2], "heading_deg": 0, "size_m": [2.0, 1.2] },
     "masts": [ [-20, 14, 0], [-10, 14, 0] ]
   }
 }"#;
@@ -223,6 +233,13 @@ pub fn load_port() -> Layout<PortAnchors> {
 
 pub fn load_relay() -> Layout<RelayAnchors> {
     parse_relay(&read_or("relay", RELAY_FIXTURE)).unwrap_or_else(|e| panic!("content/home_run/relay/layout.json: {e}"))
+}
+
+/// A pose in world space: `rot` maps glTF axes (x right, y up, z front) onto the world.
+#[derive(Clone, Copy, Debug)]
+pub struct WorldSpot {
+    pub pos: DVec3,
+    pub rot: DQuat,
 }
 
 /// A place's frame on its planet: converts site poses to world space.
@@ -253,6 +270,11 @@ impl PlaceFrame {
     pub fn world_rot(&self, planet: &crate::env::PlanetRes, p: SitePose) -> DQuat {
         self.frame.rotation(self.up_at(planet, p.at), p.heading_deg)
     }
+
+    /// Position and glTF-axes rotation of a pose (the front, +z, looks along the heading).
+    pub fn spot(&self, planet: &crate::env::PlanetRes, p: SitePose) -> WorldSpot {
+        WorldSpot { pos: self.world_pos(planet, p), rot: self.world_rot(planet, p) }
+    }
 }
 
 #[cfg(test)]
@@ -267,6 +289,16 @@ mod tests {
         let relay = parse_relay(RELAY_FIXTURE).unwrap();
         assert_eq!(relay.anchors.landings.len(), 2);
         assert!(relay.anchors.screen.size_m.iter().all(|s| s.is_finite() && *s > 0.0));
+    }
+
+    #[test]
+    fn the_shipped_layouts_parse() {
+        let port = load_port();
+        assert_eq!(port.anchors.pickups.len(), 2);
+        assert!(!port.pieces.is_empty() && !port.colliders.is_empty());
+        let relay = load_relay();
+        assert_eq!(relay.anchors.landings.len(), 2);
+        assert!(relay.anchors.screen.size_m.iter().all(|s| *s > 0.0));
     }
 
     #[test]

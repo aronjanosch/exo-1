@@ -213,11 +213,6 @@ impl Options {
         if o.trial.as_deref() == Some(home_run::TRIAL) && o.start.is_none() {
             o.start = Some(home_run::PORT_PLACE.into());
         }
-        if o.trial.is_some() {
-            // Windowed effects and audio systems read resources only the dev area plugin inserts
-            // (ShipAlarm, FireConfig, BlastFlash); without it a windowed non-dev-area run panics.
-            o.dev_area = true;
-        }
         if let Some(p) = &mut o.perf {
             // Under vsync a frame takes the display's period, not the game's time.
             o.no_vsync = true;
@@ -438,6 +433,9 @@ pub fn build_app(o: &Options) -> App {
         app.add_plugins((displays::window_plugin, items::window_plugin, crew_hud::window_plugin, items_net::window_plugin, health::window_plugin, repair_hud::window_plugin, effects::window_plugin, public_status::window_plugin, health_view::window_plugin));
         if o.dev_area() {
             app.add_plugins(dev_area::window_plugin);
+        }
+        if o.trial.as_deref() == Some(home_run::TRIAL) {
+            app.add_plugins(home_run::window_plugin);
         }
         if o.menu() {
             app.add_plugins(menu::plugin);

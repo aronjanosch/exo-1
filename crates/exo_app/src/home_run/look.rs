@@ -21,11 +21,25 @@ const SETTLE_LIMIT: f64 = 20.0;
 pub struct View {
     pub id: String,
     pub place: String,
+    /// Place-frame position (east, north, up); ignored when `toward` is set.
     pub at: [f64; 3],
     pub look_at: [f64; 3],
+    /// Instead of `at`: `dist_m` out from the place's origin along the ground towards another
+    /// place (tangent frames differ by tens of degrees near the pole, so no frame offset can say this),
+    /// `up_m` above the place's own ground level (the ground between may fall away or rise).
+    pub toward: Option<Toward>,
+    /// False hides the HUD for the shot.
+    pub hud: bool,
     pub fov_deg: Option<f64>,
     /// Local hour of the clock's sun (12 = noon); a fixed noon when absent.
     pub time_of_day: Option<f64>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Toward {
+    pub place: String,
+    pub dist_m: f64,
+    pub up_m: f64,
 }
 
 pub fn parse_views(text: &str) -> Result<Vec<View>, String> {
@@ -36,11 +50,18 @@ pub fn parse_views(text: &str) -> Result<Vec<View>, String> {
         Ok([n(0)?, n(1)?, n(2)?])
     };
     let mut out = Vec::new();
+    let toward = |e: &Value, i: usize| -> Result<Option<Toward>, String> {
+        let Some(t) = e.get("toward") else { return Ok(None) };
+        let f = |k: &str| t[k].as_f64().ok_or_else(|| format!("views[{i}].toward.{k}: expected a number"));
+        Ok(Some(Toward { place: t["place"].as_str().ok_or_else(|| format!("views[{i}].toward.place: expected text"))?.to_string(), dist_m: f("dist_m")?, up_m: f("up_m")? }))
+    };
     for (i, e) in v.as_array().ok_or("views: expected a list")?.iter().enumerate() {
         out.push(View {
             id: e["id"].as_str().ok_or_else(|| format!("views[{i}].id: expected text"))?.to_string(),
             place: e["place"].as_str().ok_or_else(|| format!("views[{i}].place: expected text"))?.to_string(),
-            at: a3(&e["at"], format!("views[{i}].at"))?,
+            toward: toward(e, i)?,
+            hud: e["hud"].as_bool().unwrap_or(true),
+            at: if e.get("toward").is_some() { [0.0; 3] } else { a3(&e["at"], format!("views[{i}].at"))? },
             look_at: a3(&e["look_at"], format!("views[{i}].look_at"))?,
             fov_deg: e["fov_deg"].as_f64(),
             time_of_day: e["time_of_day"].as_f64(),
@@ -58,9 +79,21 @@ pub fn load_views() -> Vec<View> {
 /// Camera position, rotation and the ground point under it, or None when the place is not on the planet.
 fn pose_of(pl: &PlanetRes, v: &View) -> Option<(DVec3, DQuat)> {
     let f = PlaceFrame::of(pl, &v.place)?;
-    let eye = f.world_point(pl, DVec3::from_array(v.at));
     let target = f.world_point(pl, DVec3::from_array(v.look_at));
-    let rot = walker_core::look_rot((target - eye).normalize(), f.up_at(pl, DVec3::from_array(v.at)));
+    let (eye, up) = match &v.toward {
+        None => (f.world_point(pl, DVec3::from_array(v.at)), f.up_at(pl, DVec3::from_array(v.at))),
+        Some(t) => {
+            let other = PlaceFrame::of(pl, &t.place)?.world_point(pl, DVec3::ZERO);
+            let origin = f.world_point(pl, DVec3::ZERO);
+            let up = f.up_at(pl, DVec3::ZERO);
+            let d = other - origin;
+            let dir = (d - up * d.dot(up)).normalize();
+            let ground = (up * pl.radius + dir * t.dist_m).normalize();
+            let level = (f.world_point(pl, DVec3::ZERO) - pl.centre).length() + t.up_m;
+            (pl.centre + ground * level.max(pl.surface(ground) + 10.0), ground)
+        }
+    };
+    let rot = walker_core::look_rot((target - eye).normalize(), up);
     Some((eye, rot))
 }
 
@@ -79,10 +112,37 @@ fn clock_for_hour(w: &World, pl: &PlanetRes, ground: DVec3, hour: f64) -> Option
     ps.time_for_hour(ground, to_star, hour, from)
 }
 
+/// Marks a root UI node this scenario hid, so the next view can show it again.
+#[derive(Component)]
+struct HiddenForShot;
+
+fn hide_hud(w: &mut World) {
+    let mut q = w.query_filtered::<(Entity, &mut Visibility), (With<Node>, Without<ChildOf>, Without<UiTargetCamera>)>();
+    let mut hidden = Vec::new();
+    for (e, mut v) in q.iter_mut(w) {
+        if *v != Visibility::Hidden {
+            *v = Visibility::Hidden;
+            hidden.push(e);
+        }
+    }
+    for e in hidden {
+        w.entity_mut(e).insert(HiddenForShot);
+    }
+}
+
+fn show_hud(w: &mut World) {
+    let mut q = w.query_filtered::<(Entity, &mut Visibility), With<HiddenForShot>>();
+    let back: Vec<Entity> = q.iter_mut(w).map(|(e, mut v)| { *v = Visibility::Inherited; e }).collect();
+    for e in back {
+        w.entity_mut(e).remove::<HiddenForShot>();
+    }
+}
+
 fn shoot(out: PathBuf, view: View, n: usize, windowed: bool) -> Step {
     Box::new(move |w, c: &mut Ctx| {
         let pl = w.resource::<PlanetRes>().clone();
         if c.t == 0.0 {
+            show_hud(w);
             let Some((eye, rot)) = pose_of(&pl, &view) else {
                 let line = format!("home_run_look {}: SKIP, no place '{}' on this planet", view.id, view.place);
                 println!("{line}");
@@ -107,6 +167,9 @@ fn shoot(out: PathBuf, view: View, n: usize, windowed: bool) -> Step {
             c.v.insert("hr_stage", 0.0);
             c.phase = "home_run_look settle".into();
             return false;
+        }
+        if !view.hud {
+            hide_hud(w);
         }
         let stage = c.v["hr_stage"];
         if stage == 0.0 && (c.t > 1.0 && settled(w) || c.t > SETTLE_LIMIT) {
@@ -162,9 +225,12 @@ mod tests {
 
     #[test]
     fn views_parse_with_optional_fields() {
-        let v = parse_views(r#"[{"id":"a","place":"p","at":[1,2,3],"look_at":[0,0,0],"time_of_day":18.0},{"id":"b","place":"p","at":[1,2,3],"look_at":[0,0,0],"fov_deg":60}]"#).unwrap();
+        let v = parse_views(r#"[{"id":"a","place":"p","at":[1,2,3],"look_at":[0,0,0],"time_of_day":18.0},{"id":"b","place":"p","at":[1,2,3],"look_at":[0,0,0],"fov_deg":60,"hud":false},{"id":"c","place":"p","look_at":[0,0,0],"toward":{"place":"q","dist_m":10,"up_m":5}}]"#).unwrap();
+        assert!(v[0].hud && !v[1].hud);
+        assert_eq!(v[2].toward.as_ref().map(|t| t.dist_m), Some(10.0));
         assert_eq!(v[0].time_of_day, Some(18.0));
         assert_eq!(v[1].fov_deg, Some(60.0));
         assert!(parse_views(r#"[{"id":"a"}]"#).is_err());
     }
 }
+

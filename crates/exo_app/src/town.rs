@@ -187,7 +187,34 @@ impl Town {
     }
 }
 
-pub fn update_town(mut commands: Commands, planet: Res<PlanetRes>, mut town: ResMut<Town>) {
+/// A rectangle of another place's frame whose city-plan placements are dropped (trial-only: the
+/// home-run port replaces what stood there). Metres east and north of that place's origin.
+#[derive(Clone, Debug)]
+pub struct ExcludeRect {
+    pub place: String,
+    pub east: [f64; 2],
+    pub north: [f64; 2],
+}
+
+#[derive(Resource, Default, Clone, Debug)]
+pub struct TownExclude(pub Vec<ExcludeRect>);
+
+/// Drops the city plan's placements that land inside an excluded rectangle.
+fn drop_excluded(planet: &PlanetRes, city: &Frame, plan: &mut Plan, exclude: &TownExclude) {
+    for r in &exclude.0 {
+        let Some(f) = Frame::of_place(planet, &r.place) else { continue };
+        let origin = f.ground(planet, 0.0, 0.0, 0.0).0;
+        let before = plan.placements.len();
+        plan.placements.retain(|p| {
+            let w = city.ground(planet, p.at[0], p.at[1], 0.0).0 - origin;
+            let (e, n) = (w.dot(f.east), w.dot(f.north));
+            !((r.east[0]..=r.east[1]).contains(&e) && (r.north[0]..=r.north[1]).contains(&n))
+        });
+        println!("town: {} placements dropped inside the {} yard", before - plan.placements.len(), r.place);
+    }
+}
+
+pub fn update_town(mut commands: Commands, planet: Res<PlanetRes>, mut town: ResMut<Town>, exclude: Option<Res<TownExclude>>) {
     if town.for_planet == Some(planet.id) {
         return;
     }
@@ -206,6 +233,11 @@ pub fn update_town(mut commands: Commands, planet: Res<PlanetRes>, mut town: Res
         return;
     };
     town.frame = Some(frame);
+    if let Some(ex) = exclude.as_deref() {
+        let mut p = town.plan.take().expect("loaded above");
+        drop_excluded(&planet, &frame, &mut p, ex);
+        town.plan = Some(p);
+    }
     let plan = town.plan.clone().expect("loaded above");
     let mut colliders = spawn_colliders(&mut commands, &planet, &frame, &plan);
     town.solid_count = colliders.len();

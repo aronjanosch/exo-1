@@ -38,16 +38,21 @@ fn stand_at(name: &'static str, at: impl Fn(&World) -> DVec3 + Send + Sync + 'st
 pub(super) fn look_steps(s: &mut Vec<Step>, shot_step: &dyn Fn(&'static str) -> Step) {
     s.push(wait(2.0));
     s.push(shot_step("apron-start"));
+    s.push(wait(0.5));
     s.push(stand_at("ramp foot", |w| {
         let h = w.resource::<crate::starter_ship::StarterShip>().geo.anchor("ramp_hinge");
         h.at + h.forward * (h.size.y + 2.5) - DVec3::Y * h.at.y
     }, |w| anchor(w, "cargo_bay") + DVec3::Y * 1.5, false));
     s.push(shot_step("ramp-foot"));
+    s.push(wait(0.5));
     s.push(stand_at("stair foot", |w| anchor(w, "cargo_bay") + DVec3::new(-1.5, 0.0, 3.0), |w| anchor(w, "stair_top") + DVec3::Y * 1.0, true));
     s.push(shot_step("stair"));
+    s.push(wait(0.5));
     s.push(stand_at("mess", |w| anchor(w, "mess") + DVec3::X * 1.5, |w| anchor(w, "window_mess"), true));
     s.push(shot_step("mess-window"));
+    s.push(wait(0.5));
     s.push(stand_at("bridge", |w| anchor(w, "seat_stand"), |w| anchor(w, "window_bridge"), true));
     s.push(shot_step("bridge"));
+    s.push(wait(0.5));
     s.push(wait(1.0));
 }

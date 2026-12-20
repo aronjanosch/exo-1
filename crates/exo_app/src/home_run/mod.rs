@@ -1,6 +1,7 @@
 //! The home-run trial (#349): a port, a relay and the run between them. `--trial=home_run`
 //! starts on `drip_rock` and registers this plugin; a normal start never touches it.
 pub mod anchors;
+pub mod cases;
 pub mod look;
 pub mod port;
 pub mod relay;

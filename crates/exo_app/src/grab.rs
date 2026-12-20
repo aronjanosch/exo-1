@@ -60,6 +60,8 @@ pub struct Grab {
     /// Throws: (crate, world velocity right after the throw).
     pub throws: Vec<(Entity, DVec3)>,
     pub last_hold: Option<HoldError>,
+    /// Cases let go on purpose this tick (F set-down); `restraint_step` arms their meter.
+    pub set_down: Vec<Entity>,
 }
 
 impl Grab {

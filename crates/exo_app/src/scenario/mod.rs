@@ -48,6 +48,7 @@ mod mapview;
 mod net;
 mod planet_flight;
 mod reload;
+mod restraint;
 mod sc_linear;
 mod sc_flight_hud;
 mod savefile;
@@ -615,6 +616,7 @@ pub fn build(name: &str, out_dir: &std::path::Path, windowed: bool, swap_rounds:
         "crate-wake-stream" => cargo::crate_wake_stream_steps(&mut s),
         "crate-ramp" => cargo::crate_ramp_steps(&mut s),
         "crate-hull" => cargo::crate_hull_steps(&mut s),
+        "restraint" => restraint::restraint_steps(&mut s),
         "town" => town::town_steps(&mut s),
         "dev_area" => {
             dev_area::dev_area_steps(&mut s, &shot_step);

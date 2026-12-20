@@ -4,6 +4,7 @@ use crate::dev_area::DevBox;
 use crate::controls::{Actions, Bindings, Input, Tap};
 use crate::displays::{ActiveDisplay, DisplayPanel, USE_RANGE};
 use crate::grab::Grab;
+use crate::home_run::cases::{self, CaseLook, SecureRequest, Secured, ShipRestraint};
 use crate::items::{Items, LooseItem};
 use crate::ship::{Ship, SEAT_POS};
 use crate::walker::{cabin_frame, CabinFloor, Player, EYE_HEIGHT};
@@ -12,6 +13,7 @@ use bevy::math::{DVec2, DVec3};
 use bevy::prelude::*;
 use display_core::hud::{PromptKind, PromptView};
 use display_core::Tone;
+use grab_core::restraint::SecureRefusal;
 use grab_core::{in_cone, Reach};
 use walker_core::Frame;
 
@@ -39,6 +41,10 @@ pub enum Target {
     /// The engine room's door: a request to slide it to the other state (`open` is the current state).
     Door { open: bool },
     Rack(item_core::RackId),
+    /// F with a case in the hands next to the free restraint: put it in.
+    Secure(Entity),
+    /// F on the secured case: take it out.
+    Release(Entity),
 }
 
 #[derive(Resource, Default, Debug)]
@@ -101,6 +107,8 @@ fn verb(t: &Target, size: &str) -> String {
         Target::LeavePanel(_) => "leave ".into(),
         Target::Item(_) => "pick up ".into(),
         Target::Rack(_) => "swap at the rack".into(),
+        Target::Secure(_) => "secure the case".into(),
+        Target::Release(_) => "release the case".into(),
         Target::Door { open } => if *open { "close ".into() } else { "open ".into() },
     }
 }
@@ -122,7 +130,7 @@ pub fn interaction(
     mut gp: ResMut<crate::gameplay::Gameplay>,
     (mut active, displays): (ResMut<ActiveDisplay>, Query<(Entity, &DisplayPanel)>),
     (time, mut items, loose, door, doors): (Res<Time>, ResMut<Items>, Query<(Entity, &Crate, &LooseItem)>, Option<Res<EngineDoor>>, Query<&Position, With<Slab>>),
-    (boxes, supply): (Query<(&DevBox, &Position)>, Option<Res<crate::dev_area::extinguisher::Supply>>),
+    (boxes, supply, restraints, case_q, mut secure_out): (Query<(&DevBox, &Position)>, Option<Res<crate::dev_area::extinguisher::Supply>>, Query<&ShipRestraint>, Query<(Option<&CaseLook>, Has<Secured>)>, MessageWriter<SecureRequest>),
 ) {
     let Ok(mut pl) = players.single_mut() else { return };
     let Some((ship_e, sp, sr)) = ships.iter().next().map(|(e, _, p, r)| (e, *p, *r)) else { return };
@@ -160,6 +168,19 @@ pub fn interaction(
             }
         }
     }
+    // The restraint: where the actor stands (ship-local) and what F would do with a held case.
+    let in_own_cabin = pl.ship == Some(ship_e);
+    let actor_local = if in_own_cabin { pl.w.pos } else { DVec3::splat(f64::INFINITY) };
+    let verdict_held = grab.held.and_then(|h| {
+        let r = restraints.iter().next()?;
+        case_q.get(h.crate_e).ok()?.0?;
+        let (_, c) = crates.get(h.crate_e).ok()?;
+        let clear = cases::pose_clear(&r.def, h.crate_e, ship_e, in_own_cabin.then_some(pl.w.pos), crates.iter());
+        Some(cases::secure_verdict(r, ship_e, h.crate_e, c, true, actor_local, clear))
+    });
+    let release_err = restraints.iter().next().and_then(|r| cases::release_verdict(r, actor_local).err());
+    let is_secured = |e: Entity| case_q.get(e).is_ok_and(|(_, s)| s);
+    let crate_or_release = |e: Entity, r: Reach| if is_secured(e) { Target::Release(e) } else { Target::Crate(e, r) };
     let panel_offer = if on_foot && grab.held.is_none() { gp.panel_offer() } else { None };
     let target = if let Some(e) = active.using() {
         Some(Target::LeavePanel(e))
@@ -168,7 +189,7 @@ pub fn interaction(
     } else if pl.seated {
         Some(Target::StandUp)
     } else if let Some(h) = grab.held {
-        Some(Target::Drop(h.crate_e))
+        Some(if matches!(verdict_held, Some(Ok(_))) { Target::Secure(h.crate_e) } else { Target::Drop(h.crate_e) })
     } else if pl.fly {
         None
     } else {
@@ -230,9 +251,9 @@ pub fn interaction(
         let door_pick = (pl.ship.is_none() && doors.iter().any(|p| in_cone(eye, look, p.0, half, DOOR_REACH).is_some())).then_some(Target::Door { open: door.is_some_and(|d| d.open) });
         match best {
             // A crate in reach of the hands wins over the seat; the tool's reach does not.
-            Some((_, e, Reach::Hands)) => Some(Target::Crate(e, Reach::Hands)),
+            Some((_, e, Reach::Hands)) => Some(crate_or_release(e, Reach::Hands)),
             _ if at_seat => Some(if gp.may_pilot(crate::gameplay::HOST) { Target::Seat } else { Target::SeatLocked }),
-            Some((_, e, r)) => Some(Target::Crate(e, r)),
+            Some((_, e, r)) => Some(crate_or_release(e, r)),
             None => {
                 let rack_pick = pl.ship.is_none().then(|| supply.as_ref().and_then(|sup| boxes.iter().find_map(|(b, p)| sup.0.rack_in(&b.id).filter(|_| in_cone(eye, look, p.0, half, USE_RANGE).is_some()).map(Target::Rack)))).flatten();
                 item_target.map(Target::Item).or(panel_pick.map(Target::Panel)).or(door_pick).or(rack_pick)
@@ -248,6 +269,7 @@ pub fn interaction(
         Some(Target::Item(_)) => PromptKind::Collect,
         Some(Target::StandUp | Target::LeavePanel(_)) => PromptKind::Leave,
         Some(Target::SeatLocked) => PromptKind::Blocked,
+        Some(Target::Release(_)) if release_err.is_some() => PromptKind::Blocked,
         Some(Target::Crate(e, Reach::Hands)) if !hands_free(&items, &crates, &table, *e) => PromptKind::Blocked,
         _ => PromptKind::Use,
     };
@@ -259,7 +281,7 @@ pub fn interaction(
         _ => None,
     };
     inter.at = match &target {
-        Some(Target::Crate(e, _)) => crates.get(*e).ok().map(|(_, c)| crate_world(c, &frame).0),
+        Some(Target::Crate(e, _) | Target::Secure(e) | Target::Release(e)) => crates.get(*e).ok().map(|(_, c)| crate_world(c, &frame).0),
         Some(Target::Item(e)) => loose.get(*e).ok().map(|(_, c, _)| crate_world(c, &frame).0),
         Some(Target::Panel(e)) => displays.get(*e).ok().map(|(_, d)| d.centre),
         Some(Target::Seat | Target::SeatLocked) => Some(frame.to_world(SEAT_POS)),
@@ -298,7 +320,7 @@ pub fn interaction(
                 }
                 _ => {}
             }
-            if matches!(t, Target::Drop(_)) {
+            if matches!(t, Target::Drop(_) | Target::Secure(_)) {
                 p.push_str(&format!("  [{}] throw", key_label(&bindings, Tap::Throw)));
             }
             p
@@ -318,6 +340,7 @@ pub fn interaction(
                 v.verb = verb.into();
                 v.name = name;
             };
+            let case_name = |e: Entity| case_q.get(e).ok().and_then(|(l, _)| l).map_or("case", |l| cases::name_of(l.kind)).to_string();
             let mut note = (String::new(), Tone::Normal);
             match t {
                 Target::Seat => set("Sit", "Pilot seat".into()),
@@ -339,6 +362,22 @@ pub fn interaction(
                 Target::Drop(_) => {
                     set("Set down", format!("{size} crate"));
                     note = (format!("{throw_key} throw"), Tone::Normal);
+                    // Held case, restraint not usable: say why (F still sets it down).
+                    if let Some(Err(r)) = verdict_held
+                        && !matches!(r, SecureRefusal::OutOfReach | SecureRefusal::NotInThisShip)
+                    {
+                        note = (format!("▲ {} · {throw_key} throw", cases::refusal_text(r)), Tone::Warn);
+                    }
+                }
+                Target::Secure(e) => {
+                    set("Secure", case_name(*e));
+                    note = (format!("{throw_key} throw"), Tone::Normal);
+                }
+                Target::Release(e) => {
+                    set("Release", case_name(*e));
+                    if release_err.is_some() {
+                        note = ("▲ Too far from the restraint".into(), Tone::Warn);
+                    }
                 }
                 Target::Door { open } => set(if *open { "Close" } else { "Open" }, "Engine room door".into()),
                 Target::Rack(_) => set("Swap", "Extinguisher rack".into()),
@@ -393,6 +432,13 @@ pub fn interaction(
             pl.w.pos = SEAT_POS - DVec3::new(0.0, 0.3, 0.0);
             pl.w.halt();
         }
+        Target::Crate(e, _) if is_secured(e) => {}
+        Target::Secure(e) => {
+            secure_out.write(SecureRequest::Secure(e));
+        }
+        Target::Release(e) => {
+            secure_out.write(SecureRequest::Release(e));
+        }
         Target::Crate(e, Reach::Hands) if !hands_free(&items, &crates, &table, e) => {}
         Target::Crate(e, reach) => {
             if let Ok((_, c)) = crates.get(e) {
@@ -402,7 +448,10 @@ pub fn interaction(
                 grab.start(cfg, e, c, &table.0.sizes[c.size], reach, eye, fwd, &frame);
             }
         }
-        Target::Drop(_) => grab.release(),
+        Target::Drop(e) => {
+            grab.set_down.push(e);
+            grab.release();
+        }
         Target::SeatLocked => gp.notify(gameplay_core::notice::Notice::new(gameplay_core::notice::NoticeKind::Warning, "notice.licence.needed")),
         Target::Counter(g) => gp.open_counter(g),
         Target::Accept(j) => {

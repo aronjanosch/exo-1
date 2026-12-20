@@ -9,6 +9,9 @@ use serde::Deserialize;
 pub struct FragileProfile {
     /// Speed into a surface (m/s) up to which handling costs nothing.
     pub safe_mps: f64,
+    /// Same, for the first contact right after a deliberate set-down (`arm_setdown`): letting go
+    /// of a carried case costs nothing.
+    pub setdown_safe_mps: f64,
     /// Condition (1 to 0) lost per m/s above the safe speed.
     pub loss_per_mps: f64,
     /// One hit never costs more than this, however hard.
@@ -17,11 +20,11 @@ pub struct FragileProfile {
 
 impl FragileProfile {
     /// A standard case: no loss ever.
-    pub const ROBUST: FragileProfile = FragileProfile { safe_mps: 0.0, loss_per_mps: 0.0, max_loss_per_hit: 0.0 };
+    pub const ROBUST: FragileProfile = FragileProfile { safe_mps: 0.0, setdown_safe_mps: 0.0, loss_per_mps: 0.0, max_loss_per_hit: 0.0 };
 
     pub fn validate(&self) -> Result<(), String> {
         let ok = |v: f64| v.is_finite() && v >= 0.0;
-        if ok(self.safe_mps) && ok(self.loss_per_mps) && ok(self.max_loss_per_hit) {
+        if ok(self.safe_mps) && ok(self.setdown_safe_mps) && ok(self.loss_per_mps) && ok(self.max_loss_per_hit) {
             Ok(())
         } else {
             Err("safe_mps, loss_per_mps and max_loss_per_hit must be finite and not negative".into())
@@ -46,16 +49,28 @@ pub struct ImpactMeter {
     in_hit: bool,
     charged: f64,
     skip: bool,
+    /// Seconds left of the set-down grace.
+    grace: f64,
+    /// Safe speed of the hit under way (the set-down one if it began in the grace).
+    hit_safe: f64,
 }
 
 impl ImpactMeter {
     pub fn new(profile: FragileProfile) -> ImpactMeter {
-        ImpactMeter { profile, in_hit: false, charged: 0.0, skip: false }
+        ImpactMeter { profile, in_hit: false, charged: 0.0, skip: false, grace: 0.0, hit_safe: profile.safe_mps }
     }
 
     /// The case changed frame (handover, origin shift): the next sample is not trusted.
     pub fn note_frame_change(&mut self) {
         self.skip = true;
+    }
+
+    /// The case was set down on purpose: for `window_s` seconds the first contact uses
+    /// `setdown_safe_mps`. The grace ends with that first contact or with the window.
+    pub fn arm_setdown(&mut self, window_s: f64) {
+        if window_s.is_finite() && window_s > 0.0 {
+            self.grace = window_s;
+        }
     }
 
     /// `rel_normal_speed`: m/s into the contact surface (negative or 0: away or none).
@@ -68,16 +83,23 @@ impl ImpactMeter {
             return None;
         }
         let s = rel_normal_speed.max(0.0);
+        self.grace = (self.grace - dt).max(0.0);
         if s <= self.profile.safe_mps * 0.5 {
             self.in_hit = false;
             self.charged = 0.0;
             return None;
         }
-        if s <= self.profile.safe_mps && !self.in_hit {
-            return None;
+        if !self.in_hit {
+            // A contact starts here: the grace is used up whether or not it was needed.
+            self.hit_safe = if self.grace > 0.0 { self.profile.safe_mps.max(self.profile.setdown_safe_mps) } else { self.profile.safe_mps };
+            if s <= self.hit_safe {
+                self.grace = 0.0;
+                return None;
+            }
+            self.grace = 0.0;
         }
         self.in_hit = true;
-        let total = self.profile.loss(s);
+        let total = FragileProfile { safe_mps: self.hit_safe, ..self.profile }.loss(s);
         let extra = total - self.charged;
         if extra > 0.0 {
             self.charged = total;

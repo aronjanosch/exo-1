@@ -395,8 +395,12 @@ fn spawn_control(commands: &mut Commands, ship: Entity, mech: Entity, at: DVec3,
 }
 
 /// The ship is landed and still: the ramp may open.
-pub fn landed(ship: &Ship, clearance: f64, v: DVec3, w: DVec3) -> bool {
-    ship.parked || (clearance < LANDED_CLEARANCE && v.length() < LANDED_SPEED && w.length() < LANDED_TURN)
+/// Downward speed does not count: a ship resting on its feet gets a constant settle push down
+/// (`LandingFeet`, 0.5 m/s) that the contact cancels, which made the interlock flicker every tick.
+pub fn landed(ship: &Ship, clearance: f64, v: DVec3, w: DVec3, up: DVec3) -> bool {
+    let vu = v.dot(up);
+    let speed = (v - up * vu).length().max(vu);
+    ship.parked || (clearance < LANDED_CLEARANCE && speed < LANDED_SPEED && w.length() < LANDED_TURN)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -414,7 +418,7 @@ fn use_controls(
         if !m.powered && !ctl.manual {
             continue;
         }
-        let may_open = !m.interlocked || ships.iter().next().is_some_and(|(s, p, v, w)| landed(s, s.ground.clearance_at(planet.as_ref(), p.0), v.0, w.0));
+        let may_open = !m.interlocked || ships.iter().next().is_some_and(|(s, p, v, w)| landed(s, s.ground.clearance_at(planet.as_ref(), p.0), v.0, w.0, planet.up(p.0)));
         match m.leaf.toggle(may_open) {
             Ok(motion) => println!("starter_ship: {} -> {motion:?} at {:.2}", m.name(), m.leaf.pos()),
             Err(Refusal::Interlock) => toast(&mut gp, "starter_ship.interlock", format!("{}: {INTERLOCK_TEXT}", m.name())),
@@ -442,7 +446,7 @@ fn step_leaves(
     let dt = time.delta_secs_f64();
     let Some((ship_e, ship, sp, sr, v, w)) = ships.iter().next() else { return };
     let frame = cabin_frame(ship_e, (sp, sr), &floors);
-    let may_open_ship = landed(ship, ship.ground.clearance_at(planet.as_ref(), sp.0), v.0, w.0);
+    let may_open_ship = landed(ship, ship.ground.clearance_at(planet.as_ref(), sp.0), v.0, w.0, planet.up(sp.0));
     let mut bodies: Vec<(DVec3, f64)> = Vec::new();
     if let Ok(pl) = players.single()
         && !pl.seated
@@ -511,7 +515,7 @@ fn sync_controls(
 ) {
     let Some((ship_e, ship, sp, v, w, hold)) = ships.iter_mut().next() else { return };
     let clearance = ship.ground.clearance_at(planet.as_ref(), sp.0);
-    let is_landed = landed(ship, clearance, v.0, w.0);
+    let is_landed = landed(ship, clearance, v.0, w.0, planet.up(sp.0));
     if *was_landed != Some(is_landed) {
         println!("starter_ship: ramp interlock {} (support {clearance:.2} m, {:.3} m/s, {:.3} rad/s, grounded {}, parked {})", if is_landed { "free: landed" } else { "holds: not landed" }, v.0.length(), w.0.length(), ship.grounded, ship.parked);
         *was_landed = Some(is_landed);

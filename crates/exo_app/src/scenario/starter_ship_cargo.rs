@@ -88,12 +88,18 @@ fn track(w: &mut World, c: &mut Ctx) {
         *c.v.entry(if inside { "boardings" } else { "exits" }).or_insert(0.0) += 1.0;
     }
     // Close trace while the case goes down or up the ramp.
-    if (c.phase.starts_with("unload") || c.phase.starts_with("reload")) && c.ticks % 6 == 0 {
+    if (c.phase.starts_with("unload") || c.phase.starts_with("reload")) && c.ticks % 15 == 0 {
         let (lp, in_ship) = w.get::<Crate>(e).map(|c| (c.body.pos, c.ship.is_some())).unwrap();
         let b = w.get::<crate::avian_crates::AvianCrate>(e).is_some();
         let feet = feet_local(w);
         let br = w.resource::<crate::grab::Grab>().breaks;
-        println!("CARRY {} t{} case ship {} local? ({:.2},{:.2},{:.2}) avian {b} held {} breaks {br} feet ({:.2},{:.2},{:.2})", c.phase, c.ticks, in_ship, lp.x, lp.y, lp.z, held(w) == Some(e), feet.x, feet.y, feet.z);
+        let sv = ship_vel(w);
+        let acc = c.p.get("trace_sv").map_or(0.0, |v| (sv - *v).length() / c.dt);
+        c.p.insert("trace_sv", sv);
+        let gr = with_ship(w, |s| s.grounded);
+        let k = w.get::<Crate>(e).unwrap();
+        let diag = format!("asleep {} grounded {} contact {} locked {} g {:.2} secured {} vel {:.3}", k.body.asleep, k.body.grounded, k.body.contact, k.locked, k.g, secured(w, e), k.body.vel.length());
+        println!("CARRY {} t{} case ship {} local? ({:.2},{:.2},{:.2}) avian {b} held {} breaks {br} ship accel {acc:.2} grounded {gr} feet ({:.2},{:.2},{:.2}) {diag}", c.phase, c.ticks, in_ship, lp.x, lp.y, lp.z, held(w) == Some(e), feet.x, feet.y, feet.z);
     }
     c.v.insert("inside", inside as u8 as f64);
     if let Some((lp, lv)) = local {

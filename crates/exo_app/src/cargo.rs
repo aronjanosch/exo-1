@@ -329,6 +329,7 @@ pub fn crate_step(
     mut stats: ResMut<CargoStats>,
     mut grid: ResMut<LockGrid>,
     mut prev_vel: Local<Option<DVec3>>,
+    mut last_grounded: Local<Option<f64>>,
     grab: Res<crate::grab::Grab>,
     mut crates: Query<(Entity, &mut Crate, Option<&mut Fragile>, Has<Sturdy>, Has<Secured>), (Without<crate::avian_crates::AvianCrate>, Without<crate::items_net::LooseView>)>,
     mut fragile_log: Option<ResMut<FragileLog>>,
@@ -357,6 +358,16 @@ pub fn crate_step(
     let mut inertia = ship_frame.rot.inverse() * -accel;
     inertia.y = 0.0;
     let inertia = inertia.clamp_length_max(INERTIA_CAP);
+    // The trial ship stays a dynamic body on its landing feet after touchdown (#367): its velocity
+    // jitters by contact noise, and that noise as an "acceleration" (capped at 40 m/s²) shoved held
+    // cases out of the hands and loose ones across the deck. A grounded trial ship is at rest.
+    // `grounded` flickers on the feet, so the last contact counts for half a second.
+    let now = time.elapsed_secs_f64();
+    if ship.grounded {
+        *last_grounded = Some(now);
+    }
+    let resting = hull.is_some() && last_grounded.is_some_and(|t| now - t < 0.5);
+    let inertia = if resting { DVec3::ZERO } else { inertia };
     let filter = SpatialQueryFilter::from_mask([Layer::World, Layer::Ship, Layer::Ramp]);
     grid.plates.iter_mut().for_each(|p| *p = Plate::Idle);
     let mut on_plates: Vec<(CrateBody, Plate)> = Vec::new();

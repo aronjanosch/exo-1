@@ -518,6 +518,7 @@ fn flames_sync(
     time: Res<Time>,
     planet: Res<PlanetRes>,
     area: Option<Res<DevArea>>,
+    trial: Option<Res<crate::living_ship::LivingShipTrial>>,
     items: Res<Items>,
     (client, cfg): (Res<SprayClient>, Res<FireConfig>),
     origin: Res<RenderOrigin>,
@@ -528,6 +529,20 @@ fn flames_sync(
     mut glows: Query<&mut Transform, (With<Glow>, Without<Flame>, Without<Jet>)>,
     mut jets: Query<(&mut Transform, &mut Visibility), (With<Jet>, Without<Flame>, Without<Glow>)>,
 ) {
+    if trial.is_some() {
+        for (_, e) in std::mem::take(&mut vis.by_id) {
+            commands.entity(e).despawn();
+        }
+        for (_, e) in std::mem::take(&mut vis.glows) {
+            commands.entity(e).despawn();
+        }
+        for e in &vis.jets {
+            if let Ok((_, mut v)) = jets.get_mut(*e) {
+                *v = Visibility::Hidden;
+            }
+        }
+        return;
+    }
     // In the grid model the flames are the cells (`grid_sync`); the snapshot's fires are the cells
     // then, kept for the sprays' aim and the steam.
     let all: &[FireNew] = items.fire.as_ref().map_or(&[], |n| n.fires.as_slice());
@@ -685,6 +700,7 @@ fn grid_sync(
     time: Res<Time>,
     planet: Res<PlanetRes>,
     area: Option<Res<DevArea>>,
+    trial: Option<Res<crate::living_ship::LivingShipTrial>>,
     items: Res<Items>,
     cfg: Res<FireConfig>,
     origin: Res<RenderOrigin>,
@@ -694,6 +710,9 @@ fn grid_sync(
 ) {
     for e in vis.spawned.drain(..) {
         commands.entity(e).despawn();
+    }
+    if trial.is_some() {
+        return;
     }
     let Some(news) = items.fire.as_ref().filter(|n| n.grid) else { return };
     let (Some(area), Some(frame)) = (area.as_deref(), area.as_deref().and_then(|a| a.frame)) else { return };

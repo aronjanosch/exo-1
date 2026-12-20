@@ -307,24 +307,28 @@ fn jet(up: DVec3, seed: u64, speed: f64, side: f64) -> DVec3 {
     up * speed + (t * a.cos() + b * a.sin()) * s
 }
 
-fn device_fx(time: Res<Time>, items: Res<Items>, planet: Res<PlanetRes>, area: Option<Res<DevArea>>, assets: Option<Res<FxAssets>>, mut mats: ResMut<Assets<StandardMaterial>>, mut em: ResMut<Emitters>, mut commands: Commands) {
+fn device_fx(time: Res<Time>, items: Res<Items>, planet: Res<PlanetRes>, area: Option<Res<DevArea>>, trial: Option<Res<crate::living_ship::LivingShipTrial>>, assets: Option<Res<FxAssets>>, mut mats: ResMut<Assets<StandardMaterial>>, mut em: ResMut<Emitters>, mut commands: Commands) {
     let (Some(r), Some(area), Some(assets)) = (items.reactor, area.as_deref(), assets) else { return };
     let dt = time.delta_secs_f64();
     let t = time.elapsed_secs_f64();
-    let spots = [(REACTOR_AT, REACTOR_SIZE[1], r.reactor.share), (COOLANT_PUMP_AT, 1.2, r.pump.share), (JUNCTION_BOX_AT, JUNCTION_BOX_SIZE[1], r.junction.share)];
-    for (i, (at, lift, share)) in spots.into_iter().enumerate() {
-        let Some(every) = smoke_every(smoke_level(share)) else {
-            em.smoke[i] = 0.0;
-            continue;
-        };
-        em.smoke[i] += dt;
-        if em.smoke[i] >= every {
-            em.smoke[i] = 0.0;
-            if let Some((p, up)) = area.ground(&planet, at, lift) {
-                let seed = (t * 1000.0) as u64 ^ (i as u64) << 40;
-                spawn_particle(&mut commands, &assets, &mut mats, Kind::Smoke, p, jet(up, seed, 1.0, 0.3), 0.0, 0.3, 3.0);
+    if trial.is_none() {
+        let spots = [(REACTOR_AT, REACTOR_SIZE[1], r.reactor.share), (COOLANT_PUMP_AT, 1.2, r.pump.share), (JUNCTION_BOX_AT, JUNCTION_BOX_SIZE[1], r.junction.share)];
+        for (i, (at, lift, share)) in spots.into_iter().enumerate() {
+            let Some(every) = smoke_every(smoke_level(share)) else {
+                em.smoke[i] = 0.0;
+                continue;
+            };
+            em.smoke[i] += dt;
+            if em.smoke[i] >= every {
+                em.smoke[i] = 0.0;
+                if let Some((p, up)) = area.ground(&planet, at, lift) {
+                    let seed = (t * 1000.0) as u64 ^ (i as u64) << 40;
+                    spawn_particle(&mut commands, &assets, &mut mats, Kind::Smoke, p, jet(up, seed, 1.0, 0.3), 0.0, 0.3, 3.0);
+                }
             }
         }
+    } else {
+        em.smoke = [0.0; 3];
     }
     if let Some(every) = spark_every(r.overvolt, !r.junction.working) {
         // The first burst comes at once (the clock is idle, `INFINITY`, while nothing sparks).
@@ -347,7 +351,11 @@ fn device_fx(time: Res<Time>, items: Res<Items>, planet: Res<PlanetRes>, area: O
     }
 }
 
-fn steam_fx(time: Res<Time>, items: Res<Items>, planet: Res<PlanetRes>, area: Option<Res<DevArea>>, cfg: Res<crate::dev_area::fire::FireConfig>, assets: Option<Res<FxAssets>>, mut mats: ResMut<Assets<StandardMaterial>>, mut em: ResMut<Emitters>, mut commands: Commands) {
+fn steam_fx(time: Res<Time>, items: Res<Items>, planet: Res<PlanetRes>, area: Option<Res<DevArea>>, trial: Option<Res<crate::living_ship::LivingShipTrial>>, cfg: Res<crate::dev_area::fire::FireConfig>, assets: Option<Res<FxAssets>>, mut mats: ResMut<Assets<StandardMaterial>>, mut em: ResMut<Emitters>, mut commands: Commands) {
+    if trial.is_some() {
+        em.steam = 0.0;
+        return;
+    }
     let (Some(news), Some(area), Some(assets)) = (items.fire.as_ref(), area.as_deref(), assets) else { return };
     em.steam += time.delta_secs_f64();
     if em.steam < 0.12 {

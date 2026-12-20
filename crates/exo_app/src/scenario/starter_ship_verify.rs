@@ -225,6 +225,62 @@ pub(super) fn open_service_door(s: &mut Vec<Step>, tag: &'static str) {
     s.push(super::starter_ship_mech::wait_leaf("service door open", Which::Door, device_core::leaf::Motion::Open, DOOR_TRAVEL_S + 1.0));
 }
 
+/// Grab through the closed service door (#368 note): the medium case is put forward of the
+/// closed door (direct state change), the walker looks at it from the bay side. Observed only.
+fn grab_through_closed_door(s: &mut Vec<Step>) {
+    s.push(go_to("door probe: into the bay", |w| anchor(w, "cargo_bay") + DVec3::Z * 3.0, 0.6));
+    s.push(go_to("door probe: aft of the closed service door", |w| anchor(w, "door_service") + DVec3::Z * 1.5, 0.4));
+    s.push(Box::new(|w, c| {
+        let mut v: Vec<(Entity, usize)> = w.query::<(Entity, &Crate)>().iter(w).filter(|(_, k)| !k.item).map(|(e, k)| (e, k.size)).collect();
+        v.sort_by_key(|x| std::cmp::Reverse(x.1));
+        let Some(&(e, _)) = v.first() else {
+            note(c, "SKIP door probe: no case".into());
+            return true;
+        };
+        let k = w.get::<Crate>(e).unwrap();
+        c.p.insert("probe_pos", k.body.pos);
+        c.v.insert("probe_ship", k.ship.is_some() as u8 as f64);
+        c.v.insert("probe_e", e.to_bits() as f64);
+        let at = anchor(w, "reactor_service") - DVec3::Z * 0.5;
+        put_case(w, e, at);
+        shortcut(c, "door probe: largest case put in the reactor space, forward of the closed service door (Crate state set)");
+        true
+    }));
+    s.push(wait(0.5));
+    s.push(Box::new(|w, c| {
+        let Some(&bits) = c.v.get("probe_e") else { return true };
+        let e = Entity::from_bits(bits as u64);
+        let at = super::cargo::crate_world_pos(w, e);
+        super::cargo::look_at(w, at);
+        true
+    }));
+    s.push(wait(0.3));
+    s.push(Box::new(|w, c| {
+        let Some(&bits) = c.v.get("probe_e") else { return true };
+        let e = Entity::from_bits(bits as u64);
+        let prompt = super::cargo::prompt(w);
+        let door = w.resource::<crate::starter_ship::mechanisms::Mechanisms>().door.and_then(|d| w.get::<crate::starter_ship::mechanisms::Mechanism>(d)).map(|m| format!("{:?}", m.leaf.motion())).unwrap_or_else(|| "none".into());
+        let through = !prompt.is_empty();
+        note(c, format!("OBSERVE door probe: door {door}, prompt looking at the case behind it: \"{prompt}\""));
+        if through {
+            note(c, "FINDING door probe: the case behind the closed service door is offered for grabbing (no line of sight in the grab check). TODO(#368/#371)".into());
+        }
+        // Put it back where it was.
+        let (pos, on_ship) = (c.p["probe_pos"], c.v["probe_ship"] == 1.0);
+        let ship = ship_e(w);
+        if let Some(mut k) = w.get_mut::<Crate>(e) {
+            k.ship = on_ship.then_some(ship);
+            k.body.pos = pos;
+            k.body.vel = DVec3::ZERO;
+        }
+        shortcut(c, "door probe: case put back (Crate state set)");
+        true
+    }));
+    s.push(wait(0.5));
+    s.push(go_to("door probe: back to the ramp head", ramp_head, 0.5));
+    s.push(go_to("door probe: down to the apron", |w| ramp_foot(w, 3.0), 0.6));
+}
+
 /// Walk halfway up the ramp, turn back to the foot, then the normal route boards. With a moving
 /// ramp (#368, a `Usable` named like a ramp) it also raises the ramp with the walker on it.
 fn ramp_retry(s: &mut Vec<Step>) {
@@ -448,6 +504,7 @@ pub(super) fn verify_steps(s: &mut Vec<Step>) {
     super::starter_ship::walk_steps(s);
     // The ramp is down after the walk: halfway up, turn, back to the foot.
     ramp_retry(s);
+    grab_through_closed_door(s);
     s.push(outside_with_gravity("rot: after the walk"));
     s.push(audit_step("rot: after the walk", log.clone()));
     board_to_helm(s, "rot");

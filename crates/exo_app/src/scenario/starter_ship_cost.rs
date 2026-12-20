@@ -27,11 +27,26 @@ fn counts(w: &mut World) -> String {
     let mesh_ents = w.query_filtered::<(), With<Mesh3d>>().iter(w).count();
     let meshes = w.get_resource::<Assets<Mesh>>().map(|a| a.len().to_string()).unwrap_or("n/a".into());
     let mats = w.get_resource::<Assets<StandardMaterial>>().map(|a| a.len().to_string()).unwrap_or("n/a".into());
+    // The ship's own share: mesh entities under the ship and the distinct materials they use.
+    let (mut ship_meshes, mut ship_mats) = (0usize, std::collections::HashSet::new());
+    let mut stack = vec![e];
+    while let Some(x) = stack.pop() {
+        if w.get::<Mesh3d>(x).is_some() {
+            ship_meshes += 1;
+        }
+        if let Some(m) = w.get::<MeshMaterial3d<StandardMaterial>>(x) {
+            ship_mats.insert(m.0.id());
+        }
+        if let Some(ch) = w.get::<Children>(x) {
+            stack.extend(ch.iter());
+        }
+    }
+    let n_mats = ship_mats.len();
     let (parked, grounded) = w.get::<Ship>(e).map(|s| (s.parked, s.grounded)).unwrap_or_default();
     let body = w.get::<RigidBody>(e).map(|b| format!("{b:?}")).unwrap_or("none".into());
     let agl = above_ground(w);
     let rss = crate::perf::rss_mb().map(|m| format!("{m:.0}")).unwrap_or("n/a".into());
-    format!("entities {ents}, colliders {colliders} (ship {ship_colliders}), cases {crates}, mesh entities {mesh_ents}, mesh assets {meshes}, material assets {mats}, rss {rss} MB | ship {body}, parked {parked}, grounded {grounded}, {agl:.2} m above ground")
+    format!("entities {ents}, colliders {colliders} (ship {ship_colliders}), cases {crates}, mesh entities {mesh_ents}, mesh assets {meshes}, material assets {mats}, ship mesh entities {ship_meshes} with {n_mats} materials, rss {rss} MB | ship {body}, parked {parked}, grounded {grounded}, {agl:.2} m above ground")
 }
 
 /// One measured leg: `input` runs every tick (`c.t`), frames are collected for `secs`.
@@ -63,6 +78,8 @@ fn leg(name: &'static str, secs: f64, input: fn(&mut World, f64)) -> Step {
 }
 
 pub(super) fn cost_steps(s: &mut Vec<Step>, windowed: bool) {
+    // A window run here is for the counts (lavapipe timings mean nothing): short legs.
+    let leg_s = if windowed { 4.0 } else { LEG_S };
     s.push(Box::new(move |w, c| {
         w.resource_mut::<FrameSpikes>().keep_all = true;
         let f = ship_frame_of(w);
@@ -72,7 +89,7 @@ pub(super) fn cost_steps(s: &mut Vec<Step>, windowed: bool) {
         note(c, format!("COST ship: {} | build: debug, dynamic, {} | {}", if trial { "starter hull (--trial=starter_ship)" } else { "original Kackfass-1 cabin (normal start)" }, if windowed { "windowed, lavapipe software Vulkan (render cost not representative)" } else { "headless (no rendering)" }, counts(w)));
         true
     }));
-    s.push(leg("cost: warm-up", WARM_S, |_, _| {}));
+    s.push(leg("cost: warm-up", if windowed { 20.0 } else { WARM_S }, |_, _| {}));
     // Same shortcut on both ships: the walker set at the helm's stand spot, then F.
     s.push(Box::new(|w, c| {
         let e = ship_e(w);
@@ -97,7 +114,7 @@ pub(super) fn cost_steps(s: &mut Vec<Step>, windowed: bool) {
         check(c, seated, format!("cost: seated {seated}"));
         true
     }));
-    s.push(leg("cost: seated at rest", LEG_S, |_, _| {}));
+    s.push(leg("cost: seated at rest", leg_s, |_, _| {}));
     s.push(hold_until("cost: climb to 150 m (Space + Shift)", &[KeyCode::Space, KeyCode::ShiftLeft], 60.0, |w| above_ground(w) > 150.0));
     s.push(leg("cost: forward flight (W)", LEG_S, |w, t| keys(w, &[KeyCode::KeyW], t < LEG_S - 0.1)));
     s.push(hold_until("cost: brake (X)", &[KeyCode::KeyX], 40.0, |w| ship_vel(w).length() < 0.5));
@@ -113,7 +130,7 @@ pub(super) fn cost_steps(s: &mut Vec<Step>, windowed: bool) {
         w.get::<Ship>(e).unwrap().grounded || above_ground(w) < 0.3
     }));
     s.push(wait(3.0));
-    s.push(leg("cost: at rest after the return", LEG_S, |_, _| {}));
+    s.push(leg("cost: at rest after the return", leg_s, |_, _| {}));
     s.push(Box::new(|_, c| {
         note(c, "COST caveat: debug build on a shared NAS (load 5-8 on 8 cores): compare only runs from the same session, repeat for spread; GPU time UNKNOWN (no GPU here)".into());
         true

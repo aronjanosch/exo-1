@@ -346,7 +346,8 @@ pub(super) fn steps(s: &mut Vec<Step>, shot: &dyn Fn(&'static str) -> Step, shot
     // carry legs stay on the ground.
     carry(s, "case: down the ramp", |w| ramp_point(w, 7.0) - DVec3::Y * ramp_point(w, 7.0).y + DVec3::X * 2.5, false);
     // Aboard with the ramp down; the pilot may not lift off.
-    s.push(go_to("bay centre", |w| anchor(w, "cargo_bay") + DVec3::Z * 3.0, 0.6));
+    s.push(go_to("to the ramp foot (2)", |w| ramp_point(w, 4.3) - DVec3::Y * ramp_point(w, 4.3).y, 0.5));
+    s.push(go_to("up the ramp into the bay", |w| anchor(w, "cargo_bay") + DVec3::Z * 3.0, 0.6));
     s.push(go_to("bay to stair foot", |w| anchor(w, "stair_foot"), 0.5));
     s.push(go_to("up the stair", |w| anchor(w, "stair_top"), 0.5));
     s.push(go_to("to the helm", |w| anchor(w, "seat_stand"), 0.4));

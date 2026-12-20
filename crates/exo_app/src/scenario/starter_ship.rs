@@ -14,6 +14,12 @@ pub(crate) fn anchor(w: &World, name: &str) -> DVec3 {
     w.resource::<StarterShip>().geo.anchor(name).at
 }
 
+/// An anchor the manifest may not have (route waypoints added with the Blender hull); `fallback` else.
+pub(crate) fn anchor_or(w: &World, name: &str, fallback: &str) -> DVec3 {
+    let g = &w.resource::<StarterShip>().geo;
+    g.anchors.get(name).map_or_else(|| g.anchor(fallback).at, |a| a.at)
+}
+
 fn in_ship(w: &mut World) -> bool {
     let e = ship_e(w);
     with_player(w, |p| p.ship == Some(e))
@@ -201,7 +207,8 @@ pub(super) fn flight_steps(s: &mut Vec<Step>) {
         true
     }));
     s.extend(tap_f("leave the helm in flight", false));
-    s.push(go_to("helm to the mess window (flying)", |w| anchor(w, "mess"), 0.7));
+    s.push(go_to("helm to the bridge portal (flying)", |w| anchor_or(w, "bridge_portal", "seat_stand"), 0.6));
+    s.push(go_to("portal to the mess window (flying)", |w| anchor(w, "mess"), 0.7));
     s.push(expect_deck("mess in flight", "main"));
     s.push(Box::new(|w, c| {
         let drift = ship_frame_of(w).origin.distance(c.p["hover_at"]);

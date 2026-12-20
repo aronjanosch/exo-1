@@ -223,6 +223,9 @@ pub(super) fn steps(s: &mut Vec<Step>, shot: &dyn Fn(&'static str) -> Step) {
         s.push(look(at));
         s.push(wait(0.15));
         s.push(shot(tag));
+        // Hold the view: a software-rendered frame lags several ticks behind the script.
+        s.push(look(at));
+        s.push(wait(0.6));
     };
     s.push(Box::new(|w, c| {
         let (r, d) = (mech(w, Which::Ramp), mech(w, Which::Door));

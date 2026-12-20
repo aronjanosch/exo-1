@@ -40,6 +40,7 @@ A co-op crew game in Rust with Bevy: friends run one walkable ship together, eac
 - Several sessions at once (a lane each) or a playtest round across them: skill `exo-orchestrate`.
 - A room of the ship, from idea or dictation to a player journal and a walkthrough station: skill `exo-room-journey`.
 - Finishing any piece of work (push, run check, cleanup, report): skill `exo-handover`.
+- Before handing a gameplay round to human testers, follow the concept repo's `docs/design/playtest-review.md`. Coding agents report matched runs, in-game views and performance evidence on the integration issue. The Game Director reviews what changed and records predictions separately from player instructions. Flag missing evidence. Keep feel observations out of automated gates.
 - Test what breaks the game: a crash, a desync, a NaN, lost data (save, items), a broken rule (authority, reach, state machine), physics that blows up. A scripted scenario that drives the game through the `Controls` resource covers what crosses crates, without a window. Feel, tuning values, layout and config get no test: the initiator judges them in play, and a test that goes red on a change that plays better is deleted.
 - Bevy and Avian change their API in every release. Look up names and signatures in `~/.cargo/registry/src/*/` (`bevy*-<version>/`, `avian3d-<version>/`) and the Bevy examples there before you write code; trust the source over memory of older versions.
 
@@ -49,7 +50,7 @@ New dependencies, CI, `.cargo/`, `build.rs`, `unsafe`, networking, spawning proc
 
 ## Style
 
-- Simple look, best runtime performance. Assets we ship are original or CC0 (fonts may also be SIL OFL, with their `OFL.txt` beside them); foreign test material is listed in the concept repo's `docs/BORROWED.md`.
+- Prioritize a physical, responsive world. Show important state changes on the object itself. Use simple, playful forms and measure rendering cost in play. Assets we ship are original or CC0 (fonts may also be SIL OFL, with their `OFL.txt` beside them); foreign test material is listed in the concept repo's `docs/BORROWED.md`.
 - Comments give the reason a reader cannot see in the code (why, units, source). History lives in git and issues.
 - Invented names in content, tests and issues; no personal data.
 - This repo is public: issues, PRs and commits describe mechanics in our own words and point to the private concept repo for material from other games (configs, number tables, screenshots).

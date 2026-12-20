@@ -68,9 +68,18 @@ fn track(w: &mut World, c: &mut Ctx) {
     if !pos.is_finite() || !vel.is_finite() || !cond.is_finite() {
         c.v.insert("nan", 1.0);
     }
-    if let (Some(&p0), Some(&v0)) = (c.p.get("small_prev"), c.p.get("small_vel")) {
-        let jump = pos.distance(p0 + v0 * c.dt);
+    let was_in = c.v.get("inside").copied().unwrap_or(0.0) == 1.0;
+    // In the cabin both ticks: against the deck (a ship that changes speed sharply would show as a
+    // jump in the world); across a hand-over or outside: in the world.
+    let local = w.get::<Crate>(e).filter(|c| c.ship.is_some()).map(|c| (c.body.pos, c.body.vel));
+    let prev = if inside && was_in { (c.p.get("small_lprev"), c.p.get("small_lvel")) } else { (c.p.get("small_prev"), c.p.get("small_vel")) };
+    let now = if inside && was_in { local.unwrap().0 } else { pos };
+    if let (Some(&p0), Some(&v0)) = prev {
+        let jump = now.distance(p0 + v0 * c.dt);
         if c.v.get("snap").copied().unwrap_or(0.0) == 0.0 {
+            if jump > 0.1 {
+                println!("JUMP small case {:.0} mm in '{}' (inside {inside}, was {was_in})", jump * 1e3, c.phase);
+            }
             c.v.insert("max_jump", c.v.get("max_jump").copied().unwrap_or(0.0).max(jump));
         }
     }
@@ -79,6 +88,10 @@ fn track(w: &mut World, c: &mut Ctx) {
         *c.v.entry(if inside { "boardings" } else { "exits" }).or_insert(0.0) += 1.0;
     }
     c.v.insert("inside", inside as u8 as f64);
+    if let Some((lp, lv)) = local {
+        c.p.insert("small_lprev", lp);
+        c.p.insert("small_lvel", lv);
+    }
     c.p.insert("small_prev", pos);
     c.p.insert("small_vel", vel);
 }
@@ -254,7 +267,18 @@ fn to_helm(s: &mut Vec<Step>, tag: &'static str) {
     s.push(walk_to("to the helm", |w| anchor(w, "seat_stand"), 0.4, 25.0));
 }
 
-pub fn steps(s: &mut Vec<Step>) {
+/// Window runs: a screenshot (PNG in `dir`), nothing headless.
+fn snap(dir: &std::path::Path, windowed: bool, tag: &'static str) -> Step {
+    let dir = dir.to_path_buf();
+    step(move |w, c| {
+        shot(w, c, &dir, windowed, tag);
+        true
+    })
+}
+
+pub fn steps(s: &mut Vec<Step>, dir: &std::path::Path, windowed: bool) {
+    // Window runs give the renderer a moment after each view change before the picture.
+    let pause = if windowed { 1.5 } else { 0.0 };
     // --- Setup: the two apron cases and the clamp.
     s.push(Box::new(|w, c| {
         let (sm, md) = (case_e(w, "case_small"), case_e(w, "case_medium"));
@@ -298,6 +322,8 @@ pub fn steps(s: &mut Vec<Step>) {
     s.push(wait_t(0.5));
     // --- Carry it up the ramp into the bay.
     s.push(walk_to("carry: to the ramp foot", ramp_foot, 0.6, 20.0));
+    s.push(wait_t(pause));
+    s.push(snap(dir, windowed, "carry-case-at-ramp-foot"));
     s.push(walk_to("carry: up the ramp into the bay", |w| anchor(w, "cargo_bay") + DVec3::Z * 3.0, 0.6, 20.0));
     s.push(wait_t(0.5));
     s.push(step(|w, c| {
@@ -331,6 +357,8 @@ pub fn steps(s: &mut Vec<Step>) {
         true
     }));
     // --- Secure it in the clamp (F).
+    // Round the stair's foot (its rail closes the side toward the clamp).
+    s.push(walk_to("carry: back into the bay's middle", |w| anchor(w, "cargo_bay") + DVec3::Z * 3.0, 0.6, 15.0));
     s.push(walk_to("carry: to the clamp", clamp_spot, 0.35, 20.0));
     s.push(step(|w, _| {
         look_at_clamp(w);
@@ -359,6 +387,15 @@ pub fn steps(s: &mut Vec<Step>) {
         false
     }));
 
+    s.push(wait_t(pause));
+    s.push(snap(dir, windowed, "clamp-locked-close"));
+    s.push(walk_to("view: to the ramp head", |w| { let h = w.resource::<StarterShip>().geo.anchor("ramp_hinge"); h.at - h.forward * 0.6 }, 0.4, 20.0));
+    s.push(step(|w, _| {
+        look_at_clamp(w);
+        true
+    }));
+    s.push(wait_t(pause));
+    s.push(snap(dir, windowed, "clamp-locked-from-ramp-head"));
     // --- The medium case: the loose control. Carry it in; the occupied clamp refuses it.
     s.push(walk_to("out for the medium case: ramp head", |w| { let h = w.resource::<StarterShip>().geo.anchor("ramp_hinge"); h.at - h.forward * 1.0 }, 0.5, 20.0));
     s.push(walk_to("down the ramp", ramp_out, 0.6, 20.0));
@@ -430,10 +467,15 @@ pub fn steps(s: &mut Vec<Step>) {
         with_ship(w, |s| s.sc.modes.grav_comp = true);
         true
     }));
+    s.push(step(|w, c| {
+        c.p.insert("takeoff_at", ship_frame_of(w).origin);
+        true
+    }));
     s.push(manoeuvre("take-off (Space)", &[KeyCode::Space], 8.0, 2.0, |w| ship_agl(w) > 25.0));
-    s.push(manoeuvre("forward run (W + Shift)", &[KeyCode::KeyW, KeyCode::ShiftLeft], 4.0, 0.0, never));
+    // Short runs out and back, so the landing is on the plot's flat again (35 m radius).
+    s.push(manoeuvre("forward run (W)", &[KeyCode::KeyW], 1.0, 0.0, never));
     s.push(manoeuvre("hard brake (X)", &[KeyCode::KeyX], 8.0, 2.0, speed_below));
-    s.push(manoeuvre("back run (S + Shift)", &[KeyCode::KeyS, KeyCode::ShiftLeft], 4.0, 0.0, never));
+    s.push(manoeuvre("back run (S)", &[KeyCode::KeyS], 1.0, 0.0, never));
     s.push(manoeuvre("hard brake back (X)", &[KeyCode::KeyX], 8.0, 2.0, speed_below));
     s.push(manoeuvre("roll left (Q)", &[KeyCode::KeyQ], 2.0, 0.5, never));
     s.push(manoeuvre("roll right (E)", &[KeyCode::KeyE], 4.0, 0.5, never));
@@ -444,7 +486,10 @@ pub fn steps(s: &mut Vec<Step>) {
         let f = ship_frame_of(w);
         let tilt = (f.rot * DVec3::Y).angle_between(planet(w).up(f.origin)).to_degrees();
         let moved = c.v.get("loose_moved_max").copied().unwrap_or(0.0);
-        check(c, agl < 0.6 && tilt < 8.0, format!("flight: landed ({agl:.2} m above ground, tilt {tilt:.1} deg)"));
+        let up = planet(w).up(f.origin);
+        let d = f.origin - c.p["takeoff_at"];
+        let off = (d - up * d.dot(up)).length();
+        check(c, agl < 0.6 && tilt < 8.0, format!("flight: landed ({agl:.2} m above ground, tilt {tilt:.1} deg, {off:.1} m from the take-off spot)"));
         let line = format!("TRACE loose control: largest displacement against the deck over all manoeuvres {:.1} mm ({})", moved * 1e3, if moved > 0.01 { "it moved" } else { "it did not move" });
         println!("{line}");
         c.report.push(line);
@@ -456,6 +501,7 @@ pub fn steps(s: &mut Vec<Step>) {
     // --- Back to the clamp; release (F), a duplicate release (direct), pick up (F).
     s.push(walk_to("landed: to the gallery", |w| anchor(w, "stair_top") - DVec3::Z * 1.0, 0.5, 25.0));
     s.push(walk_to("landed: down the stair", |w| anchor(w, "stair_foot") + DVec3::Z * 0.6, 0.5, 20.0));
+    s.push(walk_to("landed: into the bay's middle", |w| anchor(w, "cargo_bay") + DVec3::Z * 3.0, 0.6, 15.0));
     s.push(walk_to("landed: to the clamp", clamp_spot, 0.35, 20.0));
     s.extend(f_on("small", "release: F releases the small case", true, |w, e| !secured(w, e)));
     s.push(step(|w, c| {
@@ -473,6 +519,8 @@ pub fn steps(s: &mut Vec<Step>) {
         check(c, restraint(w) == RestraintState::Empty && !secured(w, e) && n == c.v["count_before"], format!("duplicate release (direct): nothing changes, {n} crates"));
         true
     }));
+    s.push(wait_t(pause));
+    s.push(snap(dir, windowed, "clamp-released"));
     s.extend(f_on("small", "unload: F picks the released case up", false, is_held));
     s.push(wait_t(0.3));
     // --- Carry it out onto the ground.

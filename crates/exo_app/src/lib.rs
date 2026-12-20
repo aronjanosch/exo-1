@@ -253,11 +253,11 @@ impl Options {
     pub fn living_ship_active(&self) -> Option<living_ship::LivingShipMode> {
         self.living_ship.or_else(|| {
             let name = self.scenario.as_deref()?;
-            if name.starts_with("living_ship") {
+            if name.starts_with("living_ship") && name != "living_ship_perf_base" {
                 Some(match name {
                     "living_ship_stalled" => living_ship::LivingShipMode::Stalled,
                     "living_ship_fire" => living_ship::LivingShipMode::Fire,
-                    "living_ship_playback" => living_ship::LivingShipMode::Playback,
+                    "living_ship_playback" | "living_ship_motion" => living_ship::LivingShipMode::Playback,
                     _ => living_ship::LivingShipMode::Calm,
                 })
             } else {

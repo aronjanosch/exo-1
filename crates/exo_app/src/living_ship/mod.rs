@@ -61,6 +61,7 @@ pub fn plugin(app: &mut App) {
             sync_authoritative_contract,
         )
             .chain()
+            .after(crate::scenario::run_script)
             .in_set(crate::phases::Fx::Input),
     );
 
@@ -267,11 +268,14 @@ fn initialize_and_reset_trial(
         }
     }
 
-    // Step briefly in-place to settle initial speed for Calm/Playback/Fire; keep Stalled flow at 0.
-    let settle_steps = if mode == LivingShipMode::Stalled { 5 } else { 180 };
+    // Step briefly in-place to settle initial speed for Calm/Playback/Fire so LOW starts at
+    // genuine settled LOW (~0.50, past `pump_run_down_s = 12 s`), while Stalled keeps 0 flow.
+    let settle_steps = if mode == LivingShipMode::Stalled { 5 } else { 780 };
     for _ in 0..settle_steps {
         let _ = sim.room.step(1.0 / 60.0, reactor_core::Input::auto());
     }
+    // Keep tank full after settling so every run starts from a clean 100 % tank baseline.
+    sim.room.pump_mut().set_tank(100.0);
 
     // 5. Ignite repeatable fire away from the exit if in Fire mode.
     *air = fresh_air;
@@ -397,12 +401,18 @@ fn classify_lamp(mode: PumpMode, flow: f64, powered: bool) -> PumpLampState {
 }
 
 /// Syncs authoritative simulation facts into shared read-only contract resources every fixed tick.
+/// Emits `ActionCueKind::DoorMoved` once on authoritative door transitions (never on reset).
 fn sync_authoritative_contract(
+    trial: Res<LivingShipTrial>,
+    planet: Res<PlanetRes>,
+    area: Res<DevArea>,
     door: Res<EngineDoor>,
     slabs: Query<&Slab>,
     sim: Res<ReactorSim>,
     mut door_obs: ResMut<DoorObserved>,
     mut pump_state: ResMut<PumpControlState>,
+    mut cues_out: MessageWriter<ActionCue>,
+    mut prev_door: Local<Option<(u64, bool)>>,
 ) {
     let openness = slabs
         .iter()
@@ -411,6 +421,22 @@ fn sync_authoritative_contract(
         .unwrap_or(if door.open { 1.0 } else { 0.0 });
     door_obs.open = door.open;
     door_obs.openness = openness;
+
+    let run_id = trial.run.run_id;
+    if let Some((prev_run, was_open)) = *prev_door {
+        if prev_run == run_id && was_open != door.open {
+            let world_pos = area.ground(&planet, DOOR_AT, 1.5).map(|(p, _)| p);
+            cues_out.write(ActionCue {
+                run_id,
+                tick: trial.run.current_tick,
+                sim_s: trial.run.current_sim_s,
+                kind: ActionCueKind::DoorMoved { open: door.open },
+                world_pos,
+                accepted: true,
+            });
+        }
+    }
+    *prev_door = Some((run_id, door.open));
 
     let mode = sim.room.pump().mode();
     let flow = sim.room.flow();
@@ -428,6 +454,5 @@ fn sync_authoritative_contract(
     pump_state.powered = powered;
     pump_state.stalled = mode != PumpMode::Off && flow < 0.08;
     pump_state.lamp_state = classify_lamp(mode, flow, powered);
-    // Needle follows real flow; #360 refines smoothing/mechanics on top of this authoritative value.
-    pump_state.needle_flow = flow.clamp(0.0, 1.0) as f32;
+    // `needle_flow`, `lever_angle_rad`, `handle_world_pos` and `operator` are owned by `controls.rs`.
 }

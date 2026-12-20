@@ -886,13 +886,22 @@ fn bind_control_nodes(
                     "FlowNeedlePivot" => handles.needle_pivot = Some(e),
                     "StatusLamp" => {
                         handles.status_lamp = Some(e);
-                        if handles.lamp_material.is_none()
-                            && let Ok(mm) = mesh_mats.get(e)
-                            && let Some(base) = mats.get(&mm.0).cloned()
-                        {
-                            let h = mats.add(base);
-                            commands.entity(e).insert(MeshMaterial3d(h.clone()));
-                            handles.lamp_material = Some(h);
+                        if handles.lamp_material.is_none() {
+                            // Bevy glTF places `MeshMaterial3d` on child primitive entities under the named node.
+                            let mut sub = vec![e];
+                            while let Some(cur) = sub.pop() {
+                                if let Ok(mm) = mesh_mats.get(cur)
+                                    && let Some(base) = mats.get(&mm.0).cloned()
+                                {
+                                    let h = mats.add(base);
+                                    commands.entity(cur).insert(MeshMaterial3d(h.clone()));
+                                    handles.lamp_material = Some(h);
+                                    break;
+                                }
+                                if let Ok(kids) = children.get(cur) {
+                                    sub.extend(kids.iter());
+                                }
+                            }
                         }
                     }
                     _ => {}

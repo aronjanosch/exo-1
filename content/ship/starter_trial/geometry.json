@@ -1,0 +1,776 @@
+{
+ "_comment": "Starter-ship trial geometry (#365). Written by art/starter_ship/proxy_geometry.py (proxy) or art/starter_ship/hull.py (Blender). Format: content/ship/starter_trial/README.md. Do not edit by hand.",
+ "version": 1,
+ "source": "proxy",
+ "main_deck": 4.1,
+ "lower_deck": 1.2,
+ "model": null,
+ "boxes": [
+  {
+   "name": "lower_floor",
+   "centre": [
+    0.0,
+    1.075,
+    6.0
+   ],
+   "size": [
+    7.2,
+    0.25,
+    16.0
+   ],
+   "kind": "floor",
+   "colour": "floor",
+   "draw": true
+  },
+  {
+   "name": "main_floor",
+   "centre": [
+    0.0,
+    3.975,
+    -4.7
+   ],
+   "size": [
+    7.2,
+    0.25,
+    18.6
+   ],
+   "kind": "floor",
+   "colour": "floor",
+   "draw": true
+  },
+  {
+   "name": "side_port_aft",
+   "centre": [
+    -3.725,
+    4.05,
+    6.625
+   ],
+   "size": [
+    0.25,
+    6.2,
+    15.25
+   ],
+   "kind": "wall",
+   "colour": "hull",
+   "draw": true
+  },
+  {
+   "name": "side_port_lower",
+   "centre": [
+    -3.725,
+    2.4,
+    -1.625
+   ],
+   "size": [
+    0.25,
+    2.9,
+    1.25
+   ],
+   "kind": "wall",
+   "colour": "hull",
+   "draw": true
+  },
+  {
+   "name": "side_port_fwd",
+   "centre": [
+    -3.725,
+    5.5,
+    -10.125
+   ],
+   "size": [
+    0.25,
+    3.3,
+    8.25
+   ],
+   "kind": "wall",
+   "colour": "hull",
+   "draw": true
+  },
+  {
+   "name": "side_port_sill",
+   "centre": [
+    -3.725,
+    4.425,
+    -3.5
+   ],
+   "size": [
+    0.25,
+    1.15,
+    5.0
+   ],
+   "kind": "wall",
+   "colour": "hull",
+   "draw": true
+  },
+  {
+   "name": "side_port_head",
+   "centre": [
+    -3.725,
+    6.675,
+    -3.5
+   ],
+   "size": [
+    0.25,
+    0.95,
+    5.0
+   ],
+   "kind": "wall",
+   "colour": "hull",
+   "draw": true
+  },
+  {
+   "name": "window_mess",
+   "centre": [
+    -3.725,
+    5.6,
+    -3.5
+   ],
+   "size": [
+    0.05,
+    1.2,
+    5.0
+   ],
+   "kind": "glass",
+   "colour": "glass",
+   "draw": true
+  },
+  {
+   "name": "side_stbd_aft",
+   "centre": [
+    3.725,
+    4.05,
+    6.125
+   ],
+   "size": [
+    0.25,
+    6.2,
+    16.25
+   ],
+   "kind": "wall",
+   "colour": "hull",
+   "draw": true
+  },
+  {
+   "name": "side_stbd_fwd",
+   "centre": [
+    3.725,
+    5.5,
+    -8.125
+   ],
+   "size": [
+    0.25,
+    3.3,
+    12.25
+   ],
+   "kind": "wall",
+   "colour": "hull",
+   "draw": true
+  },
+  {
+   "name": "roof",
+   "centre": [
+    0.0,
+    7.025,
+    0.0
+   ],
+   "size": [
+    7.7,
+    0.25,
+    28.5
+   ],
+   "kind": "roof",
+   "colour": "hull",
+   "draw": true
+  },
+  {
+   "name": "bow_sill",
+   "centre": [
+    0.0,
+    4.55,
+    -14.125
+   ],
+   "size": [
+    7.2,
+    0.9,
+    0.25
+   ],
+   "kind": "wall",
+   "colour": "hull",
+   "draw": true
+  },
+  {
+   "name": "bow_lintel",
+   "centre": [
+    0.0,
+    6.65,
+    -14.125
+   ],
+   "size": [
+    7.2,
+    0.5,
+    0.25
+   ],
+   "kind": "wall",
+   "colour": "hull",
+   "draw": true
+  },
+  {
+   "name": "window_bridge",
+   "centre": [
+    0.0,
+    5.7,
+    -14.125
+   ],
+   "size": [
+    7.2,
+    1.4,
+    0.05
+   ],
+   "kind": "glass",
+   "colour": "glass",
+   "draw": true
+  },
+  {
+   "name": "lower_fwd_wall",
+   "centre": [
+    0.0,
+    2.525,
+    -2.125
+   ],
+   "size": [
+    7.2,
+    2.65,
+    0.25
+   ],
+   "kind": "wall",
+   "colour": "hull",
+   "draw": true
+  },
+  {
+   "name": "belly_fwd",
+   "centre": [
+    0.0,
+    3.7,
+    -8.25
+   ],
+   "size": [
+    7.7,
+    0.3,
+    12.0
+   ],
+   "kind": "wall",
+   "colour": "hull",
+   "draw": true
+  },
+  {
+   "name": "stern_port",
+   "centre": [
+    -2.7,
+    4.05,
+    14.125
+   ],
+   "size": [
+    2.3,
+    5.7,
+    0.25
+   ],
+   "kind": "wall",
+   "colour": "hull",
+   "draw": true
+  },
+  {
+   "name": "stern_stbd",
+   "centre": [
+    2.7,
+    4.05,
+    14.125
+   ],
+   "size": [
+    2.3,
+    5.7,
+    0.25
+   ],
+   "kind": "wall",
+   "colour": "hull",
+   "draw": true
+  },
+  {
+   "name": "stern_head",
+   "centre": [
+    0.0,
+    5.7,
+    14.125
+   ],
+   "size": [
+    3.1,
+    2.4,
+    0.25
+   ],
+   "kind": "wall",
+   "colour": "hull",
+   "draw": true
+  },
+  {
+   "name": "bulkhead_port",
+   "centre": [
+    -2.2,
+    2.525,
+    4.0
+   ],
+   "size": [
+    2.8,
+    2.65,
+    0.2
+   ],
+   "kind": "wall",
+   "colour": "inner",
+   "draw": true
+  },
+  {
+   "name": "bulkhead_stbd",
+   "centre": [
+    0.975,
+    2.525,
+    4.0
+   ],
+   "size": [
+    0.35,
+    2.65,
+    0.2
+   ],
+   "kind": "wall",
+   "colour": "inner",
+   "draw": true
+  },
+  {
+   "name": "bulkhead_head",
+   "centre": [
+    0.0,
+    3.625,
+    4.0
+   ],
+   "size": [
+    1.6,
+    0.45,
+    0.2
+   ],
+   "kind": "wall",
+   "colour": "inner",
+   "draw": true
+  },
+  {
+   "name": "gallery_rail",
+   "centre": [
+    -1.225,
+    4.65,
+    4.6
+   ],
+   "size": [
+    4.75,
+    1.1,
+    0.16
+   ],
+   "kind": "rail",
+   "colour": "accent",
+   "draw": true
+  },
+  {
+   "name": "stair",
+   "centre": [
+    2.4,
+    2.3759,
+    7.4933
+   ],
+   "size": [
+    2.4,
+    0.3,
+    6.7294
+   ],
+   "kind": "stair",
+   "colour": "accent",
+   "draw": true,
+   "rot": [
+    0.243932,
+    0.0,
+    0.0,
+    0.969792
+   ]
+  },
+  {
+   "name": "stair_rail",
+   "centre": [
+    1.15,
+    2.9926,
+    7.8245
+   ],
+   "size": [
+    0.1,
+    1.1,
+    5.5294
+   ],
+   "kind": "rail",
+   "colour": "accent",
+   "draw": true,
+   "rot": [
+    0.243932,
+    0.0,
+    0.0,
+    0.969792
+   ]
+  },
+  {
+   "name": "foot_fwd_p",
+   "centre": [
+    -3.0,
+    1.775,
+    -10.0
+   ],
+   "size": [
+    0.8,
+    3.55,
+    0.8
+   ],
+   "kind": "foot",
+   "colour": "dark",
+   "draw": true
+  },
+  {
+   "name": "foot_aft_p",
+   "centre": [
+    -3.0,
+    0.475,
+    11.0
+   ],
+   "size": [
+    0.8,
+    0.95,
+    0.8
+   ],
+   "kind": "foot",
+   "colour": "dark",
+   "draw": true
+  },
+  {
+   "name": "foot_fwd_s",
+   "centre": [
+    3.0,
+    1.775,
+    -10.0
+   ],
+   "size": [
+    0.8,
+    3.55,
+    0.8
+   ],
+   "kind": "foot",
+   "colour": "dark",
+   "draw": true
+  },
+  {
+   "name": "foot_aft_s",
+   "centre": [
+    3.0,
+    0.475,
+    11.0
+   ],
+   "size": [
+    0.8,
+    0.95,
+    0.8
+   ],
+   "kind": "foot",
+   "colour": "dark",
+   "draw": true
+  },
+  {
+   "name": "helm_console",
+   "centre": [
+    0.0,
+    4.55,
+    -13.55
+   ],
+   "size": [
+    2.0,
+    0.9,
+    0.9
+   ],
+   "kind": "furniture",
+   "colour": "inner",
+   "draw": true
+  }
+ ],
+ "volumes": [
+  {
+   "name": "lower_deck",
+   "min": [
+    -3.6,
+    1.2,
+    -2.0
+   ],
+   "max": [
+    3.6,
+    3.8499999999999996,
+    14.0
+   ]
+  },
+  {
+   "name": "cargo_bay",
+   "min": [
+    -3.6,
+    1.2,
+    4.0
+   ],
+   "max": [
+    3.6,
+    6.8999999999999995,
+    14.0
+   ]
+  },
+  {
+   "name": "main_deck",
+   "min": [
+    -3.6,
+    4.1,
+    -14.0
+   ],
+   "max": [
+    3.6,
+    6.8999999999999995,
+    4.6
+   ]
+  }
+ ],
+ "anchors": {
+  "player_start": {
+   "at": [
+    7.0,
+    0.0,
+    31.0
+   ],
+   "forward": [
+    -0.2,
+    0.0,
+    -1.0
+   ]
+  },
+  "case_small": {
+   "at": [
+    2.6,
+    0.0,
+    22.5
+   ],
+   "forward": [
+    0.0,
+    0.0,
+    -1.0
+   ]
+  },
+  "case_medium": {
+   "at": [
+    -2.8,
+    0.0,
+    22.5
+   ],
+   "forward": [
+    0.0,
+    0.0,
+    -1.0
+   ]
+  },
+  "seat": {
+   "at": [
+    0.0,
+    4.1,
+    -11.8
+   ],
+   "forward": [
+    0.0,
+    0.0,
+    -1.0
+   ]
+  },
+  "seat_stand": {
+   "at": [
+    0.0,
+    4.1,
+    -10.6
+   ],
+   "forward": [
+    0.0,
+    0.0,
+    -1.0
+   ]
+  },
+  "ramp_hinge": {
+   "at": [
+    0.0,
+    1.2,
+    14.25
+   ],
+   "forward": [
+    0.0,
+    0.0,
+    1.0
+   ],
+   "size": [
+    2.9,
+    3.45,
+    0.12
+   ]
+  },
+  "ramp_lowered_deg": {
+   "at": [
+    20.354406398237206,
+    0.0,
+    0.0
+   ]
+  },
+  "ramp_control_outside": {
+   "at": [
+    2.4,
+    0.0,
+    16.2
+   ],
+   "forward": [
+    -1.0,
+    0.0,
+    0.0
+   ]
+  },
+  "ramp_control_inside": {
+   "at": [
+    2.4,
+    2.4,
+    13.85
+   ],
+   "forward": [
+    0.0,
+    0.0,
+    -1.0
+   ]
+  },
+  "door_service": {
+   "at": [
+    0.0,
+    1.2,
+    4.0
+   ],
+   "forward": [
+    0.0,
+    0.0,
+    1.0
+   ],
+   "size": [
+    1.6,
+    2.2,
+    0.12
+   ]
+  },
+  "clamp": {
+   "at": [
+    -2.6,
+    1.2,
+    9.0
+   ],
+   "forward": [
+    1.0,
+    0.0,
+    0.0
+   ]
+  },
+  "window_mess": {
+   "at": [
+    -3.6,
+    5.6,
+    -3.5
+   ],
+   "forward": [
+    -1.0,
+    0.0,
+    0.0
+   ],
+   "size": [
+    5.0,
+    1.2,
+    0.0
+   ]
+  },
+  "window_bridge": {
+   "at": [
+    0.0,
+    6.199999999999999,
+    -14.0
+   ],
+   "forward": [
+    0.0,
+    0.0,
+    -1.0
+   ],
+   "size": [
+    7.2,
+    1.4,
+    0.0
+   ]
+  },
+  "stair_foot": {
+   "at": [
+    2.4,
+    1.2,
+    10.8
+   ],
+   "forward": [
+    0.0,
+    0.0,
+    -1.0
+   ]
+  },
+  "stair_top": {
+   "at": [
+    2.4,
+    4.1,
+    3.8
+   ],
+   "forward": [
+    0.0,
+    0.0,
+    -1.0
+   ]
+  },
+  "mess": {
+   "at": [
+    -2.0,
+    4.1,
+    -3.5
+   ],
+   "forward": [
+    -1.0,
+    0.0,
+    0.0
+   ]
+  },
+  "reactor_service": {
+   "at": [
+    0.0,
+    1.2,
+    0.5
+   ],
+   "forward": [
+    0.0,
+    0.0,
+    -1.0
+   ]
+  },
+  "cargo_bay": {
+   "at": [
+    0.0,
+    1.2,
+    9.0
+   ],
+   "forward": [
+    0.0,
+    0.0,
+    -1.0
+   ]
+  }
+ }
+}

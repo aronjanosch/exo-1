@@ -316,6 +316,7 @@ pub fn crate_step(
     mut stats: ResMut<CargoStats>,
     mut grid: ResMut<LockGrid>,
     mut prev_vel: Local<Option<DVec3>>,
+    grab: Res<crate::grab::Grab>,
     mut crates: Query<(Entity, &mut Crate, Option<&mut Fragile>, Has<Sturdy>, Has<Secured>), (Without<crate::avian_crates::AvianCrate>, Without<crate::items_net::LooseView>)>,
     mut fragile_log: Option<ResMut<FragileLog>>,
     ships: Query<(Entity, &Ship, &Position, &Rotation, &LinearVelocity)>,
@@ -385,7 +386,7 @@ pub fn crate_step(
         };
         c.g = g;
         c.body.step(cfg, &frame, up, g, push + felt, turn, &world, dt);
-        apply_impact(e, c, fragile.as_deref_mut(), sturdy, cfg, dt, time.elapsed_secs_f64(), fragile_log.as_deref_mut());
+        apply_impact(e, c, grab.held.is_some_and(|h| h.crate_e == e), fragile.as_deref_mut(), sturdy, cfg, dt, time.elapsed_secs_f64(), fragile_log.as_deref_mut());
 
         match c.ship {
             None => {

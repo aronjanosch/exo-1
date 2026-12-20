@@ -157,6 +157,7 @@ pub fn avian_post(
     floors: Query<(&ChildOf, &Position, &Rotation, &ColliderTransform), With<CabinFloor>>,
     time: Res<Time>,
     mut fragile_log: Option<ResMut<FragileLog>>,
+    grab: Res<crate::grab::Grab>,
     mut crates: Query<(Entity, &mut Crate, &mut AvianCrate, &Position, &Rotation, &LinearVelocity, Has<Sleeping>, Option<&mut Fragile>, Has<Sturdy>)>,
 ) {
     let Some((ship_e, sp, sr, sv)) = ships.iter().next() else { return };
@@ -172,8 +173,11 @@ pub fn avian_post(
         // `IMPACT_STEP` and ends when the slowing stops (a landing is braked over a few steps by the
         // contact margin). Impact speed is what it lost in between; sliding and the hold lose less.
         c.body.impact = 0.0;
+        let held = grab.held.is_some_and(|h| h.crate_e == e);
         let speed = m.v_pre.length();
         match m.hit {
+            // Held: the hold may drive the crate into geometry; no hit is tracked.
+            _ if held => m.hit = None,
             None if speed > 1e-6 && speed - v.0.dot(m.v_pre / speed) > IMPACT_STEP => m.hit = Some((m.v_pre / speed, speed, v.0.dot(m.v_pre / speed))),
             Some((dir, into, along)) => {
                 let now = v.0.dot(dir);
@@ -186,7 +190,7 @@ pub fn avian_post(
             }
             None => {}
         }
-        apply_impact(e, &mut *c, fragile.as_deref_mut(), sturdy, &tuning.grab, time.delta_secs_f64(), time.elapsed_secs_f64(), fragile_log.as_deref_mut());
+        apply_impact(e, &mut *c, held, fragile.as_deref_mut(), sturdy, &tuning.grab, time.delta_secs_f64(), time.elapsed_secs_f64(), fragile_log.as_deref_mut());
         // Count sinking below the CPU height (no patch, tunnelling).
         stats.worst_sink = stats.worst_sink.max(-(planet.above_ground(p.0) - c.body.half.y * 0.5));
         if cabin_contains(bottom_world(&ship, &c.body), -0.2) {

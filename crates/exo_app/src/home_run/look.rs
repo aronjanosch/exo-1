@@ -30,6 +30,8 @@ pub struct View {
     pub toward: Option<Toward>,
     /// False hides the HUD for the shot.
     pub hud: bool,
+    /// Seconds to hold before the shot (default `HOLD_SECS`); a screen in view needs frames to draw.
+    pub hold_s: Option<f64>,
     pub fov_deg: Option<f64>,
     /// Local hour of the clock's sun (12 = noon); a fixed noon when absent.
     pub time_of_day: Option<f64>,
@@ -61,6 +63,7 @@ pub fn parse_views(text: &str) -> Result<Vec<View>, String> {
             place: e["place"].as_str().ok_or_else(|| format!("views[{i}].place: expected text"))?.to_string(),
             toward: toward(e, i)?,
             hud: e["hud"].as_bool().unwrap_or(true),
+            hold_s: e["hold_s"].as_f64(),
             at: if e.get("toward").is_some() { [0.0; 3] } else { a3(&e["at"], format!("views[{i}].at"))? },
             look_at: a3(&e["look_at"], format!("views[{i}].look_at"))?,
             fov_deg: e["fov_deg"].as_f64(),
@@ -73,7 +76,12 @@ pub fn parse_views(text: &str) -> Result<Vec<View>, String> {
 pub fn load_views() -> Vec<View> {
     let path = format!("{}/home_run/views.json", crate::content_dir());
     let text = std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{path}: {e}"));
-    parse_views(&text).unwrap_or_else(|e| panic!("{path}: {e}"))
+    let mut views = parse_views(&text).unwrap_or_else(|e| panic!("{path}: {e}"));
+    // `HOME_RUN_VIEWS=a,b` shoots only those views, for a quick second look.
+    if let Ok(only) = std::env::var("HOME_RUN_VIEWS") {
+        views.retain(|v| only.split(',').any(|id| id == v.id));
+    }
+    views
 }
 
 /// Camera position, rotation and the ground point under it, or None when the place is not on the planet.
@@ -175,7 +183,7 @@ fn shoot(out: PathBuf, view: View, n: usize, windowed: bool) -> Step {
         if stage == 0.0 && (c.t > 1.0 && settled(w) || c.t > SETTLE_LIMIT) {
             c.v.insert("hr_stage", 1.0);
             c.v.insert("hr_t", c.t);
-        } else if stage == 1.0 && c.t - c.v["hr_t"] >= HOLD_SECS {
+        } else if stage == 1.0 && c.t - c.v["hr_t"] >= view.hold_s.unwrap_or(HOLD_SECS) {
             use bevy::render::view::screenshot::{save_to_disk, Screenshot};
             let _ = std::fs::create_dir_all(&out);
             let path = out.join(format!("shot-{n:02}-{}.png", view.id));

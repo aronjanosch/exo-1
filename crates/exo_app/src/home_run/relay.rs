@@ -32,7 +32,7 @@ pub fn build(mut commands: Commands, planet: Res<PlanetRes>, relay: Res<Relay>, 
     };
     let a = &relay.0.anchors;
     spawn_colliders(&mut commands, &planet, &frame, &relay.0.colliders);
-    let (panel, screen) = display_at(&planet, &frame, a.screen, RECEIVER_PANEL, "Receiver");
+    let (panel, screen) = display_at(&planet, &frame, a.screen, super::RELAY_SCREEN_LIFT, RECEIVER_PANEL, "Receiver");
     commands.spawn(panel);
     panels.set(RECEIVER_PANEL, display_core::home_run::receiver_panel(&display_core::home_run::ReceiverView::Idle));
     let at = |p: DVec3| frame.spot(&planet, super::anchors::SitePose { at: p, heading_deg: a.receiver.heading_deg });

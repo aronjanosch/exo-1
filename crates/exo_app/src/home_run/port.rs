@@ -31,7 +31,7 @@ pub fn build(mut commands: Commands, planet: Res<PlanetRes>, port: Res<Port>, mu
     let Some(frame) = PlaceFrame::of(&planet, PORT_PLACE) else { return };
     let a = &port.0.anchors;
     spawn_colliders(&mut commands, &planet, &frame, &port.0.colliders);
-    let (panel, screen) = display_at(&planet, &frame, a.desk_screen, DISPATCH_PANEL, "Dispatch");
+    let (panel, screen) = display_at(&planet, &frame, a.desk_screen, super::PORT_SCREEN_LIFT, DISPATCH_PANEL, "Dispatch");
     commands.spawn(panel);
     panels.set(DISPATCH_PANEL, display_core::home_run::dispatch_panel(&display_core::home_run::fixtures::offer()));
     commands.insert_resource(PortWorld {

@@ -119,11 +119,13 @@ pub(crate) fn spawn_bead(commands: &mut Commands, planet: &PlanetRes, frame: &Pl
     ));
 }
 
-/// Clear of the wall's own glass, so the quad does not fight it for the same plane (m).
-const SCREEN_LIFT: f64 = 0.02;
+/// Lift of a quad off its anchor, along its front (m): clear of the wall's own glass so the two do not share a plane.
+pub(crate) const PORT_SCREEN_LIFT: f64 = 0.12;
+/// The relay's glass front lies 4.5 cm in front of its anchor (the anchor sits on the glass back).
+pub(crate) const RELAY_SCREEN_LIFT: f64 = 0.12;
 
 /// A display quad on a wall: the quad's front (+z) looks along the mount's heading.
-pub(crate) fn display_at(planet: &PlanetRes, frame: &PlaceFrame, mount: ScreenMount, id: PanelId, name: &str) -> (DisplayPanel, WorldSpot) {
+pub(crate) fn display_at(planet: &PlanetRes, frame: &PlaceFrame, mount: ScreenMount, lift: f64, id: PanelId, name: &str) -> (DisplayPanel, WorldSpot) {
     let spot = frame.spot(planet, mount.at);
-    (DisplayPanel { id, name: name.into(), size_m: DVec2::from(mount.size_m), centre: spot.pos + spot.rot * DVec3::Z * SCREEN_LIFT, rot: spot.rot }, spot)
+    (DisplayPanel { id, name: name.into(), size_m: DVec2::from(mount.size_m), centre: spot.pos + spot.rot * DVec3::Z * lift, rot: spot.rot }, spot)
 }

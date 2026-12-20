@@ -1,0 +1,8 @@
+{
+  "_comment": "Invented good for the Ridge Relay trial (#354): a delicate sensor instrument. Fragile: its condition drives the bonus. Price is a starting value (TODO(initiator)).",
+  "id": "instrument",
+  "name": "commodity.instrument.name",
+  "base_price": 200,
+  "crate_size": "small",
+  "tags": ["fragile", "trial"]
+}

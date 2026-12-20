@@ -1,0 +1,16 @@
+{
+  "_comment": "Giver of the Ridge Relay trial (#354): the dispatch desk at Drip Rock. Name and voice are TODO(initiator).",
+  "id": "drip_dispatch",
+  "name": "giver.drip_dispatch.name",
+  "kind": "legal",
+  "location": "drip_rock",
+  "standing": "standing_drip_dispatch",
+  "gain": 10,
+  "loss": 15,
+  "voice": {
+    "greeting": { "first_job": "giver.drip_dispatch.greet.first", "regular": "giver.drip_dispatch.greet.regular", "after_failure": "giver.drip_dispatch.greet.failure" },
+    "intro": "giver.drip_dispatch.intro",
+    "reason": "giver.drip_dispatch.reason",
+    "sign_off": "giver.drip_dispatch.signoff"
+  }
+}

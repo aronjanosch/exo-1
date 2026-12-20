@@ -220,6 +220,13 @@ pub(super) fn tour_steps(s: &mut Vec<Step>, out_dir: &std::path::Path, windowed:
         ("ramp head", ramp_head as super::starter_ship_routes::Wp, 0.5),
         ("apron", |w| ramp_foot(w, 5.0), 0.6),
     ]));
+    // Reported, not failed, until the cargo fix lands (#371): the headless tour stays a smoke test.
+    s.push(Box::new(|w, c| {
+        if held(w).is_none() {
+            note(c, "FINDING tour: the case is no longer in the hands after carrying it out of the landed ship (see DROPPED above). TODO(#371)".into());
+        }
+        true
+    }));
     view(s, &dir, windowed, "16-unloading-on-apron", ship_centre, 0.8);
     case_f(s, "set the case down on the apron", false);
     // The carried case fills the lower half of the carrying shot; one more after setting it down.

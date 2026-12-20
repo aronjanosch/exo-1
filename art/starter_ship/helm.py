@@ -8,7 +8,7 @@ the manifest's `seat` anchor (the floor point under the seat). The game places t
 at that anchor with a +90 deg turn about up (glTF +X -> ship -z, the bow).
 
 The console sits in the manifest's `helm_console` collider box (seat-relative x 1.3..2.1, y +-1.0,
-top 0.70 above the deck, kept low for the view down over the bow; the collider box is 0.85); the chair fits the game's chair collider (helm.rs `CHAIR_HALF`).
+top 0.765, just around the collider box of top 0.75, so the hull's placeholder block stays hidden); the chair fits the game's chair collider (helm.rs `CHAIR_HALF`).
 Every check prints one line; real failures start with PROBLEM:.
 """
 import argparse
@@ -26,8 +26,8 @@ PROBLEMS = []
 EYE = Vector((0.05, 0.0, 1.2))
 CHAIR_MIN = Vector((-0.44, -0.36, 0.0))
 CHAIR_MAX = Vector((0.30, 0.36, 1.34))
-CONSOLE_MIN = Vector((1.3, -1.0, 0.0))
-CONSOLE_MAX = Vector((2.1, 1.0, 0.70))
+CONSOLE_MIN = Vector((1.29, -1.01, 0.0))
+CONSOLE_MAX = Vector((2.11, 1.01, 0.765))
 
 
 def problem(msg):
@@ -167,62 +167,55 @@ def build(mats):
     b.rod('throttle', (0.12, 0.33, 0.78), (0.2, 0.33, 0.9), 0.016, 'metal')
     b.ball('throttle_knob', (0.2, 0.33, 0.92), 0.04, 'accent')
 
-    # ---- console: orange body, pale sloped instrument deck, dark flat top (the collider box)
-    x0, x1 = CONSOLE_MIN.x, CONSOLE_MAX.x
-    b.box('console_body', ((x0 + 0.05 + x1) / 2, 0.0, 0.275), (x1 - x0 - 0.05, 2.0, 0.55), 'hull')
-    b.box('console_kick', (x0 + 0.06, 0.0, 0.05), (0.12, 1.9, 0.1), 'dark')
-    # Sloped deck from (x0, 0.55) up to (1.85, 0.70), facing the pilot.
-    sx0, sz0, sx1, sz1 = x0, 0.55, 1.85, 0.70
-    slope = math.degrees(math.atan2(sz1 - sz0, sx1 - sx0))
-    slen = math.hypot(sx1 - sx0, sz1 - sz0)
-    srot = rot_y(-slope)
-    smid = Vector(((sx0 + sx1) / 2, 0.0, (sz0 + sz1) / 2))
-    snorm = (srot @ Vector((0, 0, 1, 0))).to_3d().normalized()   # deck normal: up and toward the pilot
-    sdir = (srot @ Vector((1, 0, 0, 0))).to_3d().normalized()    # along the deck, away from the pilot
-    b.box('deck', smid - snorm * 0.03, (slen, 1.98, 0.06), 'rib', rot=srot)
-    b.box('deck_wedge', (sx1 - 0.02, 0.0, 0.62), (0.06, 1.98, 0.16), 'hull')
-    b.box('console_top', ((sx1 + x1) / 2, 0.0, 0.68), (x1 - sx1, 2.0, 0.04), 'dark')
-    b.box('console_front', ((sx1 + x1) / 2, 0.0, 0.33), (x1 - sx1, 1.98, 0.66), 'hull')
+    # ---- console: an orange box just around the hull's `helm_console` collider (1.3..2.1, +-1.0,
+    # top 0.75), so the hull's placeholder block stays hidden inside it; a pale instrument deck on
+    # top with tilted gauge pods. Kept flat and low: the front edge limits the view down over the bow.
+    x0, x1, top = CONSOLE_MIN.x, CONSOLE_MAX.x, CONSOLE_MAX.z
+    b.box('console_body', ((x0 + x1) / 2, 0.0, (top - 0.01) / 2), (x1 - x0, 2.02, top - 0.01), 'hull')
+    b.box('console_kick', (x0 + 0.04, 0.0, 0.05), (0.1, 1.9, 0.1), 'dark')
+    b.box('deck', ((x0 + x1) / 2, 0.0, top - 0.005), (x1 - x0 - 0.02, 2.0, 0.01), 'rib')
+    b.box('deck_lip', (x1 - 0.02, 0.0, top + 0.01), (0.04, 2.02, 0.02), 'dark')
+    up = Vector((0, 0, 1))
     # Mismatched repair plate on the port end, with toggles and lamps.
-    rp = smid + sdir * 0.0 + Vector((0, 0.68, 0)) + snorm * 0.004
-    b.box('repair_plate', rp, (slen * 0.9, 0.56, 0.012), 'repair', rot=srot @ Matrix.Rotation(0.03, 4, 'Z'))
+    rp = Vector((1.55, 0.68, top + 0.002))
+    b.box('repair_plate', rp, (0.5, 0.56, 0.008), 'repair', rot=Matrix.Rotation(0.04, 4, 'Z'))
     for i, dy in enumerate((-0.18, -0.06, 0.06, 0.18)):
-        base = rp + Vector((0, dy, 0)) - sdir * 0.05 + snorm * 0.01
-        b.cyl(f'toggle_base_{i}', base, 0.018, 0.02, 'dark', rot=srot)
-        tip = base + snorm * 0.07 + sdir * (0.025 if i % 2 else -0.025)
+        base = rp + Vector((-0.1, dy, 0.008))
+        b.cyl(f'toggle_base_{i}', base, 0.018, 0.02, 'dark')
+        tip = base + Vector((0.025 if i % 2 else -0.025, 0, 0.07))
         b.rod(f'toggle_{i}', base, tip, 0.006, 'metal', segs=8)
-        lamp = base + sdir * 0.12
-        b.ball(f'lamp_{i}', lamp + snorm * 0.012, 0.016, 'lamp_green' if i != 2 else 'lamp_amber')
-    for i, (dx, dy) in enumerate(((-0.12, -0.26), (0.12, -0.26), (-0.12, 0.26), (0.12, 0.26))):
-        b.ball(f'bolt_{i}', rp + sdir * dx + Vector((0, dy, 0)) + snorm * 0.006, 0.012, 'metal')
-    # Three round gauges on the pale deck: big readable faces, red needles at different angles.
-    for i, (dy, r, needle_deg) in enumerate(((0.0, 0.11, 35), (-0.36, 0.085, -50), (0.32, 0.075, 80))):
-        c = smid + Vector((0, dy, 0)) - sdir * 0.01
-        b.cyl(f'gauge_bezel_{i}', c + snorm * 0.012, r + 0.018, 0.03, 'dark', rot=srot)
-        b.cyl(f'gauge_face_{i}', c + snorm * 0.029, r, 0.006, 'face', rot=srot)
-        nr = srot @ Matrix.Rotation(math.radians(needle_deg), 4, 'Z')
-        b.box(f'gauge_needle_{i}', c + snorm * 0.034 + (nr @ Vector((r * 0.4, 0, 0, 0))).to_3d(), (r * 0.85, 0.012, 0.004), 'needle', rot=nr)
-        b.ball(f'gauge_hub_{i}', c + snorm * 0.035, 0.012, 'dark')
+        b.ball(f'lamp_{i}', base + Vector((0.14, 0, 0.004)), 0.018, 'lamp_green' if i != 2 else 'lamp_amber')
+    for i, (dx, dy) in enumerate(((-0.2, -0.25), (0.2, -0.25), (-0.2, 0.25), (0.2, 0.25))):
+        b.ball(f'bolt_{i}', rp + Vector((dx, dy, 0.004)), 0.012, 'metal')
+    # Three gauge pods (kept under the eye-to-front-edge line): tilted 30 deg toward the pilot, big readable faces, red needles.
+    tilt = rot_y(-30)
+    for i, (dy, r, needle_deg) in enumerate(((0.0, 0.09, 35), (-0.32, 0.08, -50), (0.3, 0.07, 80))):
+        c = Vector((1.42, dy, top + 0.03))
+        b.box(f'gauge_pod_{i}', c - (tilt @ Vector((0, 0, 0.03, 0))).to_3d(), (2 * r + 0.04, 2 * r + 0.04, 0.05), "dark", rot=tilt)
+        n = (tilt @ Vector((0, 0, 1, 0))).to_3d()      # face normal: up and toward the pilot
+        b.cyl(f'gauge_face_{i}', c + n * 0.002, r, 0.006, 'face', rot=tilt)
+        nr = tilt @ Matrix.Rotation(math.radians(needle_deg), 4, 'Z')
+        b.box(f'gauge_needle_{i}', c + n * 0.007 + (nr @ Vector((r * 0.4, 0, 0, 0))).to_3d(), (r * 0.85, 0.012, 0.004), 'needle', rot=nr)
+        b.ball(f'gauge_hub_{i}', c + n * 0.008, 0.012, 'dark')
     # The big lever on the starboard end: landing hover, red knob in a slot.
-    lv = Vector((1.55, -0.78, 0.0))
-    lb = Vector((lv.x, lv.y, sz0 + (lv.x - sx0) * math.tan(math.radians(slope)) + 0.02))
-    b.box('lever_slot', lb, (0.3, 0.08, 0.03), 'dark', rot=srot)
+    lb = Vector((1.6, -0.78, top + 0.015))
+    b.box('lever_slot', lb, (0.3, 0.08, 0.03), 'dark')
     b.rod('lever', lb, lb + Vector((-0.12, 0.0, 0.3)), 0.022, 'metal')
     b.ball('lever_knob', lb + Vector((-0.13, 0.0, 0.33)), 0.05, 'needle')
-    # Chunky grab rail along the pilot side of the deck, on stand-offs, plus two side handles.
-    rz, rx = 0.58, x0 - 0.12
+    # Chunky grab rail along the pilot side, on stand-offs, plus two side handles.
+    rz, rx = top - 0.06, x0 - 0.12
     b.rod('grab_rail', (rx, -0.95, rz), (rx, 0.95, rz), 0.03, 'accent')
     for y in (-0.95, -0.3, 0.3, 0.95):
         b.rod(f'rail_standoff_{y}', (rx, y, rz), (x0 + 0.01, y, rz - 0.04), 0.018, 'dark')
     for side in (1, -1):
-        y = 1.0 * side
-        b.rod(f'side_handle_{side}', (x0 + 0.05, y + 0.05 * side, 0.15), (x0 + 0.05, y + 0.05 * side, 0.5), 0.025, 'accent')
-    # Sight notch: a painted yellow/black V plate on the console's front edge, on the nose line.
+        y = 1.04 * side
+        b.rod(f'side_handle_{side}', (x0 + 0.08, y, 0.15), (x0 + 0.08, y, 0.55), 0.025, 'accent')
+    # Sight notch: a painted yellow/black V on the console's front edge, on the nose line.
     nx = x1 - 0.04
-    b.box('sight_post', (nx, 0.0, 0.725), (0.03, 0.03, 0.05), 'dark')
+    b.box('sight_post', (nx, 0.0, top + 0.035), (0.03, 0.03, 0.05), 'dark')
     for side in (1, -1):
-        b.box(f'sight_v_{side}', (nx, 0.035 * side, 0.755), (0.02, 0.05, 0.035), 'accent', rot=Matrix.Rotation(math.radians(-35 * side), 4, 'X'))
-    b.box('sight_stripe', (x1 - 0.12, 0.0, 0.702), (0.16, 0.02, 0.004), 'accent')
+        b.box(f'sight_v_{side}', (nx, 0.035 * side, top + 0.065), (0.02, 0.05, 0.035), 'accent', rot=Matrix.Rotation(math.radians(-35 * side), 4, 'X'))
+    b.box('sight_stripe', (x1 - 0.14, 0.0, top + 0.002), (0.16, 0.02, 0.004), 'accent')
     return b
 
 
@@ -232,16 +225,20 @@ def checks(b, o):
         if name.startswith(('chair', 'pan', 'head', 'arm', 'stick', 'throttle')):
             if any(lo[i] < CHAIR_MIN[i] - 0.06 or hi[i] > CHAIR_MAX[i] + 0.06 for i in range(3)):
                 problem(f'{name} outside the chair collider: {tuple(round(v, 2) for v in lo)} .. {tuple(round(v, 2) for v in hi)}')
-        elif not name.startswith(('grab_rail', 'rail_standoff', 'side_handle', 'lever', 'sight')):
+        elif not name.startswith(('grab_rail', 'rail_standoff', 'side_handle', 'lever', 'sight', 'gauge', 'toggle', 'lamp', 'bolt')):
             if any(lo[i] < CONSOLE_MIN[i] - 0.02 or hi[i] > CONSOLE_MAX[i] + 0.02 for i in range(3)):
                 problem(f'{name} outside the console box: {tuple(round(v, 2) for v in lo)} .. {tuple(round(v, 2) for v in hi)}')
-    # Nothing between the eye and the sight notch but air.
+    # Nothing on the deck may rise into the view over the front edge (the bow view's lower limit).
+    edge = math.atan2(EYE.z - CONSOLE_MAX.z, CONSOLE_MAX.x - EYE.x)
+    for name, lo, hi in b.parts:
+        if name.startswith(('gauge', 'toggle', 'lamp')) and hi.z > EYE.z - (hi.x - EYE.x) * math.tan(edge) + 0.005:
+            problem(f'{name} rises into the view over the console edge (top {hi.z:.3f} at x {hi.x:.2f})')
     me = o.data
     dims = [max(v.co[i] for v in me.vertices) - min(v.co[i] for v in me.vertices) for i in range(3)]
     print(f'helm: {len(me.vertices)} vertices, {len(me.polygons)} faces, {len(me.materials)} materials, extent {[round(d, 2) for d in dims]} m')
     if len(me.polygons) > 6000:
         problem('helm heavier than 6000 faces')
-    top_in_view = math.degrees(math.atan2(EYE.z - 0.78, (CONSOLE_MAX.x - 0.04) - EYE.x))
+    top_in_view = math.degrees(math.atan2(EYE.z - (CONSOLE_MAX.z + 0.08), (CONSOLE_MAX.x - 0.04) - EYE.x))
     print(f'sight notch top {top_in_view:.1f} deg below the eye line')
 
 

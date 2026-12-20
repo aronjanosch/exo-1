@@ -763,6 +763,11 @@ impl Jobs {
         {
             state = JobState::Failed;
         }
+        // A trial pays only when every case arrived. A short one ends Failed rather than
+        // Completed: no completion flag, and the desk may offer the trial again.
+        if t.trial_pay.is_some() && state == JobState::Completed && j.delivered() < j.asked() {
+            state = JobState::Failed;
+        }
         j.state = state;
         let mut g = grade(t, j.delivered(), j.asked(), j.legs.iter().map(Leg::condition_sum).sum());
         let mut receipt = None;
@@ -774,7 +779,8 @@ impl Jobs {
             g.share = g.band;
             g.condition = r.fragile_condition;
             g.hazard = 1.0;
-            if state == JobState::Completed {
+            // A short trial still gets a receipt (total 0) so the screen can say why.
+            if matches!(state, JobState::Completed | JobState::Failed) {
                 receipt = Some(r);
             }
         }

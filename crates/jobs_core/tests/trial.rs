@@ -187,27 +187,40 @@ fn one_valid_handoff_leaves_the_job_active_and_unpaid() {
 }
 
 #[test]
-fn a_confirmed_loss_pays_only_what_arrived() {
+fn a_confirmed_loss_of_one_case_ends_failed_and_pays_nothing() {
     let mut h = Host::new();
     let (j, i, b) = h.start();
     h.pick(ANA, b);
     h.deliver(ANA, j, b, &relay(), 1.0).unwrap();
     h.world(HOST, WorldEvent::CrateLost { crate_id: i });
-    assert_eq!(h.state(j), JobState::Completed);
-    assert_eq!(h.wallet(), 400, "half of the guaranteed part, no bonus without the instrument");
+    assert_eq!(h.state(j), JobState::Failed);
+    assert_eq!(h.wallet(), 0, "a short trial pays nothing, not even the delivered half");
     let r = h.jobs.receipt(j).unwrap();
-    assert_eq!((r.base, r.bonus, r.total, r.delivered, r.asked, r.fragile_condition), (400, 0, 400, 1, 2, 0.0));
+    assert_eq!((r.base, r.bonus, r.total, r.delivered, r.asked, r.fragile_condition), (0, 0, 0, 1, 2, 0.0));
 }
 
 #[test]
-fn losing_both_cases_pays_nothing_and_never_charges() {
+fn losing_both_cases_ends_failed_and_never_charges() {
     let mut h = Host::new();
     let (j, i, b) = h.start();
     h.world(HOST, WorldEvent::CrateLost { crate_id: i });
     h.world(HOST, WorldEvent::CrateLost { crate_id: b });
-    assert_eq!(h.state(j), JobState::Completed);
+    assert_eq!(h.state(j), JobState::Failed);
     assert_eq!(h.wallet(), 0);
-    assert_eq!(h.jobs.receipt(j).unwrap().total, 0);
+    let r = h.jobs.receipt(j).unwrap();
+    assert_eq!((r.total, r.delivered, r.asked), (0, 0, 2));
+}
+
+#[test]
+fn after_a_short_end_the_desk_offers_the_trial_again_for_a_fresh_attempt() {
+    let mut h = Host::new();
+    let (j, i, b) = h.start();
+    h.pick(ANA, b);
+    h.deliver(ANA, j, b, &relay(), 1.0).unwrap();
+    h.world(HOST, WorldEvent::CrateLost { crate_id: i });
+    assert_eq!(h.state(j), JobState::Failed);
+    let ids = h.jobs.generate_board_at(&h.jc, &h.k, &h.progress, "drip_rock", 7);
+    assert!(ids.iter().any(|id| h.jobs.get(*id).unwrap().template.as_str() == "relay_instrument"), "{ids:?}");
 }
 
 // ---------- refusals ----------
@@ -380,7 +393,7 @@ fn screens_examples_match_the_rule() {
     let d = example_receipt_damaged();
     assert_eq!((d.base, d.bonus, d.total, d.fragile_condition, d.delivered, d.asked), (800, 70, 870, 0.35, 2, 2));
     let p = example_receipt_partial();
-    assert_eq!((p.base, p.bonus, p.total, p.delivered, p.asked), (400, 0, 400, 1, 2));
+    assert_eq!((p.base, p.bonus, p.total, p.delivered, p.asked), (0, 0, 0, 1, 2));
 }
 
 // ---------- save ----------

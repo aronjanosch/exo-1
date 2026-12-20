@@ -44,14 +44,18 @@ pub struct Receipt {
 
 /// The pay for a delivered count and the condition of the delivered fragile crates.
 /// `fragile_asked` is how many fragile crates the job asked for, delivered or not.
+/// Pays only when every asked case arrived; a short delivery pays 0 (the receipt still counts
+/// what arrived, so the screen can say why).
 pub fn trial_receipt(job: JobId, tp: &TrialPay, delivered: u32, asked: u32, fragile_asked: u32, fragile_delivered: u32, fragile_condition_sum: f64) -> Receipt {
     let delivered = delivered.min(asked);
-    let share = if asked == 0 { 0.0 } else { delivered as f64 / asked as f64 };
+    let fragile_condition = if fragile_delivered == 0 { 0.0 } else { (fragile_condition_sum / fragile_delivered as f64).clamp(0.0, 1.0) };
+    if asked == 0 || delivered < asked {
+        return Receipt { job, base: 0, bonus: 0, total: 0, fragile_condition, delivered, asked };
+    }
     let bonus_f = if fragile_asked == 0 { 0.0 } else { tp.bonus_max as f64 * (fragile_condition_sum / fragile_asked as f64).clamp(0.0, 1.0) };
-    let base_f = tp.guaranteed as f64 * share;
+    let base_f = tp.guaranteed as f64;
     let total = ((base_f + bonus_f).round() as i64).clamp(0, tp.max().max(0));
     let base = (base_f.round() as i64).clamp(0, total);
-    let fragile_condition = if fragile_delivered == 0 { 0.0 } else { (fragile_condition_sum / fragile_delivered as f64).clamp(0.0, 1.0) };
     Receipt { job, base, bonus: total - base, total, fragile_condition, delivered, asked }
 }
 
@@ -117,7 +121,8 @@ pub fn example_receipt_damaged() -> Receipt {
     trial_receipt(JobId(1), &example_pay(), 2, 2, 1, 1, 0.35)
 }
 
-/// Screens fixture: only the bolts arrived (the instrument was lost) -> total 400.
+/// Screens fixture: one of two cases arrived (the bolts), the instrument is still out -> total 0.
+/// The job is still active, so no payout yet; once it ends short it stays at 0.
 pub fn example_receipt_partial() -> Receipt {
     trial_receipt(JobId(1), &example_pay(), 1, 2, 1, 0, 0.0)
 }

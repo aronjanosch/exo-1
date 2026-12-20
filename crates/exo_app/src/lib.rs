@@ -213,6 +213,11 @@ impl Options {
         if o.trial.as_deref() == Some(home_run::TRIAL) && o.start.is_none() {
             o.start = Some(home_run::PORT_PLACE.into());
         }
+        if o.trial.is_some() {
+            // Windowed effects and audio systems read resources only the dev area plugin inserts
+            // (ShipAlarm, FireConfig, BlastFlash); without it a windowed non-dev-area run panics.
+            o.dev_area = true;
+        }
         if let Some(p) = &mut o.perf {
             // Under vsync a frame takes the display's period, not the game's time.
             o.no_vsync = true;

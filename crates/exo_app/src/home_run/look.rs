@@ -1,0 +1,170 @@
+//! `home_run_look`: fixed camera views over the home-run places, written to `--out` as
+//! `shot-NN-<id>.png`, so a change of the port or relay is judged from the same spots before and after.
+//! Views come from `content/home_run/views.json`; headless runs only check that they convert.
+use super::anchors::PlaceFrame;
+use crate::env::PlanetRes;
+use crate::ring::Ring;
+use crate::scenario::{check, place_walker, settle, wait, Ctx, Step};
+use crate::terrain::Terrain;
+use crate::view::ViewState;
+use crate::warp::SystemRes;
+use bevy::math::{DQuat, DVec3};
+use bevy::prelude::*;
+use serde_json::Value;
+use std::path::PathBuf;
+
+/// Seconds the camera holds still before the shot, and the longest wait for terrain and models.
+const HOLD_SECS: f64 = 1.5;
+const SETTLE_LIMIT: f64 = 20.0;
+
+#[derive(Clone, Debug)]
+pub struct View {
+    pub id: String,
+    pub place: String,
+    pub at: [f64; 3],
+    pub look_at: [f64; 3],
+    pub fov_deg: Option<f64>,
+    /// Local hour of the clock's sun (12 = noon); a fixed noon when absent.
+    pub time_of_day: Option<f64>,
+}
+
+pub fn parse_views(text: &str) -> Result<Vec<View>, String> {
+    let v: Value = serde_json::from_str(text).map_err(|e| e.to_string())?;
+    let a3 = |v: &Value, what: String| -> Result<[f64; 3], String> {
+        let a = v.as_array().filter(|a| a.len() == 3).ok_or_else(|| format!("{what}: expected 3 numbers"))?;
+        let n = |i: usize| a[i].as_f64().ok_or_else(|| format!("{what}: expected numbers"));
+        Ok([n(0)?, n(1)?, n(2)?])
+    };
+    let mut out = Vec::new();
+    for (i, e) in v.as_array().ok_or("views: expected a list")?.iter().enumerate() {
+        out.push(View {
+            id: e["id"].as_str().ok_or_else(|| format!("views[{i}].id: expected text"))?.to_string(),
+            place: e["place"].as_str().ok_or_else(|| format!("views[{i}].place: expected text"))?.to_string(),
+            at: a3(&e["at"], format!("views[{i}].at"))?,
+            look_at: a3(&e["look_at"], format!("views[{i}].look_at"))?,
+            fov_deg: e["fov_deg"].as_f64(),
+            time_of_day: e["time_of_day"].as_f64(),
+        });
+    }
+    Ok(out)
+}
+
+pub fn load_views() -> Vec<View> {
+    let path = format!("{}/home_run/views.json", crate::content_dir());
+    let text = std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{path}: {e}"));
+    parse_views(&text).unwrap_or_else(|e| panic!("{path}: {e}"))
+}
+
+/// Camera position, rotation and the ground point under it, or None when the place is not on the planet.
+fn pose_of(pl: &PlanetRes, v: &View) -> Option<(DVec3, DQuat)> {
+    let f = PlaceFrame::of(pl, &v.place)?;
+    let eye = f.world_point(pl, DVec3::from_array(v.at));
+    let target = f.world_point(pl, DVec3::from_array(v.look_at));
+    let rot = walker_core::look_rot((target - eye).normalize(), f.up_at(pl, DVec3::from_array(v.at)));
+    Some((eye, rot))
+}
+
+fn settled(w: &World) -> bool {
+    w.resource::<Ring>().pending() == 0
+        && w.get_resource::<Terrain>().is_none_or(|t| t.pending == 0)
+        && w.get_resource::<crate::scatter::ScatterView>().is_none_or(|s| s.pending == 0)
+}
+
+/// Clock time that puts the sun at local `hour` over `ground`, as the planet-look time shots do.
+fn clock_for_hour(w: &World, pl: &PlanetRes, ground: DVec3, hour: f64) -> Option<f64> {
+    let recipe = &w.resource::<SystemRes>().0.planet(pl.id).recipe;
+    let (ps, _) = w.resource::<crate::daynight::DayNightRes>().0.planet(recipe).ok()?;
+    let from = w.resource::<crate::daynight::DayClock>().t;
+    let to_star = daynight_core::to_star(w.resource::<SystemRes>().0.star.position(), pl.centre);
+    ps.time_for_hour(ground, to_star, hour, from)
+}
+
+fn shoot(out: PathBuf, view: View, n: usize, windowed: bool) -> Step {
+    Box::new(move |w, c: &mut Ctx| {
+        let pl = w.resource::<PlanetRes>().clone();
+        if c.t == 0.0 {
+            let Some((eye, rot)) = pose_of(&pl, &view) else {
+                let line = format!("home_run_look {}: SKIP, no place '{}' on this planet", view.id, view.place);
+                println!("{line}");
+                c.report.push(line);
+                c.v.insert("hr_skip", 1.0);
+                return true;
+            };
+            check(c, eye.is_finite() && rot.is_finite(), format!("home_run_look {}: finite camera pose", view.id));
+            if !windowed {
+                return true;
+            }
+            let ground_dir = (eye - pl.centre).normalize();
+            let hour = view.time_of_day.unwrap_or(12.0);
+            if let Some(t) = clock_for_hour(w, &pl, ground_dir, hour) {
+                w.resource_mut::<crate::daynight::Sun>().fixed = None;
+                *w.resource_mut::<crate::daynight::DayClock>() = crate::daynight::DayClock { t, rate: 0.0 };
+            } else {
+                println!("home_run_look {}: no clock time for hour {hour}, sun stays as it is", view.id);
+            }
+            w.resource_mut::<ViewState>().look = Some((eye, rot));
+            place_walker(w, pl.centre + ground_dir * pl.surface(ground_dir));
+            c.v.insert("hr_stage", 0.0);
+            c.phase = "home_run_look settle".into();
+            return false;
+        }
+        let stage = c.v["hr_stage"];
+        if stage == 0.0 && (c.t > 1.0 && settled(w) || c.t > SETTLE_LIMIT) {
+            c.v.insert("hr_stage", 1.0);
+            c.v.insert("hr_t", c.t);
+        } else if stage == 1.0 && c.t - c.v["hr_t"] >= HOLD_SECS {
+            use bevy::render::view::screenshot::{save_to_disk, Screenshot};
+            let _ = std::fs::create_dir_all(&out);
+            let path = out.join(format!("shot-{n:02}-{}.png", view.id));
+            println!("home_run_look {}: {}", view.id, path.display());
+            w.spawn(Screenshot::primary_window()).observe(save_to_disk(path));
+            c.v.insert("hr_stage", 2.0);
+            c.v.insert("hr_t", c.t);
+            c.v.insert("hr_shots", c.v.get("hr_shots").copied().unwrap_or(0.0) + 1.0);
+        } else if stage == 2.0 && c.t - c.v["hr_t"] >= 0.3 {
+            c.phase.clear();
+            return true;
+        }
+        false
+    })
+}
+
+pub fn steps(s: &mut Vec<Step>, out_dir: &std::path::Path, windowed: bool) {
+    let views = load_views();
+    let total = views.len();
+    s.push(settle());
+    for (i, v) in views.into_iter().enumerate() {
+        s.push(shoot(out_dir.to_path_buf(), v, i + 1, windowed));
+    }
+    s.push(Box::new(move |w, c| {
+        if let Some(mut v) = w.get_resource_mut::<ViewState>() {
+            v.look = None;
+        }
+        if let Some(mut sun) = w.get_resource_mut::<crate::daynight::Sun>() {
+            sun.fixed = None;
+        }
+        if let Some(mut clock) = w.get_resource_mut::<crate::daynight::DayClock>() {
+            clock.rate = 1.0;
+        }
+        let shots = c.v.get("hr_shots").copied().unwrap_or(0.0) as usize;
+        let skipped = c.v.get("hr_skip").is_some();
+        if windowed {
+            check(c, shots > 0 || skipped, format!("home_run_look: {shots} of {total} screenshots"));
+        }
+        true
+    }));
+    s.push(wait(1.0));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::parse_views;
+
+    #[test]
+    fn views_parse_with_optional_fields() {
+        let v = parse_views(r#"[{"id":"a","place":"p","at":[1,2,3],"look_at":[0,0,0],"time_of_day":18.0},{"id":"b","place":"p","at":[1,2,3],"look_at":[0,0,0],"fov_deg":60}]"#).unwrap();
+        assert_eq!(v[0].time_of_day, Some(18.0));
+        assert_eq!(v[1].fov_deg, Some(60.0));
+        assert!(parse_views(r#"[{"id":"a"}]"#).is_err());
+    }
+}

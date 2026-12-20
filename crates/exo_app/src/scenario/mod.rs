@@ -638,6 +638,7 @@ pub fn build(name: &str, out_dir: &std::path::Path, windowed: bool, swap_rounds:
         "map" => mapview::map_steps(&mut s, out_dir, windowed),
         "planet-look" => crate::look::steps(&mut s, out_dir, windowed),
         "site-walk" => crate::look::site_walk_steps(&mut s),
+        "home_run_look" => crate::home_run::look::steps(&mut s, out_dir, windowed),
         "daynight" => crate::daynight::scenario_steps(&mut s),
         "space" => {
             s.push(Box::new(|w, _| {

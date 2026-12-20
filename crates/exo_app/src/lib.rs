@@ -16,6 +16,7 @@ pub mod frame_cost;
 pub mod gameplay;
 pub mod grab;
 pub mod help;
+pub mod home_run;
 pub mod hot_reload;
 pub mod hud;
 pub mod interact;
@@ -118,6 +119,8 @@ pub struct Options {
     pub showcase: bool,
     pub system_seed: Option<u64>,
     pub system_kind: campaign_core::SystemKind,
+    /// `--trial=<name>`: a playable trial with its own plugin (`home_run`).
+    pub trial: Option<String>,
 }
 
 impl Default for Options {
@@ -152,6 +155,7 @@ impl Default for Options {
             showcase: false,
             system_seed: None,
             system_kind: campaign_core::SystemKind::Normal,
+            trial: None,
         }
     }
 }
@@ -189,6 +193,12 @@ impl Options {
                         _ => panic!("--system-kind: harbour, normal or hostile, not '{v}'"),
                     }
                 }
+                "--trial" => {
+                    if v != home_run::TRIAL {
+                        panic!("--trial: unknown trial '{v}' (known: {})", home_run::TRIAL);
+                    }
+                    o.trial = Some(v.to_string());
+                }
                 "--perf-baseline" => o.perf.get_or_insert_default().baseline = PathBuf::from(v),
                 "--perf-save-baseline" => o.perf.get_or_insert_default().save_baseline = true,
                 "--perf-tolerance" => o.perf.get_or_insert_default().tolerance = v.parse().expect("perf-tolerance"),
@@ -199,6 +209,9 @@ impl Options {
         o.net = net_live::NetConfig::parse(&net_args);
         if matches!(o.scenario.as_deref(), Some("dev_area" | "displays" | "items" | "health")) && o.start.is_none() {
             o.start = Some(dev_area::PLACE.into());
+        }
+        if o.trial.as_deref() == Some(home_run::TRIAL) && o.start.is_none() {
+            o.start = Some(home_run::PORT_PLACE.into());
         }
         if let Some(p) = &mut o.perf {
             // Under vsync a frame takes the display's period, not the game's time.
@@ -390,6 +403,9 @@ pub fn build_app(o: &Options) -> App {
     if o.dev_area() {
         app.add_plugins(dev_area::plugin);
     }
+    if o.trial.as_deref() == Some(home_run::TRIAL) {
+        app.add_plugins(home_run::HomeRunPlugin);
+    }
     // The save belongs to players: scripted and headless runs keep theirs in the output
     let player_run = o.scenario.is_none() && !o.headless;
     savefile::plugin(&mut app, if player_run { savefile::SaveDir::default_dir() } else { o.out_dir.join("saves") }, player_run);
@@ -455,6 +471,19 @@ mod option_tests {
     fn a_scenario_or_an_explicit_start_keeps_its_own_place() {
         assert_eq!(parse(&["--scenario=full"]).start, None);
         assert_eq!(parse(&["--start=drip_rock"]).start.as_deref(), Some("drip_rock"));
+    }
+
+    #[test]
+    fn the_home_run_trial_starts_on_its_port_place() {
+        let o = parse(&["--trial=home_run", "--scenario=home_run_look"]);
+        assert_eq!(o.start.as_deref(), Some("drip_rock"));
+        assert_eq!(parse(&["--trial=home_run", "--start=dev_area"]).start.as_deref(), Some("dev_area"));
+    }
+
+    #[test]
+    #[should_panic(expected = "unknown trial")]
+    fn an_unknown_trial_panics() {
+        parse(&["--trial=nope"]);
     }
 
     #[test]

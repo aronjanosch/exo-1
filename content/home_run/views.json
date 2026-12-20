@@ -1,0 +1,8 @@
+[
+  { "id": "port_approach", "place": "drip_rock", "at": [0, 600, 120], "look_at": [0, 0, 0] },
+  { "id": "port_final", "place": "drip_rock", "at": [0, 150, 40], "look_at": [0, 0, 0] },
+  { "id": "counter_eye", "place": "drip_rock", "at": [-30, 12, 1.7], "look_at": [0, 0, 0] },
+  { "id": "port_approach_dusk", "place": "drip_rock", "at": [0, 600, 120], "look_at": [0, 0, 0], "time_of_day": 18.0 },
+  { "id": "port_final_dusk", "place": "drip_rock", "at": [0, 150, 40], "look_at": [0, 0, 0], "time_of_day": 18.0 },
+  { "id": "counter_eye_dusk", "place": "drip_rock", "at": [-30, 12, 1.7], "look_at": [0, 0, 0], "time_of_day": 18.0 }
+]

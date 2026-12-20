@@ -38,6 +38,7 @@ mod scenario_foreign_warp;
 mod scenario_full;
 mod scenario_interact;
 mod scenario_licence;
+mod scenario_living_ship;
 mod scenario_look;
 mod scenario_map;
 mod scenario_radius;

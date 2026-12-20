@@ -357,12 +357,12 @@ pub fn update_readout(
     actions: Res<crate::controls::Actions>,
     wd: Res<crate::warp::WarpDrive>,
     players: Query<&Player>,
-    ships: Query<(&Ship, &avian3d::prelude::Position, &avian3d::prelude::LinearVelocity, &avian3d::prelude::Rotation)>,
+    ships: Query<(&Ship, &avian3d::prelude::Position, &avian3d::prelude::LinearVelocity, &avian3d::prelude::Rotation, Has<crate::ship::CabinShape>)>,
     mut out: ResMut<HudReadout>,
     time: Res<Time>,
     mut toaster: Local<Toaster>,
 ) {
-    let (Ok(pl), Ok((ship, sp, sv, sr))) = (players.single(), ships.single()) else { return };
+    let (Ok(pl), Ok((ship, sp, sv, sr, walkable))) = (players.single(), ships.single()) else { return };
     let landing = if pl.seated { landing_word(ship.sc.modes.landing) } else { "" };
     let (mode, v, pos, boost) = if pl.seated {
         let mode = if wd.drive.phase != warp_core::Phase::Idle {
@@ -409,7 +409,9 @@ pub fn update_readout(
         new.texts[0].push_str(&format!("  {}", ship.model.name));
     }
     new.toast = toaster.step(&new.badges, time.delta_secs_f64(), tuning.hud.toast_time);
-    if pl.seated || pl.ship.is_some() {
+    // In the small cabin everyone sees the flight instruments; in a walkable ship (one with a
+    // `CabinShape`) only the seat does: on foot the ship itself orients the crew.
+    if pl.seated || pl.ship.is_some() && !walkable {
         let lin = &ship.sc.tuning.linear;
         let caps = lin.caps(ship.sc.modes.master);
         let (cruise, boost, limiter, felt_g, g_limit, thrust) = (caps.cruise, caps.boost_forward, ship.sc.status.limiter, ship.sc.status.felt_g, lin.g_limit.forward, ship.thrust_signal());

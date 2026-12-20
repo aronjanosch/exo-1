@@ -2,6 +2,7 @@
 //! starts on `drip_rock` and registers this plugin; a normal start never touches it.
 pub mod anchors;
 pub mod cases;
+pub mod flow;
 pub mod look;
 pub mod port;
 pub mod relay;
@@ -47,6 +48,7 @@ impl Plugin for HomeRunPlugin {
         // Old city placements inside the yard would stand in the new port.
         app.insert_resource(crate::town::TownExclude(vec![crate::town::ExcludeRect { place: PORT_PLACE.into(), east: [-20.0, 80.0], north: [-45.0, 40.0] }]));
         app.add_systems(Startup, (port::build, relay::build, report_port));
+        app.add_plugins(flow::plugin);
         app.add_systems(Update, port::park_ship_and_player.in_set(crate::phases::Frame::Sync));
     }
 }

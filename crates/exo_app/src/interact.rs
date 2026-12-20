@@ -5,6 +5,7 @@ use crate::controls::{Actions, Bindings, Input, Tap};
 use crate::displays::{ActiveDisplay, DisplayPanel, USE_RANGE};
 use crate::grab::Grab;
 use crate::home_run::cases::{self, CaseLook, SecureRequest, Secured, ShipRestraint};
+use crate::home_run::flow::{DeskAction, Flow, FlowRequest, DESK_REACH, RECEIVER_REACH};
 use crate::items::{Items, LooseItem};
 use crate::ship::{Ship, SEAT_POS};
 use crate::walker::{cabin_frame, CabinFloor, Player, EYE_HEIGHT};
@@ -45,6 +46,10 @@ pub enum Target {
     Secure(Entity),
     /// F on the secured case: take it out.
     Release(Entity),
+    /// The home-run desk's one action (accept, or next after a payout).
+    Desk(DeskAction),
+    /// F at the receiver's use spot: hand in what rests in the bay.
+    Receiver,
 }
 
 #[derive(Resource, Default, Debug)]
@@ -109,6 +114,9 @@ fn verb(t: &Target, size: &str) -> String {
         Target::Rack(_) => "swap at the rack".into(),
         Target::Secure(_) => "secure the case".into(),
         Target::Release(_) => "release the case".into(),
+        Target::Desk(DeskAction::Next) => "Next job".into(),
+        Target::Desk(_) => "Accept".into(),
+        Target::Receiver => "hand in the cases".into(),
         Target::Door { open } => if *open { "close ".into() } else { "open ".into() },
     }
 }
@@ -130,7 +138,7 @@ pub fn interaction(
     mut gp: ResMut<crate::gameplay::Gameplay>,
     (mut active, displays): (ResMut<ActiveDisplay>, Query<(Entity, &DisplayPanel)>),
     (time, mut items, loose, door, doors): (Res<Time>, ResMut<Items>, Query<(Entity, &Crate, &LooseItem)>, Option<Res<EngineDoor>>, Query<&Position, With<Slab>>),
-    (boxes, supply, restraints, case_q, mut secure_out): (Query<(&DevBox, &Position)>, Option<Res<crate::dev_area::extinguisher::Supply>>, Query<&ShipRestraint>, Query<(Option<&CaseLook>, Has<Secured>)>, MessageWriter<SecureRequest>),
+    (boxes, supply, restraints, case_q, mut secure_out, flow, mut flow_out): (Query<(&DevBox, &Position)>, Option<Res<crate::dev_area::extinguisher::Supply>>, Query<&ShipRestraint>, Query<(Option<&CaseLook>, Has<Secured>)>, MessageWriter<SecureRequest>, Option<Res<Flow>>, MessageWriter<FlowRequest>),
 ) {
     let Ok(mut pl) = players.single_mut() else { return };
     let Some((ship_e, sp, sr)) = ships.iter().next().map(|(e, _, p, r)| (e, *p, *r)) else { return };
@@ -182,10 +190,21 @@ pub fn interaction(
     let is_secured = |e: Entity| case_q.get(e).is_ok_and(|(_, s)| s);
     let crate_or_release = |e: Entity, r: Reach| if is_secured(e) { Target::Release(e) } else { Target::Crate(e, r) };
     let panel_offer = if on_foot && grab.held.is_none() { gp.panel_offer() } else { None };
+    // The home-run desk and receiver: one F where the crew stands at them, ahead of whatever
+    // the view happens to rest on.
+    let flow_target = flow.as_deref().filter(|_| on_foot && grab.held.is_none()).and_then(|f| {
+        if f.receiver_at.is_some_and(|r| here.distance(r) <= RECEIVER_REACH) {
+            Some(Target::Receiver)
+        } else {
+            f.desk_at.filter(|d| here.distance(*d) <= DESK_REACH).map(|_| Target::Desk(f.desk.clone()))
+        }
+    });
     let target = if let Some(e) = active.using() {
         Some(Target::LeavePanel(e))
     } else if let Some(job) = panel_offer {
         Some(Target::Accept(job))
+    } else if let Some(t) = flow_target {
+        Some(t)
     } else if pl.seated {
         Some(Target::StandUp)
     } else if let Some(h) = grab.held {
@@ -270,6 +289,8 @@ pub fn interaction(
         Some(Target::StandUp | Target::LeavePanel(_)) => PromptKind::Leave,
         Some(Target::SeatLocked) => PromptKind::Blocked,
         Some(Target::Release(_)) if release_err.is_some() => PromptKind::Blocked,
+        Some(Target::Desk(DeskAction::Running { .. } | DeskAction::None)) => PromptKind::Blocked,
+        Some(Target::Receiver) if flow.as_deref().is_some_and(|f| !f.bay.job || (f.bay.valid == 0 && f.bay.rejected == 0)) => PromptKind::Blocked,
         Some(Target::Crate(e, Reach::Hands)) if !hands_free(&items, &crates, &table, *e) => PromptKind::Blocked,
         _ => PromptKind::Use,
     };
@@ -318,6 +339,9 @@ pub fn interaction(
                     p.push_str(&gp.offer_label(*j));
                     p.push_str(&format!(" {}{}", key_hint(&bindings, Tap::NextOffer, "next"), key_hint(&bindings, Tap::Decline, "decline")));
                 }
+                Target::Desk(DeskAction::Running { received, asked }) => p.push_str(&format!(" — {} (job running: {received}/{asked} received)", display_core::home_run::DISPATCH_TITLE)),
+                Target::Desk(DeskAction::Next) => {}
+                Target::Desk(_) => p.push_str(&format!(" — {}", display_core::home_run::DISPATCH_TITLE)),
                 _ => {}
             }
             if matches!(t, Target::Drop(_) | Target::Secure(_)) {
@@ -380,6 +404,29 @@ pub fn interaction(
                     }
                 }
                 Target::Door { open } => set(if *open { "Close" } else { "Open" }, "Engine room door".into()),
+                Target::Desk(DeskAction::Next) => set("Next job", display_core::home_run::DISPATCH_TITLE.into()),
+                Target::Desk(a) => {
+                    set("Accept", display_core::home_run::DISPATCH_TITLE.into());
+                    match a {
+                        DeskAction::Running { received, asked } => note = (format!("▲ Job running: {received}/{asked} received"), Tone::Warn),
+                        DeskAction::None => note = ("▲ No job on the board".into(), Tone::Warn),
+                        _ => {}
+                    }
+                }
+                Target::Receiver => {
+                    set("Hand in", display_core::home_run::RECEIVER_TITLE.into());
+                    if let Some(f) = flow.as_deref() {
+                        note = if !f.bay.job {
+                            ("▲ No job running".into(), Tone::Warn)
+                        } else if f.bay.valid == 0 && f.bay.rejected == 0 {
+                            ("▲ Nothing in the bay".into(), Tone::Warn)
+                        } else if f.bay.rejected > 0 {
+                            (format!("{} ready, {} refused: see the screen", f.bay.valid, f.bay.rejected), Tone::Normal)
+                        } else {
+                            (format!("{} ready in the bay", f.bay.valid), Tone::Normal)
+                        };
+                    }
+                }
                 Target::Rack(_) => set("Swap", "Extinguisher rack".into()),
                 Target::Counter(g) => set("Talk to", gp.jobs_content.givers.get(g).map(|g| gp.text(&g.record.name)).unwrap_or_default()),
                 Target::Accept(j) => {
@@ -433,6 +480,12 @@ pub fn interaction(
             pl.w.halt();
         }
         Target::Crate(e, _) if is_secured(e) => {}
+        Target::Desk(_) => {
+            flow_out.write(FlowRequest::Desk);
+        }
+        Target::Receiver => {
+            flow_out.write(FlowRequest::Receiver);
+        }
         Target::Secure(e) => {
             secure_out.write(SecureRequest::Secure(e));
         }

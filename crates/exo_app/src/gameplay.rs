@@ -114,6 +114,10 @@ pub struct Gameplay {
     pub arrow: Option<Arrow>,
     pub seed: u64,
     pub save_wanted: bool,
+    /// The home-run trial runs: its desk and receiver replace the courier counter for trial givers.
+    pub trial_mode: bool,
+    /// Trial jobs that ended since the flow last looked (job, how it ended).
+    pub trial_ended: Vec<(JobId, JobState)>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -176,7 +180,7 @@ impl Gameplay {
         }
         let progress = Progress::new(&kernel);
         let jobs = Jobs::default();
-        let mut g = Gameplay { kernel, jobs_content, text, picker: Picker::new(NEW_GAME_SEED), notices: NoticeQueue::default(), shown: Vec::new(), progress, jobs, dedup: Dedup::default(), seq: 0, next_crate: 1, pads: Vec::new(), pads_for: None, queue: Vec::new(), log: Vec::new(), readout: String::new(), clock: 0.0, panel: None, tracked: None, briefings: Default::default(), abandon_asked: None, arrow: None, seed: NEW_GAME_SEED, save_wanted: false };
+        let mut g = Gameplay { kernel, jobs_content, text, picker: Picker::new(NEW_GAME_SEED), notices: NoticeQueue::default(), shown: Vec::new(), progress, jobs, dedup: Dedup::default(), seq: 0, next_crate: 1, pads: Vec::new(), pads_for: None, queue: Vec::new(), log: Vec::new(), readout: String::new(), clock: 0.0, panel: None, tracked: None, briefings: Default::default(), abandon_asked: None, arrow: None, seed: NEW_GAME_SEED, save_wanted: false, trial_mode: false, trial_ended: Vec::new() };
         g.refresh_offers();
         g
     }
@@ -261,7 +265,24 @@ impl Gameplay {
         self.jobs_content.givers.values().find(|g| g.record.location == pad.location).map(|g| g.record.id.clone())
     }
 
+    /// Whether a job comes from a template that pays by the trial rule.
+    pub fn is_trial_job(&self, job: JobId) -> bool {
+        self.trial_pay(job).is_some()
+    }
+
+    pub fn trial_pay(&self, job: JobId) -> Option<&jobs_core::TrialPay> {
+        self.jobs.get(job).and_then(|j| self.jobs_content.templates.get(&j.template)).and_then(|t| t.record.trial_pay.as_ref())
+    }
+
+    /// The giver of a trial template: in the trial its desk takes the offers, not the counter panel.
+    fn is_trial_giver(&self, giver: &GiverId) -> bool {
+        self.jobs_content.templates.values().any(|t| t.record.trial_pay.is_some() && t.record.giver.as_ref() == Some(giver))
+    }
+
     pub fn offers_of(&self, giver: &GiverId) -> Vec<JobId> {
+        if self.trial_mode && self.is_trial_giver(giver) {
+            return Vec::new();
+        }
         let Some(g) = self.jobs_content.givers.get(giver) else { return Vec::new() };
         if g.record.available.as_ref().is_some_and(|c| !c.holds(&self.kernel, &self.progress, Some(HOST))) {
             return Vec::new();
@@ -461,7 +482,8 @@ pub fn update_pads(planet: Res<PlanetRes>, mut gp: ResMut<Gameplay>) {
     gp.pads_for = Some(planet.id);
 }
 
-pub fn watch_pads(mut gp: ResMut<Gameplay>, grab: Res<Grab>, mut crates: Query<(Entity, &Crate, &mut Goods)>) {
+// Trial cases are handed in at the receiver, never by resting on a pad.
+pub fn watch_pads(mut gp: ResMut<Gameplay>, grab: Res<Grab>, mut crates: Query<(Entity, &Crate, &mut Goods), Without<crate::home_run::flow::TrialCase>>) {
     let held = grab.held.as_ref().map(|h| h.crate_e);
     let mut events = Vec::new();
     for (e, c, mut g) in &mut crates {
@@ -489,7 +511,9 @@ pub fn watch_pads(mut gp: ResMut<Gameplay>, grab: Res<Grab>, mut crates: Query<(
     }
 }
 
-pub fn gameplay_step(mut commands: Commands, time: Res<Time>, table: Res<Crates>, mut actions: ResMut<crate::controls::Actions>, mut gp: ResMut<Gameplay>, goods: Query<(Entity, &Goods)>) {
+#[allow(clippy::too_many_arguments)]
+pub fn gameplay_step(mut commands: Commands, time: Res<Time>, table: Res<Crates>, mut actions: ResMut<crate::controls::Actions>, mut gp: ResMut<Gameplay>, goods: Query<(Entity, &Goods)>, port: Option<Res<crate::home_run::port::PortWorld>>, planet: Res<PlanetRes>, tuning: Res<crate::tuning::Tuning>) {
+    let env = port.as_deref().map(|port| crate::home_run::flow::SpawnEnv { port, planet: &planet, cfg: &tuning.grab });
     gp.clock += time.delta_secs_f64();
     let dt = time.delta_secs_f64();
     if actions.take_tap(crate::controls::Tap::SkipNotices) {
@@ -533,7 +557,7 @@ pub fn gameplay_step(mut commands: Commands, time: Res<Time>, table: Res<Crates>
             };
             g.save_wanted |= !outcomes.is_empty();
             for o in outcomes {
-                carry_out(&mut commands, &table, g, &goods, o);
+                carry_out(&mut commands, &table, g, &goods, env.as_ref(), o);
             }
         }
     }
@@ -542,9 +566,17 @@ pub fn gameplay_step(mut commands: Commands, time: Res<Time>, table: Res<Crates>
     gp.pace_notices(dt);
 }
 
-fn carry_out(commands: &mut Commands, table: &Crates, gp: &mut Gameplay, goods: &Query<(Entity, &Goods)>, o: Outcome) {
+fn carry_out(commands: &mut Commands, table: &Crates, gp: &mut Gameplay, goods: &Query<(Entity, &Goods)>, env: Option<&crate::home_run::flow::SpawnEnv>, o: Outcome) {
     match o {
         Outcome::SpawnCrates { job, leg, commodity, count, at } => {
+            // The trial's cases stand at the port's pickup spots, not on the pad.
+            if gp.trial_mode && gp.is_trial_job(job) && let Some(env) = env {
+                let ids: Vec<CrateId> = (0..count).map(|_| { let id = CrateId(gp.next_crate); gp.next_crate += 1; id }).collect();
+                let fragile = gp.trial_pay(job).is_some_and(|tp| tp.is_fragile(&commodity));
+                crate::home_run::flow::spawn_leg(commands, &table.0, env, job, leg, &commodity, fragile, &ids);
+                gp.push_job(HOST, JobEvent::CratesSpawned { job, leg, crates: ids });
+                return;
+            }
             let Some(pad) = gp.pad_of(&at).cloned() else {
                 gp.note(format!("no pad for {at} on this planet: the crates of job {} wait", job.0));
                 return;
@@ -572,7 +604,10 @@ fn carry_out(commands: &mut Commands, table: &Crates, gp: &mut Gameplay, goods: 
                 }
             }
         }
-        Outcome::Ended { job, .. } => {
+        Outcome::Ended { job, state, .. } => {
+            if gp.trial_mode && gp.is_trial_job(job) {
+                gp.trial_ended.push((job, state));
+            }
             for (e, g) in goods {
                 if g.job == job {
                     commands.entity(e).remove::<Goods>();

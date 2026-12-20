@@ -31,6 +31,7 @@ mod displays;
 mod figure;
 mod flight;
 mod help;
+mod home_run;
 mod engine_room;
 mod fire;
 mod fire_grid;
@@ -617,6 +618,7 @@ pub fn build(name: &str, out_dir: &std::path::Path, windowed: bool, swap_rounds:
         "crate-ramp" => cargo::crate_ramp_steps(&mut s),
         "crate-hull" => cargo::crate_hull_steps(&mut s),
         "restraint" => restraint::restraint_steps(&mut s),
+        "home_run" => home_run::home_run_steps(&mut s),
         "town" => town::town_steps(&mut s),
         "dev_area" => {
             dev_area::dev_area_steps(&mut s, &shot_step);

@@ -56,6 +56,7 @@ mod sc_flight_hud;
 mod savefile;
 mod space;
 mod starter_ship;
+mod starter_ship_look;
 mod swap;
 mod town;
 mod warp;
@@ -579,6 +580,7 @@ pub fn build(name: &str, out_dir: &std::path::Path, windowed: bool, swap_rounds:
     };
     let mut s: Vec<Step> = vec![settle()];
     match name {
+        "starter_ship_look" => starter_ship_look::look_steps(&mut s, &shot_step),
         "starter_ship" => {
             starter_ship::walk_steps(&mut s);
             starter_ship::flight_steps(&mut s);

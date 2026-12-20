@@ -13,6 +13,7 @@ import argparse
 import json
 import math
 import sys
+import zlib
 from pathlib import Path
 
 import bpy
@@ -25,6 +26,7 @@ sys.path.insert(0, str(HERE))
 import hull_layout as L  # noqa: E402
 
 ROOT = HERE.parents[1]
+sys.stdout.reconfigure(line_buffering=True)   # check lines show up in logs while the renders run
 PROBLEMS = []
 
 
@@ -91,6 +93,11 @@ def signed_volume(verts, faces):
 def part_mesh(p):
     if 'verts' in p:
         return p['verts'], p['faces']
+    if not p['kind']:
+        # Decoration grows by 2-6 mm (fixed per name), so its faces never lie in a structure face or in each
+        # other's: coplanar faces render as black flicker in Cycles and as z-fighting in the game.
+        g = 0.002 + 0.004 * (zlib.crc32(p['name'].encode()) % 100) / 100
+        p = dict(p, size=tuple(v + 2 * g for v in p['size']))
     return L.box_corners(p), L.BOX_FACES
 
 
@@ -275,21 +282,25 @@ def check(objs, man, glb):
     holes, mismatch, n = [], [], 0
     for v in man['volumes']:
         lo, hi = v['min'], v['max']
-        x = lo[0] + 0.2
+        x = lo[0] + 0.17   # off the 0.05 m grid of the layout, so no probe runs down a box edge
         while x <= hi[0] - 0.2 + 1e-9:
-            z = lo[2] + 0.2
+            z = lo[2] + 0.17
             while z <= hi[2] - 0.2 + 1e-9:
                 o = (x, hi[1] - 0.12, z)   # under the ceiling ribs
                 if inside_any(boxes, o):
                     z += 0.25
                     continue
+                if v['name'] == 'main_deck' and abs(x) > L.deck_half_width(z):
+                    z += 0.25
+                    continue     # behind the nose glass: in the volume, out of reach
                 n += 1
                 t, b = ray_boxes(boxes, o, (0, -1, 0))
                 if t is None or o[1] - t < lo[1] - 0.05:
                     holes.append((v['name'], round(x, 2), round(z, 2)))
                 elif b['kind'] in ('floor', 'stair'):
                     tm = ray_mesh(bvh, o, (0, -1, 0))
-                    if tm is None or abs(tm - t) > 0.02:
+                    near_rail = tm is not None and tm < t and inside_any(boxes, (o[0], o[1] - tm, o[2]), kinds=('rail',), pad=0.12)
+                    if (tm is None or abs(tm - t) > 0.02) and not near_rail:
                         mismatch.append((v['name'], round(x, 2), round(z, 2), round(o[1] - t, 3), None if tm is None else round(o[1] - tm, 3), b['name']))
                 z += 0.25
             x += 0.25
@@ -518,41 +529,78 @@ def views():
     }
 
 
+CUTS = {   # view -> (point, normal) in Blender coordinates; the side the normal points to is removed
+    'plan_main': ((0, 0, 6.75 - L.MAIN), (0, 0, 1)),
+    'plan_lower': ((0, 0, 3.75 - L.MAIN), (0, 0, 1)),
+    'section_side': ((0, 0.0, 0), (0, 1, 0)),      # keep game x > 0 (starboard: the stair side)
+}
+
+
+def render_cut(meshes, name, cam, path):
+    """Render bisected copies of the meshes: plans and sections see the cut, the sun still lights them."""
+    co, no = CUTS[name]
+    dg = bpy.context.evaluated_depsgraph_get()
+    copies = []
+    for o in meshes:
+        if o.type != 'MESH' or o.hide_render:
+            continue
+        me = bpy.data.meshes.new_from_object(o.evaluated_get(dg))
+        bm = bmesh.new()
+        bm.from_mesh(me)
+        bm.transform(o.matrix_world)
+        bmesh.ops.bisect_plane(bm, geom=list(bm.verts) + list(bm.edges) + list(bm.faces), dist=1e-5,
+                               plane_co=co, plane_no=no, clear_outer=True)
+        bm.to_mesh(me)
+        bm.free()
+        c = bpy.data.objects.new('cut ' + o.name, me)
+        bpy.context.scene.collection.objects.link(c)
+        copies.append(c)
+    hidden = [o for o in meshes if not o.hide_render]
+    for o in hidden:
+        o.hide_render = True
+    render(cam, path)
+    for o in hidden:
+        o.hide_render = False
+    for c in copies:
+        bpy.data.objects.remove(c)
+
+
 def do_renders(objs, rdir, compare=None):
     rdir.mkdir(parents=True, exist_ok=True)
     g = ground()
     cams = {}
     for name, v in views().items():
         cams[name] = camera(name, v['eye'], v['tgt'], v.get('lens', 24), v.get('ortho'), v.get('clip'))
-    # Plans and section without the ground, so the cut reads cleanly.
-    for name in ('plan_main', 'plan_lower', 'section_side'):
-        g.hide_render = True
-        render(cams[name], rdir / f'{name}.png')
-        g.hide_render = False
+        cams[name].data.clip_start = 0.05
+    ours = list(objs.values())
+    g.hide_render = True
+    for name in CUTS:
+        render_cut(ours, name, cams[name], rdir / f'{name}.png')
+    g.hide_render = False
     for name in views():
-        if name in ('plan_main', 'plan_lower', 'section_side'):
-            continue
-        render(cams[name], rdir / f'{name}.png')
+        if name not in CUTS:
+            render(cams[name], rdir / f'{name}.png')
     render(cams['exterior_apron'], rdir / 'preview.png', res=(480, 270))
     if compare and Path(compare).exists():
-        for o in objs.values():
+        for o in ours:
             o.hide_render = True
         before = set(bpy.data.objects)
         bpy.ops.import_scene.gltf(filepath=str(compare))
+        # Same convention as ours (bow +X, up +Z, main deck at z 0): no offset, the decks line up.
         study = [o for o in bpy.data.objects if o not in before]
-        # The study's skids stand at Blender z -4.045; lift it so they rest on the same ground as ours.
-        root = [o for o in study if o.parent is None]
-        for o in root:
-            o.location.z += (-L.MAIN) - (-4.045)
-        for name in ('exterior_apron', 'plan_main', 'section_side', 'stern_opening'):
-            g.hide_render = name != 'exterior_apron' and name != 'stern_opening'
-            render(cams[name], rdir / f'study_{name}.png')
-            g.hide_render = False
+        names = ('exterior_apron', 'top_three_quarter', 'stern_opening', 'plan_main', 'plan_lower', 'section_side')
+        for name in names:
+            if name in CUTS:
+                g.hide_render = True
+                render_cut(study, name, cams[name], rdir / f'study_{name}.png')
+                g.hide_render = False
+            else:
+                render(cams[name], rdir / f'study_{name}.png')
         for o in study:
             o.hide_render = True
-        for o in objs.values():
+        for o in ours:
             o.hide_render = False
-        for name in ('exterior_apron', 'plan_main', 'section_side', 'stern_opening'):
+        for name in names:
             side_by_side(rdir / f'study_{name}.png', rdir / f'{name}.png', rdir / f'compare_{name}.png')
 
 

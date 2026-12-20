@@ -136,6 +136,14 @@ def box_corners(p):
 BOX_FACES = [(0, 3, 2, 1), (4, 5, 6, 7), (0, 1, 5, 4), (1, 2, 6, 5), (2, 3, 7, 6), (3, 0, 4, 7)]
 
 
+def deck_half_width(z):
+    """Inner half width of the main deck at z (the glazed nose corners cut it)."""
+    if z >= CHAMFER_Z:
+        return HW
+    t = (z - (BOW - 0.125)) / (CHAMFER_Z - (BOW - 0.125))
+    return NOSE_HW + t * (HW + WALL / 2 - NOSE_HW) - 0.15
+
+
 def stair_geometry():
     rise, run = MAIN - LOWER, STAIR_FOOT - MAIN_AFT
     ang = math.atan2(rise, run)
@@ -173,13 +181,12 @@ def build():
     for s, nm in ((1, 'stbd'), (-1, 'port')):
         x0, x1 = sorted((s * W, s * (W + T)))
         if s > 0:
-            box(f'side_{nm}_fwd', (x0, MAIN - SLAB, CHAMFER_Z), (x1, CEIL, LOWER_FWD - T), 'inner', 'wall')
+            box(f'side_{nm}_fwd', (x0, MAIN - SLAB, BRIDGE_AFT - 0.2), (x1, CEIL, LOWER_FWD - T), 'inner', 'wall')
         else:
-            box(f'side_{nm}_bridge', (x0, MAIN - SLAB, CHAMFER_Z), (x1, CEIL, BRIDGE_AFT - 0.2), 'inner', 'wall')
             box(f'side_{nm}_fwd', (x0, MAIN - SLAB, MESS[1]), (x1, CEIL, LOWER_FWD - T), 'inner', 'wall')
             # Pillars at both ends of the mess opening (pale frames).
             for z in (MESS[0], MESS[1]):
-                box(f'mess_pillar_{z:+.1f}', (x0 - 0.05, MAIN, z - 0.15 if z > -5 else z), (x1 + 0.05, CEIL, z if z > -5 else z + 0.15), 'rib')
+                box(f'mess_pillar_{z:+.1f}', (x0 - 0.05, MAIN, z - 0.2 if z > -5 else z - 0.07), (x1 + 0.05, CEIL - 0.01, z + 0.07 if z > -5 else z + 0.2), 'rib')
         box(f'side_{nm}_aft', (x0, LOWER - SLAB, LOWER_FWD - T), (x1, CEIL, STERN), 'inner', 'wall')
 
     # ---- bridge: portal bulkhead, glazed nose
@@ -191,6 +198,20 @@ def build():
         box(f'bridge_portal_frame_{"p" if s < 0 else "s"}', (s * PORTAL_HW - 0.08, MAIN, BRIDGE_AFT - 0.25), (s * PORTAL_HW + 0.08, MAIN + PORTAL_H + 0.08, BRIDGE_AFT + 0.05), 'rib')
     box('bridge_portal_frame_top', (-PORTAL_HW - 0.08, MAIN + PORTAL_H, BRIDGE_AFT - 0.25), (PORTAL_HW + 0.08, MAIN + PORTAL_H + 0.12, BRIDGE_AFT + 0.05), 'rib')
     GL_SILL, GL_HEAD = MAIN + 0.25, CEIL - 0.30
+    SZ = (CHAMFER_Z + 0.3, BRIDGE_AFT - 0.5)      # side glass along z
+    for s in (-1, 1):
+        tag = 'p' if s < 0 else 's'
+        x0, x1 = sorted((s * W, s * (W + T)))
+        box(f'bridge_side_{tag}_fwd', (x0, MAIN - SLAB, CHAMFER_Z), (x1, CEIL, SZ[0]), 'inner', 'wall')
+        box(f'bridge_side_{tag}_aft', (x0, MAIN - SLAB, SZ[1]), (x1, CEIL, BRIDGE_AFT - 0.2), 'inner', 'wall')
+        box(f'bridge_side_{tag}_sill', (x0, MAIN - SLAB, SZ[0]), (x1, GL_SILL, SZ[1]), 'inner', 'wall')
+        box(f'bridge_side_{tag}_head', (x0, GL_HEAD, SZ[0]), (x1, CEIL, SZ[1]), 'inner', 'wall')
+        box(f'window_bridge_side_{tag}', (x0 + 0.075, GL_SILL, SZ[0]), (x1 - 0.075, GL_HEAD, SZ[1]), 'glass', 'glass')
+        f0, f1 = sorted((s * (W - 0.04), s * (W + T + 0.2)))   # 4 cm proud inside, 20 cm outside
+        for z in (SZ[0], (SZ[0] + SZ[1]) / 2, SZ[1]):
+            box(f'bridge_side_{tag}_mullion_{z:+.1f}', (f0, GL_SILL, z - 0.07), (f1, GL_HEAD, z + 0.07), 'accent')
+        for y in (GL_SILL, GL_HEAD):
+            box(f'bridge_side_{tag}_frame_{y:.2f}', (f0, y - 0.07, SZ[0] - 0.07), (f1, y + 0.07, SZ[1] + 0.07), 'accent')
     # Front: sill (hull), glass, header. The frame members are accent: the window reads from far away.
     box('bow_sill', (-NOSE_HW, MAIN - SLAB, BOW - 0.25), (NOSE_HW, GL_SILL, BOW), 'hull', 'wall')
     box('bow_header', (-NOSE_HW, GL_HEAD, BOW - 0.25), (NOSE_HW, CEIL + ROOF, BOW), 'hull', 'wall')
@@ -211,7 +232,7 @@ def build():
         for p in (a, b):
             box(f'nose_post_{tag}_{p[1]:.1f}', (p[0] - 0.09, GL_SILL, p[1] - 0.09), (p[0] + 0.09, GL_HEAD, p[1] + 0.09), 'accent')
     # Helm placeholder (#369 owns the console model): low, so the pilot sees down over it.
-    box('helm_console', (-1.0, MAIN, BOW + 0.1), (1.0, MAIN + 0.85, BOW + 0.9), 'dark', 'furniture')
+    box('helm_console', (-1.0, MAIN, BOW + 0.1), (1.0, MAIN + 0.75, BOW + 0.9), 'dark', 'furniture')
 
     # ---- mess alcove (port): outer wall with the side window, fore and aft walls.
     MW = (MESS_X - 0.25, MESS_X)
@@ -244,7 +265,7 @@ def build():
     # ---- roof (inner face grey; the outside is covered by the roof masses)
     box('roof', (-W - T, CEIL, BOW - 0.25), (W + T, CEIL + ROOF, STERN_OUT), 'inner', 'roof', draw=False)
     box('roof_drawn', (-W - T, CEIL, CHAMFER_Z), (W + T, CEIL + ROOF, STERN_OUT), 'inner')
-    prism('roof_nose', [(-NOSE_HW - 0.1, BOW - 0.25), (NOSE_HW + 0.1, BOW - 0.25), (W + T, CHAMFER_Z), (-W - T, CHAMFER_Z)], 'y', CEIL, CEIL + ROOF, 'inner')
+    prism('roof_nose', [(-NOSE_HW, BOW - 0.01), (NOSE_HW, BOW - 0.01), (W, CHAMFER_Z), (-W, CHAMFER_Z)], 'y', CEIL, CEIL + ROOF - 0.01, 'inner')
 
     # ---- lower deck: forward wall, bulkhead with the service doorway, stern wall with the ramp opening
     LC = MAIN - SLAB   # lower-deck ceiling
@@ -262,7 +283,7 @@ def build():
         tag = 'port' if s < 0 else 'stbd'
         lo, hi = sorted((s * OPEN_HW, s * (W + T)))
         box(f'stern_{tag}', (lo, LOWER, STERN), (hi, CEIL, STERN + 0.1), 'inner', 'wall')
-        lo2, hi2 = sorted((s * OPEN_HW, s * (W + T + 0.15)))
+        lo2, hi2 = sorted((s * OPEN_HW, s * (W + T + 0.17)))
         box(f'stern_{tag}_outer', (lo2, LOWER - SLAB, STERN + 0.1), (hi2, CEIL + ROOF, STERN_OUT), 'hull', None)
         # Opening frame: chunky yellow posts beside the opening (outside the clear width).
         px0, px1 = sorted((s * OPEN_HW, s * (OPEN_HW + 0.18)))
@@ -352,10 +373,10 @@ def build_exterior():
             t = (z - BOW) / (CHAMFER_Z - BOW)
             return NOSE_HW + 0.15 + t * (W + T - NOSE_HW + 0.05) if z >= BOW else NOSE_HW + 0.15
         if WING_Z[0] <= z <= WING_Z[1]:
-            return WING_X
+            return WING_X - max(0.0, z - (WING_Z[1] - 1.2))
         return W + T + 0.15
 
-    stations = sorted({-14.5, BOW, -13.25, CHAMFER_Z, -10.5, WING_Z[0] - 0.05, WING_Z[0], -6.0, -2.2, -1.0, 4.0, 8.0, 12.6 - 0.65, WING_Z[1], WING_Z[1] + 0.05, 12.6, 13.4, STERN_OUT})
+    stations = sorted({-14.5, BOW, -13.25, CHAMFER_Z, -10.5, WING_Z[0] - 0.05, WING_Z[0], -6.0, -2.2, -1.0, 4.0, 8.0, WING_Z[1] - 1.2, WING_Z[1], WING_Z[1] + 0.05, 12.6, 13.4, STERN_OUT})
     rings = []
     for z in stations:
         tw = top_hw(z)
@@ -389,13 +410,17 @@ def build_exterior():
         box(f'keel_fwd_{i}', (-KX, y0, z0), (KX, MAIN - SLAB, z1), 'dark', 'wall', draw=False)
     # Outer skin where the spine wall is not covered by the wings (bridge flanks, stern flanks).
     for s in (-1, 1):
-        lo, hi = sorted((s * (W + T), s * KX))
+        lo, hi = sorted((s * (W + T), s * (KX - 0.01)))
         tag = 'p' if s < 0 else 's'
-        box(f'skin_{tag}_bridge', (lo, MAIN - SLAB - 0.3, CHAMFER_Z), (hi, CEIL + ROOF, WING_Z[0]), 'hull')
-        box(f'skin_{tag}_stern', (lo, MAIN - SLAB - 0.3, WING_Z[1]), (hi, CEIL + ROOF, STERN_OUT), 'hull')
-        box(f'skin_{tag}_stern_low', (lo, LOWER - SLAB, WING_Z[1]), (hi, MAIN - SLAB - 0.3, STERN_OUT), 'hull')
+        sz = (CHAMFER_Z + 0.3, BRIDGE_AFT - 0.5)
+        box(f'skin_{tag}_bridge_fwd', (lo, MAIN - SLAB - 0.3, CHAMFER_Z), (hi, CEIL + ROOF, sz[0]), 'hull')
+        box(f'skin_{tag}_bridge_aft', (lo, MAIN - SLAB - 0.3, sz[1]), (hi, CEIL + ROOF, WING_Z[0]), 'hull')
+        box(f'skin_{tag}_bridge_sill', (lo, MAIN - SLAB - 0.3, sz[0]), (hi, MAIN + 0.25, sz[1]), 'hull')
+        box(f'skin_{tag}_bridge_head', (lo, CEIL - 0.30, sz[0]), (hi, CEIL + ROOF, sz[1]), 'hull')
+        box(f'skin_{tag}_stern', (lo, LOWER - SLAB, WING_Z[1] + 0.04), (hi, CEIL + ROOF - 0.01, STERN + 0.09), 'hull')
 
-    # ---- wings: chunky masses beside the main deck (outer wall, roof, chamfers, ends)
+    # ---- wings: chunky masses beside the main deck, the aft outer corners cut at 45 degrees
+    CH = 1.2
     for s in (-1, 1):
         tag = 'p' if s < 0 else 's'
         x_in, x_out = W + T, WING_X
@@ -403,99 +428,121 @@ def build_exterior():
         def X(x):
             return s * x
         zf, za = WING_Z
-        # Outer wall (hull) with the mess window cut on port.
+        y0, y1 = MAIN - SLAB - 0.3, CEIL + ROOF
         if s < 0:
+            # Port: the mess stretch is built from wall pieces around the side window, the rest is one mass.
             WZ = (-7.5, -3.5)
             WY = (MAIN + 0.85, MAIN + 2.25)
-            for nm, lo, hi in (('fwd', (zf, MAIN - SLAB - 0.3), (WZ[0], CEIL + ROOF)),
-                               ('aft', (WZ[1], MAIN - SLAB - 0.3), (za, CEIL + ROOF)),
-                               ('sill', (WZ[0], MAIN - SLAB - 0.3), (WZ[1], WY[0])),
-                               ('head', (WZ[0], WY[1]), (WZ[1], CEIL + ROOF))):
+            for nm, lo, hi in (('fwd', (zf, y0), (WZ[0], y1)),
+                               ('aft', (WZ[1], y0), (MESS[1] + 0.2, y1)),
+                               ('sill', (WZ[0], y0), (WZ[1], WY[0])),
+                               ('head', (WZ[0], WY[1]), (WZ[1], y1))):
                 box(f'wing_{tag}_outer_{nm}', (X(x_out), lo[1], lo[0]), (MESS_X - 0.25, hi[1], hi[0]), 'hull')
+            box(f'wing_{tag}_fwd_end', (X(x_out), y0, zf - 0.04), (X(x_in), y1 - 0.01, zf - 0.01), 'hull')
+            z_start = MESS[1] + 0.2
         else:
-            box(f'wing_{tag}_outer', (x_out - 0.25, MAIN - SLAB - 0.3, zf), (x_out, CEIL + ROOF, za), 'hull')
-        # Ends, roof.
-        lo_x, hi_x = sorted((X(x_in), X(x_out)))
-        box(f'wing_{tag}_fwd_end', (lo_x, MAIN - SLAB - 0.3, zf), (hi_x, CEIL + ROOF, zf + 0.01), 'hull')
-        box(f'wing_{tag}_aft_end', (lo_x, MAIN - SLAB - 0.3, za - 0.01), (hi_x, CEIL + ROOF, za), 'hull')
-        # Roof mass: chamfered toward the outside, a pale accent line on the chamfer's top edge.
-        yr0, yr1 = CEIL + ROOF, CEIL + ROOF + 0.45
-        poly = [(X(x_in - 0.2), yr0), (X(x_out + 0.08), yr0), (X(x_out + 0.08), yr0 + 0.12), (X(x_out - 0.55), yr1), (X(x_in - 0.2), yr1)]
-        if s < 0:
-            poly = list(reversed(poly))
-        prism(f'wing_{tag}_roof', poly, 'z', zf - 0.08, za + 0.08, 'hull', group='roof')
-        box(f'wing_{tag}_roof_line', (min(X(x_out - 0.62), X(x_out - 0.5)), yr1, zf), (max(X(x_out - 0.62), X(x_out - 0.5)), yr1 + 0.03, za), 'accent', group='roof')
-        # Wing fwd faces: chamfered prow from the roof down to the belly.
-        # Accent stripe along the outer wall at knee height, broken by the airlock on port.
-        box(f'wing_{tag}_stripe', (min(X(x_out), X(x_out + 0.03)), MAIN + 0.3, zf + 0.5), (max(X(x_out), X(x_out + 0.03)), MAIN + 0.5, za - 0.5), 'accent')
-        # Ribs on the outer wall.
+            z_start = zf
+        plan = [(X(x_in), z_start), (X(x_out), z_start), (X(x_out), za - CH), (X(x_out - CH), za), (X(x_in), za)]
+        prism(f'wing_{tag}_mass', plan, 'y', y0, y1, 'hull')
+        # Layered roof: an overhanging slab and a smaller raised plate on it.
+        o = 0.08
+        roof = [(X(x_in - 0.2), zf - o), (X(x_out + o), zf - o), (X(x_out + o), za - CH + 0.03), (X(x_out - CH + 0.03), za + o), (X(x_in - 0.2), za + o)]
+        prism(f'wing_{tag}_roof', roof, 'y', y1, y1 + 0.22, 'hull', group='roof')
+        i = 0.5
+        top = [(X(x_in), zf + i), (X(x_out - i), zf + i), (X(x_out - i), za - CH - 0.2), (X(x_out - CH - 0.2), za - i), (X(x_in), za - i)]
+        prism(f'wing_{tag}_roof_plate', top, 'y', y1 + 0.22, y1 + 0.42, 'hull', group='roof')
+        box(f'wing_{tag}_roof_line', (min(X(x_out - i), X(x_out - i - 0.1)), y1 + 0.42, zf + i), (max(X(x_out - i), X(x_out - i - 0.1)), y1 + 0.45, za - CH - 0.3), 'accent', group='roof')
+        # Accent stripe along the outer wall at knee height.
+        box(f'wing_{tag}_stripe', (min(X(x_out), X(x_out + 0.03)), MAIN + 0.3, zf + 0.5), (max(X(x_out), X(x_out + 0.03)), MAIN + 0.5, za - CH - 0.2), 'accent')
         for z in (-5.5, 0.0, 5.5, 10.0):
             if s < 0 and -7.6 < z < -3.4:
                 continue
-            box(f'wing_{tag}_rib_{z:+.1f}', (min(X(x_out), X(x_out + 0.12)), MAIN - SLAB - 0.3, z - 0.12), (max(X(x_out), X(x_out + 0.12)), CEIL + ROOF, z + 0.12), 'dark')
+            box(f'wing_{tag}_rib_{z:+.1f}', (min(X(x_out), X(x_out + 0.12)), y0, z - 0.12), (max(X(x_out), X(x_out + 0.12)), y1, z + 0.12), 'dark')
 
     # ---- roof masses: bridge (low nose), spine, turret drum, engine block (stepped stern)
     yr = CEIL + ROOF
-    prism('bridge_roof', [(-NOSE_HW - 0.1, yr), (NOSE_HW + 0.1, yr), (NOSE_HW - 0.2, yr + 0.3), (-NOSE_HW + 0.2, yr + 0.3)], 'z', BOW - 0.35, BOW + 0.4, 'hull', group='roof')
+    prism('bridge_roof', [(-NOSE_HW - 0.1, yr), (NOSE_HW + 0.1, yr), (NOSE_HW - 0.2, yr + 0.3), (-NOSE_HW + 0.2, yr + 0.3)], 'z', BOW - 0.31, BOW + 0.4, 'hull', group='roof')
     nose_poly = [(-NOSE_HW - 0.1, BOW - 0.35), (NOSE_HW + 0.1, BOW - 0.35), (W + T + 0.1, CHAMFER_Z - 0.1), (W + T + 0.1, WING_Z[0]), (-W - T - 0.1, WING_Z[0]), (-W - T - 0.1, CHAMFER_Z - 0.1)]
     prism('bridge_roof_slab', [(x, z) for x, z in nose_poly], 'y', yr, yr + 0.3, 'hull', group='roof')
     box('bridge_roof_plate', (-1.8, yr + 0.3, -12.8), (1.8, yr + 0.42, -9.4), 'repair', group='roof')
-    sp = [(-3.9, yr), (3.9, yr), (3.9, yr + 0.35), (3.2, yr + 0.75), (-3.2, yr + 0.75), (-3.9, yr + 0.35)]
+    sp = [(-3.9, yr), (3.9, yr), (3.9, yr + 0.5), (3.1, yr + 1.1), (-3.1, yr + 1.1), (-3.9, yr + 0.5)]
     prism('spine_roof', sp, 'z', WING_Z[0], STERN_OUT + 0.3, 'hull', group='roof')
+    # Hatch field on the spine roof (decoration: cargo comes in over the ramp).
+    for z0 in (-7.4, -5.2):
+        for x0 in (-2.2, 0.2):
+            box(f'roof_hatch_{z0:+.1f}_{x0:+.1f}', (x0, yr + 1.1, z0), (x0 + 2.0, yr + 1.18, z0 + 1.8), 'dark' if (x0 > 0) == (z0 > -6) else 'repair', group='roof')
     # Turret drum (octagon) on the spine, a turret on top.
     r = 2.4
     octo = [(r * math.cos(math.radians(22.5 + 45 * i)), 1.0 + r * math.sin(math.radians(22.5 + 45 * i))) for i in range(8)]
-    prism('turret_drum', [(x, z) for x, z in octo], 'y', yr + 0.75, yr + 1.75, 'hull', group='roof')
+    prism('turret_drum', [(x, z) for x, z in octo], 'y', yr + 1.1, yr + 2.1, 'hull', group='roof')
     octo2 = [(0.8 * x, 1.0 + 0.8 * (z - 1.0)) for x, z in octo]
-    prism('turret_drum_cap', octo2, 'y', yr + 1.75, yr + 1.95, 'dark', group='roof')
-    box('turret_housing', (-0.65, yr + 1.95, 0.4), (0.65, yr + 2.45, 1.8), 'hull', group='roof')
+    prism('turret_drum_cap', octo2, 'y', yr + 2.1, yr + 2.3, 'dark', group='roof')
+    box('turret_housing', (-0.65, yr + 2.3, 0.4), (0.65, yr + 2.8, 1.8), 'hull', group='roof')
     for x in (-0.25, 0.25):
-        box(f'turret_barrel_{x:+.2f}', (x - 0.06, yr + 2.1, -1.4), (x + 0.06, yr + 2.22, 0.4), 'dark', group='roof')
+        box(f'turret_barrel_{x:+.2f}', (x - 0.06, yr + 2.45, -1.4), (x + 0.06, yr + 2.57, 0.4), 'dark', group='roof')
     # Engine block: the highest step at the stern.
-    eb = [(-4.0, yr + 0.75), (4.0, yr + 0.75), (4.0, yr + 1.3), (3.4, yr + 1.6), (-3.4, yr + 1.6), (-4.0, yr + 1.3)]
+    eb = [(-4.0, yr + 0.5), (4.0, yr + 0.5), (4.0, yr + 1.6), (3.4, yr + 1.95), (-3.4, yr + 1.95), (-4.0, yr + 1.6)]
     prism('engine_block', eb, 'z', 8.2, STERN_OUT + 0.4, 'hull', group='roof')
-    box('engine_block_base', (-4.0, yr + 0.3, 8.2), (4.0, yr + 0.76, STERN_OUT + 0.4), 'dark', group='roof')
+    box('engine_block_line', (-4.0, yr + 1.2, 8.15), (4.0, yr + 1.32, STERN_OUT + 0.45), 'dark', group='roof')
     for i in range(4):
         z = 9.0 + i * 1.2
-        box(f'radiator_fin_{i}', (-2.8, yr + 1.6, z - 0.06), (2.8, yr + 2.0, z + 0.06), 'dark', group='roof')
-    box('engine_block_patch', (1.0, yr + 1.6, 11.6), (3.0, yr + 1.66, 13.6), 'repair', group='roof')
+        box(f'radiator_fin_{i}', (-2.8, yr + 1.95, z - 0.06), (2.8, yr + 2.35, z + 0.06), 'dark', group='roof')
+    box('engine_block_patch', (1.0, yr + 1.95, 11.6), (3.0, yr + 2.01, 13.6), 'repair', group='roof')
     # Comms mast and a dish, slightly crooked.
-    box('mast', (-2.6, yr + 1.6, 13.4), (-2.5, yr + 3.0, 13.5), 'dark', group='roof')
-    seg('dish', (-3.2, 13.0), (-1.9, 13.8), yr + 2.8, yr + 3.5, 0.08, 'rib', group='roof')
+    box('mast', (-2.6, yr + 1.95, 13.4), (-2.5, yr + 3.2, 13.5), 'dark', group='roof')
+    seg('dish', (-3.2, 13.0), (-1.9, 13.8), yr + 3.0, yr + 3.6, 0.08, 'rib', group='roof')
 
-    # ---- stern block below/around the opening: the dark keel face under the sill
-    # (the stern plates and the head plate are part of the interior build)
+    # ---- stern face details (outside the ramp leaf's swing, which stays within x +-1.45)
+    for x in (-3.2, -2.3, 2.3, 3.2):
+        box(f'stern_rib_{x:+.1f}', (x - 0.12, LOWER - SLAB, STERN_OUT), (x + 0.12, CEIL + ROOF, STERN_OUT + 0.14), 'dark')
+    for x in (-2.75, 2.75):
+        box(f'stern_lamp_{x:+.2f}', (x - 0.18, 6.2, STERN_OUT), (x + 0.18, 6.5, STERN_OUT + 0.1), 'accent')
+        box(f'stern_step_{x:+.2f}', (x - 0.35, LOWER - SLAB - 0.25, STERN_OUT - 0.3), (x + 0.35, LOWER - SLAB, STERN_OUT + 0.25), 'dark')
+    for i in range(7):
+        x0 = -OPEN_HW - 0.18 + i * (2 * OPEN_HW + 0.36) / 7
+        box(f'stern_hazard_{i}', (x0, OPEN_TOP + 0.25, STERN_OUT), (x0 + (2 * OPEN_HW + 0.36) / 7, OPEN_TOP + 0.5, STERN_OUT + 0.03), 'accent' if i % 2 == 0 else 'dark')
+    # Top aft edge: a chamfered bumper under the engine block overhang.
+    prism('stern_top_chamfer', [(CEIL + ROOF - 0.6, STERN_OUT), (CEIL + ROOF, STERN_OUT), (CEIL + ROOF, STERN_OUT + 0.35)], 'x', -W - T - 0.17, W + T + 0.17, 'hull', group='roof')
 
     # ---- nacelles on pylons (octagonal prisms), exhaust rings at the stern
-    NX, NY, NR = 9.9, 5.4, 1.55
+    NX, NY, NR = 10.0, 5.2, 1.75
+    NZ = (6.0, 15.2)
     for s in (-1, 1):
         tag = 'p' if s < 0 else 's'
         oc = [(s * NX + NR * math.cos(math.radians(22.5 + 45 * i)), NY + NR * math.sin(math.radians(22.5 + 45 * i))) for i in range(8)]
-        prism(f'nacelle_{tag}', oc, 'z', 2.5, 15.6, 'hull')
-        nose = [(s * NX + 0.65 * (x - s * NX), NY + 0.65 * (y - NY)) for x, y in oc]
-        # tapered intake: a loft from the small ring to the big one
-        vs = [(x, y, 1.3) for x, y in nose] + [(x, y, 2.5) for x, y in oc]
+        prism(f'nacelle_{tag}', oc, 'z', NZ[0], NZ[1], 'hull')
+        nose = [(s * NX + 0.6 * (x - s * NX), NY + 0.6 * (y - NY)) for x, y in oc]
+        vs = [(x, y, NZ[0] - 1.3) for x, y in nose] + [(x, y, NZ[0]) for x, y in oc]
         fs = [tuple(reversed(range(8)))] + [(i, (i + 1) % 8, (i + 1) % 8 + 8, i + 8) for i in range(8)]
-        mesh(f'nacelle_{tag}_intake', vs, fs, 'dark')
-        ring = [(s * NX + 1.12 * (x - s * NX), NY + 1.12 * (y - NY)) for x, y in oc]
-        for z in (4.0, 13.8):
-            prism(f'nacelle_{tag}_collar_{z:.0f}', ring, 'z', z, z + 0.35, 'dark')
-        inner = [(s * NX + 0.7 * (x - s * NX), NY + 0.7 * (y - NY)) for x, y in oc]
-        prism(f'nacelle_{tag}_nozzle', inner, 'z', 15.6, 16.0, 'dark')
-        glow = [(s * NX + 0.5 * (x - s * NX), NY + 0.5 * (y - NY)) for x, y in oc]
-        prism(f'nacelle_{tag}_glow', glow, 'z', 15.95, 16.02, 'accent')
-        lo, hi = sorted((s * WING_X, s * (NX - NR * 0.8)))
-        box(f'pylon_{tag}_upper', (lo, NY + 0.4, 5.5), (hi, NY + 1.0, 11.5), 'dark')
-        box(f'pylon_{tag}_lower', (lo, NY - 1.0, 6.5), (hi, NY - 0.5, 10.5), 'dark')
-        # Repair panels on the nacelles: a different colour, slightly proud.
+        mesh(f'nacelle_{tag}_intake', vs, fs, 'hull')
+        intake = [(s * NX + 0.45 * (x - s * NX), NY + 0.45 * (y - NY)) for x, y in oc]
+        prism(f'nacelle_{tag}_intake_grille', intake, 'z', NZ[0] - 1.36, NZ[0] - 1.25, 'dark')
+        ring = [(s * NX + 1.1 * (x - s * NX), NY + 1.1 * (y - NY)) for x, y in oc]
+        for z in (NZ[0] + 0.6, NZ[1] - 1.0):
+            prism(f'nacelle_{tag}_collar_{z:.0f}', ring, 'z', z, z + 0.4, 'dark')
+        inner = [(s * NX + 0.72 * (x - s * NX), NY + 0.72 * (y - NY)) for x, y in oc]
+        prism(f'nacelle_{tag}_nozzle', inner, 'z', NZ[1], NZ[1] + 0.45, 'dark')
+        glow = [(s * NX + 0.52 * (x - s * NX), NY + 0.52 * (y - NY)) for x, y in oc]
+        prism(f'nacelle_{tag}_glow', glow, 'z', NZ[1] + 0.4, NZ[1] + 0.47, 'accent')
+        for k in range(6):
+            z = 8.4 + k * 0.6
+            box(f'nacelle_{tag}_vent_{k}', (s * NX - 0.75, NY + NR - 0.05, z - 0.1), (s * NX + 0.75, NY + NR + 0.12, z + 0.1), 'dark')
+        lo, hi = sorted((s * (WING_X - 0.2), s * (NX - NR * 0.8)))
+        box(f'pylon_{tag}_upper', (lo, NY + 0.4, 8.0), (hi, NY + 1.0, 12.5), 'dark')
+        box(f'pylon_{tag}_lower', (lo, NY - 1.0, 8.5), (hi, NY - 0.5, 11.5), 'dark')
         px = s * (NX + NR * 0.93)
         lo, hi = sorted((px, px + s * 0.05))
-        box(f'nacelle_{tag}_patch', (lo, NY - 0.5, 6.5 if s > 0 else 9.0), (hi, NY + 0.4, 8.6 if s > 0 else 10.4), 'repair')
-        box(f'nacelle_{tag}_stripe', (lo, NY + 0.55, 3.0), (hi, NY + 0.75, 15.0), 'accent')
+        box(f'nacelle_{tag}_patch', (lo, NY - 0.6, 7.6 if s > 0 else 10.6), (hi, NY + 0.4, 9.6 if s > 0 else 12.4), 'repair')
+        box(f'nacelle_{tag}_stripe', (lo, NY + 0.55, NZ[0] + 1.2), (hi, NY + 0.75, NZ[1] - 1.2), 'accent')
     # Starboard: a lashed-on spare tank, the kind of fix a working crew adds.
-    prism('spare_tank', [(NX + 1.55 + 0.5 * math.cos(math.radians(45 * i)), 3.6 + 0.5 * math.sin(math.radians(45 * i))) for i in range(8)], 'z', 6.0, 10.0, 'repair')
-    for z in (6.6, 9.4):
-        box(f'tank_strap_{z:.1f}', (NX + 0.9, 2.95, z - 0.1), (NX + 2.15, 4.25, z + 0.1), 'dark')
+    prism('spare_tank', [(NX + 1.5 + 0.5 * math.cos(math.radians(45 * i)), 3.35 + 0.5 * math.sin(math.radians(45 * i))) for i in range(8)], 'z', 8.0, 12.0, 'repair')
+    for z in (8.6, 11.4):
+        box(f'tank_strap_{z:.1f}', (NX + 0.85, 2.7, z - 0.1), (NX + 2.1, 4.0, z + 0.1), 'dark')
+
+    # ---- blind portholes of the closed crew and lab rooms (starboard wing): dark panes in yellow frames
+    for z in (-6.2, -4.8, 0.8):
+        box(f'porthole_frame_{z:+.1f}', (WING_X, MAIN + 0.95, z - 0.55), (WING_X + 0.05, MAIN + 1.95, z + 0.55), 'accent')
+        box(f'porthole_pane_{z:+.1f}', (WING_X + 0.05, MAIN + 1.05, z - 0.45), (WING_X + 0.07, MAIN + 1.85, z + 0.45), 'dark')
 
     # ---- repair panels on the wings and hull (mismatched colour)
     box('patch_wing_s_1', (WING_X, MAIN + 0.7, -2.0), (WING_X + 0.03, MAIN + 2.1, 0.6), 'repair')
@@ -503,7 +550,7 @@ def build_exterior():
     box('patch_stern', (-3.6, 4.9, STERN_OUT), (-2.0, 6.3, STERN_OUT + 0.03), 'repair')
 
     # ---- inactive airlock shell on the port wing: a stub with a closed hatch and hazard stripes
-    az = (6.2, 8.4)
+    az = (4.0, 6.2)
     box('airlock_shell', (-WING_X - 0.9, MAIN - SLAB - 0.3, az[0]), (-WING_X, CEIL + 0.1, az[1]), 'hull')
     box('airlock_hatch', (-WING_X - 0.93, MAIN, az[0] + 0.35), (-WING_X - 0.9, MAIN + 2.2, az[1] - 0.35), 'dark')
     for i in range(5):
@@ -573,7 +620,7 @@ def anchors():
         "door_crew": {"at": [HW, MAIN, -5.5], "forward": [-1.0, 0.0, 0.0], "size": [1.5, DOOR_H, 0.04]},
         "door_lab": {"at": [HW, MAIN, 0.8], "forward": [-1.0, 0.0, 0.0], "size": [1.5, DOOR_H, 0.04]},
         "door_equipment": {"at": [-HW, MAIN, 0.8], "forward": [1.0, 0.0, 0.0], "size": [1.5, DOOR_H, 0.04]},
-        "airlock_inactive": {"at": [-WING_X - 0.9, MAIN, 7.3], "forward": [-1.0, 0.0, 0.0], "size": [1.5, 2.2, 0.0]},
+        "airlock_inactive": {"at": [-WING_X - 0.9, MAIN, 5.1], "forward": [-1.0, 0.0, 0.0], "size": [1.5, 2.2, 0.0]},
         "handhold_stair": {"at": [RAIL_X[1], round(stair_top_y((MAIN_AFT + STAIR_FOOT) / 2) + 1.0, 3), (MAIN_AFT + STAIR_FOOT) / 2], "forward": [0.0, round(-math.sin(ang), 4), round(math.cos(ang), 4)], "size": [0.0, 0.0, round(math.hypot(rise, run), 3)]},
     }
 

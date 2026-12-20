@@ -207,32 +207,6 @@ pub(super) fn helm_to_apron(s: &mut Vec<Step>, tag: &'static str) {
     s.push(wait(0.5));
 }
 
-/// Turns the parked ship (and the player and the apron cases with it) about the local up through
-/// the ship origin. A direct state change until the trial has a heading of its own (#367).
-pub(super) fn turn_parked(deg: f64) -> Step {
-    Box::new(move |w, c| {
-        let e = ship_e(w);
-        let f = ship_frame_of(w);
-        let up = planet(w).up(f.origin);
-        let q = DQuat::from_axis_angle(up, deg.to_radians());
-        w.get_mut::<Rotation>(e).unwrap().0 = q * f.rot;
-        let pw = player_world(w);
-        let fwd = with_player(w, |p| p.w.forward);
-        place_walker(w, f.origin + q * (pw - f.origin));
-        with_player(w, |p| p.w.forward = q * fwd);
-        let mut n = 0;
-        for mut cr in w.query::<&mut Crate>().iter_mut(w) {
-            if cr.ship.is_none() && !cr.item {
-                cr.body.pos = f.origin + q * (cr.body.pos - f.origin);
-                cr.body.forward = q * cr.body.forward;
-                n += 1;
-            }
-        }
-        shortcut(c, &format!("turned the parked ship {deg:.0} deg about the local up (Rotation set), the walker and {n} apron cases with it (no heading in the trial yet, #367)"));
-        true
-    })
-}
-
 /// Walk halfway up the ramp, turn back to the foot, then the normal route boards. With a moving
 /// ramp (#368, a `Usable` named like a ramp) it also raises the ramp with the walker on it.
 fn ramp_retry(s: &mut Vec<Step>) {
@@ -507,8 +481,13 @@ fn blocked_seat_exit(s: &mut Vec<Step>) {
 pub(super) fn verify_steps(s: &mut Vec<Step>) {
     let log: Audits = Arc::default();
     s.push(audit_step("verify start", log.clone()));
-    s.push(turn_parked(135.0));
-    s.push(wait(0.5));
+    // `starter_ship_verify_turned` parks the ship at the trial's turned heading (#367); the turn
+    // is part of the spawn, not a test hook.
+    s.push(Box::new(|w, c| {
+        let deg = w.resource::<StarterShip>().heading_deg;
+        note(c, format!("verify: ship parked at heading {deg:.0} deg by the trial spawn"));
+        true
+    }));
     s.push(Box::new(|w, c| {
         c.p.insert("park", ship_frame_of(w).origin);
         let f = ship_frame_of(w);

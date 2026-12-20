@@ -7,6 +7,18 @@ fn starter_ship_walk_board_both_decks_sit_and_leave() {
     let _ = common::run_scenario(&o);
 }
 
+#[test]
+fn starter_ship_physics_probes_rolls_lands_and_steps_off() {
+    let o = Options { scenario: Some("starter_ship_physics".into()), trial: Some("starter_ship".into()), headless: true, out_dir: common::out_dir("starter-ship-physics"), ..Default::default() };
+    let _ = common::run_scenario(&o);
+}
+
+#[test]
+fn starter_ship_route_with_the_ship_turned() {
+    let o = Options { scenario: Some("starter_ship_turned".into()), trial: Some("starter_ship".into()), headless: true, out_dir: common::out_dir("starter-ship-turned"), ..Default::default() };
+    let _ = common::run_scenario(&o);
+}
+
 fn starter(name: &str, dir: &str) -> Options {
     Options { scenario: Some(name.into()), trial: Some("starter_ship".into()), headless: true, out_dir: common::out_dir(dir), ..Default::default() }
 }
@@ -14,7 +26,7 @@ fn starter(name: &str, dir: &str) -> Options {
 /// #372: turned heading, ramp retry, 3 km on the controls, walls and roll in flight, blocked seat exit, return.
 #[test]
 fn starter_ship_verify_heading_far_flight_walls_roll_and_return() {
-    let _ = common::run_scenario(&starter("starter_ship_verify", "starter-ship-verify"));
+    let _ = common::run_scenario(&starter("starter_ship_verify_turned", "starter-ship-verify-turned"));
 }
 
 /// #372: three take-off/landing loops without a restart; nothing piles up.

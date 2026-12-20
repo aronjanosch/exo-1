@@ -475,7 +475,7 @@ pub fn build_app(o: &Options) -> App {
     }
     let starter = o.trial.as_deref() == Some(starter_ship::TRIAL);
     if starter {
-        app.add_plugins(starter_ship::StarterShipPlugin { airborne: o.airborne });
+        app.add_plugins(starter_ship::StarterShipPlugin { airborne: o.airborne, heading_deg: starter_ship::scenario_heading(o.scenario.as_deref()) });
     }
     if let Some(ls_mode) = o.living_ship_active() {
         let src = if o.scenario.is_some() {

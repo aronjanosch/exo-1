@@ -421,8 +421,7 @@ fn update(
     grab: Res<crate::grab::Grab>,
     cargo: Res<crate::cargo::CargoStats>,
     mut wind: Local<f32>,
-    settings: Res<crate::settings::Settings>,
-    gp: Res<crate::gameplay::Gameplay>,
+    (settings, gp, living_ship): (Res<crate::settings::Settings>, Res<crate::gameplay::Gameplay>, Option<Res<crate::living_ship::LivingShipTrial>>),
 ) {
     // A sound per notice released. TODO(initiator): volumes are start values.
     for l in gp.shown.get(heard.notices..).unwrap_or_default() {
@@ -456,7 +455,7 @@ fn update(
     }
     if layers.boost_starts > heard.boost_starts {
         heard.boost_starts = layers.boost_starts;
-        if near_ship {
+        if near_ship && living_ship.is_none() {
             commands.spawn((AudioPlayer(sounds.boost_start.clone()), PlaybackSettings { mode: PlaybackMode::Despawn, volume: Volume::Linear(0.7), ..default() }));
         }
     }
@@ -491,7 +490,10 @@ fn update(
 /// Every process with a window: the ship's alarm tone, quiet, while the walker is in the
 /// engine room or its corridor: every 2 s at Warn, every second at Danger.
 #[allow(clippy::too_many_arguments)]
-fn alarm_tone(mut commands: Commands, sounds: Res<Sounds>, alarm: Res<crate::dev_area::engine_room::ShipAlarm>, time: Res<Time>, area: Option<Res<crate::dev_area::DevArea>>, planet: Res<crate::env::PlanetRes>, players: Query<&Player>, mut next: Local<f64>) {
+fn alarm_tone(mut commands: Commands, sounds: Res<Sounds>, alarm: Res<crate::dev_area::engine_room::ShipAlarm>, time: Res<Time>, area: Option<Res<crate::dev_area::DevArea>>, planet: Res<crate::env::PlanetRes>, players: Query<&Player>, living_ship: Option<Res<crate::living_ship::LivingShipTrial>>, mut next: Local<f64>) {
+    if living_ship.is_some() {
+        return;
+    }
     let Some(every) = crate::dev_area::engine_room::tone_every(alarm.level) else { return };
     let near = match (players.single(), area.as_deref()) {
         (Ok(pl), Some(area)) if pl.ship.is_none() => crate::dev_area::engine_room::walker_place(area, &planet, pl.w.pos).is_some_and(|p| p != crate::dev_area::engine_room::Place::Outside),

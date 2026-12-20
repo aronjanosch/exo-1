@@ -60,8 +60,68 @@ pub struct ShipPart {
     pub color: Color,
 }
 
+/// The Kackfass-1 cabin box (ship space): ships without a `CabinShape` use it.
 pub fn cabin_contains(p: DVec3, margin: f64) -> bool {
     p.x.abs() < 1.95 + margin && p.y > -margin && p.y < 2.9 + margin && p.z.abs() < 4.0 + margin
+}
+
+/// One walkable space of a cabin: an axis-aligned box in ship space.
+#[derive(Clone, Debug, PartialEq)]
+pub struct CabinVolume {
+    pub name: String,
+    pub min: DVec3,
+    pub max: DVec3,
+}
+
+impl CabinVolume {
+    pub fn contains(&self, p: DVec3, margin: f64) -> bool {
+        let m = DVec3::splat(margin);
+        p.cmpgt(self.min - m).all() && p.cmplt(self.max + m).all()
+    }
+}
+
+/// Where a ship's inside is, in ship space: a point is in the cabin when it is in any volume.
+/// A ship without this component has the Kackfass-1 box (`cabin_contains`).
+#[derive(Component, Clone, Debug, PartialEq)]
+pub struct CabinShape {
+    pub volumes: Vec<CabinVolume>,
+}
+
+impl CabinShape {
+    /// `margin` < 0 asks for a point that deep inside (entering), > 0 lets it be that far out (leaving).
+    pub fn contains(&self, p: DVec3, margin: f64) -> bool {
+        self.volumes.iter().any(|v| v.contains(p, margin))
+    }
+}
+
+/// Cabin membership for a ship that may or may not carry a `CabinShape`.
+pub fn in_cabin(shape: Option<&CabinShape>, p: DVec3, margin: f64) -> bool {
+    match shape {
+        Some(s) => s.contains(p, margin),
+        None => cabin_contains(p, margin),
+    }
+}
+
+/// The pilot seat of a ship, ship space: `seat` is the walker's feet while seated, `stand`
+/// where F puts them back on the deck. A ship without it uses `SEAT_POS`.
+#[derive(Component, Clone, Copy, Debug, PartialEq)]
+pub struct Helm {
+    pub seat: DVec3,
+    pub stand: DVec3,
+    /// Direction the pilot faces, ship space.
+    pub forward: DVec3,
+}
+
+impl Helm {
+    pub const KACKFASS_1: Helm = Helm { seat: DVec3::new(0.0, 0.3, -3.0), stand: DVec3::new(0.0, 0.32, -2.0), forward: DVec3::NEG_Z };
+    /// The spot the seat is approached at and its prompt hangs on (the old `SEAT_POS`).
+    pub fn seat_point(&self) -> DVec3 {
+        self.seat + DVec3::Y * 0.3
+    }
+}
+
+pub fn helm_of(h: Option<&Helm>) -> Helm {
+    h.copied().unwrap_or(Helm::KACKFASS_1)
 }
 
 pub fn basis_for_up(up: DVec3) -> DQuat {
@@ -83,12 +143,25 @@ pub fn spawn_ship(commands: &mut Commands, planet: &PlanetRes, tuning: &crate::t
         ground = ground.max(planet.surface(d) - planet.radius);
     }
     let pos = planet.centre + dir * (planet.radius + ground + 0.05);
+    let ship = spawn_ship_body(commands, tuning, pos, rot, Vec3::new(0.0, 1.4, -0.3));
+    let definition = &tuning.ship_type;
+    add_hull_for(commands, ship, Layer::Ship, definition.model.hull);
+    // The cargo restraint is placed for this hull's cabin.
+    if definition.model.hull == HullKind::Kackfass1 {
+        commands.entity(ship).insert(crate::restraint::ShipRestraint::kackfass_1());
+    }
+    ship
+}
+
+/// The flying body of the own ship without its hull: flight state, explicit mass and inertia from the
+/// ship type, parked (static). `com` is the centre of mass in ship space.
+pub fn spawn_ship_body(commands: &mut Commands, tuning: &crate::tuning::Tuning, pos: DVec3, rot: DQuat, com: Vec3) -> Entity {
     // Mass properties are f32 in Avian even with f64 positions.
     let definition = &tuning.ship_type;
     let body = &definition.flight.ship;
     let m = body.mass as f32;
     let inertia = body.inertia;
-    let ship = commands
+    commands
         .spawn((
             Ship {
                 model: definition.model.clone(),
@@ -109,18 +182,12 @@ pub fn spawn_ship(commands: &mut Commands, planet: &PlanetRes, tuning: &crate::t
             // Explicit mass: the ramp and the visuals must not add any.
             Mass(m),
             AngularInertia::new(Vec3::new(inertia.pitch as f32, inertia.yaw as f32, inertia.roll as f32)),
-            CenterOfMass(Vec3::new(0.0, 1.4, -0.3)),
+            CenterOfMass(com),
             (NoAutoMass, NoAutoAngularInertia, NoAutoCenterOfMass),
             (LinearDamping(0.0), AngularDamping(0.0), SweptCcd::default(), SleepingDisabled),
             Visibility::default(),
         ))
-        .id();
-    add_hull_for(commands, ship, Layer::Ship, definition.model.hull);
-    // The cargo restraint is placed for this hull's cabin.
-    if definition.model.hull == HullKind::Kackfass1 {
-        commands.entity(ship).insert(crate::restraint::ShipRestraint::kackfass_1());
-    }
-    ship
+        .id()
 }
 
 /// `layer` is `Layer::Ship` for the own ship; remote proxies use `Layer::Remote` (no ship contact).

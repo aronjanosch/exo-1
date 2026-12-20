@@ -5,7 +5,7 @@
 //! too (the drive sets the ship pose at up to 1e6 m/s).
 use crate::env::PlanetRes;
 use crate::ring::Ring;
-use crate::ship::{cabin_contains, Ship};
+use crate::ship::{in_cabin, CabinShape, Ship};
 use crate::walker::{cabin_frame, cabin_gravity, up_from, CabinFloor};
 use crate::Layer;
 use avian3d::character_controller::move_and_slide::DepenetrationConfig;
@@ -319,12 +319,12 @@ pub fn crate_step(
     grab: Res<crate::grab::Grab>,
     mut crates: Query<(Entity, &mut Crate, Option<&mut Fragile>, Has<Sturdy>, Has<Secured>), (Without<crate::avian_crates::AvianCrate>, Without<crate::items_net::LooseView>)>,
     mut fragile_log: Option<ResMut<FragileLog>>,
-    ships: Query<(Entity, &Ship, &Position, &Rotation, &LinearVelocity)>,
+    ships: Query<(Entity, &Ship, &Position, &Rotation, &LinearVelocity, Option<&CabinShape>)>,
     floors: Query<(&ChildOf, &Position, &Rotation, &ColliderTransform), With<CabinFloor>>,
 ) {
     let dt = time.delta_secs_f64();
     let cfg = &tuning.grab;
-    let Some((ship_e, ship, sp, sr, sv)) = ships.iter().next() else { return };
+    let Some((ship_e, ship, sp, sr, sv, shape)) = ships.iter().next() else { return };
     let ship_frame = cabin_frame(ship_e, (sp, sr), &floors);
     // Held from the pre-ramp until the drive has braked the ship back down (PostRampDown).
     let held = wd.drive.phase.holds_ship() || wd.drive.phase == warp_core::Phase::PostRampDown;
@@ -402,7 +402,7 @@ pub fn crate_step(
                     c.body.vel = v - dir * v.dot(dir).min(0.0);
                     c.body.grounded = true;
                 }
-                if cabin_contains(bottom_world(&ship_frame, &c.body), -0.2) {
+                if in_cabin(shape, bottom_world(&ship_frame, &c.body), -0.2) {
                     let before = c.body.vel;
                     c.body.change_frame(&Frame::IDENTITY, &ship_frame, -sv.0);
                     if let Some(f) = fragile.as_deref_mut() {
@@ -433,7 +433,7 @@ pub fn crate_step(
                 if push == DVec3::ZERO && cabin_clamp(&mut c.body) > 0.02 {
                     stats.wall_catches += 1;
                 }
-                if !cabin_contains(bottom(&c.body), 0.3) {
+                if !in_cabin(shape, bottom(&c.body), 0.3) {
                     let before = sv.0 + ship_frame.rot * c.body.vel;
                     c.body.change_frame(&ship_frame, &Frame::IDENTITY, sv.0);
                     if let Some(f) = fragile.as_deref_mut() {
@@ -564,12 +564,12 @@ impl CrateWatch {
     }
 }
 
-pub fn crate_watch(mut watch: ResMut<CrateWatch>, crates: Query<&Crate>) {
+pub fn crate_watch(mut watch: ResMut<CrateWatch>, crates: Query<&Crate>, shapes: Query<&CabinShape>) {
     watch.ticks += 1;
     for x in &mut watch.crates {
         let Ok(c) = crates.get(x.e) else { continue };
         x.max_drift = x.max_drift.max(c.body.pos.distance(x.start));
-        x.left_cabin |= c.ship.is_none() || !cabin_contains(bottom(&c.body), 0.0);
+        x.left_cabin |= c.ship.is_none_or(|s| !in_cabin(shapes.get(s).ok(), bottom(&c.body), 0.0));
     }
 }
 

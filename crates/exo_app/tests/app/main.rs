@@ -52,6 +52,7 @@ mod scenario_sc_flight_hud;
 mod scenario_site;
 mod scenario_slope_landing;
 mod scenario_space;
+mod scenario_starter_ship;
 mod scenario_swap;
 mod items_net;
 mod session;

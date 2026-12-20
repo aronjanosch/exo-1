@@ -3,7 +3,7 @@ use crate::cargo::{bottom_world, CargoStats, Crate};
 use crate::env::PlanetRes;
 use crate::restraint::{apply_impact, Fragile, FragileLog, Sturdy};
 use crate::ring::Ring;
-use crate::ship::{cabin_contains, Ship};
+use crate::ship::{in_cabin, CabinShape, Ship};
 use crate::walker::{cabin_frame, CabinFloor, Player};
 use crate::Layer;
 use avian3d::prelude::*;
@@ -153,14 +153,14 @@ pub fn avian_post(
     tuning: Res<crate::tuning::Tuning>,
     mut stats: ResMut<AvianStats>,
     mut cargo: ResMut<CargoStats>,
-    ships: Query<(Entity, &Position, &Rotation, &LinearVelocity), With<Ship>>,
+    ships: Query<(Entity, &Position, &Rotation, &LinearVelocity, Option<&CabinShape>), With<Ship>>,
     floors: Query<(&ChildOf, &Position, &Rotation, &ColliderTransform), With<CabinFloor>>,
     time: Res<Time>,
     mut fragile_log: Option<ResMut<FragileLog>>,
     grab: Res<crate::grab::Grab>,
     mut crates: Query<(Entity, &mut Crate, &mut AvianCrate, &Position, &Rotation, &LinearVelocity, Has<Sleeping>, Option<&mut Fragile>, Has<Sturdy>)>,
 ) {
-    let Some((ship_e, sp, sr, sv)) = ships.iter().next() else { return };
+    let Some((ship_e, sp, sr, sv, shape)) = ships.iter().next() else { return };
     let ship = cabin_frame(ship_e, (sp, sr), &floors);
     for (e, mut c, mut m, p, r, v, sleeping, mut fragile, sturdy) in &mut crates {
         c.body.pos = p.0;
@@ -193,7 +193,7 @@ pub fn avian_post(
         apply_impact(e, &mut *c, held, fragile.as_deref_mut(), sturdy, &tuning.grab, time.delta_secs_f64(), time.elapsed_secs_f64(), fragile_log.as_deref_mut());
         // Count sinking below the CPU height (no patch, tunnelling).
         stats.worst_sink = stats.worst_sink.max(-(planet.above_ground(p.0) - c.body.half.y * 0.5));
-        if cabin_contains(bottom_world(&ship, &c.body), -0.2) {
+        if in_cabin(shape, bottom_world(&ship, &c.body), -0.2) {
             stats.cabin_snaps.push(c.body.up.angle_between(ship.rot * DVec3::Y));
             let before = c.body.vel;
             c.body.change_frame(&Frame::IDENTITY, &ship, -sv.0);

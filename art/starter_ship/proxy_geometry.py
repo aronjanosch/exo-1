@@ -31,6 +31,7 @@ STAIR_FOOT = 10.0    # z of the stair foot on the lower deck
 DOOR_W, DOOR_H = 1.6, 2.2
 RAMP_W = 2.9
 RAMP_LEN = 3.45
+VOL_DROP = 0.3     # cabin volumes reach this far below their floor top
 
 
 def box(name, lo, hi, kind, colour, draw=True, rot=None):
@@ -111,10 +112,11 @@ def build():
     # Bridge furniture: the helm console (collides, low).
     boxes.append(box("helm_console", [-1.0, MAIN, BOW], [1.0, MAIN + 0.9, BOW + 0.9], "furniture", "inner"))
 
+    # Volumes start VOL_DROP below their floor top: entering asks for feet 0.2 m inside a volume.
     volumes = [
-        {"name": "lower_deck", "min": [-W, LOWER, -2.0], "max": [W, MAIN - SLAB, STERN]},
-        {"name": "cargo_bay", "min": [-W, LOWER, BULKHEAD], "max": [W, CEIL, STERN]},
-        {"name": "main_deck", "min": [-W, MAIN, BOW], "max": [W, CEIL, MAIN_AFT]},
+        {"name": "lower_deck", "min": [-W, LOWER - VOL_DROP, -2.0], "max": [W, MAIN - SLAB, STERN]},
+        {"name": "cargo_bay", "min": [-W, LOWER - VOL_DROP, BULKHEAD], "max": [W, CEIL, STERN]},
+        {"name": "main_deck", "min": [-W, MAIN - VOL_DROP, BOW], "max": [W, CEIL, MAIN_AFT]},
     ]
     ramp_drop = math.degrees(math.asin(LOWER / RAMP_LEN))
     anchors = {

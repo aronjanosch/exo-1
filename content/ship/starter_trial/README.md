@@ -29,7 +29,7 @@ Written by a script, never by hand: `art/starter_ship/proxy_geometry.py` (boxes,
 | `main_deck`, `lower_deck` | floor tops, m |
 | `model` | `null`, or `{ "path": "ship/starter_trial/hull.glb", "offset": [x,y,z], "turn_y_deg": 90 }` (asset path relative to `content/`) |
 | `boxes[]` | colliders: `name`, `centre` [x,y,z], `size` [x,y,z] full extents, optional `rot` quaternion [x,y,z,w], `kind`, `colour`, `draw` |
-| `volumes[]` | cabin membership boxes: `name`, `min`, `max` (axis-aligned, ship frame); a point is inside the cabin when it is in any of them |
+| `volumes[]` | cabin membership boxes: `name`, `min`, `max` (axis-aligned, ship frame); a point is inside the cabin when it is in any of them. The walker's feet enter at 0.2 m inside a volume and leave at 0.3 m outside, so each volume's `min.y` lies **0.3 m below its floor top**, and the stern face sits on the ramp hinge line |
 | `anchors{}` | named spots: `at` [x,y,z], optional `forward` (unit, ship frame), optional `size` |
 
 `kind`: `floor` (walkable, may carry crates), `stair` (walkable slope, continuous top face, no

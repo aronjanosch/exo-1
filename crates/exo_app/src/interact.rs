@@ -7,7 +7,7 @@ use crate::grab::Grab;
 use crate::restraint::{self, CaseLook, SecureRequest, Secured, ShipRestraint};
 use crate::home_run::flow::{DeskAction, Flow, FlowRequest, DESK_REACH, RECEIVER_REACH};
 use crate::items::{Items, LooseItem};
-use crate::ship::{Ship, SEAT_POS};
+use crate::ship::{helm_of, Helm, Ship};
 use crate::walker::{cabin_frame, CabinFloor, Player, EYE_HEIGHT};
 use avian3d::prelude::*;
 use bevy::math::{DVec2, DVec3};
@@ -134,7 +134,7 @@ pub fn interaction(
     mut inter: ResMut<Interaction>,
     mut grab: ResMut<Grab>,
     mut players: Query<&mut Player>,
-    mut ships: Query<(Entity, &mut Ship, &Position, &Rotation)>,
+    mut ships: Query<(Entity, &mut Ship, &Position, &Rotation, Option<&Helm>)>,
     floors: Query<(&ChildOf, &Position, &Rotation, &ColliderTransform), With<CabinFloor>>,
     remotes: Query<(&Position, &Rotation), With<crate::ship::RemoteShip>>,
     crates: Query<(Entity, &Crate), Without<LooseItem>>,
@@ -144,7 +144,7 @@ pub fn interaction(
     (boxes, supply, restraints, case_q, mut secure_out, flow, mut flow_out): (Query<(&DevBox, &Position)>, Option<Res<crate::dev_area::extinguisher::Supply>>, Query<&ShipRestraint>, Query<(Option<&CaseLook>, Has<Secured>)>, MessageWriter<SecureRequest>, Option<Res<Flow>>, MessageWriter<FlowRequest>),
 ) {
     let Ok(mut pl) = players.single_mut() else { return };
-    let Some((ship_e, sp, sr)) = ships.iter().next().map(|(e, _, p, r)| (e, *p, *r)) else { return };
+    let Some((ship_e, sp, sr, helm)) = ships.iter().next().map(|(e, _, p, r, h)| (e, *p, *r, helm_of(h))) else { return };
     let frame = cabin_frame(ship_e, (&sp, &sr), &floors);
     let cfg = &tuning.grab;
     if grab.held.is_some_and(|h| crates.get(h.crate_e).is_err()) {
@@ -256,7 +256,7 @@ pub fn interaction(
             item_target = Some(e);
             item_angle = Some(a);
         }
-        let at_seat = pl.ship == Some(ship_e) && pl.w.pos.distance(SEAT_POS) < SEAT_RANGE;
+        let at_seat = pl.ship == Some(ship_e) && pl.w.pos.distance(helm.seat_point()) < SEAT_RANGE;
         // A display: looked at straight (the view ray meets its quad) or inside the cone, in reach,
         // from the front. The nearer to the view's centre wins against a crate.
         let panel = crate::displays::eye_on_foot(&pl).filter(|_| own_frame).and_then(|(eye, look)| {
@@ -320,7 +320,7 @@ pub fn interaction(
         Some(Target::Crate(e, _) | Target::Secure(e) | Target::Release(e)) => crates.get(*e).ok().map(|(_, c)| crate_world(c, &frame).0),
         Some(Target::Item(e)) => loose.get(*e).ok().map(|(_, c, _)| crate_world(c, &frame).0),
         Some(Target::Panel(e)) => displays.get(*e).ok().map(|(_, d)| d.centre),
-        Some(Target::Seat | Target::SeatLocked) => Some(frame.to_world(SEAT_POS)),
+        Some(Target::Seat | Target::SeatLocked) => Some(frame.to_world(helm.seat_point())),
         Some(Target::Door { .. }) => doors.iter().next().map(|p| p.0),
         Some(Target::Rack(r)) => supply.as_ref().and_then(|sup| boxes.iter().find(|(b, _)| sup.0.rack_in(&b.id) == Some(*r)).map(|(_, p)| p.0)),
         _ => None,
@@ -488,7 +488,7 @@ pub fn interaction(
         Target::StandUp => {
             pl.seated = false;
             ship.piloted = false; // hover assist now holds the ship
-            pl.w.pos = DVec3::new(0.0, 0.32, SEAT_POS.z + 1.0);
+            pl.w.pos = helm.stand;
             pl.w.halt();
         }
         Target::Seat => {
@@ -498,7 +498,7 @@ pub fn interaction(
                 ship.parked = false;
                 commands.entity(ship_e).insert(RigidBody::Dynamic);
             }
-            pl.w.pos = SEAT_POS - DVec3::new(0.0, 0.3, 0.0);
+            pl.w.pos = helm.seat;
             pl.w.halt();
         }
         Target::Crate(e, _) if is_secured(e) => {}

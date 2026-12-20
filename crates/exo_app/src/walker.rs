@@ -1,7 +1,7 @@
 use crate::controls::{Actions, Bindings, Tap};
 use crate::env::PlanetRes;
 use crate::ring::Ring;
-use crate::ship::{cabin_contains, RemoteShip, Ship};
+use crate::ship::{in_cabin, CabinShape, RemoteShip, Ship};
 use crate::Layer;
 use avian3d::character_controller::move_and_slide::DepenetrationConfig;
 use avian3d::prelude::*;
@@ -226,7 +226,7 @@ pub fn walker_step(
     remotes: Query<(Entity, &Position, &Rotation, &LinearVelocity, &RemoteShip)>,
     floors: Query<(&ChildOf, &Position, &Rotation, &ColliderTransform), With<CabinFloor>>,
     colliders: Query<(Entity, &ColliderOf)>,
-    (grab, mobility): (Res<crate::grab::Grab>, Res<crate::health::OwnMobility>),
+    (grab, mobility, shapes): (Res<crate::grab::Grab>, Res<crate::health::OwnMobility>, Query<&CabinShape>),
     warp: Res<crate::warp::WarpDrive>,
 ) {
     let dt = time.delta_secs_f64();
@@ -401,7 +401,7 @@ pub fn walker_step(
         None => {
             let own = (ship_e, own_frame, own_v);
             let others = remotes.iter().map(|(e, p, r, v, _)| (e, cabin_frame(e, (p, r), &floors), *v));
-            if let Some((e, f, v)) = std::iter::once(own).chain(others).find(|(_, f, _)| cabin_contains(f.to_local(pl.w.pos), -0.2)) {
+            if let Some((e, f, v)) = std::iter::once(own).chain(others).find(|(e, f, _)| in_cabin(shapes.get(*e).ok(), f.to_local(pl.w.pos), -0.2)) {
                 let look = pl.world_look(Frame::IDENTITY);
                 let up = up_from(cabin_gravity(&lag_of(e), &f, &planet, pl.w.pos), f.rot * DVec3::Y);
                 pl.w.change_frame(&Frame::IDENTITY, &f, -v.0);
@@ -413,12 +413,12 @@ pub fn walker_step(
         }
         // While the drive holds the own ship the cabin keeps the walker: out there it would be
         // left behind at the ship's velocity, which is zero on rails.
-        Some(e) if e == ship_e && warp.drive.phase.holds_ship() && !cabin_contains(pl.w.pos, 0.3) => {
+        Some(e) if e == ship_e && warp.drive.phase.holds_ship() && !in_cabin(shapes.get(e).ok(), pl.w.pos, 0.3) => {
             pl.w = before;
             pl.w.halt();
             pl.view_up = frame_ship.rot * pl.cabin_up;
         }
-        Some(_) if !cabin_contains(pl.w.pos, 0.3) => {
+        Some(e) if !in_cabin(shapes.get(e).ok(), pl.w.pos, 0.3) => {
             let look = pl.world_look(frame_ship);
             pl.view_up = frame_ship.rot * pl.cabin_up;
             pl.w.change_frame(&frame_ship, &Frame::IDENTITY, slv.0);

@@ -89,11 +89,11 @@ fn track(w: &mut World, c: &mut Ctx) {
     }
     // Close trace while the case goes down or up the ramp.
     if (c.phase.starts_with("unload") || c.phase.starts_with("reload")) && c.ticks % 6 == 0 {
-        let cr = w.get::<Crate>(e).unwrap();
-        let (lp, b) = (cr.body.pos, w.get::<crate::avian_crates::AvianCrate>(e).is_some());
+        let (lp, in_ship) = w.get::<Crate>(e).map(|c| (c.body.pos, c.ship.is_some())).unwrap();
+        let b = w.get::<crate::avian_crates::AvianCrate>(e).is_some();
         let feet = feet_local(w);
         let br = w.resource::<crate::grab::Grab>().breaks;
-        println!("CARRY {} t{} case ship {} local? ({:.2},{:.2},{:.2}) avian {b} held {} breaks {br} feet ({:.2},{:.2},{:.2})", c.phase, c.ticks, cr.ship.is_some(), lp.x, lp.y, lp.z, held(w) == Some(e), feet.x, feet.y, feet.z);
+        println!("CARRY {} t{} case ship {} local? ({:.2},{:.2},{:.2}) avian {b} held {} breaks {br} feet ({:.2},{:.2},{:.2})", c.phase, c.ticks, in_ship, lp.x, lp.y, lp.z, held(w) == Some(e), feet.x, feet.y, feet.z);
     }
     c.v.insert("inside", inside as u8 as f64);
     if let Some((lp, lv)) = local {

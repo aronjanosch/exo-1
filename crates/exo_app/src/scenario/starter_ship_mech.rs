@@ -258,11 +258,15 @@ pub(super) fn steps(s: &mut Vec<Step>, shot: &dyn Fn(&'static str) -> Step) {
     // Reverse mid-motion, then retry.
     s.push(Box::new(|w, c| mech(w, Which::Ramp).leaf.pos() > 0.45 || c.t > 5.0));
     look_shot(s, ramp_mid, "ramp-half");
+    s.push(Box::new(|w, c| {
+        c.v.insert("pre_reverse", mech(w, Which::Ramp).leaf.pos());
+        true
+    }));
     s.push(press("reverse mid-motion", |m| m.ramp_outside));
     s.push(wait(0.6));
     s.push(Box::new(|w, c| {
         let r = mech(w, Which::Ramp);
-        check(c, r.leaf.motion() == Motion::Closing && r.leaf.pos() < 0.45, format!("reversed: {:?} at {:.2}", r.leaf.motion(), r.leaf.pos()));
+        check(c, r.leaf.motion() == Motion::Closing && r.leaf.pos() < c.v["pre_reverse"] - 0.1, format!("reversed: {:?} at {:.2}", r.leaf.motion(), r.leaf.pos()));
         true
     }));
     s.push(press("retry mid-motion", |m| m.ramp_outside));

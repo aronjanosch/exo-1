@@ -20,6 +20,8 @@ use walker_core::Frame;
 
 pub fn plugin(app: &mut App) {
     app.init_resource::<Interaction>();
+    // Registered here, not in the trial plugin: a normal start has the writer too.
+    app.add_message::<FlowRequest>();
     app.add_systems(FixedUpdate, interaction.before(crate::walker::walker_step).in_set(crate::phases::Fx::Walker));
 }
 

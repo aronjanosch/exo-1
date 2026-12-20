@@ -103,6 +103,7 @@ Scenarios (`--scenario=<name>`), reports and screenshots go to `--out=<dir>` (de
 | `licence` | The seat refuses without the flight licence; the exam at the flight school passes and the seat works. |
 | `map` | The map's pins and M to open and close it; with a window a screenshot. |
 | `planet-look` | The planet look harness: atlases, bake statistics and fixed viewpoint screenshots per planet (`EXO_LOOK=<planet>[:<viewpoint>,...]` for a subset). |
+| `home_run` | The whole home-run trial through the controls: accept at the desk (F), carry two cases aboard, secure one, set the parked ship down at the relay (travel shortcut, the flight is not flown), hand both in at the receiver, receipt and wallet, replay, a stray crate, a far trip, abandon, a second payout. Run with `--trial=home_run`. |
 | `home_run_look` | Fixed camera views over the home-run port (`content/home_run/views.json`, with dusk variants), shots `shot-NN-<id>.png` in `--out`; run with `--trial=home_run`. Headless: checks the views convert. |
 | `site-walk` | The walker walks from outside a ruin into it and stands on its flattened pad. |
 | `daynight` | One day runs in 12 s on every planet: sun against `daynight_core`, brightness order, night light, lit side agrees with the star. |

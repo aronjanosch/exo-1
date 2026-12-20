@@ -21,6 +21,7 @@ pub mod hot_reload;
 pub mod hud;
 pub mod interact;
 pub mod items;
+pub mod living_ship;
 pub mod look;
 pub mod map;
 pub mod named_material;
@@ -122,6 +123,8 @@ pub struct Options {
     pub system_kind: campaign_core::SystemKind,
     /// `--trial=<name>`: a playable trial with its own plugin (`home_run`).
     pub trial: Option<String>,
+    /// Opt-in Living Ship trial mode (#358); `None` keeps all normal starts unchanged.
+    pub living_ship: Option<living_ship::LivingShipMode>,
 }
 
 impl Default for Options {
@@ -157,6 +160,7 @@ impl Default for Options {
             system_seed: None,
             system_kind: campaign_core::SystemKind::Normal,
             trial: None,
+            living_ship: None,
         }
     }
 }
@@ -204,6 +208,12 @@ impl Options {
                 "--perf-save-baseline" => o.perf.get_or_insert_default().save_baseline = true,
                 "--perf-tolerance" => o.perf.get_or_insert_default().tolerance = v.parse().expect("perf-tolerance"),
                 "--perf-slow" => o.perf.get_or_insert_default().slow_ms = v.parse().expect("perf-slow"),
+                "--living-ship" => {
+                    o.living_ship = Some(
+                        living_ship::LivingShipMode::parse(v)
+                            .unwrap_or_else(|| panic!("--living-ship: calm, stalled, fire, playback or ab_flight, not '{v}'")),
+                    );
+                }
                 _ => panic!("unknown argument {a}"),
             }
         }
@@ -213,6 +223,14 @@ impl Options {
         }
         if o.trial.as_deref() == Some(home_run::TRIAL) && o.start.is_none() {
             o.start = Some(home_run::PORT_PLACE.into());
+        }
+        if o.living_ship.is_some()
+            || o.scenario.as_deref().is_some_and(|s| s.starts_with("living_ship"))
+        {
+            if o.start.is_none() {
+                o.start = Some(dev_area::PLACE.into());
+            }
+            o.warm_reactor = true;
         }
         if let Some(p) = &mut o.perf {
             // Under vsync a frame takes the display's period, not the game's time.
@@ -244,7 +262,22 @@ impl Options {
         self.dev_area || self.start.as_deref() == Some(dev_area::PLACE)
     }
     pub fn menu(&self) -> bool {
-        !self.headless && (self.force_menu || self.scenario.is_none() && self.net.is_none())
+        !self.headless && (self.force_menu || self.scenario.is_none() && self.net.is_none() && self.living_ship.is_none())
+    }
+    pub fn living_ship_active(&self) -> Option<living_ship::LivingShipMode> {
+        self.living_ship.or_else(|| {
+            let name = self.scenario.as_deref()?;
+            if name.starts_with("living_ship") && name != "living_ship_perf_base" {
+                Some(match name {
+                    "living_ship_stalled" => living_ship::LivingShipMode::Stalled,
+                    "living_ship_fire" => living_ship::LivingShipMode::Fire,
+                    "living_ship_playback" | "living_ship_motion" => living_ship::LivingShipMode::Playback,
+                    _ => living_ship::LivingShipMode::Calm,
+                })
+            } else {
+                None
+            }
+        })
     }
 }
 
@@ -418,6 +451,15 @@ pub fn build_app(o: &Options) -> App {
     if o.trial.as_deref() == Some(home_run::TRIAL) {
         app.add_plugins(home_run::HomeRunPlugin);
     }
+    if let Some(ls_mode) = o.living_ship_active() {
+        let src = if o.scenario.is_some() {
+            living_ship::InputSource::ScriptedControls
+        } else {
+            living_ship::InputSource::Interactive
+        };
+        app.insert_resource(living_ship::LivingShipTrial::new(ls_mode, src));
+        app.add_plugins(living_ship::plugin);
+    }
     // The save belongs to players: scripted and headless runs keep theirs in the output
     let player_run = o.scenario.is_none() && !o.headless;
     savefile::plugin(&mut app, save_dir(o, player_run), player_run);
@@ -448,6 +490,9 @@ pub fn build_app(o: &Options) -> App {
         }
         if o.trial.as_deref() == Some(home_run::TRIAL) {
             app.add_plugins(home_run::window_plugin);
+        }
+        if o.living_ship_active().is_some() {
+            app.add_plugins(living_ship::window_plugin);
         }
         if o.menu() {
             app.add_plugins(menu::plugin);

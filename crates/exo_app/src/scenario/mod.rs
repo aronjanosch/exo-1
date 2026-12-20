@@ -752,6 +752,7 @@ pub fn build(name: &str, out_dir: &std::path::Path, windowed: bool, swap_rounds:
             s.push(shot_step("orbit"));
             s.push(wait(0.2));
         }
+        n if n.starts_with("living_ship") => crate::living_ship::scenario::steps(n, &mut s, out_dir, windowed),
         other => panic!("unknown scenario {other}"),
     }
     s

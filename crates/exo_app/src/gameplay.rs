@@ -684,6 +684,7 @@ pub fn update_readout(
     ships: Query<(&avian3d::prelude::Position, &avian3d::prelude::Rotation), With<crate::ship::Ship>>,
     planet: Res<PlanetRes>,
     trial: Option<Res<crate::home_run::Port>>,
+    relay: Option<Res<crate::home_run::relay::RelayWorld>>,
 ) {
     // Seated, the compass shows the bow, so the cue is measured from the bow as well.
     let view = players.single().ok().zip(ships.iter().next()).map(|(pl, (p, r))| {
@@ -708,7 +709,12 @@ pub fn update_readout(
     }).and_then(|(target, stop)| {
         let (pos, look) = view?;
         let pad = gp.pad_of(&target)?;
-        let (bearing_deg, dist_m) = bearing(pos, look, pad.centre, planet.up(pos));
+        // The relay's pad is broad; the trial hands in at the receiver, so the cue ends there.
+        let aim = match (&relay, stop, gp.trial_mode && gp.tracked.is_some_and(|t| gp.is_trial_job(t))) {
+            (Some(rw), jobs_core::map::Stop::Dropoff, true) => rw.receiver.pos,
+            _ => pad.centre,
+        };
+        let (bearing_deg, dist_m) = bearing(pos, look, aim, planet.up(pos));
         let name = name_of(&gp, &target);
         Some(Arrow { target, stop, bearing_deg, dist_m, name })
     });

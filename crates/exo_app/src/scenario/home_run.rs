@@ -1108,6 +1108,30 @@ pub fn home_run_steps(s: &mut Vec<Step>, out_dir: &std::path::Path, windowed: bo
         w.get::<Crate>(e).map_or(DVec3::ZERO, |k| k.body.pos)
     }));
     s.extend(t.snap("13_damaged_case", 5.0));
+    // The swap itself is checked in every run: the instrument model changes when condition drops below the line.
+    let windowed = t.windowed;
+    s.push(Box::new(|w, c| {
+        let e = hr(w).stray.unwrap();
+        w.get_mut::<Crate>(e).unwrap().condition = 0.3;
+        c.v.insert("swap_t", c.t);
+        true
+    }));
+    s.push(Box::new(move |w, c| {
+        let e = hr(w).stray.unwrap();
+        let mut q = w.query::<(&bevy::prelude::ChildOf, &crate::home_run::cases::CaseScene)>();
+        let (mut intact, mut damaged) = (0, 0);
+        for (p, sc) in q.iter(w) {
+            if p.parent() == e {
+                if sc.damaged { damaged += 1 } else { intact += 1 }
+            }
+        }
+        if c.t < c.v["swap_t"] + 1.0 {
+            return false;
+        }
+        // Only the window app draws the cases (headless runs have no scene child).
+        check(c, !windowed || (damaged == 1 && intact == 0), format!("damaged swap: one damaged model replaces the intact one ({damaged} damaged, {intact} intact)"));
+        true
+    }));
     s.push(Box::new(|w, c| {
         let e = hr(w).stray.unwrap();
         w.despawn(e);

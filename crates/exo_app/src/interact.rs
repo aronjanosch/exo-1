@@ -100,14 +100,15 @@ fn hands_free(items: &Items, crates: &Query<(Entity, &Crate), Without<LooseItem>
     crates.get(e).is_ok_and(|(_, c)| items.client.view.may_carry(&items.defs, table.0.sizes[c.size].hands))
 }
 
-fn verb(t: &Target, size: &str) -> String {
+fn verb(t: &Target, size: &str, case: Option<&str>) -> String {
+    let thing = |s: &str| case.map_or_else(|| format!("the {s} crate"), |c| format!("the {}", c.to_lowercase()));
     match t {
         Target::Seat => "sit".into(),
         Target::SeatLocked => "sit".into(),
         Target::StandUp => "stand up".into(),
-        Target::Crate(_, Reach::Hands) => format!("pick up the {size} crate"),
-        Target::Crate(_, Reach::Tool) => format!("pull the {size} crate (grab tool)"),
-        Target::Drop(_) => format!("set the {size} crate down"),
+        Target::Crate(_, Reach::Hands) => format!("pick up {}", thing(size)),
+        Target::Crate(_, Reach::Tool) => format!("pull {} (grab tool)", thing(size)),
+        Target::Drop(_) => format!("set {} down", thing(size)),
         Target::Counter(_) => "talk to ".into(),
         Target::Accept(_) => "take the job: ".into(),
         Target::Panel(_) => "use ".into(),
@@ -331,7 +332,11 @@ pub fn interaction(
                 Target::Crate(e, _) | Target::Drop(e) => size_of(*e),
                 _ => String::new(),
             };
-            let mut p = format!("[{}] {}", key_label(&bindings, Tap::Interact), verb(t, &size));
+            let case = match t {
+                Target::Crate(e, _) | Target::Drop(e) => case_q.get(*e).ok().and_then(|(l, _)| l).map(|l| restraint::name_of(l.kind)),
+                _ => None,
+            };
+            let mut p = format!("[{}] {}", key_label(&bindings, Tap::Interact), verb(t, &size, case));
             match t {
                 Target::SeatLocked => p.push_str(&format!(" ({})", gp.licence_hint())),
                 Target::Counter(g) => p.push_str(&gp.jobs_content.givers.get(g).map(|g| gp.text(&g.record.name)).unwrap_or_default()),

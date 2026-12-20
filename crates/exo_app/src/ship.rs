@@ -46,6 +46,11 @@ impl Ship {
     }
 }
 
+/// Lift-off is held while set (the starter ship's ramp is not closed): near the ground the ship
+/// stays put as if parked. Ships without it fly as before.
+#[derive(Component, Clone, Copy, Debug, Default, PartialEq)]
+pub struct LaunchHold(pub bool);
+
 /// A ship owned by another player: kinematic proxy driven from snapshots (net module).
 #[derive(Component)]
 pub struct RemoteShip {
@@ -264,14 +269,14 @@ pub fn ship_control(
     controls: Res<crate::controls::Controls>,
     bindings: Res<Bindings>,
     warp: Res<crate::warp::WarpDrive>,
-    mut q: Query<(Entity, &mut Ship, &Position, &Rotation, &mut LinearVelocity, &mut AngularVelocity, &mut Mass, &mut AngularInertia)>,
+    mut q: Query<(Entity, &mut Ship, &Position, &Rotation, &mut LinearVelocity, &mut AngularVelocity, &mut Mass, &mut AngularInertia, Option<&LaunchHold>)>,
     collisions: Collisions,
     colliders: Query<(Entity, &ColliderOf)>,
     crates: Query<&crate::cargo::Crate>,
     table: Res<crate::cargo::Crates>,
 ) {
     let dt = time.delta_secs_f64();
-    for (e, mut ship, pos, rot, mut lv, mut av, mut mass, mut inertia) in &mut q {
+    for (e, mut ship, pos, rot, mut lv, mut av, mut mass, mut inertia, hold) in &mut q {
         // Contact physics uses the same type/cargo mass as the flight model, also after reloads.
         let cargo: f64 = crates.iter().filter(|c| c.locked && c.ship == Some(e)).map(|c| table.0.sizes[c.size].mass).sum();
         ship.sc.set_cargo_mass(cargo);
@@ -294,7 +299,13 @@ pub fn ship_control(
         if !ship.piloted || controls.released {
             ship.stick = VirtualStick::default();
         }
-        if ship.parked || warp.drive.phase.holds_ship() {
+        // The trial's ramp interlock (#368): an unsecured ramp keeps the ship where it stands.
+        let launch_hold = hold.is_some_and(|h| h.0) && !ship.parked;
+        if launch_hold {
+            lv.0 = DVec3::ZERO;
+            av.0 = DVec3::ZERO;
+        }
+        if ship.parked || launch_hold || warp.drive.phase.holds_ship() {
             if ship.piloted {
                 // Mouse movement during the hold is dropped, not applied at once afterwards
                 // the stick starts centred.

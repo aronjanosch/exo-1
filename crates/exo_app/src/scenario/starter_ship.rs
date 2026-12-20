@@ -102,6 +102,8 @@ pub(super) fn walk_steps(s: &mut Vec<Step>) {
         check(c, parked && outside && tilt < 3.0 && support.abs() < 0.5, format!("spawn: ship parked {parked}, tilt {tilt:.1} deg, support plane {support:.2} m above ground, player outside {outside}"));
         true
     }));
+    // The ramp starts closed: lower it at the post beside it (#368).
+    super::starter_ship_mech::lower_from_outside(s, "apron to the ramp post");
     // Aboard: ramp foot, ramp head, cargo bay, stair, gallery, mess, bridge.
     s.push(go_to("apron to ramp foot", |w| {
         let h = w.resource::<StarterShip>().geo.anchor("ramp_hinge");
@@ -161,7 +163,7 @@ fn ship_state(w: &mut World) -> (f64, f64, bool, f64) {
     (agl, v, grounded, tilt)
 }
 
-fn tap_f(name: &'static str, want_seated: bool) -> Vec<Step> {
+pub(super) fn tap_f(name: &'static str, want_seated: bool) -> Vec<Step> {
     vec![
         Box::new(|w, _| {
             tap(w, KeyCode::KeyF);
@@ -184,6 +186,8 @@ pub(super) fn flight_steps(s: &mut Vec<Step>) {
         h.at + h.forward * (h.size.y + 0.8) - DVec3::Y * h.at.y
     }, 0.6));
     s.push(go_to("into the bay (2)", |w| anchor(w, "cargo_bay") + DVec3::Z * 3.0, 0.6));
+    // No lift-off with the ramp down: close it from the stern panel (#368).
+    super::starter_ship_mech::close_from_inside(s, "to the stern panel (2)");
     s.push(go_to("to the stair (2)", |w| anchor(w, "stair_foot"), 0.5));
     s.push(go_to("up the stair (2)", |w| anchor(w, "stair_top"), 0.5));
     s.push(go_to("to the helm (2)", |w| anchor(w, "seat_stand"), 0.4));
@@ -223,6 +227,7 @@ pub(super) fn flight_steps(s: &mut Vec<Step>) {
     s.extend(tap_f("stand after landing", false));
     s.push(go_to("helm to the gallery (landed)", |w| anchor(w, "stair_top") - DVec3::Z * 1.0, 0.5));
     s.push(go_to("down the stair (landed)", |w| anchor(w, "stair_foot") + DVec3::Z * 0.6, 0.5));
+    super::starter_ship_mech::lower_from_inside(s, "to the stern panel (landed)");
     s.push(go_to("out over the ramp (landed)", |w| {
         let h = w.resource::<StarterShip>().geo.anchor("ramp_hinge");
         h.at + h.forward * (h.size.y + 4.0) - DVec3::Y * h.at.y

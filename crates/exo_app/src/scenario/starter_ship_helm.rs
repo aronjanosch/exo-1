@@ -48,6 +48,18 @@ fn cam_local(w: &mut World) -> Option<(DVec3, DQuat)> {
 
 /// Largest per-tick camera move and turn in ship space since `cam_reset`, in `c.v["cam_step"]`, `["cam_turn"]`.
 fn cam_track(w: &mut World, c: &mut Ctx) {
+    // A tick without a frame between (the fixed loop caught up) leaves the camera where it was
+    // while the ship moved on: not a camera move, so it is not sampled.
+    let world = {
+        let mut q = w.query_filtered::<&WorldPose, With<MainCamera>>();
+        q.single(w).map(|p| p.pos).ok()
+    };
+    if world.is_some() && world == c.p.get("cam_world").copied() {
+        return;
+    }
+    if let Some(wp) = world {
+        c.p.insert("cam_world", wp);
+    }
     let Some((p, r)) = cam_local(w) else { return };
     let fwd = r * DVec3::NEG_Z;
     if let (Some(&p0), Some(&f0)) = (c.p.get("cam_p"), c.p.get("cam_f")) {
@@ -57,6 +69,9 @@ fn cam_track(w: &mut World, c: &mut Ctx) {
             let v = c.v.get(k).copied().unwrap_or(0.0).max(x);
             c.v.insert(k, v);
         };
+        if step > c.v.get("cam_step").copied().unwrap_or(0.0) {
+            c.v.insert("cam_step_t", c.t);
+        }
         m(c, "cam_step", step);
         m(c, "cam_turn", turn);
     }
@@ -65,6 +80,8 @@ fn cam_track(w: &mut World, c: &mut Ctx) {
 }
 
 fn cam_reset(c: &mut Ctx) {
+    c.p.remove("cam_world");
+    c.v.remove("cam_step_t");
     c.p.remove("cam_p");
     c.p.remove("cam_f");
     c.v.insert("cam_step", 0.0);
@@ -76,7 +93,8 @@ fn check_no_snap(w: &mut World, c: &mut Ctx, what: &str) {
         return;
     }
     let (s, t) = (c.v.get("cam_step").copied().unwrap_or(0.0), c.v.get("cam_turn").copied().unwrap_or(0.0));
-    check(c, s < SNAP_M && t < SNAP_DEG, format!("{what}: camera without a snap (largest tick: {:.1} cm, {t:.2} deg, ship space)", s * 100.0));
+    let at = c.v.get("cam_step_t").copied().unwrap_or(0.0);
+    check(c, s < SNAP_M && t < SNAP_DEG, format!("{what}: camera without a snap (largest tick: {:.1} cm at {at:.2} s, {t:.2} deg, ship space)", s * 100.0));
 }
 
 fn helm_view(w: &mut World) -> HelmView {
@@ -424,8 +442,11 @@ pub(super) fn steps(s: &mut Vec<Step>, out_dir: &std::path::Path, windowed: bool
 /// Keep the test case on the stand spot (ship space, at rest).
 fn pin(w: &mut World, c: &mut Ctx) {
     let at = c.p["case_at"];
+    let e = ship_e(w);
     let mut q = w.query_filtered::<&mut crate::cargo::Crate, With<HelmBlocker>>();
     for mut cr in q.iter_mut(w) {
+        cr.ship = Some(e);
+        cr.planet = None;
         cr.body.pos = at;
         cr.body.vel = DVec3::ZERO;
     }

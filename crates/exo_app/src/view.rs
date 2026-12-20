@@ -926,14 +926,14 @@ pub fn record_player_view(
     ships: Query<(Entity, &avian3d::prelude::Position, &avian3d::prelude::Rotation, Has<crate::starter_ship::helm::HelmView>), With<Ship>>,
     remotes: Query<(&avian3d::prelude::Position, &avian3d::prelude::Rotation), With<crate::ship::RemoteShip>>,
     mut commands: Commands,
-    mut was_seated: Local<bool>,
+    mut last: Local<(bool, Option<walker_core::Frame>)>,
 ) {
     let Ok((pl, interp, e)) = players.single_mut() else { return };
     let Some((own, p, r, helm_view)) = ships.iter().next() else { return };
     // #369: sitting down and standing up at a first-person helm move the walker; the view does not
     // interpolate across that jump (the camera blends it instead).
-    let jumped = helm_view && pl.seated != *was_seated;
-    *was_seated = pl.seated;
+    let jumped = helm_view && pl.seated != last.0;
+    last.0 = pl.seated;
     // The cabin the walker is in can be a remote ship's proxy.
     let (p, r) = match pl.ship {
         Some(c) if c != own => remotes.get(c).unwrap_or((p, r)),
@@ -941,9 +941,12 @@ pub fn record_player_view(
     };
     let frame = crate::walker::ship_frame(p, r);
     let now = (pl.world_pos(frame), pl.view_up, pl.world_look(frame));
+    // After such a jump the walker starts from its new cabin spot as the cabin stood a tick ago.
+    let restart = last.1.map_or(now, |f| (pl.world_pos(f), pl.view_up, pl.world_look(f)));
+    last.1 = Some(frame);
     match interp {
         Some(mut i) => {
-            i.prev = if jumped { now } else { i.curr };
+            i.prev = if jumped { restart } else { i.curr };
             i.curr = now;
         }
         None => {

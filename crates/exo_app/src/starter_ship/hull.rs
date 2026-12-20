@@ -126,6 +126,8 @@ pub struct Survey {
     pub blocked: usize,
     /// Floor points with a free 1.8 m column above (walker height).
     pub headroom: usize,
+    /// Floor points not in sight of their volume's middle (behind a wall or a console): no side check.
+    pub walled_off: usize,
     /// Probes over holes at the other deck's height (the bay under the gallery level).
     pub hole_probes: usize,
     /// Broken: a fall through, a hole in a deck, an invisible floor, a side that lets a walker out.
@@ -171,6 +173,14 @@ pub fn survey(geo: &Geometry, cast: impl Fn(DVec3, DVec3, f64) -> Option<(f64, O
                         let feet = DVec3::new(x, deck + 0.02, z);
                         if cast(feet, DVec3::Y, 1.8).is_none() {
                             s.headroom += 1;
+                        }
+                        // Only spots a walker can reach from the volume's middle: a volume's box corner
+                        // may lie beyond an angled wall (the bridge nose), outside the hull.
+                        let mid = DVec3::new((v.min.x + v.max.x) * 0.5, deck + 1.4, (v.min.z + v.max.z) * 0.5);
+                        let to = feet + DVec3::Y * 1.4 - mid;
+                        if to.length() > 1e-6 && cast(mid, to.normalize(), to.length()).is_some() {
+                            s.walled_off += 1;
+                            continue;
                         }
                         for (dir, what) in [(DVec3::X, "starboard"), (DVec3::NEG_X, "port"), (DVec3::NEG_Z, "bow")] {
                             for h in [0.5, 1.4] {
@@ -230,7 +240,7 @@ mod tests {
     fn the_hull_has_floor_under_every_deck_and_walls_around_it() {
         let geo = shipped();
         let s = survey(&geo, |o, d, m| cast_boxes(&geo, o, d, m));
-        println!("survey ({}): {} points, {} floor, {} with headroom, {} blocked, {} hole probes", geo.source, s.points, s.floor, s.headroom, s.blocked, s.hole_probes);
+        println!("survey ({}): {} points, {} floor, {} with headroom, {} blocked, {} walled off, {} hole probes", geo.source, s.points, s.floor, s.headroom, s.blocked, s.walled_off, s.hole_probes);
         assert!(s.faults.is_empty(), "{} faults:\n{}", s.faults.len(), s.faults.join("\n"));
         // A convex envelope or a stray box filling the decks would leave little standing room.
         assert!(s.headroom as f64 > 0.6 * s.points as f64, "standing room {} of {}", s.headroom, s.points);

@@ -2,7 +2,7 @@
 //! a walker standing in the cabin while the ship rolls and yaws hard; runs into the side wall in
 //! flight; repeated take-offs and landings that end resting on the feet; a landing with the walker
 //! standing; stepping off the ramp onto the ground. Every check polls state, no fixed waits on physics.
-use super::starter_ship::{anchor, feet_local, go_to};
+use super::starter_ship::{anchor, anchor_or, feet_local, go_to};
 use super::*;
 use crate::starter_ship::geometry::Kind;
 use crate::starter_ship::{hull, StarterShip};
@@ -73,7 +73,7 @@ fn collider_truth() -> Step {
         };
         let s = hull::survey(&geo, cast);
         let n = kinds.len();
-        end(w, c, format!("{} boxes in the manifest, {n} hull colliders found; {} points, {} floor, {} headroom, {} blocked, {} hole probes, {} faults", geo.boxes.len(), s.points, s.floor, s.headroom, s.blocked, s.hole_probes, s.faults.len()));
+        end(w, c, format!("{} boxes in the manifest, {n} hull colliders found; {} points, {} floor, {} headroom, {} blocked, {} walled off, {} hole probes, {} faults", geo.boxes.len(), s.points, s.floor, s.headroom, s.blocked, s.walled_off, s.hole_probes, s.faults.len()));
         for f in s.faults.iter().take(12) {
             println!("  fault: {f}");
         }
@@ -117,28 +117,25 @@ fn level_ship() -> Step {
 
 /// Track the walker every tick for `secs` while the ship does what earlier steps set: still in the
 /// cabin, never below its deck, finite. `keys_held` are walking keys (into a wall).
-/// With `roll` Some(deg) the unpiloted test input rolls the ship to that signed roll and holds it
-/// (the input's sign is learned in the first 0.25 s), while `yaw` turns it.
-fn hold_aboard(name: &'static str, secs: f64, keys_held: &'static [KeyCode], yaw: f64, roll: Option<f64>) -> Step {
+/// With `roll` Some((input, tilt, flip)) the unpiloted test input rolls the ship at `input` until
+/// it is `tilt` degrees over (with `flip`: over on the other side than at the start), then lets go
+/// and the ship holds that attitude, while `yaw` turns it.
+fn hold_aboard(name: &'static str, secs: f64, keys_held: &'static [KeyCode], yaw: f64, roll: Option<(f64, f64, bool)>) -> Step {
     Box::new(move |w, c| {
-        if let Some(target) = roll {
+        if let Some((input, tilt, flip)) = roll {
             let r = roll_deg(w);
             if c.t == 0.0 {
                 c.v.insert("roll0", r);
+                c.v.insert("rolled", 0.0);
             }
-            let cmd = if c.t < 0.25 {
-                0.3
-            } else {
-                if !c.v.contains_key("roll_sign") {
-                    let d = r - c.v["roll0"];
-                    c.v.insert("roll_sign", if d >= 0.0 { 1.0 } else { -1.0 });
-                }
-                (0.015 * (target - r) * c.v["roll_sign"]).clamp(-0.35, 0.35)
-            };
+            let side_ok = !flip || r.signum() != c.v["roll0"].signum();
+            if side_ok && tilt_deg(w) >= tilt {
+                c.v.insert("rolled", 1.0);
+            }
+            let cmd = if c.v["rolled"] > 0.0 { 0.0 } else { input };
             with_ship(w, |s| s.test_input.roll = cmd);
         }
         if c.t == 0.0 {
-            c.v.remove("roll_sign");
             // Facing the bow, A strafes to port and D to starboard, straight at the side walls.
             with_player(w, |p| p.w.forward = DVec3::NEG_Z);
             begin(w, c, name);
@@ -148,6 +145,7 @@ fn hold_aboard(name: &'static str, secs: f64, keys_held: &'static [KeyCode], yaw
             c.v.insert("max_tilt", 0.0);
             c.v.insert("min_agl", f64::MAX);
             c.v.insert("bad", 0.0);
+            c.v.insert("out_of_volumes", 0.0);
             keys(w, keys_held, true);
             with_ship(w, |s| s.test_input.turn = DVec2::new(0.0, yaw));
         }
@@ -158,6 +156,10 @@ fn hold_aboard(name: &'static str, secs: f64, keys_held: &'static [KeyCode], yaw
         }
         if !(p.is_finite() && v.is_finite()) {
             *c.v.get_mut("bad").unwrap() += 1.0;
+        }
+        // The walls hold: the feet never get past a volume's side (the frame keeps them 0.3 m longer).
+        if inside && !w.get::<crate::ship::CabinShape>(e).is_some_and(|sh| sh.contains(p, 0.05)) {
+            *c.v.get_mut("out_of_volumes").unwrap() += 1.0;
         }
         if inside {
             let my = c.v["min_y"].min(p.y);
@@ -180,7 +182,8 @@ fn hold_aboard(name: &'static str, secs: f64, keys_held: &'static [KeyCode], yaw
             let deck = anchor(w, "seat_stand").y;
             let (exits, min_y, max_x, bad) = (c.v["exits"], c.v["min_y"], c.v["max_x"], c.v["bad"]);
             end(w, c, format!("{:.1} s, max tilt {mt:.1} deg, lowest support {ma:.1} m above ground, feet lowest y {min_y:.2} (deck {deck:.2}), widest |x| {max_x:.2}, ticks out of the cabin {exits:.0}", c.t));
-            check(c, exits == 0.0 && bad == 0.0 && min_y > deck - 0.1 && max_x < 3.6, format!("{name}: walker stays in the cabin on its deck (exits {exits:.0}, lowest feet {min_y:.2}, widest {max_x:.2} m, non-finite {bad:.0})"));
+            let out = c.v["out_of_volumes"];
+            check(c, exits == 0.0 && bad == 0.0 && out == 0.0 && min_y > deck - 0.1, format!("{name}: walker stays in the cabin on its deck (exits {exits:.0}, feet outside every volume {out:.0} ticks, lowest feet {min_y:.2}, widest {max_x:.2} m, non-finite {bad:.0})"));
             if roll.is_some() {
                 check(c, mt >= 30.0 && ma > 5.0, format!("{name}: the ship rolled hard ({mt:.1} deg) and stayed clear of the ground ({ma:.1} m)"));
             }
@@ -223,7 +226,7 @@ fn touch_down(name: &'static str, piloted: bool) -> Step {
         if c.t == 0.0 {
             begin(w, c, name);
             c.v.insert("touch_v", f64::NAN);
-            c.v.insert("still", 0.0);
+            c.v.remove("touch_t");
             c.v.remove("contact_t");
             if piloted {
                 keys(w, &[KeyCode::ControlLeft], true);
@@ -246,16 +249,18 @@ fn touch_down(name: &'static str, piloted: bool) -> Step {
                 with_ship(w, |s| s.test_input.thrust = DVec3::ZERO);
             }
         }
-        // The resting ground hold keeps the ship on its spot, where the contact may drop out for a
-        // tick: still after the first touch is enough to end the step; `grounded` is checked after.
-        let still = if !c.v["touch_v"].is_nan() && v < 0.02 { c.v["still"] + c.dt } else { 0.0 };
-        c.v.insert("still", still);
-        if still > 1.0 || c.t > 40.0 {
+        if contact && !c.v.contains_key("touch_t") {
+            c.v.insert("touch_t", c.t);
+        }
+        // Settled: 3 s after the first touch (the ground rules' settle takes 0.3 s; the resting hold
+        // may jitter the velocity by a few cm/s, so the end is timed, the rest checked after).
+        let settled = c.v.get("touch_t").is_some_and(|t| c.t - t > 3.0);
+        if settled || c.t > 40.0 {
             keys(w, &[KeyCode::ControlLeft], false);
             with_ship(w, |s| s.test_input.thrust = DVec3::ZERO);
             let (agl, tilt, tv) = (support_agl(w), tilt_deg(w), c.v["touch_v"]);
-            end(w, c, format!("{:.1} s, touchdown at {tv:.2} m/s, support {agl:.3} m above ground, tilt {tilt:.2} deg, grounded {grounded}", c.t));
-            check(c, grounded && agl.abs() < 0.08 && tilt < 2.0 && tv.is_finite() && tv < 6.0, format!("{name}: rests on its feet (grounded {grounded}, support {agl:.3} m, tilt {tilt:.2} deg, touchdown {tv:.2} m/s)"));
+            end(w, c, format!("{:.1} s, now {v:.3} m/s, touchdown at {tv:.2} m/s, support {agl:.3} m above ground, tilt {tilt:.2} deg, grounded {grounded}", c.t));
+            check(c, grounded && v < 0.1 && agl.abs() < 0.08 && tilt < 2.0 && tv.is_finite() && tv < 6.0, format!("{name}: rests on its feet (grounded {grounded}, support {agl:.3} m, tilt {tilt:.2} deg, touchdown {tv:.2} m/s)"));
             return true;
         }
         false
@@ -325,10 +330,11 @@ pub(super) fn physics_steps(s: &mut Vec<Step>) {
     s.push(lift("lift off", 30.0));
     s.push(wait(1.0));
     s.extend(tap_f_until("stand in flight", false));
+    s.push(go_to("helm to the bridge portal (flying)", |w| anchor_or(w, "bridge_portal", "seat_stand"), 0.6));
     s.push(go_to("helm to the mess (flying)", |w| anchor(w, "mess"), 0.7));
     // Hard roll and yaw with the walker standing, then running into the port wall at the window.
-    s.push(hold_aboard("rolling to 45 deg and yawing, standing", 4.0, &[], 0.8, Some(45.0)));
-    s.push(hold_aboard("rolled the other way, running into the port wall", 3.5, &[KeyCode::KeyA, KeyCode::ShiftLeft], -0.6, Some(-50.0)));
+    s.push(hold_aboard("rolling to 45 deg and yawing, standing", 4.0, &[], 0.8, Some((0.3, 45.0, false))));
+    s.push(hold_aboard("rolled the other way, running into the port wall", 4.0, &[KeyCode::KeyA, KeyCode::ShiftLeft], -0.6, Some((-0.3, 50.0, true))));
     s.push(level_ship());
     s.push(hold_aboard("level, running into the starboard wall", 3.0, &[KeyCode::KeyD, KeyCode::ShiftLeft], 0.0, None));
     // The deck link while the ship turns.
@@ -336,6 +342,7 @@ pub(super) fn physics_steps(s: &mut Vec<Step>) {
         with_ship(w, |s| s.test_input.turn = DVec2::new(0.0, 0.4));
         true
     }));
+    s.push(go_to("mess to the main deck (turning)", |w| anchor_or(w, "bridge_portal", "mess") + DVec3::Z * 3.0, 0.6));
     s.push(go_to("mess to stair top (turning)", |w| anchor(w, "stair_top"), 0.5));
     s.push(go_to("down the stair (turning)", |w| anchor(w, "stair_foot") + DVec3::Z * 0.6, 0.5));
     s.push(go_to("up the stair (turning)", |w| anchor(w, "stair_top"), 0.5));
@@ -344,6 +351,7 @@ pub(super) fn physics_steps(s: &mut Vec<Step>) {
         true
     }));
     s.push(level_ship());
+    s.push(go_to("to the bridge portal", |w| anchor_or(w, "bridge_portal", "seat_stand"), 0.6));
     s.push(go_to("to the helm", |w| anchor(w, "seat_stand"), 0.4));
     s.extend(tap_f_until("reseat", true));
     s.push(touch_down("landing 1", true));
@@ -358,6 +366,7 @@ pub(super) fn physics_steps(s: &mut Vec<Step>) {
     s.push(lift("lift 4", 12.0));
     s.push(wait(1.0));
     s.extend(tap_f_until("stand for the standing landing", false));
+    s.push(go_to("helm to the bridge portal", |w| anchor_or(w, "bridge_portal", "seat_stand"), 0.6));
     s.push(go_to("helm to the mess", |w| anchor(w, "mess"), 0.7));
     s.push(Box::new(|w, c| {
         c.p.insert("feet0", feet_local(w));
@@ -373,6 +382,7 @@ pub(super) fn physics_steps(s: &mut Vec<Step>) {
     }));
     s.push(stays_landed("landed 4"));
     // Out the way a player goes: stair, bay, ramp, ground.
+    s.push(go_to("mess to the main deck", |w| anchor_or(w, "bridge_portal", "mess") + DVec3::Z * 3.0, 0.6));
     s.push(go_to("mess to stair top", |w| anchor(w, "stair_top") - DVec3::Z * 1.0, 0.5));
     s.push(go_to("down the stair", |w| anchor(w, "stair_foot") + DVec3::Z * 0.6, 0.5));
     s.push(go_to("bay to the ramp head", |w| {

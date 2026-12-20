@@ -447,7 +447,7 @@ pub fn build_app(o: &Options) -> App {
     } else if o.scenario.as_deref() == Some("swap") {
         app.init_asset::<StandardMaterial>().init_asset::<terrain_material::TerrainMaterial>().init_asset::<sky::WaterMaterial>();
         app.add_plugins(terrain::plugin);
-    } else if o.scenario.as_deref() == Some("planet-flight") {
+    } else if matches!(o.scenario.as_deref(), Some("planet-flight" | "home_run_flight")) {
         app.init_asset::<StandardMaterial>().init_asset::<terrain_material::TerrainMaterial>().init_asset::<sky::WaterMaterial>();
         app.init_asset::<bevy::world_serialization::WorldAsset>();
         app.add_plugins((terrain::plugin, scatter::plugin, sites::plugin));

@@ -48,6 +48,7 @@ mod licence;
 mod mapview;
 mod net;
 mod planet_flight;
+mod home_run_flight;
 mod reload;
 mod restraint;
 mod sc_linear;
@@ -70,7 +71,7 @@ pub fn plugin(name: &str, headless: bool) -> impl Plugin {
             // The remote ship is placed before the controllers read it, after net_pre.
             app.add_systems(FixedUpdate, net::foreign_drive.run_if(resource_exists::<ForeignDriver>).after(crate::net_live::net_pre).in_set(crate::phases::Fx::Input));
         }
-        if name == "planet-flight" && headless {
+        if (name == "planet-flight" || name == "home_run_flight") && headless {
             app.add_systems(Update, swap::headless_view.in_set(crate::phases::Frame::Camera));
         }
         if name == "swap" {
@@ -605,6 +606,7 @@ pub fn build(name: &str, out_dir: &std::path::Path, windowed: bool, swap_rounds:
         "slope-landing" => landing::slope_landing_steps(&mut s),
         "reload" => reload_steps(&mut s, out_dir),
         "warp" => warp_steps(&mut s, out_dir, windowed),
+        "home_run_flight" => home_run_flight::home_run_flight_steps(&mut s, out_dir),
         "planet-flight" => planet_flight::planet_flight_steps(&mut s, out_dir),
         "lod-morph" => planet_flight::lod_morph_steps(&mut s, out_dir, windowed),
         "swap" => swap_steps(&mut s, out_dir, windowed, swap_rounds.max(3)),

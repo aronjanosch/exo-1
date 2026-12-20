@@ -27,6 +27,7 @@ mod scenario_displays;
 mod scenario_first_person_settings;
 mod scenario_help;
 mod scenario_home_run;
+mod scenario_home_run_flight;
 mod scenario_home_run_look;
 mod scenario_engine_room;
 mod scenario_extinguisher;

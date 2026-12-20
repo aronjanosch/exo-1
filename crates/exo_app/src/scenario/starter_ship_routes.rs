@@ -10,9 +10,9 @@ use super::*;
 use crate::cargo::Crate;
 use crate::starter_ship::StarterShip;
 
-type Wp = fn(&World) -> DVec3;
+pub(super) type Wp = fn(&World) -> DVec3;
 
-fn route(name: &'static str, study: &'static str, wps: Vec<(&'static str, Wp, f64)>) -> Step {
+pub(super) fn route(name: &'static str, study: &'static str, wps: Vec<(&'static str, Wp, f64)>) -> Step {
     Box::new(move |w, c| {
         if c.t == 0.0 {
             begin(w, c, name);
@@ -105,6 +105,7 @@ fn legs(s: &mut Vec<Step>, carry: bool) {
     s.push(route(b, if carry { "R2 impossible with a case (ladder)" } else { "R2 22.8 m, 8.6 s (2.9 m ladder)" }, r2()));
     s.push(route(cc, if carry { "R3 impossible with a case (ladder)" } else { "R3 24.4 m, 8.9 s (2.9 m ladder)" }, r3()));
     s.push(route(d, "R4 10.1 m, 2.0 s", r4()));
+    s.push(route(if carry { "carrying: exit -> apron (down the ramp)" } else { "hands free: exit -> apron (down the ramp)" }, "-", vec![("apron", |w| ramp_foot(w, 4.0), 0.6)]));
 }
 
 /// The small case's entity (smallest size row), if any.
@@ -121,7 +122,6 @@ pub(super) fn routes_steps(s: &mut Vec<Step>) {
         true
     }));
     legs(s, false);
-    s.push(route("hands free: exit -> apron", "-", vec![("apron", |w| ramp_foot(w, 4.0), 0.6)]));
     // Fetch the small case from its apron spot.
     s.push(route("to the small case", "-", vec![("case", |w| {
         let st = w.resource::<StarterShip>().geo.anchor("case_small").at;

@@ -42,7 +42,8 @@ fn view(s: &mut Vec<Step>, dir: &PathBuf, windowed: bool, tag: &'static str, tar
         shot(w, c, &dir, windowed, tag);
         true
     }));
-    s.push(wait(0.3));
+    // The screenshot is written a few frames later; under lavapipe a frame is ~0.25 s simulated.
+    s.push(wait(if windowed { 1.5 } else { 0.3 }));
 }
 
 fn ship_centre(_: &World) -> DVec3 {
@@ -214,13 +215,16 @@ pub(super) fn tour_steps(s: &mut Vec<Step>, out_dir: &std::path::Path, windowed:
     s.push(go_to("tour: down the stair", |w| anchor(w, "stair_foot") + DVec3::Z * 0.6, 0.5));
     s.push(go_to("tour: to the case", |w| anchor(w, "clamp") + DVec3::Z * 1.2, 0.5));
     case_f(s, "pick the case up for unloading", true);
-    s.push(go_to("tour: carry to the ramp head", ramp_head, 0.5));
-    s.push(go_to("tour: carry down to the apron", |w| ramp_foot(w, 5.0), 0.6));
+    // Timed with drop detection (`DROPPED` line): after a landing the case has slipped out here.
+    s.push(super::starter_ship_routes::route("tour: carry out of the landed ship", "-", vec![
+        ("ramp head", ramp_head as super::starter_ship_routes::Wp, 0.5),
+        ("apron", |w| ramp_foot(w, 5.0), 0.6),
+    ]));
     view(s, &dir, windowed, "16-unloading-on-apron", ship_centre, 0.8);
     case_f(s, "set the case down on the apron", false);
     // The carried case fills the lower half of the carrying shot; one more after setting it down.
     s.push(go_to("tour: step back from the case", |w| ramp_foot(w, 9.0) + DVec3::X * 2.5, 0.8));
-    view(s, &dir, windowed, "16b-case-unloaded-on-apron", |w| ramp_foot(w, 3.0), 0.8);
+    view(s, &dir, windowed, "16b-case-unloaded-on-apron", |w| ramp_foot(w, 3.0) + DVec3::Y * 2.5, 0.8);
     s.push(go_to("tour: back to the player start", |w| w.resource::<StarterShip>().geo.anchor("player_start").at, 1.0));
     view(s, &dir, windowed, "17-exterior-after-landing", ship_centre, 0.8);
 }

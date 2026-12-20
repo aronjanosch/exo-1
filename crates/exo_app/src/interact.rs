@@ -20,10 +20,32 @@ use walker_core::Frame;
 
 pub fn plugin(app: &mut App) {
     app.init_resource::<Interaction>();
+    app.add_message::<UseRequest>();
     // Registered here, not in the trial plugin: a normal start has the writer too.
     app.add_message::<FlowRequest>();
     app.add_systems(FixedUpdate, interaction.before(crate::walker::walker_step).in_set(crate::phases::Fx::Walker));
 }
+
+/// Something F uses on foot: a lever, a button, a door handle. Its owner places it and reads
+/// `UseRequest`; the interaction only aims, prompts and sends.
+#[derive(Component, Clone, Debug, PartialEq)]
+pub struct Usable {
+    /// Prompt verb ("Lower").
+    pub verb: String,
+    /// Prompt name ("Cargo ramp").
+    pub name: String,
+    /// Ship space when `ship` is set, else world space.
+    pub at: DVec3,
+    pub ship: Option<Entity>,
+    /// From the eye, m.
+    pub reach: f64,
+    /// Why F does nothing now; the prompt is drawn blocked with this note.
+    pub blocked: Option<String>,
+}
+
+/// F on a `Usable` (not sent while it is blocked).
+#[derive(Message, Clone, Copy, Debug, PartialEq, Eq)]
+pub struct UseRequest(pub Entity);
 
 /// The walker sits down when its feet are this close to the seat (m).
 pub const SEAT_RANGE: f64 = 1.8;
@@ -52,6 +74,8 @@ pub enum Target {
     Desk(DeskAction),
     /// F at the receiver's use spot: hand in what rests in the bay.
     Receiver,
+    /// A `Usable` (lever, button, handle).
+    Use(Entity),
 }
 
 #[derive(Resource, Default, Debug)]
@@ -120,6 +144,7 @@ fn verb(t: &Target, size: &str, case: Option<&str>) -> String {
         Target::Desk(DeskAction::Next) => "Next job".into(),
         Target::Desk(_) => "Accept".into(),
         Target::Receiver => "hand in the cases".into(),
+        Target::Use(_) => "use".into(),
         Target::Door { open } => if *open { "close ".into() } else { "open ".into() },
     }
 }
@@ -141,7 +166,7 @@ pub fn interaction(
     mut gp: ResMut<crate::gameplay::Gameplay>,
     (mut active, displays): (ResMut<ActiveDisplay>, Query<(Entity, &DisplayPanel)>),
     (time, mut items, loose, door, doors): (Res<Time>, ResMut<Items>, Query<(Entity, &Crate, &LooseItem)>, Option<Res<EngineDoor>>, Query<&Position, With<Slab>>),
-    (boxes, supply, restraints, case_q, mut secure_out, flow, mut flow_out): (Query<(&DevBox, &Position)>, Option<Res<crate::dev_area::extinguisher::Supply>>, Query<&ShipRestraint>, Query<(Option<&CaseLook>, Has<Secured>)>, MessageWriter<SecureRequest>, Option<Res<Flow>>, MessageWriter<FlowRequest>),
+    (boxes, supply, restraints, case_q, mut secure_out, flow, mut flow_out, usables, mut use_out): (Query<(&DevBox, &Position)>, Option<Res<crate::dev_area::extinguisher::Supply>>, Query<&ShipRestraint>, Query<(Option<&CaseLook>, Has<Secured>)>, MessageWriter<SecureRequest>, Option<Res<Flow>>, MessageWriter<FlowRequest>, Query<(Entity, &Usable)>, MessageWriter<UseRequest>),
 ) {
     let Ok(mut pl) = players.single_mut() else { return };
     let Some((ship_e, sp, sr, helm)) = ships.iter().next().map(|(e, _, p, r, h)| (e, *p, *r, helm_of(h))) else { return };
@@ -277,10 +302,24 @@ pub fn interaction(
             item_target = None;
             panel_pick = Some(e);
         }
+        // A usable control in the view cone, nearest the view's centre.
+        let usable_at = |u: &Usable| match u.ship {
+            Some(e) if e == ship_e => frame.to_world(u.at),
+            Some(e) => remotes.get(e).map_or(frame.to_world(u.at), |(p, r)| cabin_frame(e, (p, r), &floors).to_world(u.at)),
+            None => u.at,
+        };
+        let use_pick = usables
+            .iter()
+            .filter_map(|(e, u)| {
+                let at = usable_at(u);
+                in_cone(eye, look, at, half, u.reach).map(|_| ((at - eye).angle_between(look), e))
+            })
+            .min_by(|a, b| a.0.total_cmp(&b.0));
         let door_pick = (pl.ship.is_none() && doors.iter().any(|p| in_cone(eye, look, p.0, half, DOOR_REACH).is_some())).then_some(Target::Door { open: door.is_some_and(|d| d.open) });
         match best {
             // A crate in reach of the hands wins over the seat; the tool's reach does not.
             Some((_, e, Reach::Hands)) => Some(crate_or_release(e, Reach::Hands)),
+            _ if use_pick.is_some() => use_pick.map(|(_, e)| Target::Use(e)),
             _ if at_seat => Some(if gp.may_pilot(crate::gameplay::HOST) { Target::Seat } else { Target::SeatLocked }),
             Some((_, e, r)) => Some(crate_or_release(e, r)),
             None => {
@@ -301,6 +340,7 @@ pub fn interaction(
         Some(Target::Release(_)) if release_err.is_some() => PromptKind::Blocked,
         Some(Target::Desk(DeskAction::Running { .. } | DeskAction::None)) => PromptKind::Blocked,
         Some(Target::Receiver) if flow.as_deref().is_some_and(|f| !f.bay.job || (f.bay.valid == 0 && f.bay.rejected == 0)) => PromptKind::Blocked,
+        Some(Target::Use(e)) if usables.get(*e).is_ok_and(|(_, u)| u.blocked.is_some()) => PromptKind::Blocked,
         Some(Target::Crate(e, Reach::Hands)) if !hands_free(&items, &crates, &table, *e) => PromptKind::Blocked,
         _ => PromptKind::Use,
     };
@@ -321,6 +361,10 @@ pub fn interaction(
         Some(Target::Item(e)) => loose.get(*e).ok().map(|(_, c, _)| crate_world(c, &frame).0),
         Some(Target::Panel(e)) => displays.get(*e).ok().map(|(_, d)| d.centre),
         Some(Target::Seat | Target::SeatLocked) => Some(frame.to_world(helm.seat_point())),
+        Some(Target::Use(e)) => usables.get(*e).ok().map(|(_, u)| match u.ship {
+            Some(_) => frame.to_world(u.at),
+            None => u.at,
+        }),
         Some(Target::Door { .. }) => doors.iter().next().map(|p| p.0),
         Some(Target::Rack(r)) => supply.as_ref().and_then(|sup| boxes.iter().find(|(b, _)| sup.0.rack_in(&b.id) == Some(*r)).map(|(_, p)| p.0)),
         _ => None,
@@ -337,6 +381,14 @@ pub fn interaction(
                 _ => None,
             };
             let mut p = format!("[{}] {}", key_label(&bindings, Tap::Interact), verb(t, &size, case));
+            if let Target::Use(e) = t
+                && let Ok((_, u)) = usables.get(*e)
+            {
+                p = format!("[{}] {} {}", key_label(&bindings, Tap::Interact), u.verb.to_lowercase(), u.name.to_lowercase());
+                if let Some(b) = &u.blocked {
+                    p.push_str(&format!(" ({b})"));
+                }
+            }
             match t {
                 Target::SeatLocked => p.push_str(&format!(" ({})", gp.licence_hint())),
                 Target::Counter(g) => p.push_str(&gp.jobs_content.givers.get(g).map(|g| gp.text(&g.record.name)).unwrap_or_default()),
@@ -423,6 +475,14 @@ pub fn interaction(
                     }
                 }
                 Target::Door { open } => set(if *open { "Close" } else { "Open" }, "Engine room door".into()),
+                Target::Use(e) => {
+                    if let Ok((_, u)) = usables.get(*e) {
+                        set(&u.verb, u.name.clone());
+                        if let Some(b) = &u.blocked {
+                            note = (format!("▲ {b}"), Tone::Warn);
+                        }
+                    }
+                }
                 Target::Desk(DeskAction::Next) => set("Next job", display_core::home_run::DISPATCH_TITLE.into()),
                 Target::Desk(a) => {
                     set("Accept", display_core::home_run::DISPATCH_TITLE.into());
@@ -507,6 +567,11 @@ pub fn interaction(
         }
         Target::Receiver => {
             flow_out.write(FlowRequest::Receiver);
+        }
+        Target::Use(e) => {
+            if usables.get(e).is_ok_and(|(_, u)| u.blocked.is_none()) {
+                use_out.write(UseRequest(e));
+            }
         }
         Target::Secure(e) => {
             secure_out.write(SecureRequest::Secure(e));

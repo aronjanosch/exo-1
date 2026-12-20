@@ -463,7 +463,8 @@ pub(super) fn steps(s: &mut Vec<Step>, shot: &dyn Fn(&'static str) -> Step, shot
     s.push(go_to("helm to the gallery (landed)", |w| anchor(w, "stair_top") - DVec3::Z * 1.0, 0.5));
     s.push(go_to("down the stair (landed)", |w| anchor(w, "stair_foot") + DVec3::Z * 0.6, 0.5));
     lower_from_inside(s, "to the stern panel (landed)");
-    s.push(go_to("down the ramp to the apron", |w| ramp_point(w, 8.0) - DVec3::Y * ramp_point(w, 8.0).y + DVec3::X * 2.0, 0.6));
+    s.push(go_to("to the ramp head (landed)", |w| anchor(w, "ramp_hinge") - DVec3::Z * 0.8, 0.5));
+    s.push(go_to("down the ramp to the apron", |w| ramp_point(w, 8.0) - DVec3::Y * ramp_point(w, 8.0).y, 0.6));
     s.push(wait(0.5));
     s.push(Box::new(|w, c| {
         let n = crate_count(w);

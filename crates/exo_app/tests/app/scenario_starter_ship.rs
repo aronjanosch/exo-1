@@ -20,6 +20,12 @@ fn starter_ship_cargo_same_case_apron_clamp_flight_and_back() {
 }
 
 #[test]
+fn starter_ship_mech_ramp_and_door_spam_reverse_obstruction_interlock() {
+    let o = Options { scenario: Some("starter_ship_mech".into()), trial: Some("starter_ship".into()), headless: true, out_dir: common::out_dir("starter-ship-mech"), ..Default::default() };
+    let _ = common::run_scenario(&o);
+}
+
+#[test]
 fn starter_ship_physics_probes_rolls_lands_and_steps_off() {
     let o = Options { scenario: Some("starter_ship_physics".into()), trial: Some("starter_ship".into()), headless: true, out_dir: common::out_dir("starter-ship-physics"), ..Default::default() };
     let _ = common::run_scenario(&o);

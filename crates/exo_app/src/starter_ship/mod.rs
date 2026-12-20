@@ -7,12 +7,12 @@ pub mod dressing;
 pub mod geometry;
 pub mod helm;
 pub mod hull;
+pub mod mechanisms;
 
 use crate::cargo::{crate_bundle, Crates};
 use crate::env::PlanetRes;
 use crate::ship::{basis_for_up, spawn_ship_body, Helm, Ship};
 use crate::walker::Player;
-use crate::Layer;
 use avian3d::prelude::*;
 use bevy::math::{DQuat, DVec3};
 use bevy::prelude::*;
@@ -44,11 +44,6 @@ pub fn scenario_heading(scenario: Option<&str>) -> f64 {
     if scenario.is_some_and(|n| n.starts_with(TRIAL) && n.ends_with("_turned")) { TURNED_HEADING_DEG } else { 0.0 }
 }
 
-/// The walker-only ramp of checkpoint 1 (a static wedge at the lowered pose). The mechanism lane
-/// replaces it with the moving leaf.
-#[derive(Component)]
-pub struct ProxyRamp;
-
 pub struct StarterShipPlugin {
     pub airborne: bool,
     pub heading_deg: f64,
@@ -62,6 +57,7 @@ impl Plugin for StarterShipPlugin {
         app.add_systems(Startup, spawn);
         app.add_plugins(helm::plugin);
         cargo::plugin(app);
+        app.add_plugins(mechanisms::plugin);
         dressing::plugin(app);
     }
 }
@@ -71,6 +67,7 @@ pub fn window_plugin(app: &mut App) {
     app.add_systems(PostStartup, add_model);
     helm::window(app);
     cargo::window_plugin(app);
+    mechanisms::window_plugin(app);
     dressing::window_plugin(app);
 }
 
@@ -105,9 +102,6 @@ pub fn spawn(mut commands: Commands, planet: Res<PlanetRes>, tuning: Res<crate::
     let ship = spawn_ship_body(&mut commands, &tuning, pos, rot, hull::centre_of_mass(&geo).as_vec3());
     hull::add_hull(&mut commands, ship, &geo);
     trial.ship = Some(ship);
-    if !trial.airborne {
-        add_proxy_ramp(&mut commands, ship, &geo);
-    }
 
     let cfg = &tuning.walker;
     let player = if trial.airborne {
@@ -148,29 +142,4 @@ pub fn spawn(mut commands: Commands, planet: Res<PlanetRes>, tuning: Res<crate::
     }
     let helm = Helm { seat: geo.anchor("seat").at, stand: geo.anchor("seat_stand").at, forward: geo.anchor("seat").forward };
     println!("starter_ship: ship at {pos:?} ({}), seat {:?}", if airborne { "airborne" } else { "parked" }, helm.seat);
-}
-
-/// A walker-only wedge from the ramp hinge down to the ground at the lowered angle.
-fn add_proxy_ramp(commands: &mut Commands, ship: Entity, geo: &Geometry) {
-    let h = geo.anchor("ramp_hinge");
-    let drop = geo.anchor("ramp_lowered_deg").at.x.to_radians();
-    let (w, len) = (h.size.x, h.size.y);
-    let out = DVec3::new(h.forward.x, 0.0, h.forward.z).normalize();
-    let foot = h.at + out * (len * drop.cos()) - DVec3::Y * (len * drop.sin());
-    let mut pts = Vec::new();
-    for x in [-w / 2.0, w / 2.0] {
-        let side = DVec3::X * x;
-        pts.extend([h.at + side, foot + side, DVec3::new(foot.x, -0.3, foot.z) + side, DVec3::new(h.at.x, -0.3, h.at.z) + side]);
-    }
-    let mid = (h.at + foot) * 0.5;
-    let pitch = drop as f32;
-    commands.entity(ship).with_children(|c| {
-        c.spawn((Transform::default(), Collider::convex_hull(pts).expect("ramp hull"), CollisionLayers::new(Layer::Ramp, LayerMask::NONE), ProxyRamp, Name::new("hull:proxy_ramp")));
-        c.spawn((
-            Transform::from_translation(mid.as_vec3()).with_rotation(Quat::from_rotation_x(pitch * out.z.signum() as f32)),
-            crate::ship::ShipPart { size: Vec3::new(w as f32, 0.1, len as f32), color: hull::colour("inner") },
-            Visibility::default(),
-            ProxyRamp,
-        ));
-    });
 }

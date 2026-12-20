@@ -842,7 +842,7 @@ pub fn add_ship_visuals(
 }
 
 /// Body colour of each slot's figure: flat, loud, one per player.
-const FIGURE_COLOURS: [(f32, f32, f32); 8] = [(0.95, 0.55, 0.15), (0.15, 0.75, 0.7), (0.6, 0.35, 0.85), (0.95, 0.85, 0.2), (0.95, 0.45, 0.65), (0.55, 0.85, 0.25), (0.35, 0.65, 0.95), (0.9, 0.25, 0.25)];
+pub(crate) const FIGURE_COLOURS: [(f32, f32, f32); 8] = [(0.95, 0.55, 0.15), (0.15, 0.75, 0.7), (0.6, 0.35, 0.85), (0.95, 0.85, 0.2), (0.95, 0.45, 0.65), (0.55, 0.85, 0.25), (0.35, 0.65, 0.95), (0.9, 0.25, 0.25)];
 
 /// and an antenna. No rig, no animation. (size, centre, colour slot: 0 body, 1 dark, 2 white, 3 black)
 pub const FIGURE_PARTS: [(Vec3, Vec3, u8); 12] = [
@@ -868,16 +868,21 @@ pub fn add_remote_walker_visuals(
     q: Query<(Entity, &crate::net_live::RemoteWalker), Added<crate::net_live::RemoteWalker>>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
+    trial: Option<Res<crate::living_ship::LivingShipTrial>>,
 ) {
     for (e, rw) in &q {
         let (r, g, b) = FIGURE_COLOURS[(rw.owner.max(1) as usize - 1) % FIGURE_COLOURS.len()];
         let colours = [Color::srgb(r, g, b), Color::srgb(r * 0.45, g * 0.45, b * 0.45), Color::WHITE, Color::BLACK];
-        let mats: Vec<_> = colours.iter().map(|c| materials.add(StandardMaterial { base_color: *c, perceptual_roughness: 1.0, ..default() })).collect();
-        commands.entity(e).with_children(|c| {
-            for (size, at, m) in FIGURE_PARTS {
-                c.spawn((Mesh3d(meshes.add(Cuboid::from_size(size))), MeshMaterial3d(mats[m as usize].clone()), Transform::from_translation(at)));
-            }
-        });
+        if trial.is_some() {
+            commands.entity(e).insert(crate::living_ship::crew::UpgradeRemoteCrewVisual { owner: rw.owner });
+        } else {
+            let mats: Vec<_> = colours.iter().map(|c| materials.add(StandardMaterial { base_color: *c, perceptual_roughness: 1.0, ..default() })).collect();
+            commands.entity(e).with_children(|c| {
+                for (size, at, m) in FIGURE_PARTS {
+                    c.spawn((Mesh3d(meshes.add(Cuboid::from_size(size))), MeshMaterial3d(mats[m as usize].clone()), Transform::from_translation(at)));
+                }
+            });
+        }
         commands.spawn((
             NameTag(e),
             Text::new(format!("Pilot {}", rw.owner)),

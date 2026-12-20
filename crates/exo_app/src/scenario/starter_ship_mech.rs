@@ -348,7 +348,10 @@ pub(super) fn steps(s: &mut Vec<Step>, shot: &dyn Fn(&'static str) -> Step, shot
     s.push(go_to("up the stair", |w| anchor(w, "stair_top"), 0.5));
     s.push(go_to("to the helm", |w| anchor(w, "seat_stand"), 0.4));
     s.extend(sit());
-    s.push(hold_until("lift off with the ramp down (Space)", &[KeyCode::Space], 3.0, |_| false));
+    // 4.5 s: the pilot's notice repeats after 4 s of pushing, so the picture shows it.
+    s.push(hold_until("lift off with the ramp down (Space)", &[KeyCode::Space], 4.5, |_| false));
+    s.push(shot("takeoff-refused"));
+    s.push(wait(0.6));
     s.push(Box::new(|w, c| {
         let agl = planet(w).above_ground(ship_frame_of(w).origin);
         let shown = notice_shown(w, HOLD_NOTICE_KEY);

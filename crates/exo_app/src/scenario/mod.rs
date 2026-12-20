@@ -620,7 +620,7 @@ pub fn build(name: &str, out_dir: &std::path::Path, windowed: bool, swap_rounds:
         "crate-ramp" => cargo::crate_ramp_steps(&mut s),
         "crate-hull" => cargo::crate_hull_steps(&mut s),
         "restraint" => restraint::restraint_steps(&mut s),
-        "home_run" => home_run::home_run_steps(&mut s),
+        "home_run" => home_run::home_run_steps(&mut s, out_dir, windowed),
         "town" => town::town_steps(&mut s),
         "dev_area" => {
             dev_area::dev_area_steps(&mut s, &shot_step);

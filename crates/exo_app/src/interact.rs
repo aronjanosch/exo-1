@@ -303,11 +303,16 @@ pub fn interaction(
         Some(Target::Crate(e, Reach::Hands)) if !hands_free(&items, &crates, &table, *e) => PromptKind::Blocked,
         _ => PromptKind::Use,
     };
+    // The dispatch and receiver screens are targets of their own (desk, bay): their prompt goes under the screen too.
+    let corners = |d: &DisplayPanel| {
+        let corner = |u: f64| display_core::panel_point(d.centre, d.rot, d.size_m, DVec2::new(u, 1.0));
+        [corner(0.0), corner(1.0)]
+    };
+    let screen_of = |id| displays.iter().find(|(_, d)| d.id == id).map(|(_, d)| corners(d));
     inter.edge = match &target {
-        Some(Target::Panel(e)) => displays.get(*e).ok().map(|(_, d)| {
-            let corner = |u: f64| display_core::panel_point(d.centre, d.rot, d.size_m, DVec2::new(u, 1.0));
-            [corner(0.0), corner(1.0)]
-        }),
+        Some(Target::Panel(e)) => displays.get(*e).ok().map(|(_, d)| corners(d)),
+        Some(Target::Desk(_)) => screen_of(crate::home_run::port::DISPATCH_PANEL),
+        Some(Target::Receiver) => screen_of(crate::home_run::relay::RECEIVER_PANEL),
         _ => None,
     };
     inter.at = match &target {
@@ -392,8 +397,8 @@ pub fn interaction(
                     set("Pull", format!("{size} crate"));
                     note = ("Grab tool".into(), Tone::Normal);
                 }
-                Target::Drop(_) => {
-                    set("Set down", format!("{size} crate"));
+                Target::Drop(e) => {
+                    set("Set down", if case_q.get(*e).is_ok_and(|(l, _)| l.is_some()) { case_name(*e) } else { format!("{size} crate") });
                     note = (format!("{throw_key} throw"), Tone::Normal);
                     // Held case, restraint not usable: say why (F still sets it down).
                     if let Some(Err(r)) = verdict_held
@@ -425,7 +430,10 @@ pub fn interaction(
                 Target::Receiver => {
                     set("Hand in", display_core::home_run::RECEIVER_TITLE.into());
                     if let Some(f) = flow.as_deref() {
-                        note = if !f.bay.job {
+                        note = if let Some(display_core::home_run::ReceiverView::Receipt(rv)) = f.receiver().filter(|_| !f.bay.job) {
+                            // The paid receipt is still on the screen: say where to go next, not that nothing runs.
+                            (format!("Return to {}", rv.return_to), Tone::Normal)
+                        } else if !f.bay.job {
                             ("▲ No job running".into(), Tone::Warn)
                         } else if f.bay.valid == 0 && f.bay.rejected == 0 {
                             ("▲ Nothing in the bay".into(), Tone::Warn)

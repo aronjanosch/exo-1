@@ -723,6 +723,8 @@ pub enum HintAction {
     Drop,
     Throw,
     Leave,
+    /// F stands up from the pilot seat; kept out of the view's centre while flying.
+    LeaveSeat,
 }
 
 /// One key hint; `dim` when the action exists but the item does nothing yet.
@@ -754,6 +756,7 @@ pub fn hint_label(action: HintAction) -> &'static str {
         HintAction::Drop => "DROP",
         HintAction::Throw => "THROW",
         HintAction::Leave => "LEAVE",
+        HintAction::LeaveSeat => "LEAVE SEAT",
     }
 }
 

@@ -130,7 +130,7 @@ fn settled(w: &World) -> bool {
 }
 
 /// Clock time that puts the sun at local `hour` over `ground`, as the planet-look time shots do.
-fn clock_for_hour(w: &World, pl: &PlanetRes, ground: DVec3, hour: f64) -> Option<f64> {
+pub(crate) fn clock_for_hour(w: &World, pl: &PlanetRes, ground: DVec3, hour: f64) -> Option<f64> {
     let recipe = &w.resource::<SystemRes>().0.planet(pl.id).recipe;
     let (ps, _) = w.resource::<crate::daynight::DayNightRes>().0.planet(recipe).ok()?;
     let from = w.resource::<crate::daynight::DayClock>().t;
@@ -164,7 +164,7 @@ fn show_hud(w: &mut World) {
     }
 }
 
-fn shoot(out: PathBuf, view: View, n: usize, windowed: bool) -> Step {
+pub(crate) fn shoot(out: PathBuf, view: View, n: usize, windowed: bool) -> Step {
     Box::new(move |w, c: &mut Ctx| {
         let pl = w.resource::<PlanetRes>().clone();
         if c.t == 0.0 {

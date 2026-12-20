@@ -233,7 +233,7 @@ pub fn dispatch_panel(v: &DispatchView) -> Panel {
         DispatchView::Active { title, destination, rows } => {
             let mut items = vec![label(format!("CARRY TO {}", fit(destination, 18))).tone(Tone::Title).fixed(28.0)];
             items.extend(rows.iter().take(3).map(dispatch_row));
-            items.push(micro("Carried is not delivered: set each case down in the receiver bay.").fixed(20.0));
+            items.push(micro("Carried is not delivered: use the receiver bay.").fixed(20.0));
             items.push(space());
             items.push(button("JOB RUNNING", ACCEPT).enabled(false).fixed(ctl::LG));
             Panel::screen(Tier::M, DISPATCH_TITLE, "RR-01", column(8.0, items)).status(fit(title, 22), Tone::Micro)
@@ -251,10 +251,10 @@ pub fn dispatch_panel(v: &DispatchView) -> Panel {
 
 fn receiver_row(r: &CaseRow, problem: Option<RejectReason>) -> Item {
     let text = match problem {
-        Some(p) => column(0.0, vec![label(fit(&r.label, 24)).fixed(28.0), label(fit(&format!("{}: {}", p.label(), p.fix()), 48)).text_size(font::SMALL).tone(Tone::Bad).fixed(24.0)]),
+        Some(p) => column(0.0, vec![label(fit(&r.label, 24)).fixed(28.0), label(fit(&format!("{}: {}", p.label(), p.fix()), 40)).tone(Tone::Bad).fixed(28.0)]),
         None => column(0.0, vec![label(fit(&r.label, 24)).fixed(28.0), micro("RECEIVED").fixed(24.0)]),
     };
-    row(12.0, vec![kind_icon(r.kind, 48.0), text]).fixed(52.0)
+    row(12.0, vec![kind_icon(r.kind, 48.0), text]).fixed(58.0)
 }
 
 /// The receiver bay, Tier M: the count, accepted cases, refused cases with reason and fix, then the

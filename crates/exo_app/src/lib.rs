@@ -298,7 +298,7 @@ pub fn build_app(o: &Options) -> App {
         app.insert_resource(TimeUpdateStrategy::ManualDuration(TICK));
     } else {
         app.add_plugins(DefaultPlugins.set(bevy::asset::AssetPlugin { file_path: content_dir(), ..default() }).set(bevy::app::TaskPoolPlugin { task_pool_options: terrain::task_pools() }).set(WindowPlugin {
-            primary_window: Some(Window { title: "EXO-1".into(), resolution: (1600u32, 900u32).into(), visible: !o.hidden,
+            primary_window: Some(Window { title: "EXO-1".into(), resolution: window_size().into(), visible: !o.hidden,
                 present_mode: if o.no_vsync { bevy::window::PresentMode::AutoNoVsync } else { bevy::window::PresentMode::AutoVsync },
                 ..default()
             }),
@@ -532,4 +532,9 @@ mod option_tests {
     fn a_bad_system_kind_panics() {
         parse(&["--system-kind=tiny"]);
     }
+}
+
+/// Window size: 1600x900, or `EXO_WINDOW=WxH` for a smaller-screen review shot.
+fn window_size() -> (u32, u32) {
+    std::env::var("EXO_WINDOW").ok().and_then(|v| v.split_once('x').and_then(|(w, h)| Some((w.parse().ok()?, h.parse().ok()?)))).unwrap_or((1600, 900))
 }

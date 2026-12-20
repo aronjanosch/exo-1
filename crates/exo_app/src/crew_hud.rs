@@ -153,6 +153,7 @@ fn update_bar(
     items: Res<Items>,
     grab: Res<Grab>,
     active: Res<crate::displays::ActiveDisplay>,
+    inter: Res<Interaction>,
     mut ui: ResMut<InventoryUi>,
     mut idle: Local<BarIdle>,
     mut seen: Local<Option<BarState>>,
@@ -174,7 +175,13 @@ fn update_bar(
     let held = items.in_hand(carrying);
     let usable = held.is_some_and(|s| items.defs.of(s).is_some_and(|d| d.use_effect.is_some()));
     // A display in use takes the hints: the one key that leaves it.
-    let want = if active.using().is_some() { display_hints() } else { hints(held.is_some(), usable, carrying > 0) };
+    let want = if active.using().is_some() {
+        display_hints()
+    } else if matches!(inter.target, Some(crate::interact::Target::StandUp)) {
+        vec![Hint { action: HintAction::LeaveSeat, dim: false }]
+    } else {
+        hints(held.is_some(), usable, carrying > 0)
+    };
     if hud.hints != want {
         hud.hints = want;
     }
@@ -986,7 +993,8 @@ fn update_prompt_ui(
     let (k, p) = (&theme.colours, &h.prompt);
     let soft = |a: f64| col_a(h.soft, a);
     // A display in use has the cursor free: no prompt then.
-    let show = !inter.prompt.is_empty() && !ui.open && active.using().is_none();
+    // The seat's leave key is a hint at the corner instead: the middle of the view is the landing zone.
+    let show = !inter.prompt.is_empty() && !ui.open && active.using().is_none() && !matches!(inter.target, Some(crate::interact::Target::StandUp));
     let project = |at: DVec3| {
         let (camera, wp) = cam.single().ok()?;
         let gt = GlobalTransform::from(Transform::from_translation((wp.pos - origin.origin).as_vec3()).with_rotation(wp.rot.as_quat()));
@@ -1102,6 +1110,7 @@ fn update_hints_ui(
                         HintAction::Drop => key_cap(&bindings, Tap::Drop),
                         HintAction::Throw => key_cap(&bindings, Tap::Throw),
                         HintAction::Leave => leave_keys(&key_cap(&bindings, Tap::DisplayLeave)),
+                        HintAction::LeaveSeat => key_cap(&bindings, Tap::Interact),
                     });
                     set_text_colour(&mut c, col_a(k.fg_title, if h.dim { 0.5 } else { 1.0 }));
                 }

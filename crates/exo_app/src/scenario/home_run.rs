@@ -24,6 +24,133 @@ use display_core::home_run::{CaseState, DispatchView, ReceiverView, RejectReason
 use gameplay_core::CrateId;
 use grab_core::restraint::RestraintState;
 use jobs_core::{CrateMark, JobId, JobState};
+use std::path::PathBuf;
+
+/// Window runs only: where the review shots go. Headless runs get no extra steps at all.
+#[derive(Clone)]
+struct Tour {
+    dir: PathBuf,
+    windowed: bool,
+}
+
+impl Tour {
+    /// Hold `hold` s (a screen needs frames to draw), take the shot, give the frame time to be read back.
+    fn snap(&self, tag: &'static str, hold: f64) -> Vec<Step> {
+        if !self.windowed {
+            return vec![];
+        }
+        let dir = self.dir.clone();
+        vec![wait(hold), Box::new(move |w, c| {
+            shot(w, c, &dir, true, tag);
+            true
+        }), wait(0.7)]
+    }
+
+    /// A one-off step that only exists in window runs.
+    fn step(&self, f: impl FnMut(&mut World, &mut Ctx) -> bool + Send + Sync + 'static) -> Vec<Step> {
+        if self.windowed { vec![Box::new(f)] } else { vec![] }
+    }
+
+    /// The sun at local `hour` over the player, clock frozen so a slow render cannot drift the light.
+    fn hour(&self, hour: f64) -> Vec<Step> {
+        self.step(move |w, _| {
+            let pl = planet(w);
+            let p = player_world(w);
+            let dir = (p - pl.centre).normalize();
+            if let Some(t) = crate::home_run::look::clock_for_hour(w, &pl, dir, hour) {
+                println!("TOUR clock set to hour {hour} (t {t:.1})");
+                w.resource_mut::<crate::daynight::Sun>().fixed = None;
+                *w.resource_mut::<crate::daynight::DayClock>() = crate::daynight::DayClock { t, rate: 0.0 };
+            }
+            true
+        })
+    }
+
+    /// Look at a world point the walker can see from where it stands (a screen).
+    fn aim(&self, at: impl Fn(&World) -> DVec3 + Send + Sync + 'static) -> Vec<Step> {
+        self.step(move |w, _| {
+            let p = at(w);
+            look_at(w, p);
+            true
+        })
+    }
+}
+
+/// Quick re-shoots: with `HR_TOUR_CUT=1` the flow ends here (window runs only).
+fn cut_here(t: &Tour, s: &mut Vec<Step>) {
+    if t.windowed && std::env::var("HR_TOUR_CUT").is_ok() {
+        s.push(Box::new(|w, c| {
+            c.report.push("HR_TOUR_CUT: flow ends after shot 5".into());
+            w.write_message(AppExit::Success);
+            c.t > 5.0
+        }));
+    }
+}
+
+/// A free camera 2.3 m from the restraint, low enough to pass under the hull's cross plate (1.2 m
+/// high, z 0 to 2), which hides the restraint from standing eyes.
+fn restraint_cam(w: &mut World) {
+    let f = ship_frame_of(w);
+    let eye = f.to_world(DVec3::new(-0.9, 0.9, 2.7));
+    let target = crate_world_pos(w, inst(w).0);
+    let up = planet(w).up(eye);
+    w.resource_mut::<crate::view::ViewState>().look = Some((eye, walker_core::look_rot((target - eye).normalize(), up)));
+}
+
+fn port_screen(w: &World) -> DVec3 {
+    w.resource::<PortWorld>().desk_screen.pos
+}
+
+fn relay_screen(w: &World) -> DVec3 {
+    w.resource::<RelayWorld>().screen.pos
+}
+
+/// Back to looking down into the bay, as the hand-in steps hold the walker.
+fn aim_bay(t: &Tour) -> Vec<Step> {
+    t.step(|w, _| {
+        let c = w.resource::<RelayWorld>().receiver.pos;
+        face_towards(w, c);
+        with_player(w, |p| p.pitch = -0.6);
+        true
+    })
+}
+
+/// Pilot-seat view shots over the relay with the nav cue on (or hidden), through the look scenario's camera.
+fn cockpit_views(t: &Tour, nav_hidden: bool, views: Vec<crate::home_run::look::View>, first_n: usize) -> Vec<Step> {
+    if !t.windowed {
+        return vec![];
+    }
+    let mut out: Vec<Step> = vec![Box::new(move |w, _| {
+        w.resource_mut::<Gameplay>().nav_hidden = nav_hidden;
+        true
+    })];
+    for (i, v) in views.into_iter().enumerate() {
+        out.push(crate::home_run::look::shoot(t.dir.clone(), v, first_n + i, true));
+    }
+    out.push(Box::new(|w, _| {
+        w.resource_mut::<Gameplay>().nav_hidden = false;
+        w.resource_mut::<crate::view::ViewState>().look = None;
+        with_player(w, |p| p.seated = false);
+        true
+    }));
+    out
+}
+
+fn tour_view(id: &str, place: &str, toward: Option<(&str, f64, f64)>, at: [f64; 3], look_at: [f64; 3], hour: Option<f64>) -> crate::home_run::look::View {
+    crate::home_run::look::View {
+        id: id.into(),
+        place: place.into(),
+        at,
+        look_at,
+        toward: toward.map(|(p, d, u)| crate::home_run::look::Toward { place: p.into(), dist_m: d, up_m: u }),
+        hud: true,
+        hold_s: Some(2.0),
+        fov_deg: None,
+        time_of_day: hour,
+        track: None,
+        seat: true,
+    }
+}
 
 /// What the steps share.
 #[derive(Resource, Default)]
@@ -211,16 +338,26 @@ fn grab(name: &'static str, which: &'static str) -> Vec<Step> {
 }
 
 /// A trial case, carried from where it stands into the cabin, to just inside the ramp.
-fn carry_aboard(name: &'static str, x: f64) -> Vec<Step> {
-    vec![
-        walk_to("carry to the ramp", |w| ship_frame_of(w).to_world(DVec3::new(0.0, 0.0, 12.0)), 1.5, 25.0),
-        walk_to(name, move |w| ship_frame_of(w).to_world(DVec3::new(x, 0.3, 0.8)), 0.4, 15.0),
-        wait(0.4),
-    ]
+fn carry_aboard(name: &'static str, x: f64, ramp_shot: Option<(&Tour, &'static str)>) -> Vec<Step> {
+    let mut v = vec![walk_to("carry to the ramp", |w| ship_frame_of(w).to_world(DVec3::new(0.0, 0.0, 12.0)), 1.5, 25.0)];
+    if let Some((t, tag)) = ramp_shot {
+        // Aim up the ramp with the case in hand, where the walker stands.
+        v.extend(t.step(|w, _| {
+            let f = ship_frame_of(w);
+            look_at(w, f.to_world(DVec3::new(0.0, 0.0, 6.0)));
+            // The carried case rides low: only a look down brings it into the frame.
+            with_player(w, |p| p.pitch = -0.55);
+            true
+        }));
+        v.extend(t.snap(tag, 0.6));
+    }
+    v.push(walk_to(name, move |w| ship_frame_of(w).to_world(DVec3::new(x, 0.3, 0.8)), 0.4, 15.0));
+    v.push(wait(0.4));
+    v
 }
 
-fn accept_at_desk() -> Vec<Step> {
-    vec![
+fn accept_at_desk(t: &Tour) -> Vec<Step> {
+    let mut v: Vec<Step> = vec![
         Box::new(|w, c| {
             let d = w.resource::<PortWorld>().desk_world;
             stand_at(w, d);
@@ -229,6 +366,13 @@ fn accept_at_desk() -> Vec<Step> {
             c.t > 0.0
         }),
         wait(0.8),
+    ];
+    v.extend(t.aim(port_screen));
+    v.extend(t.snap("02_offer_day", 6.0));
+    v.extend(t.hour(18.0));
+    v.extend(t.snap("02_offer_dusk", 2.0));
+    v.extend(t.hour(12.0));
+    v.extend::<Vec<Step>>(vec![
         Box::new(|w, c| {
             let p = prompt(w);
             check(c, p.contains("Accept") && p.contains("RIDGE RELAY"), format!("desk: the prompt offers the job: \"{p}\""));
@@ -269,7 +413,10 @@ fn accept_at_desk() -> Vec<Step> {
             h.bolts = b;
             true
         }),
-    ]
+    ]);
+    v.extend(t.aim(port_screen));
+    v.extend(t.snap("03_dispatch_active", 6.0));
+    v
 }
 
 /// The wallet and receipt after a finished job: wallet delta equals the receipt's total.
@@ -296,8 +443,8 @@ fn check_paid(w: &mut World, c: &mut Ctx, name: &str, expect: Option<i64>) {
 }
 
 /// One case from the cabin floor to the bay: walk, look at the bay, set it down, wait until it rests there.
-fn hand_in(which: &'static str, wait_for_bay: usize) -> Vec<Step> {
-    vec![
+fn hand_in(which: &'static str, wait_for_bay: usize, dusk_shot: Option<(&Tour, &'static str)>) -> Vec<Step> {
+    let mut v: Vec<Step> = vec![
         walk_to("along the wall", |w| relay_pt(w, -4.0, -1.6), 1.2, 20.0),
         walk_to("carry down to the receiver", |w| w.resource::<RelayWorld>().receiver_use.pos, 0.7, 40.0),
         Box::new(|w, _| {
@@ -309,6 +456,22 @@ fn hand_in(which: &'static str, wait_for_bay: usize) -> Vec<Step> {
             true
         }),
         wait(0.6),
+    ];
+    if let Some((t, tag)) = dusk_shot {
+        v.extend(t.hour(18.0));
+        // Eyes up a little so the dusk sky shows beside the intake's light.
+        v.extend(t.step(|w, _| {
+            with_player(w, |p| p.pitch = -0.2);
+            true
+        }));
+        v.extend(t.snap(tag, 1.5));
+        v.extend(t.step(|w, _| {
+            with_player(w, |p| p.pitch = -0.6);
+            true
+        }));
+        v.extend(t.hour(12.0));
+    }
+    v.extend::<Vec<Step>>(vec![
         Box::new(|w, _| {
             tap(w, KeyCode::KeyF);
             true
@@ -328,23 +491,26 @@ fn hand_in(which: &'static str, wait_for_bay: usize) -> Vec<Step> {
             true
         }),
         wait(0.5),
-    ]
+    ]);
+    v
 }
 
-pub fn home_run_steps(s: &mut Vec<Step>) {
+pub fn home_run_steps(s: &mut Vec<Step>, out_dir: &std::path::Path, windowed: bool) {
+    let t = Tour { dir: out_dir.to_path_buf(), windowed };
     s.push(Box::new(|w, _| {
         w.init_resource::<Hr>();
         w.init_resource::<crate::restraint::FragileLog>();
         true
     }));
     s.push(wait(1.0));
+    s.extend(t.hour(12.0));
 
     // (1) accept at the desk.
     s.push(Box::new(|w, c| {
         begin(w, c, "home_run (1): accept at the desk");
         true
     }));
-    s.extend(accept_at_desk());
+    s.extend(accept_at_desk(&t));
     // The desk says the job is running.
     s.push(Box::new(|w, c| {
         let p = prompt(w);
@@ -369,7 +535,7 @@ pub fn home_run_steps(s: &mut Vec<Step>) {
         check(c, carried, "screen: the held case reads as Carried, not received".into());
         true
     }));
-    s.extend(carry_aboard("carry the instrument into the cabin", -0.7));
+    s.extend(carry_aboard("carry the instrument into the cabin", -0.7, Some((&t, "04_ramp_case_in_hand"))));
     s.push(Box::new(|w, c| {
         let (e, _) = inst(w);
         let p = prompt(w);
@@ -391,14 +557,50 @@ pub fn home_run_steps(s: &mut Vec<Step>) {
         check(c, sec, "screen: the clamped case reads as Secured, not received".into());
         true
     }));
+    // Review shot: from the ramp end of the cabin, the clamped case with its latch.
+    s.extend(t.step(|w, _| {
+        // The walker stands out of the way and faces the hatch, so the prompt has nothing to say;
+        // the camera is a free one low at the cabin entrance (see `restraint_cam`).
+        aboard(w, DVec3::new(0.9, 0.32, 2.0));
+        let f = ship_frame_of(w);
+        look_at(w, f.to_world(DVec3::new(0.9, 1.0, 8.0)));
+        restraint_cam(w);
+        true
+    }));
+    s.extend(t.snap("05_restrained_from_ramp", 1.0));
+    s.extend(t.step(|w, _| {
+        w.resource_mut::<crate::view::ViewState>().look = None;
+        true
+    }));
+    cut_here(&t, s);
     // Bolts: carried aboard and set down on the floor.
     s.extend(grab("bolts", "bolts"));
-    s.extend(carry_aboard("carry the bolts into the cabin", 0.8));
+    s.extend(carry_aboard("carry the bolts into the cabin", 0.8, None));
     s.push(Box::new(|w, _| {
         with_player(w, |p| p.pitch = -0.5);
         true
     }));
     s.push(wait(0.4));
+    // Review shot: the second case held at the occupied restraint, then the aim goes back.
+    s.extend(t.step(|w, c| {
+        let (fwd, pitch) = with_player(w, |p| (p.w.forward, p.pitch));
+        c.p.insert("fwd6", fwd);
+        c.v.insert("pitch6", pitch);
+        let p = crate_world_pos(w, inst(w).0);
+        look_at(w, p);
+        restraint_cam(w);
+        true
+    }));
+    s.extend(t.snap("06_restraint_blocked", 0.8));
+    s.extend(t.step(|w, c| {
+        w.resource_mut::<crate::view::ViewState>().look = None;
+        let (fwd, pitch) = (c.p["fwd6"], c.v["pitch6"]);
+        with_player(w, |p| {
+            p.w.forward = fwd;
+            p.pitch = pitch;
+        });
+        true
+    }));
     s.push(Box::new(|w, c| {
         let (e, _) = bolts(w);
         check(c, held(w) == Some(e), "bolts: carried into the cabin".into());
@@ -480,7 +682,7 @@ pub fn home_run_steps(s: &mut Vec<Step>) {
         true
     }));
     s.push(walk_to("down the ramp", |w| ship_frame_of(w).to_world(DVec3::new(0.0, 0.0, 8.6)), 1.0, 15.0));
-    s.extend(hand_in("instrument", 1));
+    s.extend(hand_in("instrument", 1, None));
     // F at the receiver with the one case.
     s.push(Box::new(|w, c| {
         let p = prompt(w);
@@ -493,6 +695,9 @@ pub fn home_run_steps(s: &mut Vec<Step>) {
     }));
     s.push(Box::new(|w, c| delivered(w) == 1 || c.t > 3.0));
     s.push(wait(0.4));
+    s.extend(t.aim(relay_screen));
+    s.extend(t.snap("11_receiver_partial", 6.0));
+    s.extend(aim_bay(&t));
     s.push(Box::new(|w, c| {
         let (e, _) = inst(w);
         check(c, delivered(w) == 1 && active_trial(w).is_some(), format!("receiver: one case in, the job stays active ({}/2)", delivered(w)));
@@ -514,6 +719,9 @@ pub fn home_run_steps(s: &mut Vec<Step>) {
         ok || c.t > 6.0
     }));
     s.push(wait(0.3));
+    s.extend(t.aim(relay_screen));
+    s.extend(t.snap("10_receiver_rejected", 6.0));
+    s.extend(aim_bay(&t));
     s.push(Box::new(|w, c| {
         let w0 = wallet(w);
         c.v.insert("w0", w0 as f64);
@@ -562,7 +770,7 @@ pub fn home_run_steps(s: &mut Vec<Step>) {
         true
     }));
     s.push(walk_to("down the ramp", |w| ship_frame_of(w).to_world(DVec3::new(0.0, 0.0, 8.6)), 1.0, 15.0));
-    s.extend(hand_in("bolts", 1));
+    s.extend(hand_in("bolts", 1, Some((&t, "09_intake_dusk"))));
     s.push(Box::new(|w, c| {
         let (e, _) = inst(w);
         let _ = e;
@@ -575,6 +783,9 @@ pub fn home_run_steps(s: &mut Vec<Step>) {
     }));
     s.push(Box::new(|w, c| gp(w).jobs.receipt(job_of(w)).is_some() || c.t > 4.0));
     s.push(wait(0.6));
+    s.extend(t.aim(relay_screen));
+    s.extend(t.snap("12_receiver_paid", 6.0));
+    s.extend(aim_bay(&t));
     s.push(Box::new(|w, c| {
         let cond = hr(w).cond;
         // A careful pilot delivers both intact: carry, secure, flight, release, carry, hand in.
@@ -599,6 +810,14 @@ pub fn home_run_steps(s: &mut Vec<Step>) {
         check(c, n == Some(2), "replay: the job still counts 2 delivered".into());
         end(w, c, "done".into());
         begin(w, c, "home_run (8): next job at the desk");
+        true
+    }));
+    // Review shots: the port from 400 m out, coming home with the job paid (cue points home).
+    s.extend(cockpit_views(&t, false, vec![
+        tour_view("port_return", "drip_rock", Some(("ridge_relay", 400.0, 120.0)), [0.0; 3], [20.0, 0.0, 2.0], None),
+        tour_view("port_return_dusk", "drip_rock", Some(("ridge_relay", 400.0, 120.0)), [0.0; 3], [20.0, 0.0, 2.0], Some(18.0)),
+    ], 1));
+    s.push(Box::new(|w, _| {
         // The ship goes home (TRAVEL SHORTCUT), the crew to the desk.
         to_port(w);
         true
@@ -610,6 +829,9 @@ pub fn home_run_steps(s: &mut Vec<Step>) {
         true
     }));
     s.push(wait(1.0));
+    s.extend(t.hour(12.0));
+    s.extend(t.aim(port_screen));
+    s.extend(t.snap("12b_dispatch_paid", 6.0));
     s.push(Box::new(|w, c| {
         let p = prompt(w);
         check(c, p.contains("Next job"), format!("desk: after the payout F reads NEXT: \"{p}\""));
@@ -645,9 +867,18 @@ pub fn home_run_steps(s: &mut Vec<Step>) {
         begin(w, c, "home_run (7, 8): cases aboard or left, a far trip, abandon");
         true
     }));
+    // Review shots from the cockpit toward the relay with the job running: both pads, then the clearing
+    // with the nav cue hidden (landmarks only).
+    s.extend(cockpit_views(&t, false, vec![
+        tour_view("relay_approach_both_pads", "ridge_relay", Some(("drip_rock", 250.0, 110.0)), [0.0; 3], [27.0, 0.0, 0.0], None),
+        tour_view("relay_pads_overview", "ridge_relay", None, [-15.0, -70.0, 40.0], [27.0, 0.0, 0.0], None),
+    ], 20));
+    s.extend(cockpit_views(&t, true, vec![
+        tour_view("relay_clearing_nav_hidden", "ridge_relay", Some(("drip_rock", 60.0, 25.0)), [0.0; 3], [-20.0, 0.0, 2.0], None),
+    ], 30));
     // Instrument secured in the restraint, bolts left outside at the pickup.
     s.extend(grab("instrument", "instrument"));
-    s.extend(carry_aboard("carry the instrument into the cabin (second job)", -0.7));
+    s.extend(carry_aboard("carry the instrument into the cabin (second job)", -0.7, None));
     s.push(Box::new(|w, _| {
         tap(w, KeyCode::KeyF);
         true
@@ -811,7 +1042,7 @@ pub fn home_run_steps(s: &mut Vec<Step>) {
         let pos = pl.centre + dir * (pl.surface(dir) + 0.25 + 1.0);
         let table = w.resource::<Crates>().0.clone();
         let profile = w.resource::<crate::tuning::Tuning>().grab.fragile;
-        let e = w.spawn((crate_bundle(&table, "small", None, pos, DVec3::X), crate::restraint::Fragile(grab_core::fragility::ImpactMeter::new(profile)))).id();
+        let e = w.spawn((crate_bundle(&table, "small", None, pos, DVec3::X), crate::restraint::Fragile(grab_core::fragility::ImpactMeter::new(profile)), crate::restraint::CaseLook { kind: crate::restraint::CaseKind::Instrument })).id();
         hr(w).stray = Some(e);
         true
     }));
@@ -825,6 +1056,25 @@ pub fn home_run_steps(s: &mut Vec<Step>) {
         let mine: Vec<_> = w.resource::<crate::restraint::FragileLog>().samples.iter().filter(|s| s.e == e).map(|s| (s.t, s.speed, s.loss)).collect();
         println!("TRACE drop samples {mine:?}, pos {:?}", crate_of(w, e).map(|k| (k.body.pos, k.body.asleep, k.ship.is_some())));
         check(c, cond < 0.9 && cond > 0.0, format!("drop: a 1 m drop onto the ground costs condition ({cond:.3})"));
+        true
+    }));
+    // Review shot: the damaged case, from 1.6 m. The model switches below the damaged condition
+    // (0.6), so the case is pushed under it here (window runs only).
+    s.extend(t.step(|w, _| {
+        let e = hr(w).stray.unwrap();
+        w.get_mut::<Crate>(e).unwrap().condition = 0.4;
+        let at = crate_world_pos(w, e);
+        let side = planet(w).up(at).any_orthonormal_vector();
+        stand_at(w, at + side * 1.6);
+        true
+    }));
+    s.extend(t.aim(|w| {
+        let e = w.resource::<Hr>().stray.unwrap();
+        w.get::<Crate>(e).map_or(DVec3::ZERO, |k| k.body.pos)
+    }));
+    s.extend(t.snap("13_damaged_case", 1.5));
+    s.push(Box::new(|w, c| {
+        let e = hr(w).stray.unwrap();
         w.despawn(e);
         end(w, c, "done".into());
         true

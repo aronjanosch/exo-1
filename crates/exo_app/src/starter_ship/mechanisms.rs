@@ -507,10 +507,15 @@ fn sync_controls(
     mut controls: Query<(&MechControl, &mut Usable)>,
     mut gp: ResMut<crate::gameplay::Gameplay>,
     mut last_notice: Local<Option<f64>>,
+    mut was_landed: Local<Option<bool>>,
 ) {
     let Some((ship_e, ship, sp, v, w, hold)) = ships.iter_mut().next() else { return };
     let clearance = ship.ground.clearance_at(planet.as_ref(), sp.0);
     let is_landed = landed(ship, clearance, v.0, w.0);
+    if *was_landed != Some(is_landed) {
+        println!("starter_ship: ramp interlock {} (support {clearance:.2} m, {:.3} m/s, {:.3} rad/s, grounded {}, parked {})", if is_landed { "free: landed" } else { "holds: not landed" }, v.0.length(), w.0.length(), ship.grounded, ship.parked);
+        *was_landed = Some(is_landed);
+    }
     for (ctl, mut u) in &mut controls {
         let Ok(m) = mechs.get(ctl.mech) else { continue };
         let verb = m.verb();

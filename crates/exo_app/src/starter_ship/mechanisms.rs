@@ -174,6 +174,8 @@ pub struct Mechanism {
     pub leaf: Leaf,
     pub geom: LeafGeom,
     pub interlocked: bool,
+    /// Without power the panels are dead; only a manual release moves the leaf (by hand).
+    pub powered: bool,
     /// What the last step reported (for scenarios and the log).
     pub last: Option<Event>,
 }
@@ -202,6 +204,8 @@ pub struct MechControl {
     pub mech: Entity,
     /// The outside post: usable only while the ship is landed (stowed otherwise).
     pub outside: bool,
+    /// A manual release: works without power.
+    pub manual: bool,
 }
 
 /// A lamp of a control (window runs colour it).
@@ -219,6 +223,7 @@ pub struct Mechanisms {
     pub ramp_inside: Option<Entity>,
     pub door_aft: Option<Entity>,
     pub door_fwd: Option<Entity>,
+    pub door_release: Option<Entity>,
 }
 
 pub fn plugin(app: &mut App) {
@@ -296,8 +301,8 @@ fn spawn(mut commands: Commands, trial: Res<StarterShip>, mut mechs: ResMut<Mech
     let geo = &trial.geo;
     let ramp_geom = LeafGeom::ramp(&geo.anchor("ramp_hinge"), geo.anchor("ramp_lowered_deg").at.x);
     let door_geom = LeafGeom::door(&geo.anchor("door_service"));
-    let ramp = Mechanism { which: Which::Ramp, leaf: Leaf::new(false, RAMP_TRAVEL_S), geom: ramp_geom, interlocked: true, last: None };
-    let door = Mechanism { which: Which::Door, leaf: Leaf::new(false, DOOR_TRAVEL_S), geom: door_geom, interlocked: false, last: None };
+    let ramp = Mechanism { which: Which::Ramp, leaf: Leaf::new(false, RAMP_TRAVEL_S), geom: ramp_geom, interlocked: true, powered: true, last: None };
+    let door = Mechanism { which: Which::Door, leaf: Leaf::new(false, DOOR_TRAVEL_S), geom: door_geom, interlocked: false, powered: true, last: None };
     let ramp_e = spawn_leaf(&mut commands, ship, ramp, super::hull::colour("hull"));
     let door_e = spawn_leaf(&mut commands, ship, door, super::hull::colour("inner"));
     mechs.ramp = Some(ramp_e);
@@ -305,17 +310,20 @@ fn spawn(mut commands: Commands, trial: Res<StarterShip>, mut mechs: ResMut<Mech
 
     // Ramp: the post outside on the ground beside the foot, the panel inside on the stern wall.
     let out = geo.anchor("ramp_control_outside");
-    mechs.ramp_outside = Some(spawn_control(&mut commands, ship, ramp_e, out.at + DVec3::Y * POST_HEIGHT, out.forward, true, Some(POST_HEIGHT)));
+    mechs.ramp_outside = Some(spawn_control(&mut commands, ship, ramp_e, out.at + DVec3::Y * POST_HEIGHT, out.forward, true, Some(POST_HEIGHT), false));
     let inside = geo.anchor("ramp_control_inside");
-    mechs.ramp_inside = Some(spawn_control(&mut commands, ship, ramp_e, inside.at, inside.forward, false, None));
+    mechs.ramp_inside = Some(spawn_control(&mut commands, ship, ramp_e, inside.at, inside.forward, false, None, false));
     // Door: one panel on each face of the bulkhead, starboard of the doorway (the leaf slides to port).
     let d = geo.anchor("door_service");
     let f = DVec3::new(d.forward.x, 0.0, d.forward.z).normalize_or(DVec3::Z);
     let side = DVec3::Y.cross(f).normalize() * -1.0;
     let beside = d.at - side * (d.size.x * 0.5 + 0.2) + DVec3::Y * 1.25;
     let face = d.size.z * 0.5 + 0.05;
-    mechs.door_aft = Some(spawn_control(&mut commands, ship, door_e, beside + f * face, f, false, None));
-    mechs.door_fwd = Some(spawn_control(&mut commands, ship, door_e, beside - f * face, -f, false, None));
+    mechs.door_aft = Some(spawn_control(&mut commands, ship, door_e, beside + f * face, f, false, None, false));
+    mechs.door_fwd = Some(spawn_control(&mut commands, ship, door_e, beside - f * face, -f, false, None, false));
+    // The manual release, on the aft face port of the doorway, low: for a ship without power.
+    let release = d.at + side * (d.size.x * 0.5 + 0.35) + DVec3::Y * 0.95 + f * face;
+    mechs.door_release = Some(spawn_control(&mut commands, ship, door_e, release, f, false, None, true));
     println!("starter_ship: ramp (closed, {RAMP_TRAVEL_S} s) and service door (closed, {DOOR_TRAVEL_S} s) with four controls");
 }
 
@@ -345,7 +353,8 @@ fn spawn_leaf(commands: &mut Commands, ship: Entity, m: Mechanism, colour: Color
 }
 
 /// A control at `at` (ship space) facing `facing`; `post`: a post of that height under it.
-fn spawn_control(commands: &mut Commands, ship: Entity, mech: Entity, at: DVec3, facing: DVec3, outside: bool, post: Option<f64>) -> Entity {
+#[allow(clippy::too_many_arguments)]
+fn spawn_control(commands: &mut Commands, ship: Entity, mech: Entity, at: DVec3, facing: DVec3, outside: bool, post: Option<f64>, manual: bool) -> Entity {
     let f = DVec3::new(facing.x, 0.0, facing.z).normalize_or(DVec3::Z);
     let rot = yaw_of(f).as_quat();
     let usable = Usable { verb: "Lower".into(), name: "Cargo ramp".into(), at, ship: Some(ship), reach: CONTROL_REACH, blocked: None };
@@ -355,7 +364,7 @@ fn spawn_control(commands: &mut Commands, ship: Entity, mech: Entity, at: DVec3,
             Transform::from_translation(at.as_vec3()).with_rotation(rot),
             Visibility::default(),
             usable,
-            MechControl { mech, outside },
+            MechControl { mech, outside, manual },
             Name::new("mech:control"),
         ));
         c.with_children(|p| {
@@ -402,6 +411,9 @@ fn use_controls(
     for UseRequest(e) in uses.read() {
         let Ok(ctl) = controls.get(*e) else { continue };
         let Ok(mut m) = mechs.get_mut(ctl.mech) else { continue };
+        if !m.powered && !ctl.manual {
+            continue;
+        }
         let may_open = !m.interlocked || ships.iter().next().is_some_and(|(s, p, v, w)| landed(s, s.ground.clearance_at(planet.as_ref(), p.0), v.0, w.0));
         match m.leaf.toggle(may_open) {
             Ok(motion) => println!("starter_ship: {} -> {motion:?} at {:.2}", m.name(), m.leaf.pos()),
@@ -502,14 +514,16 @@ fn sync_controls(
     for (ctl, mut u) in &mut controls {
         let Ok(m) = mechs.get(ctl.mech) else { continue };
         let verb = m.verb();
-        let blocked = if ctl.outside && clearance > LANDED_CLEARANCE {
+        let blocked = if !m.powered && !ctl.manual {
+            Some("no power: use the manual release".to_string())
+        } else if ctl.outside && clearance > LANDED_CLEARANCE {
             Some("stowed in flight".to_string())
         } else if m.interlocked && verb == "Lower" && !is_landed {
             Some(INTERLOCK_TEXT.to_string())
         } else {
             None
         };
-        let name = m.name();
+        let name = if ctl.manual { "Service door by hand" } else { m.name() };
         if u.verb != verb || u.blocked != blocked || u.name != name {
             u.verb = verb.into();
             u.name = name.into();

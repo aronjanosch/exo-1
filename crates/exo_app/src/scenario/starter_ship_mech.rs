@@ -403,6 +403,25 @@ pub(super) fn steps(s: &mut Vec<Step>, shot: &dyn Fn(&'static str) -> Step) {
     }));
     s.push(press("door panel (aft): close", |m| m.door_aft));
     s.push(wait_leaf("door closed (unblocked)", Which::Door, Motion::Closed, DOOR_TRAVEL_S + 1.0));
+    // Powerless fixture: the panels go dead, the manual release still opens and shuts the door.
+    s.push(Box::new(|w, c| {
+        with_mech(w, Which::Door, |m| m.powered = false);
+        c.t >= 0.1
+    }));
+    s.push(Box::new(|w, c| {
+        let e = mechs(w).door_aft.unwrap();
+        let blocked = w.get::<Usable>(e).unwrap().blocked.clone();
+        check(c, blocked.is_some(), format!("powerless: door panel blocked ({blocked:?})"));
+        true
+    }));
+    s.push(press("manual release: open", |m| m.door_release));
+    s.push(wait_leaf("door open by hand", Which::Door, Motion::Open, DOOR_TRAVEL_S + 1.0));
+    s.push(press("manual release: shut", |m| m.door_release));
+    s.push(wait_leaf("door shut by hand", Which::Door, Motion::Closed, DOOR_TRAVEL_S + 1.0));
+    s.push(Box::new(|w, _| {
+        with_mech(w, Which::Door, |m| m.powered = true);
+        true
+    }));
     // Lift off with the ramp closed: the interlock is off, the panel refuses lowering in flight.
     s.push(go_to("bay to stair foot (2)", |w| anchor(w, "stair_foot"), 0.5));
     s.push(go_to("up the stair (2)", |w| anchor(w, "stair_top"), 0.5));

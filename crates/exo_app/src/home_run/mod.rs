@@ -58,6 +58,7 @@ impl Plugin for HomeRunPlugin {
 /// Window runs: models, lights.
 pub fn window_plugin(app: &mut App) {
     app.add_systems(Startup, (port::build_window, relay::build_window));
+    cases::window_plugin(app);
 }
 
 /// Logs where the port's anchors land on this planet, so a bad place or layout shows at once.

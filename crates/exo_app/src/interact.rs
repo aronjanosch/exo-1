@@ -388,13 +388,13 @@ pub fn interaction(
                 }
                 Target::StandUp => set("Leave", "Pilot seat".into()),
                 Target::Crate(e, Reach::Hands) => {
-                    set("Pick up", format!("{size} crate"));
+                    set("Pick up", if case_q.get(*e).is_ok_and(|(l, _)| l.is_some()) { case_name(*e) } else { format!("{size} crate") });
                     if !hands_free(&items, &crates, &table, *e) {
                         note = (format!("▲ Hands full · {drop_key} drop"), Tone::Warn);
                     }
                 }
-                Target::Crate(_, Reach::Tool) => {
-                    set("Pull", format!("{size} crate"));
+                Target::Crate(e, Reach::Tool) => {
+                    set("Pull", if case_q.get(*e).is_ok_and(|(l, _)| l.is_some()) { case_name(*e) } else { format!("{size} crate") });
                     note = ("Grab tool".into(), Tone::Normal);
                 }
                 Target::Drop(e) => {

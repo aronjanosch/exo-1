@@ -55,7 +55,7 @@ impl RejectReason {
     /// What the crew does about it.
     pub fn fix(self) -> &'static str {
         match self {
-            RejectReason::WrongJob => "this case belongs to another job",
+            RejectReason::WrongJob => "not on this job",
             RejectReason::AlreadyReceived => "already counted, leave it",
             RejectReason::WrongDestination => "take it to the right station",
             RejectReason::StillHeld => "put it down on the pad",

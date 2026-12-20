@@ -416,6 +416,25 @@ fn accept_at_desk(t: &Tour) -> Vec<Step> {
     ]);
     v.extend(t.aim(port_screen));
     v.extend(t.snap("03_dispatch_active", 6.0));
+    // Review shot: the two cases at their pickups, from a free camera 6 m to the desk's side and 12 m up
+    // (the yard has sheds on every side at walking height).
+    v.extend(t.step(|w, _| {
+        let pw = w.resource::<PortWorld>().clone();
+        let [a, b] = pw.pickups_world;
+        let mid = (a + b) * 0.5;
+        let up = planet(w).up(mid);
+        let side = up.cross(b - a).normalize();
+        let side = if side.dot(pw.desk_world - mid) < 0.0 { -side } else { side };
+        let eye = mid + side * 6.0 + up * 12.0;
+        let rot = walker_core::look_rot(((mid + up * 0.3) - eye).normalize(), planet(w).up(eye));
+        w.resource_mut::<crate::view::ViewState>().look = Some((eye, rot));
+        true
+    }));
+    v.extend(t.snap("03b_cases_at_pickups", 2.5));
+    v.extend(t.step(|w, _| {
+        w.resource_mut::<crate::view::ViewState>().look = None;
+        true
+    }));
     v
 }
 
@@ -443,7 +462,7 @@ fn check_paid(w: &mut World, c: &mut Ctx, name: &str, expect: Option<i64>) {
 }
 
 /// One case from the cabin floor to the bay: walk, look at the bay, set it down, wait until it rests there.
-fn hand_in(which: &'static str, wait_for_bay: usize, dusk_shot: Option<(&Tour, &'static str)>) -> Vec<Step> {
+fn hand_in(which: &'static str, wait_for_bay: usize, dusk_shot: Option<(&Tour, &'static str, &'static str)>) -> Vec<Step> {
     let mut v: Vec<Step> = vec![
         walk_to("along the wall", |w| relay_pt(w, -4.0, -1.6), 1.2, 20.0),
         walk_to("carry down to the receiver", |w| w.resource::<RelayWorld>().receiver_use.pos, 0.7, 40.0),
@@ -457,7 +476,7 @@ fn hand_in(which: &'static str, wait_for_bay: usize, dusk_shot: Option<(&Tour, &
         }),
         wait(0.6),
     ];
-    if let Some((t, tag)) = dusk_shot {
+    if let Some((t, tag, yard_tag)) = dusk_shot {
         v.extend(t.hour(18.0));
         // Eyes up a little so the dusk sky shows beside the intake's light.
         v.extend(t.step(|w, _| {
@@ -465,7 +484,17 @@ fn hand_in(which: &'static str, wait_for_bay: usize, dusk_shot: Option<(&Tour, &
             true
         }));
         v.extend(t.snap(tag, 1.5));
+        // The same dusk from the hand-in spot, out over the plateau toward the clearing pad.
         v.extend(t.step(|w, _| {
+            let p = relay_pt(w, -30.0, -6.0);
+            face_towards(w, p);
+            with_player(w, |p| p.pitch = 0.08);
+            true
+        }));
+        v.extend(t.snap(yard_tag, 1.5));
+        v.extend(t.step(|w, _| {
+            let c = w.resource::<RelayWorld>().receiver.pos;
+            face_towards(w, c);
             with_player(w, |p| p.pitch = -0.6);
             true
         }));
@@ -524,6 +553,12 @@ pub fn home_run_steps(s: &mut Vec<Step>, out_dir: &std::path::Path, windowed: bo
 
     // (2) instrument: pick up, carry up the ramp, secure at the restraint.
     s.extend(grab("instrument", "instrument"));
+    // Review shot: the case in the hands, standing still, looking a little down.
+    s.extend(t.step(|w, _| {
+        with_player(w, |p| p.pitch = -0.4);
+        true
+    }));
+    s.extend(t.snap("04b_held_in_hands", 1.0));
     s.push(Box::new(|w, c| {
         let (_, id) = inst(w);
         let job = job_of(w);
@@ -770,7 +805,7 @@ pub fn home_run_steps(s: &mut Vec<Step>, out_dir: &std::path::Path, windowed: bo
         true
     }));
     s.push(walk_to("down the ramp", |w| ship_frame_of(w).to_world(DVec3::new(0.0, 0.0, 8.6)), 1.0, 15.0));
-    s.extend(hand_in("bolts", 1, Some((&t, "09_intake_dusk"))));
+    s.extend(hand_in("bolts", 1, Some((&t, "09_intake_dusk", "09b_relay_yard_dusk"))));
     s.push(Box::new(|w, c| {
         let (e, _) = inst(w);
         let _ = e;
@@ -1072,7 +1107,7 @@ pub fn home_run_steps(s: &mut Vec<Step>, out_dir: &std::path::Path, windowed: bo
         let e = w.resource::<Hr>().stray.unwrap();
         w.get::<Crate>(e).map_or(DVec3::ZERO, |k| k.body.pos)
     }));
-    s.extend(t.snap("13_damaged_case", 1.5));
+    s.extend(t.snap("13_damaged_case", 5.0));
     s.push(Box::new(|w, c| {
         let e = hr(w).stray.unwrap();
         w.despawn(e);

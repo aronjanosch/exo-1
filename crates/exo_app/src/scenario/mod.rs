@@ -56,6 +56,10 @@ mod sc_flight_hud;
 mod savefile;
 mod space;
 mod starter_ship;
+mod starter_ship_cost;
+mod starter_ship_routes;
+mod starter_ship_tour;
+mod starter_ship_verify;
 mod swap;
 mod town;
 mod warp;
@@ -583,6 +587,11 @@ pub fn build(name: &str, out_dir: &std::path::Path, windowed: bool, swap_rounds:
             starter_ship::walk_steps(&mut s);
             starter_ship::flight_steps(&mut s);
         }
+        "starter_ship_verify" => starter_ship_verify::verify_steps(&mut s),
+        "starter_ship_cycles" => starter_ship_verify::cycle_steps(&mut s),
+        "starter_ship_routes" => starter_ship_routes::routes_steps(&mut s),
+        "cabin_cost" => starter_ship_cost::cost_steps(&mut s),
+        "starter_ship_tour" => starter_ship_tour::tour_steps(&mut s, out_dir, windowed),
         "walk" => {
             s.extend(stand_still("stand still 5 s (walker)"));
             s.push(walk("walk 20 s (run)", 20.0, true));

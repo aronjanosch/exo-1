@@ -44,6 +44,9 @@ pub struct JobTemplate {
     pub follow_up: Option<TemplateId>,
     #[serde(default)]
     pub exam: Option<Exam>,
+    /// Pays by the trial rule instead of the bands; checked deliveries only.
+    #[serde(default)]
+    pub trial_pay: Option<crate::trial::TrialPay>,
 }
 
 impl Record for JobTemplate {
@@ -284,6 +287,21 @@ impl JobContent {
         }
         if let Some(x) = &t.exam {
             self.check_exam(path, x, k, e);
+        }
+        if let Some(tp) = &t.trial_pay {
+            if tp.guaranteed < 0 || tp.bonus_max < 0 {
+                e.push(format!("{path}: trial_pay: guaranteed and bonus_max must not be negative"));
+            }
+            if tp.max() != t.reward {
+                e.push(format!("{path}: trial_pay: guaranteed + bonus_max must equal reward {}", t.reward));
+            }
+            for c in &tp.fragile {
+                k.check_commodity(path, "trial_pay.fragile", c, e);
+                let used = t.objectives.iter().any(|o| matches!(o, ObjectiveSpec::Deliver { commodity: CommoditySpec::OneOf(p), .. } if p.contains(c)));
+                if !used {
+                    e.push(format!("{path}: trial_pay.fragile: '{c}' is not delivered by any objective"));
+                }
+            }
         }
         let b = &t.grading.bands;
         if b.is_empty() {

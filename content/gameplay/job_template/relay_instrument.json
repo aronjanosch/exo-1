@@ -1,0 +1,16 @@
+{
+  "_comment": "Ridge Relay trial (#354): two cases from Drip Rock to the ridge relay, an instrument (fragile) and bolts. Pays by trial_pay: 800 guaranteed when both arrive, up to 200 more by the instrument's condition. Repeatable (not once_only). Numbers are TODO(initiator).",
+  "id": "relay_instrument",
+  "title": "job.relay_instrument.title",
+  "brief": "job.relay_instrument.brief",
+  "giver": "drip_dispatch",
+  "objectives": [
+    { "deliver": { "from": { "location": "drip_rock" }, "to": { "location": "ridge_relay" }, "commodity": { "one_of": ["instrument"] }, "amount": [1, 1] } },
+    { "deliver": { "from": { "location": "drip_rock" }, "to": { "location": "ridge_relay" }, "commodity": { "one_of": ["bolts"] }, "amount": [1, 1] } }
+  ],
+  "reward": 1000,
+  "grading": { "bands": [ { "share": 1.0, "pays": 1.0 } ], "condition_weight": 0.0 },
+  "trial_pay": { "guaranteed": 800, "bonus_max": 200, "fragile": ["instrument"] },
+  "track": "freight_xp",
+  "xp": 0
+}

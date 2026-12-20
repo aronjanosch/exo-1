@@ -8,6 +8,24 @@ fn starter_ship_walk_board_both_decks_sit_and_leave() {
 }
 
 #[test]
+fn starter_ship_helm_sit_fly_stand_in_flight_and_reseat() {
+    let o = Options { scenario: Some("starter_ship_helm".into()), trial: Some("starter_ship".into()), headless: true, out_dir: common::out_dir("starter-ship-helm"), ..Default::default() };
+    let _ = common::run_scenario(&o);
+}
+
+#[test]
+fn starter_ship_cargo_same_case_apron_clamp_flight_and_back() {
+    let o = Options { scenario: Some("starter_ship_cargo".into()), trial: Some("starter_ship".into()), headless: true, out_dir: common::out_dir("starter-ship-cargo"), ..Default::default() };
+    let _ = common::run_scenario(&o);
+}
+
+#[test]
+fn starter_ship_mech_ramp_and_door_spam_reverse_obstruction_interlock() {
+    let o = Options { scenario: Some("starter_ship_mech".into()), trial: Some("starter_ship".into()), headless: true, out_dir: common::out_dir("starter-ship-mech"), ..Default::default() };
+    let _ = common::run_scenario(&o);
+}
+
+#[test]
 fn starter_ship_physics_probes_rolls_lands_and_steps_off() {
     let o = Options { scenario: Some("starter_ship_physics".into()), trial: Some("starter_ship".into()), headless: true, out_dir: common::out_dir("starter-ship-physics"), ..Default::default() };
     let _ = common::run_scenario(&o);

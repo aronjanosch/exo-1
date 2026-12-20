@@ -143,7 +143,19 @@ pub fn grab_step(
     // In the hands the crate sits a little low, its top about at eye height.
     let drop = if held.reach == Reach::Hands { c.body.half.y } else { 0.0 };
     let target = cf.to_local(eye + look * held.dist - up_w * drop);
-    let holder = Holder { target, target_vel: to_local * (walker_vel - cf_vel), source: cf.to_local(eye), reach: held.reach };
+    // Hands grip the near face, not the centre: the reach is measured from there, as the offer in
+    // `interact` is (hand range plus the crate's size). Measured from the centre, a case picked up at
+    // the edge of the offer (one released from the trial's floor clamp, eye 2.02 m from its centre)
+    // got no hold force at all and slid out of the hands.
+    let src = cf.to_local(eye);
+    let source = match held.reach {
+        Reach::Hands => {
+            let d = c.body.pos - src;
+            src + d.normalize_or_zero() * d.length().min(c.body.half.max_element())
+        }
+        Reach::Tool => src,
+    };
+    let holder = Holder { target, target_vel: to_local * (walker_vel - cf_vel), source, reach: held.reach };
     if c.locked {
         c.locked = false;
     }

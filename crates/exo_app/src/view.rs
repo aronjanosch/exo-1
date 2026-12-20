@@ -76,11 +76,16 @@ pub struct ViewState {
     pub debug_hud: bool,
     pub orbit_yaw: f64,
     pub orbit_pitch: f64,
-    cabin: (Option<Entity>, bool),
+    /// Cabin, weightless body frame, seated in a first-person helm (#369): a change blends the view.
+    cabin: (Option<Entity>, bool, bool),
     last_rot: DQuat,
     last_pos: DVec3,
     /// its age (s). The eye sits on "up", so a turned up moves it too.
     horizon: Option<(DQuat, DVec3, f64)>,
+    /// #369: the last camera pose in the own ship's space, and the sit/stand blend at a
+    /// first-person helm (turn and eye offsets in ship space, age): a moving ship carries it.
+    last_local: (DVec3, DQuat),
+    helm_blend: Option<(DQuat, DVec3, f64)>,
 }
 
 /// Time the horizon takes to turn into the new frame. Start value, tune by feel.
@@ -922,12 +927,17 @@ pub fn update_name_tags(
 
 pub fn record_player_view(
     mut players: Query<(&Player, Option<&mut PlayerInterp>, Entity)>,
-    ships: Query<(Entity, &avian3d::prelude::Position, &avian3d::prelude::Rotation), With<Ship>>,
+    ships: Query<(Entity, &avian3d::prelude::Position, &avian3d::prelude::Rotation, Has<crate::starter_ship::helm::HelmView>), With<Ship>>,
     remotes: Query<(&avian3d::prelude::Position, &avian3d::prelude::Rotation), With<crate::ship::RemoteShip>>,
     mut commands: Commands,
+    mut last: Local<(bool, Option<walker_core::Frame>)>,
 ) {
     let Ok((pl, interp, e)) = players.single_mut() else { return };
-    let Some((own, p, r)) = ships.iter().next() else { return };
+    let Some((own, p, r, helm_view)) = ships.iter().next() else { return };
+    // #369: sitting down and standing up at a first-person helm move the walker; the view does not
+    // interpolate across that jump (the camera blends it instead).
+    let jumped = helm_view && pl.seated != last.0;
+    last.0 = pl.seated;
     // The cabin the walker is in can be a remote ship's proxy.
     let (p, r) = match pl.ship {
         Some(c) if c != own => remotes.get(c).unwrap_or((p, r)),
@@ -935,9 +945,12 @@ pub fn record_player_view(
     };
     let frame = crate::walker::ship_frame(p, r);
     let now = (pl.world_pos(frame), pl.view_up, pl.world_look(frame));
+    // After such a jump the walker starts from its new cabin spot as the cabin stood a tick ago.
+    let restart = last.1.map_or(now, |f| (pl.world_pos(f), pl.view_up, pl.world_look(f)));
+    last.1 = Some(frame);
     match interp {
         Some(mut i) => {
-            i.prev = i.curr;
+            i.prev = if jumped { restart } else { i.curr };
             i.curr = now;
         }
         None => {
@@ -966,7 +979,7 @@ pub fn update_camera(
     mut origin: ResMut<RenderOrigin>,
     mut view: ResMut<ViewState>,
     players: Query<(&Player, &PlayerInterp)>,
-    ships: Query<&BodyInterp, With<Ship>>,
+    ships: Query<(&BodyInterp, Option<&crate::starter_ship::helm::HelmView>), With<Ship>>,
     cabins: Query<(&avian3d::prelude::Position, &avian3d::prelude::Rotation, Option<&BodyInterp>), Or<(With<Ship>, With<crate::ship::RemoteShip>)>>,
     mut cam: Query<(&mut WorldPose, &mut DistanceFog, &mut Projection), With<MainCamera>>,
     mut clear: ResMut<ClearColor>,
@@ -978,7 +991,9 @@ pub fn update_camera(
 ) {
     let f = fixed.overstep_fraction_f64();
     let Ok((pl, pi)) = players.single() else { return };
-    let Ok(si) = ships.single() else { return };
+    let Ok((si, helm_view)) = ships.single() else { return };
+    // #369: a ship with a first-person helm (starter-ship trial) seats the camera at the pilot's eye.
+    let helm_view = helm_view.filter(|_| pl.seated);
     let Ok((mut pose, mut fog, mut proj)) = cam.single_mut() else { return };
     let mut shaken = false;
     if let Some((p, r)) = view.look {
@@ -988,7 +1003,7 @@ pub fn update_camera(
         pose.pos = planet.centre + d * (planet.radius * 3.0).max(15_000.0);
         let up = if d.y.abs() < 0.99 { DVec3::Y } else { DVec3::X };
         pose.rot = walker_core::look_rot(-d, up);
-    } else if pl.seated {
+    } else if pl.seated && helm_view.is_none() {
         let (sp, sr) = si.at(f);
         let fx = &fx.0;
         let ct = &tuning.camera;
@@ -1000,14 +1015,42 @@ pub fn update_camera(
             let (origin, rot) = interp.map_or((p.0, r.0), |i| i.at(f));
             walker_core::Frame { origin, rot }
         });
-        let (pos, rot) = first_person_pose(pl, pi, f, frame);
+        let (pos, rot) = match helm_view {
+            Some(hv) => {
+                let (sp, sr) = si.at(f);
+                let (eye, look) = hv.local_pose(fx.0.look);
+                (sp + sr * eye, sr * look)
+            }
+            None => first_person_pose(pl, pi, f, frame),
+        };
         shaken = pl.ship.is_some();
         // Entering or leaving a cabin or the weightless body frame turns "up": the walker keeps
         // its look direction, the horizon turns over HORIZON_BLEND_SECS from where it was.
-        if (pl.ship, pl.body.is_some()) != view.cabin {
+        // Sitting down at or standing up from a first-person helm blends the same way.
+        let key = (pl.ship, pl.body.is_some(), helm_view.is_some());
+        let (sp, sr) = si.at(f);
+        if key != view.cabin && key.0 == view.cabin.0 && key.1 == view.cabin.1 && pl.ship.is_some() {
+            // At the helm: the blend lives in ship space, so the ship's motion does not leave it behind.
+            let (lp, lr) = view.last_local;
+            let (pl_, rl) = (sr.inverse() * (pos - sp), sr.inverse() * rot);
+            view.helm_blend = Some((lr * rl.inverse(), lp - pl_, 0.0));
+            view.horizon = None;
+        } else if key != view.cabin {
             // Keep the frame/up transition smooth, but include fresh mouse movement immediately.
             view.horizon = Some((view.mouse_rotation * view.last_rot * rot.inverse(), view.last_pos - pos, 0.0));
+            view.helm_blend = None;
         }
+        let (pos, rot) = match view.helm_blend {
+            Some((offset, eye, age)) if age < HORIZON_BLEND_SECS => {
+                view.helm_blend = Some((offset, eye, age + time.delta_secs_f64()));
+                let (lp, lr) = (sr.inverse() * (pos - sp), sr.inverse() * rot);
+                (sp + sr * (lp + eye * horizon_weight(age)), sr * horizon_offset(offset, age) * lr)
+            }
+            _ => {
+                view.helm_blend = None;
+                (pos, rot)
+            }
+        };
         (pose.pos, pose.rot) = match view.horizon {
             Some((offset, eye, age)) if age < HORIZON_BLEND_SECS => {
                 view.horizon = Some((offset, eye, age + time.delta_secs_f64()));
@@ -1029,9 +1072,11 @@ pub fn update_camera(
         };
         p.fov = (fov as f32).to_radians();
     }
-    view.cabin = (pl.ship, pl.body.is_some());
+    view.cabin = (pl.ship, pl.body.is_some(), helm_view.is_some());
     view.last_rot = pose.rot;
     view.last_pos = pose.pos;
+    let (sp, sr) = si.at(f);
+    view.last_local = (sr.inverse() * (pose.pos - sp), sr.inverse() * pose.rot);
     if shaken {
         let (shake, rot) = (&fx.0, pose.rot);
         let offset = rot * shake.shake_offset;

@@ -20,6 +20,18 @@ pub struct Restraint {
 
 impl Restraint {
     pub const KACKFASS_1: Restraint = Restraint { pose: DVec3::new(-1.75, 0.55, 0.5), forward: DVec3::X, reach_m: 2.0, fit: [0.25, 0.25, 0.25] };
+
+    /// A pocket for a case of half extents `fit` standing on the floor point `floor` (ship-local),
+    /// its front along `forward` (made horizontal). Same reach as the Kackfass-1's.
+    pub fn on_floor(floor: DVec3, forward: DVec3, fit: [f64; 3]) -> Restraint {
+        let f = DVec3::new(forward.x, 0.0, forward.z).try_normalize().unwrap_or(DVec3::NEG_Z);
+        Restraint { pose: floor + DVec3::Y * fit[1], forward: f, reach_m: Self::KACKFASS_1.reach_m, fit }
+    }
+
+    /// Floor point under the case (where the model's origin goes).
+    pub fn floor(&self) -> DVec3 {
+        self.pose - DVec3::Y * self.fit[1]
+    }
 }
 
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]

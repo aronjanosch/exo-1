@@ -8,6 +8,7 @@ use crate::restraint::{self, CaseLook, SecureRequest, Secured, ShipRestraint};
 use crate::home_run::flow::{DeskAction, Flow, FlowRequest, DESK_REACH, RECEIVER_REACH};
 use crate::items::{Items, LooseItem};
 use crate::ship::{helm_of, Helm, Ship};
+use crate::starter_ship::helm::HelmExit;
 use crate::walker::{cabin_frame, CabinFloor, Player, EYE_HEIGHT};
 use avian3d::prelude::*;
 use bevy::math::{DVec2, DVec3};
@@ -159,7 +160,7 @@ pub fn interaction(
     mut inter: ResMut<Interaction>,
     mut grab: ResMut<Grab>,
     mut players: Query<&mut Player>,
-    mut ships: Query<(Entity, &mut Ship, &Position, &Rotation, Option<&Helm>)>,
+    mut ships: Query<(Entity, &mut Ship, &Position, &Rotation, Option<&Helm>, Option<&HelmExit>)>,
     floors: Query<(&ChildOf, &Position, &Rotation, &ColliderTransform), With<CabinFloor>>,
     remotes: Query<(&Position, &Rotation), With<crate::ship::RemoteShip>>,
     crates: Query<(Entity, &Crate), Without<LooseItem>>,
@@ -169,7 +170,10 @@ pub fn interaction(
     (boxes, supply, restraints, case_q, mut secure_out, flow, mut flow_out, usables, mut use_out): (Query<(&DevBox, &Position)>, Option<Res<crate::dev_area::extinguisher::Supply>>, Query<&ShipRestraint>, Query<(Option<&CaseLook>, Has<Secured>)>, MessageWriter<SecureRequest>, Option<Res<Flow>>, MessageWriter<FlowRequest>, Query<(Entity, &Usable)>, MessageWriter<UseRequest>),
 ) {
     let Ok(mut pl) = players.single_mut() else { return };
-    let Some((ship_e, sp, sr, helm)) = ships.iter().next().map(|(e, _, p, r, h)| (e, *p, *r, helm_of(h))) else { return };
+    let Some((ship_e, sp, sr, helm)) = ships.iter().next().map(|(e, _, p, r, h, _)| (e, *p, *r, helm_of(h))) else { return };
+    // #369: the trial helm checks a clear stand spot every tick while seated; None keeps `helm.stand`.
+    let exit = ships.get(ship_e).ok().and_then(|(.., x)| x.cloned());
+    let exit_refused = exit.as_ref().and_then(|x| x.spot.clone()).and_then(|r| r.err());
     let frame = cabin_frame(ship_e, (&sp, &sr), &floors);
     let cfg = &tuning.grab;
     if grab.held.is_some_and(|h| crates.get(h.crate_e).is_err()) {
@@ -335,6 +339,7 @@ pub fn interaction(
     inter.target = target.clone();
     inter.kind = match &target {
         Some(Target::Item(_)) => PromptKind::Collect,
+        Some(Target::StandUp) if exit_refused.is_some() => PromptKind::Blocked,
         Some(Target::StandUp | Target::LeavePanel(_)) => PromptKind::Leave,
         Some(Target::SeatLocked) => PromptKind::Blocked,
         Some(Target::Release(_)) if release_err.is_some() => PromptKind::Blocked,
@@ -391,6 +396,7 @@ pub fn interaction(
             }
             match t {
                 Target::SeatLocked => p.push_str(&format!(" ({})", gp.licence_hint())),
+                Target::StandUp if exit_refused.is_some() => p.push_str(&format!(" ({})", exit_refused.as_deref().unwrap_or_default())),
                 Target::Counter(g) => p.push_str(&gp.jobs_content.givers.get(g).map(|g| gp.text(&g.record.name)).unwrap_or_default()),
                 Target::Panel(e) => p.push_str(&displays.get(*e).map(|(_, d)| d.name.clone()).unwrap_or_default()),
                 Target::Item(e) => {
@@ -443,7 +449,12 @@ pub fn interaction(
                     set("Sit", "Pilot seat".into());
                     note = (format!("▲ {}", gp.licence_hint()), Tone::Warn);
                 }
-                Target::StandUp => set("Leave", "Pilot seat".into()),
+                Target::StandUp => {
+                    set("Leave", "Pilot seat".into());
+                    if let Some(r) = &exit_refused {
+                        note = (format!("▲ {r}"), Tone::Warn);
+                    }
+                }
                 Target::Crate(e, Reach::Hands) => {
                     set("Pick up", if case_q.get(*e).is_ok_and(|(l, _)| l.is_some()) { case_name(*e) } else { format!("{size} crate") });
                     if !hands_free(&items, &crates, &table, *e) {
@@ -545,6 +556,25 @@ pub fn interaction(
     inter.used.push(t.clone());
     let (_, mut ship, ..) = ships.get_mut(ship_e).unwrap();
     match t {
+        // #369: with a `HelmExit` (trial helm) the pilot stands on a checked clear spot, faces
+        // the bow and no flight input is left behind; a blocked exit keeps them seated.
+        Target::StandUp if exit.is_some() => match HelmExit::resolve(exit.as_ref(), &helm) {
+            Ok(spot) => {
+                pl.seated = false;
+                ship.piloted = false; // the unpiloted ship keeps its mode and assists (hover holds it)
+                ship.stick = flight_core::VirtualStick::default();
+                actions.look = Vec2::ZERO;
+                pl.w.pos = spot;
+                let up = pl.cabin_up;
+                let fwd = helm.forward - up * helm.forward.dot(up);
+                if fwd.length_squared() > 1e-6 {
+                    pl.w.forward = fwd.normalize();
+                }
+                pl.pitch = crate::starter_ship::helm::PITCH_DEG.to_radians();
+                pl.w.halt();
+            }
+            Err(_) => {}
+        },
         Target::StandUp => {
             pl.seated = false;
             ship.piloted = false; // hover assist now holds the ship
@@ -557,6 +587,11 @@ pub fn interaction(
             if ship.parked {
                 ship.parked = false;
                 commands.entity(ship_e).insert(RigidBody::Dynamic);
+            }
+            if exit.is_some() {
+                // #369: mouse movement from the walk does not reach the stick.
+                actions.look = Vec2::ZERO;
+                ship.stick = flight_core::VirtualStick::default();
             }
             pl.w.pos = helm.seat;
             pl.w.halt();

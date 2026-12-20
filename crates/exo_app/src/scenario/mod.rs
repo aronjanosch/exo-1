@@ -57,6 +57,7 @@ mod savefile;
 mod space;
 mod starter_ship;
 mod starter_ship_look;
+mod starter_ship_physics;
 mod swap;
 mod town;
 mod warp;
@@ -581,10 +582,12 @@ pub fn build(name: &str, out_dir: &std::path::Path, windowed: bool, swap_rounds:
     let mut s: Vec<Step> = vec![settle()];
     match name {
         "starter_ship_look" => starter_ship_look::look_steps(&mut s, &shot_step),
-        "starter_ship" => {
+        // `_turned`: the same route with the ship parked at `starter_ship::TURNED_HEADING_DEG`.
+        "starter_ship" | "starter_ship_turned" => {
             starter_ship::walk_steps(&mut s);
             starter_ship::flight_steps(&mut s);
         }
+        "starter_ship_physics" => starter_ship_physics::physics_steps(&mut s),
         "walk" => {
             s.extend(stand_still("stand still 5 s (walker)"));
             s.push(walk("walk 20 s (run)", 20.0, true));

@@ -295,3 +295,150 @@ fn impact_speed_matches_the_fall() {
     }
     assert!(drop_impact(0.0) < 0.5, "settling on the floor is a tiny impact at most");
 }
+
+// ---------- restraint ----------
+
+mod restraint_tests {
+    use crate::restraint::*;
+    use glam::DVec3;
+
+    const R: Restraint = Restraint::KACKFASS_1;
+    fn case(key: u64) -> CaseQuery {
+        CaseQuery { key, in_ship: true, held_by_other: false, held_by_actor: false, half: DVec3::splat(0.25), pose_clear: true }
+    }
+    const NEAR: DVec3 = DVec3::new(-0.5, 0.9, 0.5);
+
+    #[test]
+    fn secure_then_release_keeps_identity_and_pose() {
+        let a = try_secure(&R, &RestraintState::Empty, case(7), NEAR).unwrap();
+        assert_eq!(a.pose, R.pose);
+        assert_eq!(a.vel_local, DVec3::ZERO);
+        assert_eq!(a.state, RestraintState::Secured(7));
+        let r = try_release(&R, &a.state, NEAR).unwrap();
+        assert_eq!(r.key, 7);
+        assert_eq!(r.pose, R.pose);
+        assert_eq!(r.vel_local, DVec3::ZERO);
+        assert_eq!(r.state, RestraintState::Empty);
+    }
+
+    #[test]
+    fn each_refusal() {
+        let e = RestraintState::Empty;
+        let far = DVec3::new(1.0, 0.9, 3.5);
+        assert_eq!(try_secure(&R, &e, case(1), far).unwrap_err(), SecureRefusal::OutOfReach);
+        assert_eq!(try_secure(&R, &RestraintState::Secured(2), case(1), NEAR).unwrap_err(), SecureRefusal::Occupied);
+        assert_eq!(try_secure(&R, &RestraintState::Secured(1), case(1), NEAR).unwrap_err(), SecureRefusal::Occupied);
+        assert_eq!(try_secure(&R, &e, CaseQuery { in_ship: false, ..case(1) }, NEAR).unwrap_err(), SecureRefusal::NotInThisShip);
+        assert_eq!(try_secure(&R, &e, CaseQuery { held_by_other: true, ..case(1) }, NEAR).unwrap_err(), SecureRefusal::CaseHeld);
+        assert_eq!(try_secure(&R, &e, CaseQuery { pose_clear: false, ..case(1) }, NEAR).unwrap_err(), SecureRefusal::PoseBlocked);
+        assert_eq!(try_secure(&R, &e, CaseQuery { half: DVec3::splat(0.5), ..case(1) }, NEAR).unwrap_err(), SecureRefusal::WrongSize);
+        assert_eq!(try_secure(&R, &e, CaseQuery { half: DVec3::NAN, ..case(1) }, NEAR).unwrap_err(), SecureRefusal::WrongSize);
+        assert_eq!(try_secure(&R, &e, case(1), DVec3::NAN).unwrap_err(), SecureRefusal::OutOfReach);
+        assert_eq!(try_release(&R, &e, NEAR).unwrap_err(), ReleaseRefusal::Empty);
+        assert_eq!(try_release(&R, &RestraintState::Secured(1), far).unwrap_err(), ReleaseRefusal::OutOfReach);
+    }
+
+    #[test]
+    fn never_held_and_secured_at_once() {
+        // Held by another: refused. Held by the actor: the action orders the hold ended.
+        let e = RestraintState::Empty;
+        assert!(try_secure(&R, &e, CaseQuery { held_by_other: true, held_by_actor: true, ..case(1) }, NEAR).is_err());
+        let a = try_secure(&R, &e, CaseQuery { held_by_actor: true, ..case(1) }, NEAR).unwrap();
+        assert!(a.release_hold);
+    }
+
+    #[test]
+    fn pocket_is_inside_the_cabin_and_clear() {
+        // Cabin: inner x +-2.0, floor top 0.3, helm (0,0.6,-3), ramp from z 4.
+        let h = DVec3::from_array(R.fit);
+        assert!(R.pose.x - h.x >= -2.0 - 1e-9);
+        assert!((R.pose.y - h.y - 0.3).abs() < 1e-9);
+        assert!(R.pose.z + h.z < 4.0 && R.pose.z - h.z > -3.0 + 0.5);
+    }
+}
+
+// ---------- fragility ----------
+
+mod fragility_tests {
+    use crate::fragility::*;
+
+    const P: FragileProfile = FragileProfile { safe_mps: 1.5, loss_per_mps: 0.12, max_loss_per_hit: 0.4 };
+    const DT: f64 = 1.0 / 60.0;
+
+    fn meter() -> ImpactMeter {
+        ImpactMeter::new(P)
+    }
+
+    #[test]
+    fn config_reads_fragile_block() {
+        assert_eq!(super::cfg().fragile, P);
+    }
+
+    #[test]
+    fn drop_of_3_mps_costs_once() {
+        let mut m = meter();
+        let loss = m.observe(3.0, DT).unwrap();
+        assert!((loss - 0.18).abs() < 1e-9);
+        // Same event lingers, then ends: no second charge.
+        assert_eq!(m.observe(3.0, DT), None);
+        assert_eq!(m.observe(2.0, DT), None);
+        assert_eq!(m.observe(0.0, DT), None);
+        // A new hit after re-arming charges again.
+        assert!(m.observe(3.0, DT).is_some());
+    }
+
+    #[test]
+    fn harder_sample_in_same_hit_adds_only_the_difference() {
+        let mut m = meter();
+        let a = m.observe(2.5, DT).unwrap();
+        let b = m.observe(4.0, DT).unwrap();
+        assert!((a + b - (4.0 - 1.5) * 0.12).abs() < 1e-9);
+    }
+
+    #[test]
+    fn one_hit_is_capped() {
+        let mut m = meter();
+        let mut total = m.observe(100.0, DT).unwrap();
+        total += m.observe(200.0, DT).unwrap_or(0.0);
+        assert!((total - 0.4).abs() < 1e-9);
+    }
+
+    #[test]
+    fn gentle_setdown_rest_and_frame_change_cost_nothing() {
+        let mut m = meter();
+        assert_eq!(m.observe(0.8, DT), None);
+        assert_eq!(m.observe(0.0, DT), None);
+        assert_eq!(m.observe(-5.0, DT), None);
+        // A velocity jump from a frame handover is flagged by the glue and skipped.
+        m.note_frame_change();
+        assert_eq!(m.observe(40.0, DT), None);
+        // Only that one sample was skipped.
+        assert!(m.observe(40.0, DT).is_some());
+    }
+
+    #[test]
+    fn robust_case_never_loses() {
+        let mut m = ImpactMeter::new(FragileProfile::ROBUST);
+        assert_eq!(m.observe(50.0, DT), None);
+    }
+
+    #[test]
+    fn non_finite_input_is_ignored_and_never_poisons_state() {
+        let mut m = meter();
+        for bad in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+            assert_eq!(m.observe(bad, DT), None);
+        }
+        assert_eq!(m.observe(3.0, f64::NAN), None);
+        assert_eq!(m.observe(3.0, 0.0), None);
+        assert!(m.observe(3.0, DT).unwrap().is_finite());
+        assert!(P.loss(f64::NAN) == 0.0);
+    }
+
+    #[test]
+    fn condition_never_below_zero_or_nan() {
+        assert_eq!(apply_loss(0.1, 0.4), 0.0);
+        assert_eq!(apply_loss(f64::NAN, 0.2), 0.8);
+        assert_eq!(apply_loss(0.5, f64::NAN), 0.5);
+        assert_eq!(apply_loss(0.5, -1.0), 0.5);
+    }
+}

@@ -2,6 +2,7 @@
 //! Hearth pole plot. `--trial=starter_ship` registers this plugin; a normal start never touches it.
 //! Geometry and anchors come from `content/ship/starter_trial/geometry.json` (ship body frame,
 //! README there).
+pub mod dressing;
 pub mod geometry;
 pub mod hull;
 pub mod mechanisms;
@@ -53,6 +54,7 @@ impl Plugin for StarterShipPlugin {
         app.insert_resource(StarterShip { geo, airborne: self.airborne, ship: None, heading_deg: self.heading_deg });
         app.add_systems(Startup, spawn);
         app.add_plugins(mechanisms::plugin);
+        dressing::plugin(app);
     }
 }
 
@@ -60,6 +62,7 @@ impl Plugin for StarterShipPlugin {
 pub fn window_plugin(app: &mut App) {
     app.add_systems(PostStartup, add_model);
     mechanisms::window_plugin(app);
+    dressing::window_plugin(app);
 }
 
 fn add_model(mut commands: Commands, trial: Res<StarterShip>, assets: Res<AssetServer>) {

@@ -453,6 +453,34 @@ pub(super) fn steps(s: &mut Vec<Step>, out_dir: &std::path::Path, windowed: bool
         check(c, dv > 1.0, format!("the ship answers the pilot after the large move: nose speed {dv:+.1} m/s in 1.5 s"));
         true
     }));
+
+    // What the ship does without its pilot in decoupled flight (measured, no pass/fail):
+    // coupled (above) brakes to a hover; decoupled keeps its momentum.
+    s.push(Box::new(|w, _| {
+        tap(w, KeyCode::KeyC);
+        true
+    }));
+    s.push(wait(0.3));
+    s.push(hold_track("decoupled: forward (W)", &[KeyCode::KeyW], 1.0, 0.0, windowed));
+    s.push(Box::new(|w, c| {
+        c.p.insert("v_leave", ship_vel(w));
+        c.v.insert("alt_leave", altitude(w));
+        let coupled = with_ship(w, |s| s.sc.modes.coupled);
+        c.v.insert("coupled_leave", coupled as u8 as f64);
+        true
+    }));
+    s.push(f_and_blend("stand up in decoupled flight", false, 0.5, windowed));
+    s.push(wait(2.0));
+    s.push(Box::new(|w, c| {
+        let (v0, v) = (c.p["v_leave"], ship_vel(w));
+        let up = planet(w).up(ship_frame_of(w).origin);
+        let flat = |x: DVec3| (x - up * x.dot(up)).length();
+        let dalt = altitude(w) - c.v["alt_leave"];
+        let (coupled, grav) = with_ship(w, |s| (s.sc.modes.coupled, s.sc.modes.grav_comp));
+        begin(w, c, "unpiloted decoupled coast");
+        end(w, c, format!("coupled at leave {}, now {coupled}, grav comp {grav}: horizontal speed {:.1} -> {:.1} m/s in 2.5 s, altitude {dalt:+.1} m", c.v["coupled_leave"] > 0.5, flat(v0), flat(v)));
+        true
+    }));
 }
 
 /// Keep the test case on the stand spot (ship space, at rest).

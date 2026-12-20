@@ -342,6 +342,9 @@ pub(super) fn steps(s: &mut Vec<Step>, shot: &dyn Fn(&'static str) -> Step, shot
     s.push(wait(1.5));
     // The 1 m case carried up the ramp into the bay.
     carry(s, "case: up the ramp", |w| anchor(w, "cargo_bay") + DVec3::new(-1.8, 0.0, 1.0), true);
+    // And straight back down: a loose case in a flying cabin is the cargo lane's (#371), so the
+    // carry legs stay on the ground.
+    carry(s, "case: down the ramp", |w| ramp_point(w, 7.0) - DVec3::Y * ramp_point(w, 7.0).y + DVec3::X * 2.5, false);
     // Aboard with the ramp down; the pilot may not lift off.
     s.push(go_to("bay centre", |w| anchor(w, "cargo_bay") + DVec3::Z * 3.0, 0.6));
     s.push(go_to("bay to stair foot", |w| anchor(w, "stair_foot"), 0.5));
@@ -459,8 +462,6 @@ pub(super) fn steps(s: &mut Vec<Step>, shot: &dyn Fn(&'static str) -> Step, shot
     s.push(go_to("helm to the gallery (landed)", |w| anchor(w, "stair_top") - DVec3::Z * 1.0, 0.5));
     s.push(go_to("down the stair (landed)", |w| anchor(w, "stair_foot") + DVec3::Z * 0.6, 0.5));
     lower_from_inside(s, "to the stern panel (landed)");
-    // The case carried back down to the apron.
-    carry(s, "case: down the ramp", |w| ramp_point(w, 7.0) - DVec3::Y * ramp_point(w, 7.0).y, false);
     s.push(go_to("down the ramp to the apron", |w| ramp_point(w, 8.0) - DVec3::Y * ramp_point(w, 8.0).y + DVec3::X * 2.0, 0.6));
     s.push(wait(0.5));
     s.push(Box::new(|w, c| {

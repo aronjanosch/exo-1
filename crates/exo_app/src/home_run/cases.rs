@@ -109,9 +109,14 @@ pub struct FragileSample {
 }
 
 /// Condition lost to this step's impact. Fragile cases go by their meter (once per impact),
-/// standard cases never lose, other crates by the generic rule.
+/// standard cases never lose, other crates by the generic rule. A held case takes nothing: the
+/// hands absorb what the hold force pushes into the ground, a ramp edge or the hull; only a case
+/// that is loose (dropped, thrown, bumped out of the hands) can be hurt.
 #[allow(clippy::too_many_arguments)]
-pub fn apply_impact(e: Entity, c: &mut Crate, fragile: Option<&mut Fragile>, sturdy: bool, cfg: &GrabConfig, dt: f64, t: f64, log: Option<&mut FragileLog>) {
+pub fn apply_impact(e: Entity, c: &mut Crate, held: bool, fragile: Option<&mut Fragile>, sturdy: bool, cfg: &GrabConfig, dt: f64, t: f64, log: Option<&mut FragileLog>) {
+    if held {
+        c.body.impact = 0.0;
+    }
     let speed = c.body.impact;
     match fragile {
         Some(f) => {

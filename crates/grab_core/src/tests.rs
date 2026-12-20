@@ -371,7 +371,7 @@ mod fragility_tests {
 
     #[test]
     fn config_reads_fragile_block() {
-        assert_eq!(super::cfg().fragile, P);
+        assert_eq!(super::cfg().fragile, FragileProfile { setdown_safe_mps: 4.6, ..P });
     }
 
     #[test]

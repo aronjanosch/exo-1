@@ -298,14 +298,13 @@ fn check_paid(w: &mut World, c: &mut Ctx, name: &str, expect: Option<i64>) {
 /// One case from the cabin floor to the bay: walk, look at the bay, set it down, wait until it rests there.
 fn hand_in(which: &'static str, wait_for_bay: usize) -> Vec<Step> {
     vec![
-        // Round the beacon post on the pad's axis (place frame, metres): the case is wider than the walker.
-        walk_to("round the post", |w| relay_pt(w, -9.0, -3.2), 1.2, 20.0),
         walk_to("along the wall", |w| relay_pt(w, -4.0, -1.6), 1.2, 20.0),
         walk_to("carry down to the receiver", |w| w.resource::<RelayWorld>().receiver_use.pos, 0.7, 40.0),
         Box::new(|w, _| {
             keys(w, &[KeyCode::KeyW], false);
             let c = w.resource::<RelayWorld>().receiver.pos;
             face_towards(w, c);
+            // Looking down at the bay lowers the case in the hands.
             with_player(w, |p| p.pitch = -0.6);
             true
         }),
@@ -578,7 +577,11 @@ pub fn home_run_steps(s: &mut Vec<Step>) {
     s.push(wait(0.6));
     s.push(Box::new(|w, c| {
         let cond = hr(w).cond;
-        let expect = (800.0 + 200.0 * cond).round() as i64;
+        // A careful pilot delivers both intact: carry, secure, flight, release, carry, hand in.
+        check(c, cond >= 0.99, format!("run 1: the instrument arrives intact (condition {cond:.3})"));
+        let fragile_hits: Vec<_> = w.resource::<crate::home_run::cases::FragileLog>().samples.iter().filter(|s| s.loss > 0.0).map(|s| (s.t, s.speed, s.loss)).collect();
+        check(c, fragile_hits.is_empty(), format!("run 1: no impact cost the instrument anything {fragile_hits:?}"));
+        let expect = 1000;
         check_paid(w, c, "run 1", Some(expect));
         let r = w.resource::<Flow>().receiver().cloned();
         check(c, matches!(&r, Some(ReceiverView::Receipt(rv)) if rv.total == expect && rv.credited_balance == wallet(w) && rv.return_to == "DRIP ROCK"), format!("receipt: the receiver screen shows total, credited balance and DRIP ROCK ({r:?})"));
@@ -785,6 +788,44 @@ pub fn home_run_steps(s: &mut Vec<Step>) {
         check(c, p.len() == 2 && wallet(w) == w1 + p[1] && wallet(w) == c.v["w_start"] as i64 + p[0] + p[1], format!("wallet: paid exactly twice, {} + {} (wallet {} from {})", p[0], p[1], wallet(w), c.v["w_start"]));
         let finite = w.query::<&Crate>().iter(w).all(|k| k.body.pos.is_finite() && k.condition.is_finite());
         check(c, finite, "no NaN in any case".into());
+        end(w, c, "done".into());
+        begin(w, c, "home_run (10): a deliberate drop costs condition");
+        // Stand in the yard first so the ground collision patch is built before the case is let go.
+        let a = w.resource::<PortWorld>().pickups_world[0];
+        let up = planet(w).up(a);
+        stand_at(w, a + up.any_orthonormal_vector() * 5.0);
+        true
+    }));
+    s.push(Box::new(|w, c| {
+        let a = w.resource::<PortWorld>().pickups_world[0];
+        w.resource::<crate::ring::Ring>().has_patch_near(a) && c.t > 1.0 || c.t > 10.0
+    }));
+    s.push(Box::new(|w, _| {
+        // A fresh instrument case is let go 1 m above the yard ground (about 4.4 m/s on landing, over
+        // the 1.5 m/s safe speed): the meter must charge it.
+        let a = w.resource::<PortWorld>().pickups_world[0];
+        let pl = planet(w);
+        let up = pl.up(a);
+        let at = a + up.any_orthonormal_vector() * 3.0;
+        let dir = pl.up(at);
+        let pos = pl.centre + dir * (pl.surface(dir) + 0.25 + 1.0);
+        let table = w.resource::<Crates>().0.clone();
+        let profile = w.resource::<crate::tuning::Tuning>().grab.fragile;
+        let e = w.spawn((crate_bundle(&table, "small", None, pos, DVec3::X), crate::home_run::cases::Fragile(grab_core::fragility::ImpactMeter::new(profile)))).id();
+        hr(w).stray = Some(e);
+        true
+    }));
+    s.push(Box::new(|w, c| {
+        let e = hr(w).stray.unwrap();
+        c.t > 1.0 && crate_of(w, e).is_some_and(|k| k.body.asleep) || c.t > 8.0
+    }));
+    s.push(Box::new(|w, c| {
+        let e = hr(w).stray.unwrap();
+        let cond = crate_of(w, e).map_or(f64::NAN, |k| k.condition);
+        let mine: Vec<_> = w.resource::<crate::home_run::cases::FragileLog>().samples.iter().filter(|s| s.e == e).map(|s| (s.t, s.speed, s.loss)).collect();
+        println!("TRACE drop samples {mine:?}, pos {:?}", crate_of(w, e).map(|k| (k.body.pos, k.body.asleep, k.ship.is_some())));
+        check(c, cond < 0.9 && cond > 0.0, format!("drop: a 1 m drop onto the ground costs condition ({cond:.3})"));
+        w.despawn(e);
         end(w, c, "done".into());
         true
     }));

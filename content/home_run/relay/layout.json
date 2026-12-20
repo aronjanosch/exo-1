@@ -641,25 +641,6 @@
   {
    "piece": "pad_clearing",
    "centre": [
-    -9.6,
-    0.0,
-    1.4
-   ],
-   "half": [
-    0.4,
-    0.4,
-    1.4
-   ],
-   "turn_deg": -90.0,
-   "local_centre": [
-    0.0,
-    10.4,
-    1.4
-   ]
-  },
-  {
-   "piece": "pad_clearing",
-   "centre": [
     -23.2,
     6.9,
     1.0

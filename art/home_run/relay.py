@@ -3,7 +3,7 @@
     relay          low shelter braced into rock, lit canopy over a drop bay, a lit intake, twin aerial
                    masts, a wind sock, signs. Origin: on the ground below the centre of the intake mouth.
     pad_broad      the forgiving landing pad (radius 14 m): eight pylons on the rim, a ring of dashes.
-    pad_clearing   the near clearing (marker radius 9 m): low cones, two gate posts, boulder flanks that
+    pad_clearing   the near clearing (marker radius 9 m): low cones, one gate post (nose end), boulder flanks that
                    leave the ship's long axis open (north-south) but make a turned ship tight.
 
 Frame: Blender x east, y north, z up (the town frame, see relay_kit.py). Everything faces -Y (south) at
@@ -279,7 +279,7 @@ def pad_broad():
 
 
 def pad_clearing():
-    """The near clearing: modest ground marker (cones on r 9), a gate post at each end of the long
+    """The near clearing: modest ground marker (cones on r 9), a gate post at the nose end of the long
     axis (north-south), and boulder flanks at +-6.1 m that leave 12 m between them: easy along the axis
     for the 4.6 m wide hull, tight crossways. Arrow chevrons on the north end show the ramp side."""
     PIECE[0] = "pad_clearing"
@@ -291,7 +291,9 @@ def pad_clearing():
         x, y = R * math.cos(a), R * math.sin(a)
         p.cylinder((x, y, 0), 0.4, 0.8, TEAL, radius_top=0.26, segments=8)
         p.sphere((x, y, 0.9), 0.17, WARM, "glow", segments=6)
-    for sy in (-1, 1):
+    # One gate post, at the nose end: the ramp end stays open so a carried case (wider than the walker)
+    # has a clear line from the ramp to the intake.
+    for sy in (-1,):
         x, y = 0.0, sy * 10.4
         p.cylinder((x, y, 0), 0.6, 0.3, DARK, segments=8)
         strut(p, (x, y, 0.3), (x, y, 2.6), 0.28, PALE, r2=0.24, segments=8)

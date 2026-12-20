@@ -157,11 +157,11 @@ fn crate_world_vel(w: &mut World, e: Entity) -> DVec3 {
     if c.ship.is_some() { v + f.rot * c.body.vel } else { c.body.vel }
 }
 
-fn prompt(w: &World) -> String {
+pub(crate) fn prompt(w: &World) -> String {
     w.resource::<crate::interact::Interaction>().prompt.clone()
 }
 
-fn held(w: &World) -> Option<Entity> {
+pub(crate) fn held(w: &World) -> Option<Entity> {
     w.resource::<crate::grab::Grab>().held.map(|h| h.crate_e)
 }
 

@@ -43,6 +43,7 @@ mod scenario_look;
 mod scenario_map;
 mod scenario_radius;
 mod scenario_reload;
+mod scenario_restraint;
 mod scenario_savefile;
 mod scenario_sc_flight_hud;
 mod scenario_site;

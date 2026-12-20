@@ -12,6 +12,7 @@ use avian3d::character_controller::move_and_slide::DepenetrationConfig;
 use avian3d::prelude::*;
 use bevy::math::{DQuat, DVec3};
 use bevy::prelude::*;
+use crate::home_run::cases::{apply_impact, CaseLook, Fragile, FragileLog, Secured, Sturdy};
 use grab_core::{BoxWorld, CrateBody, CrateSize, CrateTable};
 use walker_core::{Frame, Hit};
 
@@ -19,6 +20,7 @@ pub fn window_plugin(app: &mut App) {
     use crate::phases::Frame;
     app.add_systems(Update, (add_crate_visuals, update_crate_visuals).chain().in_set(Frame::Sync));
     app.add_systems(Update, (add_lock_plates, update_lock_plates).chain().in_set(Frame::Sync));
+    crate::home_run::cases::window_plugin(app);
 }
 
 pub fn plugin(app: &mut App) {
@@ -26,6 +28,7 @@ pub fn plugin(app: &mut App) {
     app.add_systems(FixedUpdate, (crate_step, budget_step).chain().in_set(crate::phases::Fx::Cargo));
     app.add_systems(FixedUpdate, crate_watch.run_if(resource_exists::<CrateWatch>).after(budget_step).in_set(crate::phases::Fx::Cargo));
     app.add_systems(FixedLast, record_crate_interp);
+    crate::home_run::cases::plugin(app);
 }
 
 pub const CRATES: &str = include_str!("../../../content/cargo/crates.json");
@@ -313,7 +316,8 @@ pub fn crate_step(
     mut stats: ResMut<CargoStats>,
     mut grid: ResMut<LockGrid>,
     mut prev_vel: Local<Option<DVec3>>,
-    mut crates: Query<(Entity, &mut Crate), (Without<crate::avian_crates::AvianCrate>, Without<crate::items_net::LooseView>)>,
+    mut crates: Query<(Entity, &mut Crate, Option<&mut Fragile>, Has<Sturdy>, Has<Secured>), (Without<crate::avian_crates::AvianCrate>, Without<crate::items_net::LooseView>)>,
+    mut fragile_log: Option<ResMut<FragileLog>>,
     ships: Query<(Entity, &Ship, &Position, &Rotation, &LinearVelocity)>,
     floors: Query<(&ChildOf, &Position, &Rotation, &ColliderTransform), With<CabinFloor>>,
 ) {
@@ -336,9 +340,13 @@ pub fn crate_step(
     let filter = SpatialQueryFilter::from_mask([Layer::World, Layer::Ship, Layer::Ramp]);
     grid.plates.iter_mut().for_each(|p| *p = Plate::Idle);
     let mut on_plates: Vec<(CrateBody, Plate)> = Vec::new();
-    for (e, mut c) in &mut crates {
+    for (e, mut c, mut fragile, sturdy, secured) in &mut crates {
         let c = c.as_mut();
         let (push, turn) = (std::mem::take(&mut c.push), std::mem::take(&mut c.turn));
+        // In the restraint: fixed to the ship, not a plate lock, not stepped.
+        if secured {
+            continue;
+        }
         if c.locked {
             stats.locked += 1;
             stats.held += (c.ship.is_some() && held) as u64;
@@ -377,7 +385,7 @@ pub fn crate_step(
         };
         c.g = g;
         c.body.step(cfg, &frame, up, g, push + felt, turn, &world, dt);
-        c.condition = (c.condition - grab_core::impact_loss(cfg, c.body.impact)).max(0.0);
+        apply_impact(e, c, fragile.as_deref_mut(), sturdy, cfg, dt, time.elapsed_secs_f64(), fragile_log.as_deref_mut());
 
         match c.ship {
             None => {
@@ -396,6 +404,9 @@ pub fn crate_step(
                 if cabin_contains(bottom_world(&ship_frame, &c.body), -0.2) {
                     let before = c.body.vel;
                     c.body.change_frame(&Frame::IDENTITY, &ship_frame, -sv.0);
+                    if let Some(f) = fragile.as_deref_mut() {
+                        f.0.note_frame_change();
+                    }
                     c.ship = Some(ship_e);
                     c.planet = None;
                     stats.handovers.push(Handover { crate_e: e, out: false, before, after: sv.0 + ship_frame.rot * c.body.vel, ship_vel: sv.0 });
@@ -424,6 +435,9 @@ pub fn crate_step(
                 if !cabin_contains(bottom(&c.body), 0.3) {
                     let before = sv.0 + ship_frame.rot * c.body.vel;
                     c.body.change_frame(&ship_frame, &Frame::IDENTITY, sv.0);
+                    if let Some(f) = fragile.as_deref_mut() {
+                        f.0.note_frame_change();
+                    }
                     c.ship = None;
                     c.planet = Some(planet.id);
                     stats.handovers.push(Handover { crate_e: e, out: true, before, after: c.body.vel, ship_vel: sv.0 });
@@ -482,14 +496,22 @@ const CRATE_COLOURS: [(f32, f32, f32); 3] = [(0.95, 0.8, 0.15), (0.2, 0.75, 0.65
 
 pub fn add_crate_visuals(
     mut commands: Commands,
-    q: Query<(Entity, &Crate), Added<Crate>>,
+    q: Query<(Entity, &Crate, Option<&CaseLook>), Added<Crate>>,
     table: Res<Crates>,
+    assets: Res<AssetServer>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
 ) {
-    for (e, c) in &q {
+    for (e, c, look) in &q {
         if c.item {
             continue; // `items` dresses its own
+        }
+        if let Some(look) = look {
+            // A trial case shows its model instead of the box.
+            commands.entity(e).insert(crate::origin::WorldPose::default()).with_children(|p| {
+                p.spawn(crate::home_run::cases::case_scene(look.kind, false, &assets));
+            });
+            continue;
         }
         let s = &table.0.sizes[c.size];
         let (r, g, b) = CRATE_COLOURS[c.size % CRATE_COLOURS.len()];
@@ -604,7 +626,7 @@ pub fn budget_step(
     players: Query<&crate::walker::Player>,
     ships: Query<(Entity, &Position, &Rotation), With<Ship>>,
     floors: Query<(&ChildOf, &Position, &Rotation, &ColliderTransform), With<CabinFloor>>,
-    mut crates: Query<(Entity, &mut Crate)>,
+    mut crates: Query<(Entity, &mut Crate, Has<CaseLook>)>,
 ) {
     let now = time.elapsed_secs_f64();
     let Some((ship_e, sp, sr)) = ships.iter().next() else { return };
@@ -613,12 +635,12 @@ pub fn budget_step(
     let held = grab.held.map(|h| h.crate_e);
     let objs: Vec<grab_core::budget::Obj> = crates
         .iter_mut()
-        .map(|(e, mut c)| {
+        .map(|(e, mut c, case)| {
             let touched = *c.touched.get_or_insert(now);
             let (pos, _) = crate_world(&c, &frame);
             grab_core::budget::Obj {
                 id: e.to_bits(),
-                protected: held == Some(e) || c.locked || c.ship.is_some() || c.item,
+                protected: held == Some(e) || c.locked || c.ship.is_some() || c.item || case,
                 idle: now - touched,
                 distance: pos.distance(walker).min(pos.distance(sp.0)),
                 resting: c.body.asleep,

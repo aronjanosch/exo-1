@@ -116,6 +116,10 @@ pub fn spawn_ship(commands: &mut Commands, planet: &PlanetRes, tuning: &crate::t
         ))
         .id();
     add_hull_for(commands, ship, Layer::Ship, definition.model.hull);
+    // The cargo restraint is placed for this hull's cabin.
+    if definition.model.hull == HullKind::Kackfass1 {
+        commands.entity(ship).insert(crate::home_run::cases::ShipRestraint::kackfass_1());
+    }
     ship
 }
 

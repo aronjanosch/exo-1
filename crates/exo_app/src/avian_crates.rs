@@ -1,6 +1,7 @@
 //! The hull is a solid obstacle for bodies; the ramp counts as ship: a crate on or over it stays a `CrateBody`.
 use crate::cargo::{bottom_world, CargoStats, Crate};
 use crate::env::PlanetRes;
+use crate::home_run::cases::{apply_impact, Fragile, FragileLog, Sturdy};
 use crate::ring::Ring;
 use crate::ship::{cabin_contains, Ship};
 use crate::walker::{cabin_frame, CabinFloor, Player};
@@ -154,11 +155,13 @@ pub fn avian_post(
     mut cargo: ResMut<CargoStats>,
     ships: Query<(Entity, &Position, &Rotation, &LinearVelocity), With<Ship>>,
     floors: Query<(&ChildOf, &Position, &Rotation, &ColliderTransform), With<CabinFloor>>,
-    mut crates: Query<(Entity, &mut Crate, &mut AvianCrate, &Position, &Rotation, &LinearVelocity, Has<Sleeping>)>,
+    time: Res<Time>,
+    mut fragile_log: Option<ResMut<FragileLog>>,
+    mut crates: Query<(Entity, &mut Crate, &mut AvianCrate, &Position, &Rotation, &LinearVelocity, Has<Sleeping>, Option<&mut Fragile>, Has<Sturdy>)>,
 ) {
     let Some((ship_e, sp, sr, sv)) = ships.iter().next() else { return };
     let ship = cabin_frame(ship_e, (sp, sr), &floors);
-    for (e, mut c, mut m, p, r, v, sleeping) in &mut crates {
+    for (e, mut c, mut m, p, r, v, sleeping, mut fragile, sturdy) in &mut crates {
         c.body.pos = p.0;
         c.body.forward = r.0 * DVec3::NEG_Z;
         c.body.up = r.0 * DVec3::Y;
@@ -183,13 +186,16 @@ pub fn avian_post(
             }
             None => {}
         }
-        c.condition = (c.condition - grab_core::impact_loss(&tuning.grab, c.body.impact)).max(0.0);
+        apply_impact(e, &mut *c, fragile.as_deref_mut(), sturdy, &tuning.grab, time.delta_secs_f64(), time.elapsed_secs_f64(), fragile_log.as_deref_mut());
         // Count sinking below the CPU height (no patch, tunnelling).
         stats.worst_sink = stats.worst_sink.max(-(planet.above_ground(p.0) - c.body.half.y * 0.5));
         if cabin_contains(bottom_world(&ship, &c.body), -0.2) {
             stats.cabin_snaps.push(c.body.up.angle_between(ship.rot * DVec3::Y));
             let before = c.body.vel;
             c.body.change_frame(&Frame::IDENTITY, &ship, -sv.0);
+            if let Some(f) = fragile.as_deref_mut() {
+                f.0.note_frame_change();
+            }
             c.body.up = DVec3::Y;
             c.ship = Some(ship_e);
             c.planet = None;

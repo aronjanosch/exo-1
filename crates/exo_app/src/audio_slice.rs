@@ -7,6 +7,7 @@ use crate::env::PlanetRes;
 use crate::dev_area::reactor::lamp_blink_on;
 use crate::health::{OwnVitals, UseHold};
 use crate::items::Items;
+use crate::living_ship::LivingShipTrial;
 use crate::repair::{RepairHurt, RepairPlay};
 use crate::settings::Settings;
 use crate::walker::Player;
@@ -247,7 +248,13 @@ fn fire_world(area: Option<&DevArea>, planet: &PlanetRes, p: [f64; 2]) -> Option
 // ---- Systems ----
 
 #[allow(clippy::too_many_arguments)]
-fn fire_loop(time: Res<Time>, players: Query<&Player>, items: Res<Items>, planet: Res<PlanetRes>, area: Option<Res<DevArea>>, settings: Res<Settings>, mut loops: Query<(&FireLoop, &mut AudioSink)>, mut now: Local<[f32; 3]>) {
+fn fire_loop(time: Res<Time>, players: Query<&Player>, items: Res<Items>, planet: Res<PlanetRes>, area: Option<Res<DevArea>>, settings: Res<Settings>, living_ship: Option<Res<LivingShipTrial>>, mut loops: Query<(&FireLoop, &mut AudioSink)>, mut now: Local<[f32; 3]>) {
+    if living_ship.is_some() {
+        for (_, mut sink) in &mut loops {
+            sink.set_volume(Volume::Linear(0.0));
+        }
+        return;
+    }
     let mut target = [0.0f32; 3];
     if let (Some(me), Some(news)) = (walker_pos(&players), items.fire.as_ref()) {
         for f in &news.fires {
@@ -269,7 +276,13 @@ fn fire_loop(time: Res<Time>, players: Query<&Player>, items: Res<Items>, planet
 }
 
 #[allow(clippy::too_many_arguments)]
-fn spray_loop(time: Res<Time>, players: Query<&Player>, items: Res<Items>, settings: Res<Settings>, mut loops: Query<&mut AudioSink, With<SprayLoop>>, mut now: Local<f32>) {
+fn spray_loop(time: Res<Time>, players: Query<&Player>, items: Res<Items>, settings: Res<Settings>, living_ship: Option<Res<LivingShipTrial>>, mut loops: Query<&mut AudioSink, With<SprayLoop>>, mut now: Local<f32>) {
+    if living_ship.is_some() {
+        for mut sink in &mut loops {
+            sink.set_volume(Volume::Linear(0.0));
+        }
+        return;
+    }
     let mut target = 0.0f32;
     if let (Some(me), Some(news)) = (walker_pos(&players), items.fire.as_ref()) {
         for s in &news.sprays {
@@ -284,7 +297,11 @@ fn spray_loop(time: Res<Time>, players: Query<&Player>, items: Res<Items>, setti
 }
 
 #[allow(clippy::too_many_arguments)]
-fn steam_puffs(mut commands: Commands, s: Res<SliceSounds>, time: Res<Time>, players: Query<&Player>, items: Res<Items>, planet: Res<PlanetRes>, area: Option<Res<DevArea>>, mut prev: Local<BTreeMap<u64, f64>>, mut last: Local<Option<f64>>) {
+fn steam_puffs(mut commands: Commands, s: Res<SliceSounds>, time: Res<Time>, players: Query<&Player>, items: Res<Items>, planet: Res<PlanetRes>, area: Option<Res<DevArea>>, living_ship: Option<Res<LivingShipTrial>>, mut prev: Local<BTreeMap<u64, f64>>, mut last: Local<Option<f64>>) {
+    if living_ship.is_some() {
+        prev.clear();
+        return;
+    }
     let Some(news) = items.fire.as_ref() else {
         prev.clear();
         return;
@@ -314,7 +331,13 @@ fn steam_puffs(mut commands: Commands, s: Res<SliceSounds>, time: Res<Time>, pla
 /// when the machine is full. Local only: the repair state does not reach the clients yet.
 /// TODO(initiator): remote repair loops (the co-op lane), once the repair state reaches clients.
 #[allow(clippy::too_many_arguments)]
-fn repair_sounds(mut commands: Commands, s: Res<SliceSounds>, play: Res<RepairPlay>, items: Res<Items>, settings: Res<Settings>, mut loops: Query<&mut AudioSink, With<RepairLoop>>, mut device: Local<Option<RepairDevice>>, mut age: Local<Option<f64>>) {
+fn repair_sounds(mut commands: Commands, s: Res<SliceSounds>, play: Res<RepairPlay>, items: Res<Items>, settings: Res<Settings>, living_ship: Option<Res<LivingShipTrial>>, mut loops: Query<&mut AudioSink, With<RepairLoop>>, mut device: Local<Option<RepairDevice>>, mut age: Local<Option<f64>>) {
+    if living_ship.is_some() {
+        for mut sink in &mut loops {
+            sink.set_volume(Volume::Linear(0.0));
+        }
+        return;
+    }
     let on = if play.0.is_some() { REPAIR_LOOP_VOL } else { 0.0 };
     for mut sink in &mut loops {
         sink.set_volume(Volume::Linear(loop_volume(on, &settings)));
@@ -347,7 +370,11 @@ fn repair_sounds(mut commands: Commands, s: Res<SliceSounds>, play: Res<RepairPl
 }
 
 #[allow(clippy::too_many_arguments)]
-fn electric_sounds(mut commands: Commands, s: Res<SliceSounds>, time: Res<Time>, items: Res<Items>, mut prev: Local<Option<ReactorNews>>, mut zap_at: Local<Option<f64>>) {
+fn electric_sounds(mut commands: Commands, s: Res<SliceSounds>, time: Res<Time>, items: Res<Items>, living_ship: Option<Res<LivingShipTrial>>, mut prev: Local<Option<ReactorNews>>, mut zap_at: Local<Option<f64>>) {
+    if living_ship.is_some() {
+        *prev = None;
+        return;
+    }
     let Some(now_r) = items.reactor else {
         *prev = None;
         return;
@@ -376,7 +403,13 @@ fn electric_sounds(mut commands: Commands, s: Res<SliceSounds>, time: Res<Time>,
 }
 
 #[allow(clippy::too_many_arguments)]
-fn pump_loop(players: Query<&Player>, items: Res<Items>, planet: Res<PlanetRes>, area: Option<Res<DevArea>>, settings: Res<Settings>, mut loops: Query<&mut AudioSink, With<PumpLoop>>) {
+fn pump_loop(players: Query<&Player>, items: Res<Items>, planet: Res<PlanetRes>, area: Option<Res<DevArea>>, settings: Res<Settings>, living_ship: Option<Res<LivingShipTrial>>, mut loops: Query<&mut AudioSink, With<PumpLoop>>) {
+    if living_ship.is_some() {
+        for mut sink in &mut loops {
+            sink.set_volume(Volume::Linear(0.0));
+        }
+        return;
+    }
     let flow = items.reactor.map_or(0.0, |r| r.flow.clamp(0.0, 1.0));
     let dist = match (walker_pos(&players), fire_world(area.as_deref(), &planet, source_at(Source::Pump))) {
         (Some(me), Some(at)) => (at - me).length(),
@@ -390,7 +423,12 @@ fn pump_loop(players: Query<&Player>, items: Res<Items>, planet: Res<PlanetRes>,
 }
 
 #[allow(clippy::too_many_arguments)]
-fn reactor_alarms(mut commands: Commands, s: Res<SliceSounds>, time: Res<Time>, players: Query<&Player>, items: Res<Items>, planet: Res<PlanetRes>, area: Option<Res<DevArea>>, mut prev_blink: Local<bool>, mut prev_boost: Local<Option<f64>>) {
+fn reactor_alarms(mut commands: Commands, s: Res<SliceSounds>, time: Res<Time>, players: Query<&Player>, items: Res<Items>, planet: Res<PlanetRes>, area: Option<Res<DevArea>>, living_ship: Option<Res<LivingShipTrial>>, mut prev_blink: Local<bool>, mut prev_boost: Local<Option<f64>>) {
+    if living_ship.is_some() {
+        *prev_blink = false;
+        *prev_boost = None;
+        return;
+    }
     let Some(r) = items.reactor else {
         *prev_blink = false;
         *prev_boost = None;
@@ -417,7 +455,13 @@ fn reactor_alarms(mut commands: Commands, s: Res<SliceSounds>, time: Res<Time>, 
 /// The drone follows the actual fission (Barotrauma's `volumeproperty="FissionRate"`). TODO(initiator):
 /// the level curve and the pitch are start values, to be tuned by ear.
 #[allow(clippy::too_many_arguments)]
-fn reactor_hum(players: Query<&Player>, items: Res<Items>, planet: Res<PlanetRes>, area: Option<Res<DevArea>>, settings: Res<Settings>, time: Res<Time>, mut loops: Query<&mut AudioSink, With<ReactorLoop>>, mut now: Local<f32>) {
+fn reactor_hum(players: Query<&Player>, items: Res<Items>, planet: Res<PlanetRes>, area: Option<Res<DevArea>>, settings: Res<Settings>, time: Res<Time>, living_ship: Option<Res<LivingShipTrial>>, mut loops: Query<&mut AudioSink, With<ReactorLoop>>, mut now: Local<f32>) {
+    if living_ship.is_some() {
+        for mut sink in &mut loops {
+            sink.set_volume(Volume::Linear(0.0));
+        }
+        return;
+    }
     let mut target = 0.0f32;
     let mut speed = 1.0f32;
     if let Some(r) = items.reactor {
@@ -436,7 +480,10 @@ fn reactor_hum(players: Query<&Player>, items: Res<Items>, planet: Res<PlanetRes
     }
 }
 
-fn ecool_hiss(mut commands: Commands, s: Res<SliceSounds>, items: Res<Items>, mut seen: Local<Option<u32>>) {
+fn ecool_hiss(mut commands: Commands, s: Res<SliceSounds>, items: Res<Items>, living_ship: Option<Res<LivingShipTrial>>, mut seen: Local<Option<u32>>) {
+    if living_ship.is_some() {
+        return;
+    }
     let Some(r) = items.reactor else { return };
     if crate::dev_area::reactor::counter_fresh(&mut seen, r.ecools) {
         one_shot(&mut commands, &s.steam, HISS_VOL);
@@ -445,7 +492,11 @@ fn ecool_hiss(mut commands: Commands, s: Res<SliceSounds>, items: Res<Items>, mu
 
 /// The repair hurt (a miss this process made): the junction box's zap, the reactor's hiss (the
 /// steam), the pump's clank. A new hurt is a new `at`.
-fn repair_hurt_sounds(mut commands: Commands, s: Res<SliceSounds>, hurt: Res<RepairHurt>, mut prev: Local<Option<f64>>) {
+fn repair_hurt_sounds(mut commands: Commands, s: Res<SliceSounds>, hurt: Res<RepairHurt>, living_ship: Option<Res<LivingShipTrial>>, mut prev: Local<Option<f64>>) {
+    if living_ship.is_some() {
+        *prev = hurt.at;
+        return;
+    }
     if hurt.at.is_some() && hurt.at != *prev {
         match hurt.machine {
             Some(Machine::Electrical) => one_shot(&mut commands, &s.zap, ZAP_VOL),
@@ -458,8 +509,12 @@ fn repair_hurt_sounds(mut commands: Commands, s: Res<SliceSounds>, hurt: Res<Rep
 }
 
 /// TODO(initiator): the slide is not positional yet: it is the same in the whole ship.
-fn door_sound(mut commands: Commands, s: Res<SliceSounds>, items: Res<Items>, mut prev: Local<Option<bool>>) {
+fn door_sound(mut commands: Commands, s: Res<SliceSounds>, items: Res<Items>, living_ship: Option<Res<LivingShipTrial>>, mut prev: Local<Option<bool>>) {
     let open = items.room.door_open;
+    if living_ship.is_some() {
+        *prev = Some(open);
+        return;
+    }
     if prev.is_some_and(|p| p != open) {
         one_shot(&mut commands, &s.slide, SLIDE_VOL);
     }
@@ -467,7 +522,10 @@ fn door_sound(mut commands: Commands, s: Res<SliceSounds>, items: Res<Items>, mu
 }
 
 #[allow(clippy::too_many_arguments)]
-fn health_sounds(mut commands: Commands, s: Res<SliceSounds>, time: Res<Time>, own: Res<OwnVitals>, hold: Res<UseHold>, mut prev_hold: Local<Option<f64>>, mut burning: Local<Option<bool>>, mut down: Local<Option<bool>>, mut next_beat: Local<Option<f64>>) {
+fn health_sounds(mut commands: Commands, s: Res<SliceSounds>, time: Res<Time>, own: Res<OwnVitals>, hold: Res<UseHold>, living_ship: Option<Res<LivingShipTrial>>, mut prev_hold: Local<Option<f64>>, mut burning: Local<Option<bool>>, mut down: Local<Option<bool>>, mut next_beat: Local<Option<f64>>) {
+    if living_ship.is_some() {
+        return;
+    }
     let now = time.elapsed_secs_f64();
     if let Some(v) = own.last {
         let on_fire = v.burning;

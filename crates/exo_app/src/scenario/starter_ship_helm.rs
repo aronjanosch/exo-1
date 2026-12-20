@@ -2,7 +2,7 @@
 //! and yaw, stand up while the ship moves, walk, come back and sit again; a blocked exit is
 //! refused; a reseat after a large translation and render-origin shifts. Headless runs also run
 //! the camera, so the seated eye and the sit/stand transitions are measured.
-use super::starter_ship::{anchor, feet_local, go_to};
+use super::starter_ship::{anchor, anchor_or, feet_local, go_to};
 use super::*;
 use crate::origin::{BodyInterp, WorldPose};
 use crate::starter_ship::helm::{capsule_hits_box, HelmExit, HelmView};
@@ -172,8 +172,12 @@ fn f_and_blend(name: &'static str, want_seated: bool, secs: f64, windowed: bool)
     })
 }
 
-fn expect_seated_eye(name: &'static str) -> Step {
+fn expect_seated_eye(name: &'static str, windowed: bool) -> Step {
     Box::new(move |w, c| {
+        // Window runs interpolate between ticks: the measure is for headless runs.
+        if windowed {
+            return true;
+        }
         let Some((p, r)) = cam_local(w) else { return true };
         let hv = helm_view(w);
         let d = p.distance(hv.eye);
@@ -273,26 +277,31 @@ pub(super) fn steps(s: &mut Vec<Step>, out_dir: &std::path::Path, windowed: bool
     // Approach: from the mess to the chair on foot.
     s.push(put_in_cabin("mess"));
     s.push(wait(0.5));
+    s.extend(walk_steady("mess to the bridge portal", |w| anchor_or(w, "bridge_portal", "mess"), 0.6));
     s.push(face_anchor("seat", 1.0));
     s.push(wait(0.3));
-    s.push(shot("cockpit-approach-mess"));
-    s.extend(walk_steady("mess to behind the helm", |w| {
+    s.push(shot("cockpit-approach-portal"));
+    s.push(wait(1.0));
+    s.extend(walk_steady("portal to behind the helm", |w| {
         let a = anchor(w, "seat_stand");
         a + DVec3::Z * 1.6
     }, 0.4));
     s.push(face_anchor("window_bridge", 0.0));
     s.push(wait(0.2));
     s.push(shot("cockpit-approach-near"));
+    s.push(wait(1.0));
     s.extend(walk_steady("to the stand spot", |w| anchor(w, "seat_stand"), 0.4));
 
     // Sit (parked).
     s.push(f_and_blend("sit (parked)", true, 0.8, windowed));
-    s.push(expect_seated_eye("seated eye (parked)"));
+    s.push(expect_seated_eye("seated eye (parked)", windowed));
     s.push(Box::new(|w, _| {
         with_ship(w, |s| s.sc.modes.grav_comp = true);
         true
     }));
+    s.push(wait(0.5));
     s.push(shot("seated-forward-parked"));
+    s.push(wait(1.0));
 
     // Lift off, then let the render origin follow at 25 m, so the flight below crosses shifts.
     s.push(hold_until("lift off (Space)", &[KeyCode::Space], 8.0, |w| above_ground(w) > 22.0));
@@ -305,8 +314,9 @@ pub(super) fn steps(s: &mut Vec<Step>, out_dir: &std::path::Path, windowed: bool
     s.push(hold_track("forward and roll left (W, Q)", &[KeyCode::KeyW, KeyCode::KeyQ], 0.2, 0.0, windowed));
     s.push(hold_track("forward (W)", &[KeyCode::KeyW], 0.8, 0.0, windowed));
     s.push(shot("seated-forward-flying"));
+    s.push(hold_track("forward (W, shot)", &[KeyCode::KeyW], 0.5, 0.0, windowed));
     s.push(hold_track("forward and yaw (W, mouse)", &[KeyCode::KeyW], 1.0, 4.0, windowed));
-    s.push(expect_seated_eye("seated eye (flying, rolled)"));
+    s.push(expect_seated_eye("seated eye (flying, rolled)", windowed));
     s.push(Box::new(|w, c| {
         let (roll, v) = (roll_deg(w), ship_vel(w).length());
         c.v.insert("roll_at_stand", roll);
@@ -332,16 +342,21 @@ pub(super) fn steps(s: &mut Vec<Step>, out_dir: &std::path::Path, windowed: bool
         true
     }));
     s.push(ship_moves_on("ship after leaving the helm"));
+    s.extend(walk_steady("helm to the bridge portal (flying)", |w| anchor_or(w, "bridge_portal", "mess"), 0.6));
     s.extend(walk_steady("walk to the mess (flying)", |w| anchor(w, "mess"), 0.7));
     s.push(face_anchor("window_mess", 0.0));
     s.push(wait(0.3));
     s.push(shot("mess-side-window-flying"));
+    s.push(wait(1.0));
     s.push(ship_moves_on("ship while walking"));
+    s.extend(walk_steady("mess back to the portal (flying)", |w| anchor_or(w, "bridge_portal", "mess"), 0.6));
     s.extend(walk_steady("back to the helm (flying)", |w| anchor(w, "seat_stand"), 0.4));
     s.push(face_anchor("seat", 0.5));
+    s.push(wait(0.3));
     s.push(shot("return-to-helm"));
+    s.push(wait(1.0));
     s.push(f_and_blend("reseat (moving ship)", true, 0.8, windowed));
-    s.push(expect_seated_eye("seated eye after the reseat"));
+    s.push(expect_seated_eye("seated eye after the reseat", windowed));
     s.push(Box::new(|w, c| {
         c.v.insert("nose0", nose_speed(w));
         true
@@ -355,6 +370,7 @@ pub(super) fn steps(s: &mut Vec<Step>, out_dir: &std::path::Path, windowed: bool
         true
     }));
     s.push(shot("seated-forward-after-reseat"));
+    s.push(wait(1.0));
 
     // A blocked exit: small crates on every stand spot. F refuses with a reason and stays seated.
     s.push(Box::new(|w, c| {
@@ -426,7 +442,7 @@ pub(super) fn steps(s: &mut Vec<Step>, out_dir: &std::path::Path, windowed: bool
     s.extend(walk_steady("away from the helm (high)", |w| anchor(w, "seat_stand") + DVec3::Z * 2.5, 0.4));
     s.extend(walk_steady("back to the helm (high)", |w| anchor(w, "seat_stand"), 0.4));
     s.push(f_and_blend("reseat after the large move", true, 0.8, windowed));
-    s.push(expect_seated_eye("seated eye after the large move"));
+    s.push(expect_seated_eye("seated eye after the large move", windowed));
     s.push(Box::new(|w, c| {
         c.v.insert("nose0", nose_speed(w));
         true

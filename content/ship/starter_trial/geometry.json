@@ -83,12 +83,12 @@
    "centre": [
     3.7,
     5.375,
-    -7.35
+    -5.45
    ],
    "size": [
     0.2,
     3.05,
-    10.3
+    6.5
    ],
    "kind": "wall",
    "colour": "inner",
@@ -105,22 +105,6 @@
     0.2,
     5.95,
     16.2
-   ],
-   "kind": "wall",
-   "colour": "inner",
-   "draw": false
-  },
-  {
-   "name": "side_port_bridge",
-   "centre": [
-    -3.7,
-    5.375,
-    -10.6
-   ],
-   "size": [
-    0.2,
-    3.05,
-    3.8
    ],
    "kind": "wall",
    "colour": "inner",
@@ -204,6 +188,166 @@
    ],
    "kind": "wall",
    "colour": "inner",
+   "draw": false
+  },
+  {
+   "name": "bridge_side_p_fwd",
+   "centre": [
+    -3.7,
+    5.375,
+    -12.35
+   ],
+   "size": [
+    0.2,
+    3.05,
+    0.3
+   ],
+   "kind": "wall",
+   "colour": "inner",
+   "draw": false
+  },
+  {
+   "name": "bridge_side_p_aft",
+   "centre": [
+    -3.7,
+    5.375,
+    -8.85
+   ],
+   "size": [
+    0.2,
+    3.05,
+    0.3
+   ],
+   "kind": "wall",
+   "colour": "inner",
+   "draw": false
+  },
+  {
+   "name": "bridge_side_p_sill",
+   "centre": [
+    -3.7,
+    4.1,
+    -10.6
+   ],
+   "size": [
+    0.2,
+    0.5,
+    3.2
+   ],
+   "kind": "wall",
+   "colour": "inner",
+   "draw": false
+  },
+  {
+   "name": "bridge_side_p_head",
+   "centre": [
+    -3.7,
+    6.75,
+    -10.6
+   ],
+   "size": [
+    0.2,
+    0.3,
+    3.2
+   ],
+   "kind": "wall",
+   "colour": "inner",
+   "draw": false
+  },
+  {
+   "name": "window_bridge_side_p",
+   "centre": [
+    -3.7,
+    5.475,
+    -10.6
+   ],
+   "size": [
+    0.05,
+    2.25,
+    3.2
+   ],
+   "kind": "glass",
+   "colour": "glass",
+   "draw": false
+  },
+  {
+   "name": "bridge_side_s_fwd",
+   "centre": [
+    3.7,
+    5.375,
+    -12.35
+   ],
+   "size": [
+    0.2,
+    3.05,
+    0.3
+   ],
+   "kind": "wall",
+   "colour": "inner",
+   "draw": false
+  },
+  {
+   "name": "bridge_side_s_aft",
+   "centre": [
+    3.7,
+    5.375,
+    -8.85
+   ],
+   "size": [
+    0.2,
+    3.05,
+    0.3
+   ],
+   "kind": "wall",
+   "colour": "inner",
+   "draw": false
+  },
+  {
+   "name": "bridge_side_s_sill",
+   "centre": [
+    3.7,
+    4.1,
+    -10.6
+   ],
+   "size": [
+    0.2,
+    0.5,
+    3.2
+   ],
+   "kind": "wall",
+   "colour": "inner",
+   "draw": false
+  },
+  {
+   "name": "bridge_side_s_head",
+   "centre": [
+    3.7,
+    6.75,
+    -10.6
+   ],
+   "size": [
+    0.2,
+    0.3,
+    3.2
+   ],
+   "kind": "wall",
+   "colour": "inner",
+   "draw": false
+  },
+  {
+   "name": "window_bridge_side_s",
+   "centre": [
+    3.7,
+    5.475,
+    -10.6
+   ],
+   "size": [
+    0.05,
+    2.25,
+    3.2
+   ],
+   "kind": "glass",
+   "colour": "glass",
    "draw": false
   },
   {
@@ -390,12 +534,12 @@
    "name": "helm_console",
    "centre": [
     0.0,
-    4.525,
+    4.475,
     -13.5
    ],
    "size": [
     2.0,
-    0.85,
+    0.75,
     0.8
    ],
    "kind": "furniture",
@@ -629,12 +773,12 @@
   {
    "name": "stern_port_outer",
    "centre": [
-    -2.75,
+    -2.76,
     4.05,
     14.175
    ],
    "size": [
-    2.4,
+    2.42,
     6.2,
     0.15
    ],
@@ -661,12 +805,12 @@
   {
    "name": "stern_stbd_outer",
    "centre": [
-    2.75,
+    2.76,
     4.05,
     14.175
    ],
    "size": [
-    2.4,
+    2.42,
     6.2,
     0.15
    ],
@@ -1397,7 +1541,7 @@
    "at": [
     -7.8,
     4.1,
-    7.3
+    5.1
    ],
    "forward": [
     -1.0,

@@ -592,7 +592,7 @@ pub fn build(name: &str, out_dir: &std::path::Path, windowed: bool, swap_rounds:
         "starter_ship_verify" => starter_ship_verify::verify_steps(&mut s),
         "starter_ship_cycles" => starter_ship_verify::cycle_steps(&mut s),
         "starter_ship_routes" => starter_ship_routes::routes_steps(&mut s),
-        "cabin_cost" => starter_ship_cost::cost_steps(&mut s),
+        "cabin_cost" => starter_ship_cost::cost_steps(&mut s, windowed),
         "starter_ship_tour" => starter_ship_tour::tour_steps(&mut s, out_dir, windowed),
         "walk" => {
             s.extend(stand_still("stand still 5 s (walker)"));

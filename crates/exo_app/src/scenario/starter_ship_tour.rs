@@ -4,7 +4,7 @@
 //! shot is a no-op, so the tour is also a test). Viewpoints that need a mechanism another lane
 //! brings (moving ramp, case pick-up) log what they found and go on with what exists.
 use super::cargo::{crate_world_pos, held, look_at};
-use super::starter_ship::{anchor, feet_local, go_to};
+use super::starter_ship::{anchor, anchor_or, feet_local, go_to};
 use super::starter_ship_verify::{expect_deck, in_ship, note, ramp_foot, ramp_head, ship_state};
 use super::*;
 use crate::cargo::Crate;
@@ -166,6 +166,7 @@ pub(super) fn tour_steps(s: &mut Vec<Step>, out_dir: &std::path::Path, windowed:
     view(s, &dir, windowed, "09-stair-top-looking-down", |w| anchor(w, "stair_foot"), 0.8);
     s.push(go_to("tour: to the mess", |w| anchor(w, "mess"), 0.7));
     view(s, &dir, windowed, "10-mess-side-window", |w| anchor(w, "window_mess"), 0.8);
+    s.push(go_to("tour: mess to the bridge portal", |w| anchor_or(w, "bridge_portal", "seat_stand"), 0.6));
     s.push(go_to("tour: to the helm", |w| anchor(w, "seat_stand"), 0.4));
     view(s, &dir, windowed, "11-helm-standing", |w| anchor(w, "window_bridge"), 0.8);
     s.push(Box::new(|w, _| {
@@ -181,12 +182,14 @@ pub(super) fn tour_steps(s: &mut Vec<Step>, out_dir: &std::path::Path, windowed:
         true
     }));
     s.push(wait(0.5));
+    s.push(go_to("tour: helm to the bridge portal in flight", |w| anchor_or(w, "bridge_portal", "seat_stand"), 0.6));
     s.push(go_to("tour: to the mess in flight", |w| anchor(w, "mess"), 0.7));
     s.push(expect_deck("tour: mess in flight", "main"));
     view(s, &dir, windowed, "13-mess-window-flying", |w| {
         let a = w.resource::<StarterShip>().geo.anchor("window_mess");
         a.at - DVec3::Y * 0.6
     }, 0.8);
+    s.push(go_to("tour: mess to the bridge portal in flight", |w| anchor_or(w, "bridge_portal", "seat_stand"), 0.6));
     s.push(go_to("tour: back to the helm in flight", |w| anchor(w, "seat_stand"), 0.4));
     view(s, &dir, windowed, "14-return-to-helm", |w| anchor(w, "seat") + DVec3::Y * 0.8, 0.6);
     s.push(Box::new(|w, _| {

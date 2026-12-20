@@ -8,7 +8,7 @@
 //! mechanisms of other lanes print `SKIP`, never a pass. Layout and feel values are reported, not
 //! asserted; the checks are the broken-game ones (finite, in the cabin, no lost or doubled case,
 //! valid seat transitions, gravity on exit).
-use super::starter_ship::{anchor, feet_local, go_to};
+use super::starter_ship::{anchor, anchor_or, feet_local, go_to};
 use super::*;
 use crate::cargo::Crate;
 use crate::ship::{in_cabin, CabinShape, Helm};
@@ -555,7 +555,8 @@ pub(super) fn verify_steps(s: &mut Vec<Step>) {
     }));
     s.extend(tap_f("far: stand up in flight", false));
     s.push(audit_step("far: standing", log.clone()));
-    s.push(go_to("far: helm to the mess", |w| anchor(w, "mess"), 0.7));
+    s.push(go_to("far: helm to the bridge portal", |w| anchor_or(w, "bridge_portal", "seat_stand"), 0.6));
+    s.push(go_to("far: portal to the mess", |w| anchor(w, "mess"), 0.7));
     s.push(expect_deck("far: mess", "main"));
     s.push(push_wall("far: walk into the mess window wall", |w| w.resource::<StarterShip>().geo.anchor("window_mess").forward, 3.0));
     s.push(push_wall("far: walk into the bow", |_| DVec3::NEG_Z, 4.0));

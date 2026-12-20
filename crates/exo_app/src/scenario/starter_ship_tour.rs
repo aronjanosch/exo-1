@@ -155,11 +155,12 @@ pub(super) fn tour_steps(s: &mut Vec<Step>, out_dir: &std::path::Path, windowed:
     case_f(s, "set the case down by the clamp", false);
     s.push(go_to("tour: to the bay door", ramp_head, 0.5));
     view(s, &dir, windowed, "06-clamp-from-bay-door", |w| anchor(w, "clamp") + DVec3::Y * 0.5, 0.8);
-    s.push(go_to("tour: to the reactor service", |w| anchor(w, "reactor_service"), 0.6));
-    view(s, &dir, windowed, "07-reactor-service", |w| {
-        let a = w.resource::<StarterShip>().geo.anchor("reactor_service");
-        a.at + a.forward * 3.0 + DVec3::Y * 1.0
-    }, 0.8);
+    // From the bay side of the service door, looking through it into the reactor space
+    // (standing inside, the camera only met the bare fore wall).
+    s.push(go_to("tour: to the bay centre", |w| anchor(w, "cargo_bay"), 0.6));
+    s.push(go_to("tour: to the service door", |w| anchor(w, "door_service") + DVec3::Z * 1.6, 0.5));
+    view(s, &dir, windowed, "07-reactor-service-through-door", |w| anchor(w, "reactor_service") + DVec3::Y * 1.0, 0.8);
+    s.push(go_to("tour: back into the bay", |w| anchor(w, "cargo_bay") + DVec3::Z * 3.0, 0.6));
     s.push(go_to("tour: to the stair foot", |w| anchor(w, "stair_foot") + DVec3::Z * 0.8, 0.5));
     view(s, &dir, windowed, "08-stair-bottom", |w| anchor(w, "stair_top") + DVec3::Y * 1.6, 0.8);
     s.push(go_to("tour: up the stair", |w| anchor(w, "stair_top"), 0.5));
@@ -217,6 +218,9 @@ pub(super) fn tour_steps(s: &mut Vec<Step>, out_dir: &std::path::Path, windowed:
     s.push(go_to("tour: carry down to the apron", |w| ramp_foot(w, 5.0), 0.6));
     view(s, &dir, windowed, "16-unloading-on-apron", ship_centre, 0.8);
     case_f(s, "set the case down on the apron", false);
+    // The carried case fills the lower half of the carrying shot; one more after setting it down.
+    s.push(go_to("tour: step back from the case", |w| ramp_foot(w, 9.0) + DVec3::X * 2.5, 0.8));
+    view(s, &dir, windowed, "16b-case-unloaded-on-apron", |w| ramp_foot(w, 3.0), 0.8);
     s.push(go_to("tour: back to the player start", |w| w.resource::<StarterShip>().geo.anchor("player_start").at, 1.0));
     view(s, &dir, windowed, "17-exterior-after-landing", ship_centre, 0.8);
 }

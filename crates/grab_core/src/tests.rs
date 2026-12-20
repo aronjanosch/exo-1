@@ -362,7 +362,7 @@ mod restraint_tests {
 mod fragility_tests {
     use crate::fragility::*;
 
-    const P: FragileProfile = FragileProfile { safe_mps: 1.5, loss_per_mps: 0.12, max_loss_per_hit: 0.4 };
+    const P: FragileProfile = FragileProfile { safe_mps: 1.5, setdown_safe_mps: 3.5, loss_per_mps: 0.12, max_loss_per_hit: 0.4 };
     const DT: f64 = 1.0 / 60.0;
 
     fn meter() -> ImpactMeter {
@@ -372,6 +372,53 @@ mod fragility_tests {
     #[test]
     fn config_reads_fragile_block() {
         assert_eq!(super::cfg().fragile, P);
+    }
+
+    #[test]
+    fn setdown_grace_makes_a_gentle_let_go_free() {
+        let mut m = meter();
+        m.arm_setdown(1.0);
+        assert_eq!(m.observe(2.94, DT), None);
+        assert_eq!(m.observe(0.0, DT), None);
+        // The grace went with the first contact: the next hit counts in full.
+        assert!(m.observe(2.94, DT).is_some());
+    }
+
+    #[test]
+    fn same_speed_without_grace_costs() {
+        assert!(meter().observe(2.94, DT).is_some());
+    }
+
+    #[test]
+    fn drop_after_the_window_expired_costs() {
+        let mut m = meter();
+        m.arm_setdown(0.5);
+        for _ in 0..40 {
+            assert_eq!(m.observe(0.0, DT), None);
+        }
+        let loss = m.observe(4.4, DT).unwrap();
+        assert!((loss - (4.4 - 1.5) * 0.12).abs() < 1e-9);
+    }
+
+    #[test]
+    fn hard_hit_in_the_grace_counts_from_the_set_down_speed() {
+        let mut m = meter();
+        m.arm_setdown(1.0);
+        let loss = m.observe(5.0, DT).unwrap();
+        assert!((loss - (5.0 - 3.5) * 0.12).abs() < 1e-9);
+    }
+
+    #[test]
+    fn grace_never_gives_negative_or_nan_loss() {
+        let mut m = meter();
+        m.arm_setdown(f64::NAN);
+        m.arm_setdown(-1.0);
+        for v in [f64::NAN, -3.0, 0.0, 2.0, 1e9, f64::INFINITY] {
+            m.arm_setdown(1.0);
+            if let Some(l) = m.observe(v, DT) {
+                assert!(l.is_finite() && l >= 0.0);
+            }
+        }
     }
 
     #[test]

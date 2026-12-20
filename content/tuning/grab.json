@@ -27,5 +27,5 @@
   "tool_reel_speed": 3.0,
   "impact_safe_speed": 4.0,
   "impact_loss_per_speed": 0.05,
-  "fragile": { "safe_mps": 1.5, "loss_per_mps": 0.12, "max_loss_per_hit": 0.4 }
+  "fragile": { "safe_mps": 1.5, "setdown_safe_mps": 3.5, "loss_per_mps": 0.12, "max_loss_per_hit": 0.4 }
 }

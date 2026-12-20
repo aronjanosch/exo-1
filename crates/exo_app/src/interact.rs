@@ -448,7 +448,10 @@ pub fn interaction(
                 grab.start(cfg, e, c, &table.0.sizes[c.size], reach, eye, fwd, &frame);
             }
         }
-        Target::Drop(_) => grab.release(),
+        Target::Drop(e) => {
+            grab.set_down.push(e);
+            grab.release();
+        }
         Target::SeatLocked => gp.notify(gameplay_core::notice::Notice::new(gameplay_core::notice::NoticeKind::Warning, "notice.licence.needed")),
         Target::Counter(g) => gp.open_counter(g),
         Target::Accept(j) => {

@@ -125,13 +125,8 @@ pub fn restraint_steps(s: &mut Vec<Step>) {
         let (e, from) = (eb(c, "i"), c.v["mark"] as usize);
         row(w, c, "(a) set-down from carry, looking down", "instrument", e, from);
         let (peak, loss, _) = window(w, e, from);
-        // Even looking straight down the held case lets go about 0.5 m above the floor: the meter
-        // counts that as one hit, never more than the per-hit cap. TODO(initiator): whether a set-down
-        // from carry should be free (raise `fragile.safe_mps` to about 3.2) or cost this much.
-        let cap = w.resource::<crate::tuning::Tuning>().grab.fragile.max_loss_per_hit;
-        let hits = w.resource::<FragileLog>().samples[from..].iter().filter(|s| s.loss > 0.0).count();
-        check(c, hits <= 1 && loss <= cap + 1e-9 && (cond(w, e) - (1.0 - loss)).abs() < 1e-9, format!("restraint (a): a set-down from carry is one hit at most (peak {peak:.2} m/s, loss {loss:.3})"));
-        end(w, c, "done".into());
+        // F is a deliberate set-down: the grace threshold covers it.
+        check(c, loss == 0.0 && cond(w, e) == 1.0, format!("restraint (a): an F set-down from carry costs nothing (peak {peak:.2} m/s)"));        end(w, c, "done".into());
         // (b) a 1 m drop.
         reset_case(w, e, 1.2, 1.5);
         w.get_mut::<Crate>(e).unwrap().body.pos.y += 1.0;

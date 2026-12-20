@@ -15,6 +15,8 @@ use grab_core::{CrateTable, GrabConfig};
 /// A case below this condition shows its damaged model.
 pub const DAMAGED_BELOW: f64 = 0.6;
 /// Crate size row both cases use (0.5 m, 15 kg).
+/// How long after an F set-down the first contact counts as a set-down (s).
+pub const SETDOWN_WINDOW_S: f64 = 1.0;
 pub const CASE_SIZE: &str = "small";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -158,6 +160,11 @@ pub fn restraint_step(
     mut ships: Query<(Entity, &mut ShipRestraint), With<Ship>>,
     mut crates: Query<(Entity, &mut Crate, &mut CrateInterp, Option<&mut Fragile>)>,
 ) {
+    for e in std::mem::take(&mut grab.set_down) {
+        if let Ok((.., Some(mut f))) = crates.get_mut(e) {
+            f.0.arm_setdown(SETDOWN_WINDOW_S);
+        }
+    }
     let Some((ship_e, mut rest)) = ships.iter_mut().next() else { return };
     let Ok(pl) = players.single() else { return };
     let actor = if pl.ship == Some(ship_e) { pl.w.pos } else { DVec3::splat(f64::INFINITY) };

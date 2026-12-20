@@ -369,11 +369,11 @@ def setup_scene(lowlight=False):
 
 
 def add_game_lights(man):
-    """The game's point lights in Blender (review only). Bevy lumens -> Blender watts: lm / 683 * 4,
+    """The game's point lights in Blender (review only). Bevy lumens -> Blender watts: lm / 683 * 1.6,
     a rough match so the renders and the game agree on which room is bright."""
     for l in man['lights']:
         d = bpy.data.lights.new('game_' + l['name'], 'POINT')
-        d.energy = l['lumens'] / 683.0 * 4.0
+        d.energy = l['lumens'] / 683.0 * 1.6
         d.color = srgb((1.0, 0.70, 0.36)) if l['colour'] == 'warm' else srgb((0.85, 0.92, 1.0))
         d.shadow_soft_size = 0.3
         d.use_custom_distance = True

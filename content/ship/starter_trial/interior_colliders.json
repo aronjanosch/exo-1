@@ -184,11 +184,11 @@
    "name": "bay_fwd",
    "at": [
     0.0,
-    6.65,
+    6.3,
     7.0
    ],
    "colour": "warm",
-   "lumens": 90000.0,
+   "lumens": 450000.0,
    "range": 6.2,
    "shadows": false
   },
@@ -196,13 +196,13 @@
    "name": "bay_aft",
    "at": [
     0.0,
-    6.65,
+    6.3,
     11.6
    ],
    "colour": "warm",
-   "lumens": 90000.0,
+   "lumens": 450000.0,
    "range": 6.2,
-   "shadows": false
+   "shadows": true
   },
   {
    "name": "bay_door",
@@ -212,7 +212,7 @@
     4.4
    ],
    "colour": "warm",
-   "lumens": 25000.0,
+   "lumens": 90000.0,
    "range": 3.5,
    "shadows": false
   },
@@ -224,7 +224,7 @@
     1.4
    ],
    "colour": "warm",
-   "lumens": 50000.0,
+   "lumens": 220000.0,
    "range": 3.5,
    "shadows": false
   },
@@ -232,11 +232,11 @@
    "name": "deck_aft",
    "at": [
     0.0,
-    6.65,
+    6.3,
     1.0
    ],
    "colour": "warm",
-   "lumens": 60000.0,
+   "lumens": 280000.0,
    "range": 5.0,
    "shadows": false
   },
@@ -244,11 +244,11 @@
    "name": "deck_fwd",
    "at": [
     0.0,
-    6.65,
+    6.3,
     -5.0
    ],
    "colour": "warm",
-   "lumens": 60000.0,
+   "lumens": 280000.0,
    "range": 5.0,
    "shadows": false
   },
@@ -260,7 +260,7 @@
     -6.0
    ],
    "colour": "warm",
-   "lumens": 45000.0,
+   "lumens": 200000.0,
    "range": 4.5,
    "shadows": false
   },
@@ -268,11 +268,11 @@
    "name": "bridge",
    "at": [
     0.0,
-    6.65,
+    6.3,
     -10.8
    ],
    "colour": "cool",
-   "lumens": 60000.0,
+   "lumens": 300000.0,
    "range": 5.5,
    "shadows": false
   }

@@ -186,7 +186,7 @@ def coffee_machine():
     mesh('coffee_hopper', vs, [(0, 1, 2, 3), (4, 7, 6, 5), (0, 4, 5, 1), (1, 5, 6, 2), (2, 6, 7, 3), (3, 7, 4, 0)], 'metal')
     box('coffee_hopper_lid', (hi_r[0] + 0.04, y0 + 2.35, hi_r[2] + 0.04), (hi_r[1] - 0.04, y0 + 2.42, hi_r[3] - 0.04), 'dark')
     # The big red button: the only bright control on the deck, and it only makes coffee.
-    prism('coffee_button', ngon(y0 + 1.4, -3.22, 0.07, 8), 'x', bx[1] + 0.03, bx[1] + 0.09, 'alarm')
+    prism('coffee_button', ngon(y0 + 1.2, -3.25, 0.07, 8), 'x', bx[1] + 0.03, bx[1] + 0.09, 'alarm')
     # Straps: two crossing over the front, to floor bolts in front of the machine; one over the top
     # into the wall. Hex bolts the size of a fist (r 0.07 .. 0.09).
     fy = y0 + 0.02
@@ -341,6 +341,11 @@ def main_deck():
     box('edge_stair_foot', (H.STAIR_X[0] + 0.05, LOWER + LIFT, H.STAIR_FOOT + 0.04), (H.STAIR_X[1] - 0.05, LOWER + LIFT + 0.008, H.STAIR_FOOT + 0.14), 'glow_edge')
     # Bridge: an emissive cool line along the window's sill frame top? No: the frame is the hull's
     # accent already. Two slim cool strips along the bridge ceiling lead the eye to the glass.
+    # Bright inner lining of the front window frame (sill and header members' inner faces): the
+    # window reads as the bridge from the portal and in low light. Below and above the sight cone.
+    gl_sill, gl_head = MAIN + 0.25, CEIL - 0.30
+    for tag, y in (('sill', gl_sill + 0.02), ('head', gl_head - 0.02)):
+        box(f'bridge_frame_glow_{tag}', (-H.NOSE_HW + 0.08, y - 0.025, H.BOW - 0.03), (H.NOSE_HW - 0.08, y + 0.025, H.BOW - 0.02), 'glow_edge')
     for s in (-1, 1):
         box(f'bridge_ceiling_strip_{s:+d}', (s * 1.4 - 0.05, CEIL - 0.03, -13.3), (s * 1.4 + 0.05, CEIL - 0.005, -9.0), 'lamp_cool')
 
@@ -348,7 +353,7 @@ def main_deck():
 def signs():
     W = HW
     # Outside, over the stern opening: what this door is.
-    sign('sign_cargo_out', 'CARGO', (0.0, H.OPEN_TOP + 1.0, H.STERN_OUT + 0.02), (0, 0, 1), h=0.42, plate=(2.6, 0.7))
+    sign('sign_cargo_out', 'CARGO', (0.0, H.OPEN_TOP + 0.62, H.STERN_OUT + 0.02), (0, 0, 1), h=0.36, plate=(2.2, 0.6))
     # Inside, over the opening on the stern liner: read by everyone walking out.
     sign('sign_mind_ramp', 'MIND THE RAMP', (0.0, H.OPEN_TOP + 0.75, H.STERN - 0.01), (0, 0, -1), h=0.3, plate=(3.6, 0.6), plate_mat='stripe', mat='stripe_dark')
     # Floor stencil just inside the band (reads when walking out, aft).
@@ -374,29 +379,35 @@ def signs():
     sign('sign_reactor_cold', 'COLD', (0.0, LOWER + 0.5, cz + apothem + 0.012), (0, 0, 1), h=0.12, plate=None, mat='rib')
     sign('sign_service_panel', 'SERVICE', (1.9, LOWER + 2.05, H.LOWER_FWD + 0.035), (0, 0, 1), h=0.11, plate=None, mat='rib')
     # Coffee machine face: the label it deserves.
-    sign('sign_coffee', 'COFFEE', (H.MESS_X + 1.05 + 0.035, MAIN + 1.75 - 0.12, -3.0), (1, 0, 0), h=0.1, plate=None, mat='sign_ink')
+    sign('sign_coffee', 'COFFEE', (H.MESS_X + 1.05 + 0.035, MAIN + 1.45, -3.0), (1, 0, 0), h=0.1, plate=None, mat='sign_ink')
 
 
 def lights():
-    # Warm work light (Home Run WORK_LIGHT) everywhere, cool white on the bridge. No shadow maps:
-    # the hull's walls do not stop an unshadowed light, so every range stays short of the outer skin
-    # the light could reach through a wall (checked in the report).
-    # Ranges stop short of what lies beyond a floor: the ground under the hull (bay and deck lights
-    # hang 6.65 m above it, the service lights 3.65 m) and the lower deck under the main deck lights.
-    light('bay_fwd', (0.0, CEIL - 0.25, 7.0), 'warm', 90_000.0, 6.2)
-    light('bay_aft', (0.0, CEIL - 0.25, 11.6), 'warm', 90_000.0, 6.2)
-    light('bay_door', (0.0, LC - 0.2, 4.4), 'warm', 25_000.0, 3.5)
-    light('service', (0.0, LC - 0.25, 1.4), 'warm', 50_000.0, 3.5)
-    light('deck_aft', (0.0, CEIL - 0.25, 1.0), 'warm', 60_000.0, 5.0)
-    light('deck_fwd', (0.0, CEIL - 0.25, -5.0), 'warm', 60_000.0, 5.0)
-    light('mess', (-5.3, CEIL - 0.6, -6.0), 'warm', 45_000.0, 4.5)
-    light('bridge', (0.0, CEIL - 0.25, -10.8), 'cool', 60_000.0, 5.5)
-    for l in LIGHTS:
-        x, y, z = l['at']
-        warm = l['colour'] == 'warm'
-        lamp('lamp_' + l['name'], (x, y + 0.2 if l['name'] != 'mess' else y + 0.12, z), size=(0.9, 0.06, 0.22) if l['name'] not in ('mess', 'bay_door') else (0.45, 0.06, 0.2), mat='lamp_warm' if warm else 'lamp_cool')
+    """Warm work light (Home Run WORK_LIGHT) everywhere, cool white on the bridge.
+
+    An unshadowed light shines through walls and floors, so each range stops short of what lies
+    beyond them: the ground under the hull (6.3 m under the ceiling lights, 3.6 m under the service
+    lights) and the lower deck under the main-deck lights. The aft bay light is the one shadowed
+    light: its range reaches the roof overhang over the stern opening, an outside face turned to it.
+    The ceiling lights hang 0.55 m under their fixtures so the dark floors get light, not the ceiling."""
+    hang = CEIL - 0.6
+    for name, at, colour, lm, rng, shadows in (
+        ('bay_fwd', (0.0, hang, 7.0), 'warm', 450_000.0, 6.2, False),
+        ('bay_aft', (0.0, hang, 11.6), 'warm', 450_000.0, 6.2, True),
+        ('bay_door', (0.0, LC - 0.2, 4.4), 'warm', 90_000.0, 3.5, False),
+        ('service', (0.0, LC - 0.25, 1.4), 'warm', 220_000.0, 3.5, False),
+        ('deck_aft', (0.0, hang, 1.0), 'warm', 280_000.0, 5.0, False),
+        ('deck_fwd', (0.0, hang, -5.0), 'warm', 280_000.0, 5.0, False),
+        ('mess', (-5.3, hang, -6.0), 'warm', 200_000.0, 4.5, False),
+        ('bridge', (0.0, hang, -10.8), 'cool', 300_000.0, 5.5, False),
+    ):
+        light(name, at, colour, lm, rng, shadows)
+        x, _, z = at
+        fy = at[1] + 0.12 if name == 'mess' else (LC - 0.05 if name in ('bay_door', 'service') else CEIL - 0.05)
+        small = name in ('mess', 'bay_door')
+        lamp('lamp_' + name, (x, fy, z), size=(0.45, 0.06, 0.2) if small else (0.9, 0.06, 0.22), mat='lamp_warm' if colour == 'warm' else 'lamp_cool')
     # The mess lamp hangs from a rod.
-    box('lamp_mess_rod', (-5.32, CEIL - 0.45, -6.02), (-5.28, CEIL - 0.08, -5.98), 'dark')
+    box('lamp_mess_rod', (-5.32, hang + 0.18, -6.02), (-5.28, CEIL - 0.08, -5.98), 'dark')
 
 
 # ---------------------------------------------------------------- checks (pure python)

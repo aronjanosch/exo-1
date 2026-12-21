@@ -32,6 +32,7 @@
   "dev_8": ["Digit8"],
   "dev_9": ["Digit9"],
   "debug_hud": ["F3"],
+  "frame_meter": ["Period", "F2"],
   "landing_mode": ["KeyK"],
   "turn_cap": ["F8"],
   "camera_fx": ["F9"],

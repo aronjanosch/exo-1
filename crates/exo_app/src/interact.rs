@@ -545,7 +545,10 @@ pub fn interaction(
                 }
                 Target::Release(e) => {
                     set("Release", case_name(*e));
-                    if release_err.is_some() || rail_release_err(*e).is_some() {
+                    // A rail-secured case answers to its rail spot only; the old single clamp's
+                    // reach (#371) is measured to the clamp and refused a case standing at hand.
+                    let on_rail = rails.is_some_and(|r| r.bay.spot_of(e.to_bits()).is_some());
+                    if if on_rail { rail_release_err(*e).is_some() } else { release_err.is_some() } {
                         // The case is in sight but the latch is out of reach: say what to do, not
                         // only why (the review shot read "Release" next to a bare refusal).
                         note = ("▲ Step closer to release".into(), Tone::Warn);

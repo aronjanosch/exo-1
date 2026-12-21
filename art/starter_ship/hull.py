@@ -393,7 +393,7 @@ def check(objs, man, glb):
         at = an['at']
         if name == 'ramp_lowered_deg':
             continue
-        if name.startswith('window') or name.startswith('door_') or name in ('ramp_control_inside', 'handhold_stair', 'airlock_inactive', 'ramp_hinge', 'bridge_portal'):
+        if name.startswith('window') or name.startswith('door_') or name in ('ramp_control_inside', 'handhold_stair', 'airlock_inactive', 'ramp_hinge', 'bridge_portal', 'pilot_eye'):
             continue
         if at[1] == 0.0:
             b = inside_any(boxes, (at[0], 0.9, at[2]), pad=0.35)
@@ -413,7 +413,7 @@ def check(objs, man, glb):
     for dx in (-1.0, 0, 1.0):
         for dz in (-1.0, 0, 1.0):
             b = inside_any(boxes, (s[0] + dx, s[1] + 0.5, s[2] + dz))
-            if b and b['name'] != 'helm_console':
+            if b and not b['name'].startswith('helm_console'):
                 near.append(b['name'])
     if near:
         problem(f'seat surroundings blocked by {near}')

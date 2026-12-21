@@ -48,6 +48,7 @@ spawns them from their anchors.
 | `case_small`, `case_medium` | apron spots for the two cases (ground) | | |
 | `seat` | pilot seat, floor point under the seat | view direction | |
 | `seat_stand` | where the pilot stands after F | | |
+| `pilot_eye` | optional: the seated pilot's eye (#378); without it the eye sits `helm.rs` EYE_ABOVE_DECK over the seat | view direction | |
 | `ramp_hinge` | hinge line centre (lower-deck floor top at the stern) | outward (aft) | [width, length, thickness] |
 | `ramp_lowered_deg` | `at[0]`: leaf angle below horizontal when lowered | | |
 | `ramp_control_outside`, `ramp_control_inside` | control positions (outside: ground) | facing | |

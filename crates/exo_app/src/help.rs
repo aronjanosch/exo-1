@@ -76,6 +76,7 @@ const SHIP: &[Entry] = &[
     (&[Slot::Button(Button::Brake)], "Brake"),
     (&[Slot::Tap(Tap::Decoupled)], "Coupled / decoupled"),
     (&[Slot::Tap(Tap::LandingMode)], "Landing mode"),
+    (&[Slot::Tap(Tap::ExteriorView)], "Exterior view (hold right mouse: look around)"),
 ];
 
 const SHIP_SC: &[Entry] = &[

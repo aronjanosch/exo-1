@@ -33,6 +33,7 @@
   "dev_9": ["Digit9"],
   "debug_hud": ["F3"],
   "landing_mode": ["KeyK"],
+  "exterior_view": ["KeyL"],
   "turn_cap": ["F8"],
   "camera_fx": ["F9"],
   "master_mode": ["KeyB"],

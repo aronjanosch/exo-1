@@ -43,7 +43,8 @@ F on a display (a machine's or console's screen, looked at from up to 2.5 m) fre
 | Shift | `boost` | Boost (capacitor) | left stick click |
 | X | `brake` | Brake; in the SC model along the flight path | East |
 | C | `decoupled` | Coupled ↔ decoupled, blends over 4 s | D-pad left |
-| K | `landing_mode` | Landing mode (SC switch, see below): precision near the ground | – |
+| K | `landing_mode` | Landing mode (SC switch, see below): precision near the ground; in the starter ship it also raises the landing scope beside the console | – |
+| L | `exterior_view` | Exterior view around the own hull while seated, L again back to the cockpit; standing up returns to the cockpit. Hold the right mouse button to look around the hull (the ship does not steer from it) (provisional) | – |
 | F | `interact` | Stand up | North |
 
 ### SC flight model (the default)

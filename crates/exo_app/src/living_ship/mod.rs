@@ -35,7 +35,7 @@ use avian3d::prelude::Position;
 use bevy::math::{DVec2, DVec3};
 use bevy::prelude::*;
 use fire_core::grid::Grid;
-use item_core::wire::{Alarm, ReactorAsk};
+use item_core::wire::Alarm;
 use reactor_core::engine_room::PumpMode;
 
 /// Repeatable initial fire size for the Fire preset (small, clearly visible, extinguishable

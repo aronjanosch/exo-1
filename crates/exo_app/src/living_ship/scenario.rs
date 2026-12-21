@@ -310,7 +310,9 @@ fn build_main_steps(s: &mut Vec<Step>, out_dir: &Path, windowed: bool) {
             tap(w, KeyCode::KeyF);
         }
         let pump = w.resource::<PumpControlState>().clone();
-        if (pump.selected_mode == PumpMode::High && pump.actual_flow > 0.90 && pump.needle_flow > 0.85)
+        // Wait for the rise the check below asks for: a fixed 0.90 stopped the wait 0.008 short of
+        // it when LOW was still running down at the start (#386 integration, both branches).
+        if (pump.selected_mode == PumpMode::High && pump.actual_flow > c.v["flow_low"] + 0.30 && pump.needle_flow > 0.85)
             || c.t >= 6.0
         {
             let flow_low = c.v["flow_low"];

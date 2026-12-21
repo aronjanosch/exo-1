@@ -150,6 +150,17 @@ fn verb(t: &Target, size: &str, case: Option<&str>) -> String {
     }
 }
 
+/// True when ship or ground geometry lies on the straight line from the eye towards a crate,
+/// short of the crate's nearest extent `clear` (m).
+fn hidden_behind_hull(spatial: &SpatialQuery, eye: DVec3, centre: DVec3, clear: f64) -> bool {
+    let Ok(dir) = Dir3::new((centre - eye).as_vec3()) else { return false };
+    if clear <= 0.0 {
+        return false;
+    }
+    let filter = SpatialQueryFilter::from_mask([crate::Layer::World, crate::Layer::Ship]);
+    spatial.cast_ray(eye, dir, clear, false, &filter).is_some()
+}
+
 #[allow(clippy::too_many_arguments)]
 pub fn interaction(
     mut commands: Commands,
@@ -165,7 +176,7 @@ pub fn interaction(
     remotes: Query<(&Position, &Rotation), With<crate::ship::RemoteShip>>,
     crates: Query<(Entity, &Crate), Without<LooseItem>>,
     mut gp: ResMut<crate::gameplay::Gameplay>,
-    (mut active, displays): (ResMut<ActiveDisplay>, Query<(Entity, &DisplayPanel)>),
+    (mut active, displays, spatial): (ResMut<ActiveDisplay>, Query<(Entity, &DisplayPanel)>, SpatialQuery),
     (time, mut items, loose, door, doors): (Res<Time>, ResMut<Items>, Query<(Entity, &Crate, &LooseItem)>, Option<Res<EngineDoor>>, Query<&Position, With<Slab>>),
     (boxes, supply, restraints, case_q, mut secure_out, flow, mut flow_out, usables, mut use_out): (Query<(&DevBox, &Position)>, Option<Res<crate::dev_area::extinguisher::Supply>>, Query<&ShipRestraint>, Query<(Option<&CaseLook>, Has<Secured>)>, MessageWriter<SecureRequest>, Option<Res<Flow>>, MessageWriter<FlowRequest>, Query<(Entity, &Usable)>, MessageWriter<UseRequest>),
 ) {
@@ -262,6 +273,10 @@ pub fn interaction(
         for (e, c) in crates.iter().filter(|_| own_frame) {
             let (centre, _) = crate_world(c, &frame);
             let Some(dist) = in_cone(eye, look, centre, half, cfg.tool_max_range) else { continue };
+            // Neither hands nor the tool reach through a wall or a closed door (#372 finding).
+            if hidden_behind_hull(&spatial, eye, centre, dist - c.body.half.max_element()) {
+                continue;
+            }
             let angle = (centre - eye).angle_between(look);
             let reach = if dist - c.body.half.max_element() <= cfg.hand_range { Reach::Hands } else { Reach::Tool };
             if best.is_none_or(|(a, ..)| angle < a) {

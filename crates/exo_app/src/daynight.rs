@@ -235,7 +235,9 @@ pub fn scenario_steps(s: &mut Vec<crate::scenario::Step>) {
             let dir = ps.light_dir(&dn.space_blend, star, def.centre(), at, t);
             let turn = ps.omega() * t;
             let want = bevy::math::DQuat::from_axis_angle(ps.axis(), turn) * ts;
-            check(c, dir.angle_between(want) < 1e-9 && dir.dot((at - def.centre()).normalize()) > 1.0 - 1e-9, format!("daynight {}: at its subsolar point the sun is overhead and its direction is the star's turned by the day ({:.1} deg turned)", def.name.to_lowercase(), (turn % std::f64::consts::TAU).to_degrees()));
+            // Cross product, not angle_between: acos near 1 resolves only about 2e-8 rad, so a 1e-9 limit
+            // passed only when the dot rounded to exactly 1 (failed at random day angles).
+            check(c, dir.cross(want).length() < 1e-9 && dir.dot(want) > 0.0 && dir.dot((at - def.centre()).normalize()) > 1.0 - 1e-9, format!("daynight {}: at its subsolar point the sun is overhead and its direction is the star's turned by the day ({:.1} deg turned)", def.name.to_lowercase(), (turn % std::f64::consts::TAU).to_degrees()));
         }
         let mid = sys.planets.iter().map(|p| p.centre()).sum::<DVec3>() / sys.planets.len() as f64 + DVec3::new(0.0, 4.0e6, 3.0e6);
         let dirs: Vec<DVec3> = sys.planets.iter().map(|p| dn.planet(&p.recipe).unwrap().0.light_dir(&dn.space_blend, star, p.centre(), mid, t)).collect();

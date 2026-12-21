@@ -34,6 +34,7 @@
   "debug_hud": ["F3"],
   "frame_meter": ["Period", "F2"],
   "landing_mode": ["KeyK"],
+  "exterior_view": ["KeyL"],
   "turn_cap": ["F8"],
   "camera_fx": ["F9"],
   "master_mode": ["KeyB"],

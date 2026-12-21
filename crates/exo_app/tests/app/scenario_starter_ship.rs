@@ -78,3 +78,16 @@ fn starter_ship_access_without_licence_empty_and_returning_profile() {
 fn starter_ship_support_hover_descent_liftoff_rock() {
     let _ = common::run_scenario(&starter("starter_ship_support", "starter-ship-support"));
 }
+
+/// #378: cockpit, landing scope (K) and exterior view (L): switching keeps the flight controls,
+/// free-look does not steer, standing up returns to first person.
+#[test]
+fn starter_ship_view_switches_keep_controls_and_free_look_does_not_steer() {
+    let _ = common::run_scenario(&starter("starter_ship_view", "starter-ship-view"));
+}
+
+/// #378: scripted approach from the parked start to the nearest pad, the three views over it, touchdown.
+#[test]
+fn starter_ship_approach_to_the_pad_and_touchdown() {
+    let _ = common::run_scenario(&starter("starter_ship_approach", "starter-ship-approach"));
+}

@@ -47,6 +47,13 @@ RAMP_TH = 0.12
 OPEN_HW = 1.55       # stern opening half width (ramp 2.9 + 0.1 each side)
 OPEN_TOP = LOWER + RAMP_LEN + 0.05
 FEET = ((-4.6, -7.8), (4.6, -7.8), (-4.6, 10.6), (4.6, 10.6))  # (x, z) of the landing feet
+# #378 precision landing: the front glass's posts sit beside the nose line, not on it, and the front
+# and nose-corner glass reaches down to this sill so the pilot sees the ground ahead over the bow.
+BOW_POSTS = (-0.6, 0.6)
+BOW_SILL = MAIN + 0.05
+# The helm console in two pods with a clear gap on the nose line (x, half widths from the centre).
+CONSOLE_GAP_HW = 0.45
+CONSOLE_HW = 1.0
 
 
 def g2b(p):
@@ -213,26 +220,29 @@ def build():
         for y in (GL_SILL, GL_HEAD):
             box(f'bridge_side_{tag}_frame_{y:.2f}', (f0, y - 0.07, SZ[0] - 0.07), (f1, y + 0.07, SZ[1] + 0.07), 'accent')
     # Front: sill (hull), glass, header. The frame members are accent: the window reads from far away.
-    box('bow_sill', (-NOSE_HW, MAIN - SLAB, BOW - 0.25), (NOSE_HW, GL_SILL, BOW), 'hull', 'wall')
+    box('bow_sill', (-NOSE_HW, MAIN - SLAB, BOW - 0.25), (NOSE_HW, BOW_SILL, BOW), 'hull', 'wall')
     box('bow_header', (-NOSE_HW, GL_HEAD, BOW - 0.25), (NOSE_HW, CEIL + ROOF, BOW), 'hull', 'wall')
-    box('window_bridge', (-NOSE_HW, GL_SILL, BOW - 0.15), (NOSE_HW, GL_HEAD, BOW - 0.10), 'glass', 'glass')
-    for x in (-NOSE_HW, 0.0, NOSE_HW):
-        box(f'bow_mullion_{x:+.1f}', (x - 0.07, GL_SILL, BOW - 0.22), (x + 0.07, GL_HEAD, BOW - 0.03), 'accent')
-    for y in (GL_SILL, GL_HEAD):
+    box('window_bridge', (-NOSE_HW, BOW_SILL, BOW - 0.15), (NOSE_HW, GL_HEAD, BOW - 0.10), 'glass', 'glass')
+    for x in (-NOSE_HW, *BOW_POSTS, NOSE_HW):
+        box(f'bow_mullion_{x:+.1f}', (x - 0.07, BOW_SILL, BOW - 0.22), (x + 0.07, GL_HEAD, BOW - 0.03), 'accent')
+    for y in (BOW_SILL, GL_HEAD):
         box(f'bow_frame_{y:.2f}', (-NOSE_HW - 0.07, y - 0.07, BOW - 0.22), (NOSE_HW + 0.07, y + 0.07, BOW - 0.03), 'accent')
     # Nose corners: glazed diagonals from the side walls to the front glass.
     for s in (-1, 1):
         a, b = (s * (W + T / 2), CHAMFER_Z), (s * NOSE_HW, BOW - 0.125)
         tag = 'p' if s < 0 else 's'
-        seg(f'nose_sill_{tag}', a, b, MAIN - SLAB, GL_SILL, 0.25, 'hull', 'wall')
+        seg(f'nose_sill_{tag}', a, b, MAIN - SLAB, BOW_SILL, 0.25, 'hull', 'wall')
         seg(f'nose_header_{tag}', a, b, GL_HEAD, CEIL + ROOF, 0.25, 'hull', 'wall')
-        seg(f'window_nose_{tag}', a, b, GL_SILL, GL_HEAD, 0.05, 'glass', 'glass')
-        for y in (GL_SILL, GL_HEAD):
+        seg(f'window_nose_{tag}', a, b, BOW_SILL, GL_HEAD, 0.05, 'glass', 'glass')
+        for y in (BOW_SILL, GL_HEAD):
             seg(f'nose_frame_{tag}_{y:.2f}', a, b, y - 0.07, y + 0.07, 0.19, 'accent')
         for p in (a, b):
-            box(f'nose_post_{tag}_{p[1]:.1f}', (p[0] - 0.09, GL_SILL, p[1] - 0.09), (p[0] + 0.09, GL_HEAD, p[1] + 0.09), 'accent')
-    # Helm placeholder (#369 owns the console model): low, so the pilot sees down over it.
-    box('helm_console', (-1.0, MAIN, BOW + 0.1), (1.0, MAIN + 0.75, BOW + 0.9), 'dark', 'furniture')
+            box(f'nose_post_{tag}_{p[1]:.1f}', (p[0] - 0.09, BOW_SILL, p[1] - 0.09), (p[0] + 0.09, GL_HEAD, p[1] + 0.09), 'accent')
+    # Helm placeholder (helm.glb draws the console): two low pods beside the nose line, so the pilot
+    # sees down over the bow between them (#378).
+    for s in (-1, 1):
+        x0, x1 = sorted((s * CONSOLE_GAP_HW, s * CONSOLE_HW))
+        box(f'helm_console_{"p" if s < 0 else "s"}', (x0, MAIN, BOW + 0.1), (x1, MAIN + 0.75, BOW + 0.9), 'dark', 'furniture')
 
     # ---- mess alcove (port): outer wall with the side window, fore and aft walls.
     MW = (MESS_X - 0.25, MESS_X)
@@ -602,6 +612,8 @@ def anchors():
         "case_medium": {"at": [-2.8, 0.0, 22.5], "forward": [0.0, 0.0, -1.0]},
         "seat": {"at": [0.0, MAIN, -11.8], "forward": [0.0, 0.0, -1.0]},
         "seat_stand": {"at": [0.0, MAIN, -10.6], "forward": [0.0, 0.0, -1.0]},
+        # Seated pilot eye (#378): 1.35 m over the deck, 5 cm ahead of the seat point (helm.rs reads it).
+        "pilot_eye": {"at": [0.0, MAIN + 1.35, -11.85], "forward": [0.0, 0.0, -1.0]},
         "ramp_hinge": {"at": [0.0, LOWER, STERN_OUT], "forward": [0.0, 0.0, 1.0], "size": [RAMP_W, RAMP_LEN, RAMP_TH]},
         "ramp_lowered_deg": {"at": [round(ramp_lowered_deg(), 3), 0.0, 0.0]},
         # On the stern plating between the ribs at x 2.3 and 3.2, beside the opening and clear of the

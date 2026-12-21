@@ -432,7 +432,7 @@ fn panel_tap_start(w: &World) -> DVec3 {
 /// The route of one load (empty, small, medium): W taps on the apron, ramp up over the seam,
 /// stop at the ramp edge from inside, stair up, through the portal to the helm and back, stair
 /// down, taps at the stern panel. Starts on the apron near the ramp foot.
-fn route(s: &mut Vec<Step>, tag: &'static str, log: &Log, stair: bool) {
+fn route(s: &mut Vec<Step>, tag: &'static str, log: &Log) {
     let n = |x: &str| -> &'static str { Box::leak(format!("{tag}: {x}").into_boxed_str()) };
     for ms in [0.05, 0.1, 0.15, 0.2, 0.3, 0.5] {
         s.push(tap_w(n(&format!("tap {:.0} ms on the apron", ms * 1e3)), post_aim, ms, log));
@@ -452,24 +452,28 @@ fn route(s: &mut Vec<Step>, tag: &'static str, log: &Log, stair: bool) {
         }));
         s.push(wait(0.2));
     }
-    if stair {
-        s.push(walk(n("bay to the stair foot"), vec![("stair foot", wp(|w| anchor(w, "stair_foot") + DVec3::Z * 0.6), 0.5)], log));
-        s.push(walk(n("stair up"), vec![("stair top", wp(|w| anchor(w, "stair_top")), 0.5)], log));
-        s.push(walk(
-            n("gallery, mess, through the portal, turn to the helm"),
-            vec![("mess", wp(|w| anchor(w, "mess")), 0.7), ("portal", wp(|w| anchor_or_portal(w)), 0.5), ("helm", wp(|w| anchor(w, "seat_stand")), 0.4)],
-            log,
-        ));
-        s.push(walk(n("helm back through the portal to the gallery"), vec![("portal", wp(|w| anchor_or_portal(w)), 0.5), ("gallery", wp(|w| anchor(w, "stair_top") - DVec3::Z * 1.0), 0.5)], log));
-        s.push(walk(n("stair down"), vec![("stair foot", wp(|w| anchor(w, "stair_foot") + DVec3::Z * 0.6), 0.5)], log));
-    }
+    s.push(walk(n("bay to the stair foot"), vec![("stair foot", wp(|w| anchor(w, "stair_foot") + DVec3::Z * 0.6), 0.5)], log));
+    s.push(walk(n("stair up"), vec![("stair top", wp(|w| anchor(w, "stair_top")), 0.5)], log));
+    s.push(walk(
+        n("gallery, mess, through the portal, turn to the helm"),
+        vec![("mess", wp(|w| anchor(w, "mess")), 0.7), ("portal", wp(|w| anchor_or_portal(w)), 0.5), ("helm", wp(|w| anchor(w, "seat_stand")), 0.4)],
+        log,
+    ));
+    s.push(walk(n("helm back through the portal to the gallery"), vec![("portal", wp(|w| anchor_or_portal(w)), 0.5), ("gallery", wp(|w| anchor(w, "stair_top") - DVec3::Z * 1.0), 0.5)], log));
+    s.push(walk(n("stair down"), vec![("stair foot", wp(|w| anchor(w, "stair_foot") + DVec3::Z * 0.6), 0.5)], log));
 }
 
 fn anchor_or_portal(w: &World) -> DVec3 {
     super::starter_ship::anchor_or(w, "bridge_portal", "seat_stand")
 }
 
-pub(super) fn steps(s: &mut Vec<Step>, out_dir: &std::path::Path) {
+/// Window runs (`--scenario=starter_ship_move` with a window) take only the stair-rail pose with
+/// two pictures; the full trace runs headless.
+pub(super) fn steps(s: &mut Vec<Step>, out_dir: &std::path::Path, windowed: bool) {
+    if windowed {
+        rail_sight(s, out_dir, true);
+        return;
+    }
     let log: Log = Arc::new(Mutex::new(vec!["segment,t,w_held,x,y,z,speed,asked,hits,walls,depen_m,in_cabin,grounded,f_target,holding,grab_breaks".into()]));
     s.push(Box::new(|w, c| {
         let ok = case_e(w, "case_small").is_some() && case_e(w, "case_medium").is_some();
@@ -480,13 +484,13 @@ pub(super) fn steps(s: &mut Vec<Step>, out_dir: &std::path::Path) {
     }));
     super::starter_ship_mech::lower_from_outside(s, "move: to the ramp post");
     // --- Empty-handed.
-    route(s, "empty", log_ref(&log), true);
+    route(s, "empty", &log);
     s.push(walk("empty: bay down the ramp to the apron", vec![("ramp head", wp(ramp_head), 0.5), ("apron", wp(|w| ramp_foot(w, 3.0)), 0.6)], &log));
     // --- The small case: the first F on the apron, the same route.
     s.push(walk_to_case("small: to the case", "case_small", 1.2, &log));
     s.push(first_f("small: pick up on the apron", "case_small"));
     s.push(walk("small: back to the ramp", vec![("apron", wp(|w| ramp_foot(w, 3.0)), 0.6)], &log));
-    route(s, "small", log_ref(&log), true);
+    route(s, "small", &log);
     s.push(walk("small: to the bay drop spot", vec![("drop", wp(bay_drop), 0.4)], &log));
     s.push(set_down("small: set down in the bay"));
     s.push(walk("small: step back in the bay", vec![("back", wp(|w| anchor(w, "cargo_bay") + DVec3::new(1.0, 0.0, 3.5)), 0.4)], &log));
@@ -498,7 +502,7 @@ pub(super) fn steps(s: &mut Vec<Step>, out_dir: &std::path::Path) {
     s.push(walk_to_case("medium: to the case", "case_medium", 1.5, &log));
     s.push(first_f("medium: pick up on the apron", "case_medium"));
     s.push(walk("medium: back to the ramp", vec![("apron", wp(|w| ramp_foot(w, 3.0)), 0.6)], &log));
-    route(s, "medium", log_ref(&log), true);
+    route(s, "medium", &log);
     s.push(walk("medium: to the bay drop spot", vec![("drop", wp(bay_drop_medium), 0.4)], &log));
     s.push(set_down("medium: set down in the bay"));
     // --- Fly, land, the first F after touchdown.
@@ -542,39 +546,7 @@ pub(super) fn steps(s: &mut Vec<Step>, out_dir: &std::path::Path) {
     s.push(walk_to_case("landed: to the medium case", "case_medium", 1.5, &log));
     s.push(first_f("landed: first F on the medium case", "case_medium"));
     s.push(set_down("landed: set the medium case down"));
-    // The pose of the #380 refusal, fixed: the medium case on the bay floor beyond the low end of
-    // the stair rail, the walker at the stair foot (both direct, reported).
-    s.push(Box::new(|w, c| {
-        let Some(e) = case_e(w, "case_medium") else { return true };
-        let deck = w.resource::<crate::starter_ship::StarterShip>().geo.lower_deck;
-        let ship = ship_e(w);
-        if let Some(mut cr) = w.get_mut::<Crate>(e) {
-            let h = cr.body.half.y;
-            cr.ship = Some(ship);
-            cr.body.pos = DVec3::new(0.32, deck + h + 0.01, 9.41);
-            cr.body.vel = DVec3::ZERO;
-            cr.body.forward = DVec3::NEG_Z;
-            cr.body.up = DVec3::Y;
-        }
-        with_player(w, |p| {
-            p.w.pos = DVec3::new(1.70, deck + 0.02, 10.53);
-            p.w.halt();
-        });
-        super::starter_ship_verify::shortcut(c, "rail sight: medium case put at (0.32, 9.41) on the bay floor, walker at the stair foot (1.70, 10.53)");
-        true
-    }));
-    s.push(wait(1.0));
-    s.push(first_f("rail sight: first F on the medium case beyond the stair rail", "case_medium"));
-    s.push(Box::new(|w, c| {
-        c.v.insert("rail_breaks", w.resource::<crate::grab::Grab>().breaks as f64);
-        true
-    }));
-    s.push(wait(1.0));
-    s.push(Box::new(|w, c| {
-        let breaks = w.resource::<crate::grab::Grab>().breaks as f64 - c.v["rail_breaks"];
-        note(c, format!("FIRST-F rail sight: after 1 s still held {}, hold breaks {breaks}", held(w).is_some()));
-        true
-    }));
+    rail_sight(s, out_dir, false);
     let dir = out_dir.to_path_buf();
     s.push(Box::new(move |_, c| {
         let lines = log.lock().unwrap();
@@ -586,6 +558,60 @@ pub(super) fn steps(s: &mut Vec<Step>, out_dir: &std::path::Path) {
     }));
 }
 
-fn log_ref(l: &Log) -> &Log {
-    l
+/// The pose of the #380 refusal, fixed: the medium case on the bay floor beyond the low end of the
+/// stair rail, the walker at the stair foot (both direct, reported). F must take the case. Window
+/// runs take a picture of the prompt and of the case in the hands.
+fn rail_sight(s: &mut Vec<Step>, out_dir: &std::path::Path, windowed: bool) {
+    s.push(Box::new(|w, c| {
+        let Some(e) = case_e(w, "case_medium") else { return true };
+        let deck = w.resource::<crate::starter_ship::StarterShip>().geo.lower_deck;
+        let ship = ship_e(w);
+        let (f, v) = (ship_frame_of(w), ship_vel(w));
+        if let Some(mut cr) = w.get_mut::<Crate>(e) {
+            let h = cr.body.half.y;
+            cr.ship = Some(ship);
+            cr.body.pos = DVec3::new(0.32, deck + h + 0.01, 9.41);
+            cr.body.vel = DVec3::ZERO;
+            cr.body.forward = DVec3::NEG_Z;
+            cr.body.up = DVec3::Y;
+        }
+        with_player(w, |p| {
+            if p.ship.is_none() {
+                p.w.change_frame(&Frame::IDENTITY, &f, -v);
+                p.ship = Some(ship);
+            }
+            p.w.pos = DVec3::new(1.70, deck + 0.02, 10.53);
+            p.w.halt();
+        });
+        super::starter_ship_verify::shortcut(c, "rail sight: medium case put at (0.32, 9.41) on the bay floor, walker at the stair foot (1.70, 10.53)");
+        true
+    }));
+    s.push(wait(1.0));
+    let snap = |tag: &'static str, dir: std::path::PathBuf| -> Step {
+        Box::new(move |w, c| {
+            if let Some(at) = case_pos(w, "case_medium") {
+                look_at(w, at);
+            }
+            if c.t == 0.0 {
+                shot(w, c, &dir, windowed, tag);
+            }
+            // A slow software frame runs many ticks: hold the view while the picture is taken.
+            !windowed || c.t >= 2.0
+        })
+    };
+    s.push(snap("rail-sight-prompt", out_dir.to_path_buf()));
+    s.push(first_f("rail sight: first F on the medium case beyond the stair rail", "case_medium"));
+    s.push(Box::new(|w, c| {
+        c.v.insert("rail_breaks", w.resource::<crate::grab::Grab>().breaks as f64);
+        true
+    }));
+    s.push(wait(1.0));
+    s.push(Box::new(|w, c| {
+        let breaks = w.resource::<crate::grab::Grab>().breaks as f64 - c.v["rail_breaks"];
+        note(c, format!("FIRST-F rail sight: after 1 s still held {}, hold breaks {breaks}", held(w).is_some()));
+        true
+    }));
+    if windowed {
+        s.push(snap("rail-sight-held", out_dir.to_path_buf()));
+    }
 }

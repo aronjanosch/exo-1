@@ -69,15 +69,19 @@ pub struct FrameCost {
 
 /// The render thread's last finished frame (windowed): ms per stage of the `Render` schedule.
 /// The render runs one frame behind the main thread, so a frame's record carries the render that
-/// finished during it. `views` holds the swapchain acquire (it waits when the GPU is behind).
+/// finished during it. `acquire` is `RenderSystems::PrepareViews`, where Bevy 0.19 takes the next
+/// swapchain image (`prepare_windows`): it waits there when the GPU or the compositor is behind, so
+/// a long `acquire` is a present wait, not work of ours. Before #377 it was counted in `queue`.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct RenderCost {
     /// Render frames finished since the last main frame (0: none, the main thread did not wait).
     pub frames: u32,
     pub total_ms: f64,
     pub assets_ms: f64,
-    /// Views (swapchain acquire) and specialisation.
+    /// View creation and pipeline specialisation.
     pub views_ms: f64,
+    /// Prepare views: the swapchain acquire (present wait).
+    pub acquire_ms: f64,
     pub queue_ms: f64,
     pub prepare_ms: f64,
     pub graph_ms: f64,
@@ -85,7 +89,7 @@ pub struct RenderCost {
 }
 
 #[derive(Resource, Clone, Default)]
-pub struct RenderShared(pub std::sync::Arc<std::sync::Mutex<(RenderCost, [Option<Instant>; 7])>>);
+pub struct RenderShared(pub std::sync::Arc<std::sync::Mutex<(RenderCost, [Option<Instant>; 8])>>);
 
 #[derive(Clone, Debug, Default)]
 pub struct FrameRec {
@@ -133,8 +137,8 @@ impl FrameRec {
         let r = &self.render;
         if r.frames > 0 {
             parts.push(format!(
-                "render {:.1} ms (assets {:.1}, views {:.1}, queue {:.1}, prepare {:.1}, graph {:.1}, cleanup {:.1})",
-                r.total_ms, r.assets_ms, r.views_ms, r.queue_ms, r.prepare_ms, r.graph_ms, r.cleanup_ms
+                "render {:.1} ms (assets {:.1}, views {:.1}, acquire {:.1}, queue {:.1}, prepare {:.1}, graph {:.1}, cleanup {:.1})",
+                r.total_ms, r.assets_ms, r.views_ms, r.acquire_ms, r.queue_ms, r.prepare_ms, r.graph_ms, r.cleanup_ms
             ));
         }
         if !parts.is_empty() {
@@ -391,9 +395,10 @@ fn render_mark<const I: usize>(shared: Res<RenderShared>) {
     match I {
         1 => cost.assets_ms += ms,
         2 => cost.views_ms += ms,
-        3 => cost.queue_ms += ms,
-        4 => cost.prepare_ms += ms,
-        5 => cost.graph_ms += ms,
+        3 => cost.acquire_ms += ms,
+        4 => cost.queue_ms += ms,
+        5 => cost.prepare_ms += ms,
+        6 => cost.graph_ms += ms,
         _ => {
             cost.cleanup_ms += ms;
             if let Some(m0) = marks[0] {
@@ -414,10 +419,11 @@ fn render_plugin(app: &mut App, shared: RenderShared) {
             render_mark::<0>.before(R::ExtractCommands),
             render_mark::<1>.after(R::PrepareMeshes).after(R::PrepareAssets).before(R::CreateViews),
             render_mark::<2>.after(R::Specialize).before(R::PrepareViews).before(R::Queue),
-            render_mark::<3>.after(R::Queue).before(R::PhaseSort),
-            render_mark::<4>.after(R::Prepare).before(R::Render),
-            render_mark::<5>.after(R::Render).before(R::Cleanup),
-            render_mark::<6>.after(R::Cleanup).in_set(R::PostCleanup),
+            render_mark::<3>.after(R::PrepareViews).before(R::Queue),
+            render_mark::<4>.after(R::Queue).before(R::PhaseSort),
+            render_mark::<5>.after(R::Prepare).before(R::Render),
+            render_mark::<6>.after(R::Render).before(R::Cleanup),
+            render_mark::<7>.after(R::Cleanup).in_set(R::PostCleanup),
         ),
     );
 }

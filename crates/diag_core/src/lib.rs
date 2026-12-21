@@ -78,18 +78,21 @@ pub fn meter_text(m: Option<Meter>) -> String {
     }
 }
 
-/// Fixed bins: 0.5 ms up to 100 ms, 10 ms up to 1 s, one bin above. Percentiles read the bin's
-/// upper edge (capped at the largest value seen), so they are exact to half a millisecond where
-/// play happens and memory stays constant however long the session runs.
+/// Fixed bins: 0.5 ms up to 100 ms, 10 ms up to 1 s, 50 ms up to 5 s, one bin above. Percentiles
+/// read the bin's upper edge (capped at the largest value seen), so they are exact to half a
+/// millisecond where play happens and memory stays constant however long the session runs.
 const FINE: usize = 200;
 const COARSE: usize = 90;
-const BINS: usize = FINE + COARSE + 1;
+const LONG: usize = 80;
+const BINS: usize = FINE + COARSE + LONG + 1;
 
 fn bin(ms: f64) -> usize {
     if ms < 100.0 {
         ((ms / 0.5) as usize).min(FINE - 1)
     } else if ms < 1000.0 {
         (FINE + ((ms - 100.0) / 10.0) as usize).min(FINE + COARSE - 1)
+    } else if ms < 5000.0 {
+        (FINE + COARSE + ((ms - 1000.0) / 50.0) as usize).min(BINS - 2)
     } else {
         BINS - 1
     }
@@ -100,6 +103,8 @@ fn upper(i: usize) -> f64 {
         (i + 1) as f64 * 0.5
     } else if i < FINE + COARSE {
         100.0 + (i - FINE + 1) as f64 * 10.0
+    } else if i < BINS - 1 {
+        1000.0 + (i - FINE - COARSE + 1) as f64 * 50.0
     } else {
         f64::INFINITY
     }
@@ -487,6 +492,10 @@ mod tests {
         }
         h.add(1766.0);
         assert_eq!(h.quantile(1.0), Some(1766.0));
+        // Second-long frames keep their spread (50 ms bins up to 5 s).
+        let mut slow = Histogram::default();
+        (0..100).for_each(|i| slow.add(1000.0 + i as f64 * 10.0));
+        assert!((slow.quantile(0.5).unwrap() - 1500.0).abs() <= 50.0);
         assert_eq!(h.max(), Some(1766.0));
     }
 

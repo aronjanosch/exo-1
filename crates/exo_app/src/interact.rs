@@ -358,8 +358,9 @@ pub fn interaction(
             }
             let angle = (centre - eye).angle_between(look);
             let reach = if dist - c.body.half.max_element() <= cfg.hand_range { Reach::Hands } else { Reach::Tool };
-            // The grab tool is parked (#307): beyond the hands a crate is not offered.
-            if reach == Reach::Tool && !cfg.tool_enabled {
+            // The grab tool is parked (#307): beyond the hands a crate is not offered for a pull. A
+            // secured case's release and a rail lock are no pull: they keep their own reach rules.
+            if reach == Reach::Tool && !cfg.tool_enabled && matches!(crate_or_release(e, reach), Target::Crate(..)) {
                 continue;
             }
             if best.is_none_or(|(a, ..)| angle < a) {

@@ -84,9 +84,9 @@ struct RailLamp {
 /// Latch swing speed (rad/s): about 0.3 s from open to secured.
 const LATCH_SPEED: f32 = 5.0;
 const LATCH_OPEN: f32 = -std::f32::consts::FRAC_PI_2;
-/// Lamp on the post's inboard face (spot frame, m): `art/starter_ship/rails.py` puts the post at
-/// x -0.85, 0.62 m tall.
-const LAMP_AT: Vec3 = Vec3::new(-0.79, 0.42, 0.0);
+/// Lamp on the post's inboard face just under the pivot (spot frame, m): `art/starter_ship/rails.py`
+/// puts the post at x -0.85 and the pivot 1.2 m up, over a medium case.
+const LAMP_AT: Vec3 = Vec3::new(-0.79, 1.03, 0.0);
 
 pub fn window_plugin(app: &mut App) {
     // The case models and the damaged swap (the Home Run trial registers them for itself).

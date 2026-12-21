@@ -37,8 +37,8 @@ DECK = 1.20                  # lower-deck floor top, ship frame (geometry.json `
 HALF_X, HALF_Z = 0.70, 0.80  # legal footprint: a 1 m case with 0.2 m to spare across, 0.3 m along
 WALL_GAP = 0.30              # port wall (x -3.6) to the footprint's outboard edge: room for the post
 POST_X = -HALF_X - 0.15      # post centre, outboard of the footprint
-POST_H = 0.62                # pivot height above the deck: over a small case, under a medium one
-ARM = 0.62                   # arm length: up, the arm tip is at 1.24 m, chest height
+POST_H = 1.20                # pivot height: the lowered arm stays in view over a 1 m (medium) case
+ARM = 0.62                   # arm length: up, the paddle is at 1.8 m, head height
 MARK = 0.006                 # paint thickness on the deck
 RAIL_H = 0.012               # flush rails: lower than the walker's step, cases slide over them
 
@@ -81,7 +81,7 @@ def rail_spot():
         z += 0.28
     # Post by the wall: foot plate, stem, pin.
     sbox(p, (POST_X - 0.11, 0, -0.11), (POST_X + 0.11, 0.03, 0.11), DARK)
-    sbox(p, (POST_X - 0.05, 0.03, -0.05), (POST_X + 0.05, POST_H - 0.05, 0.05), YELLOW)
+    sbox(p, (POST_X - 0.05, 0.03, -0.05), (POST_X + 0.05, POST_H, 0.05), YELLOW)          # stem up to the pin
     p.cylinder(ship(POST_X - 0.07, POST_H, 0), 0.03, 0.14, METAL, segments=8, axis="X")
 
     latch = PivotPart("latch", "latch", ship(POST_X, POST_H, 0), hinge_axis_gltf=[1, 0, 0], hinge_axis_blender=[1, 0, 0],

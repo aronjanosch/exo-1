@@ -43,6 +43,10 @@ pub fn add_hull(commands: &mut Commands, ship: Entity, geo: &Geometry) {
             if draw && b.draw {
                 e.insert(ShipPart { size: b.size.as_vec3(), color: colour(&b.colour) });
             }
+            // The support decision reads these colliders' contacts (#376).
+            if b.kind == Kind::Foot {
+                e.insert(super::support::LandingFoot { bottom: DVec3::new(b.centre.x, b.centre.y - b.size.y * 0.5, b.centre.z) });
+            }
             // The walker reads the cabin's frame from one child collider (`walker::cabin_frame`).
             if i == floor_box {
                 e.insert(crate::walker::CabinFloor);

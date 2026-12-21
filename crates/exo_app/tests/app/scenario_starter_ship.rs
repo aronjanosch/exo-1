@@ -65,3 +65,10 @@ fn starter_ship_tour_runs_headless() {
 fn starter_ship_access_without_licence_empty_and_returning_profile() {
     let _ = common::run_scenario(&starter("starter_ship_access", "starter-ship-access"));
 }
+
+/// #376: the ramp's support decision on one approach (unpark drop, low hover, descent, lift-off,
+/// keel on a rock); flips of the new decision and the old rule side by side.
+#[test]
+fn starter_ship_support_hover_descent_liftoff_rock() {
+    let _ = common::run_scenario(&starter("starter_ship_support", "starter-ship-support"));
+}

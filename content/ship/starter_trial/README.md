@@ -50,7 +50,7 @@ spawns them from their anchors.
 | `seat_stand` | where the pilot stands after F | | |
 | `ramp_hinge` | hinge line centre (lower-deck floor top at the stern) | outward (aft) | [width, length, thickness] |
 | `ramp_lowered_deg` | `at[0]`: leaf angle below horizontal when lowered | | |
-| `ramp_control_outside`, `ramp_control_inside` | control positions (outside: ground) | facing | |
+| `ramp_control_outside`, `ramp_control_inside` | control panel face centres (outside: on the stern plating beside the opening, clear of the leaf) | facing | |
 | `door_service` | doorway bottom centre (cargo bay to reactor service) | normal, aft | [width, height, thickness] |
 | `clamp` | case restraint, floor point | case front | |
 | `window_mess`, `window_bridge` | glass centre | outward | [width, height, 0] |
@@ -62,6 +62,7 @@ spawns them from their anchors.
 |---|---|---|
 | `hull.glb` | #366 | structure, glass, static hull |
 | `ramp.glb`, `door.glb` | #368 | moving leaves, origin on their hinge |
+| `ramp_control.glb` | #376 | outside ramp panel on the stern plating, origin on the panel face centre, face aft |
 | `helm.glb` | #369 | pilot chair, console, grab rail |
 | `interior.glb` | #370 | dressing, lamps, signs |
 | `interior_colliders.json` | #370 | furniture colliders, same `boxes[]` format |

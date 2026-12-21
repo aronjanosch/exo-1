@@ -58,3 +58,10 @@ fn starter_ship_cycles_three_loops_without_growth() {
 fn starter_ship_tour_runs_headless() {
     let _ = common::run_scenario(&starter("starter_ship_tour", "starter-ship-tour"));
 }
+
+/// #375: without the scenario licence grant, from the spawn to the helm, sit and fly; then a
+/// returning trial save with older jobs in it, the same walk and seat. No licence, no job cue.
+#[test]
+fn starter_ship_access_without_licence_empty_and_returning_profile() {
+    let _ = common::run_scenario(&starter("starter_ship_access", "starter-ship-access"));
+}

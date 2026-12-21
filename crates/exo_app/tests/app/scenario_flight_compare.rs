@@ -13,3 +13,9 @@ fn flight_compare_starter_ship() {
     let o = Options { scenario: Some("flight_compare".into()), trial: Some("starter_ship".into()), headless: true, out_dir: common::out_dir("flight-compare-trial"), ..Default::default() };
     let _ = common::run_scenario(&o);
 }
+
+#[test]
+fn flight_compare_starter_ship_freighter_handling() {
+    let o = Options { scenario: Some("flight_compare".into()), trial: Some("starter_ship".into()), handling: exo_app::starter_ship::handling::Handling::Freighter, headless: true, out_dir: common::out_dir("flight-compare-freighter"), ..Default::default() };
+    let _ = common::run_scenario(&o);
+}

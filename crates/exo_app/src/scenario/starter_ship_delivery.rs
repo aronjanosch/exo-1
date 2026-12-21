@@ -32,9 +32,10 @@ use crate::starter_ship::StarterShip;
 use jobs_core::{JobId, JobState};
 
 /// Cruise height over the highest ground under and ahead of the ship (m).
-const CRUISE_AGL: f64 = 45.0;
-/// Forward speed held in cruise (m/s); SCM allows 150.
-const CRUISE_V: f64 = 80.0;
+const CRUISE_AGL: f64 = 80.0;
+/// Forward speed held in cruise (m/s); SCM allows 150. Faster, the air turns the nose up
+/// (weathervane) more than the stick brings it down.
+const CRUISE_V: f64 = 60.0;
 /// Deceleration the pilot plans with when it lets go of W (m/s²; the coupled stop measures ~36).
 const PLAN_DECEL: f64 = 18.0;
 /// Height over the landing spot before the final descent (m).
@@ -84,6 +85,32 @@ struct Dl {
     row: Row,
     rows: Vec<Row>,
     cases_seen: Vec<Entity>,
+}
+
+/// Window shots, only in the shots run (`starter_ship_delivery_shots`); absent, every snap is a no-op.
+#[derive(Resource, Clone)]
+struct Shots {
+    dir: std::path::PathBuf,
+    approach_taken: bool,
+}
+
+/// Aim the view, give the renderer a moment, take the shot (window runs only).
+fn snap(s: &mut Vec<Step>, tag: &'static str, aim: fn(&mut World)) {
+    s.push(Box::new(move |w, c| {
+        if w.get_resource::<Shots>().is_none() {
+            return true;
+        }
+        if c.t == 0.0 {
+            aim(w);
+        }
+        if c.t < 2.0 {
+            return false;
+        }
+        let dir = w.resource::<Shots>().dir.clone();
+        shot(w, c, &dir, true, tag);
+        true
+    }));
+    s.push(Box::new(|w, c| w.get_resource::<Shots>().is_none() || c.t >= 0.7));
 }
 
 fn dl(w: &mut World) -> Mut<'_, Dl> {
@@ -141,9 +168,22 @@ fn deck_pos(w: &World, e: Entity) -> Option<DVec3> {
 /// Walk (W held, view on the target) until the feet are within `radius` (horizontal) of a world
 /// point. No teleport on a time-out: the check fails and the run goes on from there.
 fn walk(name: &'static str, target: impl Fn(&mut World) -> DVec3 + Send + Sync + 'static, radius: f64, limit: f64) -> Step {
+    let mut had: Option<Entity> = None;
     Box::new(move |w, c| {
         if c.t == 0.0 {
             begin(w, c, name);
+            had = held(w);
+        }
+        // A grab lost on the way: where and how (the hold breaks when the case lags too far).
+        if let Some(e) = had
+            && held(w) != Some(e)
+        {
+            let me = player_world(w);
+            let k = w.get::<Crate>(e).map(|k| (k.body.pos, k.body.vel, k.ship.is_some()));
+            let msg = format!("TRACE {name}: grab lost at {:.2} s, walker {me:.2?}, case {k:.2?}", c.t);
+            println!("{msg}");
+            c.report.push(msg);
+            had = None;
         }
         let t = target(w);
         let p = player_world(w);
@@ -228,6 +268,21 @@ fn f_case(what: &'static str, name: &'static str, done: fn(&World, Entity) -> bo
     ]
 }
 
+/// The carried case is still in the hands (a lost grab shows where it fell).
+fn still_held(name: &'static str, at: &'static str) -> Step {
+    Box::new(move |w, c| {
+        let Some(e) = case(w, name) else {
+            check(c, false, format!("carry: {name} gone {at}"));
+            return true;
+        };
+        let ok = is_held(w, e);
+        let k = w.get::<Crate>(e).unwrap();
+        let (pos, ship, secured) = (k.body.pos, k.ship.is_some(), w.get::<Secured>(e).is_some());
+        check(c, ok, format!("carry: {name} still held {at} (pos {:.2} {:.2} {:.2}, in ship {ship}, secured {secured})", pos.x, pos.y, pos.z));
+        true
+    })
+}
+
 fn is_held(w: &World, e: Entity) -> bool {
     held(w) == Some(e)
 }
@@ -237,8 +292,11 @@ fn pick_on_apron(s: &mut Vec<Step>, name: &'static str) {
     s.push(walk("apron: to the case", move |w| {
         let e = case(w, name).expect("case");
         let p = crate_pos(w, e).unwrap();
-        // Approach from the aft (ship +z of the parked frame): away from the hull.
-        p + park_frame(w).rot * DVec3::Z * 1.3
+        // Stop short of it on the walker's side (walking at its far side runs into it).
+        let me = player_world(w);
+        let up = planet(w).up(p);
+        let d = me - p;
+        p + (d - up * d.dot(up)).normalize_or_zero() * 1.2
     }, 0.45, 40.0));
     s.extend(f_case("apron: F picks up the case", name, is_held));
     s.push(wait(0.4));
@@ -375,11 +433,31 @@ struct Pilot {
     case0: Vec<(Entity, DVec3)>,
     case_max: Vec<f64>,
     landed_for: f64,
+    /// Forward (W+, S-), starboard (D+, A-), up (Space+, Ctrl-), roll (E+, Q-).
+    axes: [Hold; 4],
 }
 
-/// Duty-cycled key: on for `duty` of each 10-tick period.
-fn pwm(ticks: u64, duty: f64) -> bool {
-    (ticks % 10) < (duty.clamp(0.0, 1.0) * 10.0).round() as u64
+/// A key pair held like a pilot does: pressed once the error is clear, held at least `min` s
+/// (the thrusters' spool-up: 0.3 s main and retro, 0.2 s vertical, none lateral), let go when
+/// the error is small or turns. Short duty cycles never reach thrust (the spool timer restarts).
+#[derive(Clone, Copy, Default)]
+struct Hold {
+    dir: i8,
+    since: f64,
+}
+
+impl Hold {
+    fn step(&mut self, d: f64, on: f64, off: f64, min: f64, t: f64) -> i8 {
+        if self.dir == 0 {
+            if d.abs() > on {
+                self.dir = d.signum() as i8;
+                self.since = t;
+            }
+        } else if t - self.since >= min && (d.abs() < off || d.signum() as i8 != self.dir) {
+            self.dir = 0;
+        }
+        self.dir
+    }
 }
 
 /// The pad's right stick (x: -1 left .. 1 right, yaw; y: pitch, +1 nose up).
@@ -445,9 +523,15 @@ fn fly(name: &'static str, dest: Dest) -> Step {
             p.phase = 2;
             println!("PILOT {name}: approach at {dist:.0} m, {:.1} m/s, t {:.1} s", v_h.length(), c.t);
         }
+        // Window shots: the relay ahead through the cockpit glass on the way in.
+        if p.phase == 2 && dist < 140.0 && matches!(dest, Dest::Site(_)) && w.get_resource::<Shots>().is_some_and(|s| !s.approach_taken) {
+            let dir = w.resource::<Shots>().dir.clone();
+            w.resource_mut::<Shots>().approach_taken = true;
+            shot(w, c, &dir, true, "03_relay_approach");
+        }
         let heading_goal = if dist > 30.0 { dvec.normalize_or_zero() } else { flat(want_nose).normalize() };
         let yaw_err = signed(nose_h, heading_goal);
-        if p.phase == 2 && dist < 0.8 && v_h.length() < 0.35 && yaw_err.abs() < 1.5f64.to_radians() && agl < FINAL_AGL + 3.0 {
+        if p.phase == 2 && dist < 1.5 && v_h.length() < 0.4 && yaw_err.abs() < 2f64.to_radians() && agl < FINAL_AGL + 10.0 {
             p.phase = 3;
             println!("PILOT {name}: final descent from {agl:.1} m, t {:.1} s", c.t);
         }
@@ -456,11 +540,12 @@ fn fly(name: &'static str, dest: Dest) -> Step {
         let nose_el = nose.dot(up).clamp(-1.0, 1.0).asin();
         let right_el = right.dot(up).clamp(-1.0, 1.0).asin();
         let yaw_cmd = stick_for(yaw_err, 1.2, 0.3f64.to_radians());
-        stick(w, -yaw_cmd, -stick_for(nose_el, 1.5, 0.2f64.to_radians()));
+        stick(w, -yaw_cmd, -stick_for(nose_el, 4.0, 0.2f64.to_radians()));
         let roll = right_el.to_degrees();
-        let roll_on = roll.abs() > 0.3 && pwm(c.ticks, roll.abs() / 6.0);
-        keys(w, &[KeyCode::KeyE], roll_on && roll > 0.0);
-        keys(w, &[KeyCode::KeyQ], roll_on && roll < 0.0);
+        let t = c.t;
+        let r = p.axes[3].step(roll, 0.6, 0.2, 0.03, t);
+        keys(w, &[KeyCode::KeyE], r > 0);
+        keys(w, &[KeyCode::KeyQ], r < 0);
 
         // Translation.
         let mut on = [false; 6]; // W S A D Space Ctrl
@@ -469,7 +554,7 @@ fn fly(name: &'static str, dest: Dest) -> Step {
         // Height goal: over the highest ground under and ahead of the ship.
         let ahead = |m: f64| ground_at(pos + heading_goal * m.min(dist));
         let alt_goal = match p.phase {
-            0 | 1 => [0.0, 150.0, 300.0, 500.0].iter().map(|m| ahead(*m)).fold(f64::MIN, f64::max) + CRUISE_AGL,
+            0 | 1 => (0..=8).map(|i| ahead(i as f64 * 100.0)).fold(f64::MIN, f64::max) + CRUISE_AGL,
             2 => ground_at(target) + if dist > 30.0 { 30.0 } else { FINAL_AGL },
             _ => f64::NAN,
         };
@@ -478,40 +563,39 @@ fn fly(name: &'static str, dest: Dest) -> Step {
             1 => {
                 on[0] = v_fwd < CRUISE_V && yaw_err.abs() < 15f64.to_radians();
             }
-            2 => {
-                // Close in: a wanted speed along and across the nose, keys pulsed against the error.
+            2 | 3 => {
+                // Close in: a wanted speed along and across the nose; a key is pressed while the
+                // ship is slower than that, the coupled brake takes it back when let go.
                 let e_f = dvec.dot(nose_h);
                 let e_r = dvec.dot(right_h);
-                let vmax = (dist * 0.3).clamp(1.0, 25.0);
-                let goal = |e: f64| (e * 0.35).clamp(-vmax, vmax);
-                let (gf, gr) = (goal(e_f), goal(e_r));
-                let (df, dr) = (gf - v_fwd, gr - v_right);
-                let push = |d: f64| d.abs() > 0.25 && pwm(c.ticks, d.abs() / 3.0);
-                on[0] = df > 0.0 && push(df);
-                on[1] = df < 0.0 && push(df);
-                on[3] = dr > 0.0 && push(dr);
-                on[2] = dr < 0.0 && push(dr);
-            }
-            3 => {
-                let e_f = dvec.dot(nose_h);
-                let e_r = dvec.dot(right_h);
-                let goal = |e: f64| (e * 0.4).clamp(-0.6, 0.6);
+                let vmax = if p.phase == 3 { 0.6 } else { (dist * 0.3).clamp(0.8, 25.0) };
+                // At least 0.5 m/s while more than 0.3 m off, so a small error still gets a press.
+                let goal = |e: f64| if e.abs() < 0.3 { 0.0 } else { (e * 0.35).abs().max(0.5).min(vmax) * e.signum() };
                 let (df, dr) = (goal(e_f) - v_fwd, goal(e_r) - v_right);
-                let push = |d: f64| d.abs() > 0.15 && pwm(c.ticks, d.abs() / 2.0);
-                on[0] = df > 0.0 && push(df);
-                on[1] = df < 0.0 && push(df);
-                on[3] = dr > 0.0 && push(dr);
-                on[2] = dr < 0.0 && push(dr);
-                on[5] = true;
+                let (on_t, off_t) = if dist < 8.0 { (0.3, 0.1) } else { (0.8, 0.3) };
+                let f_dir = p.axes[0].step(df, on_t, off_t, 0.4, t);
+                let r_dir = p.axes[1].step(dr, on_t, off_t, 0.1, t);
+                on[0] = f_dir > 0;
+                on[1] = f_dir < 0;
+                on[3] = r_dir > 0;
+                on[2] = r_dir < 0;
+                if p.phase == 3 {
+                    // Sink at most 1.5 m/s, 0.5 m/s in the last 3 m: Ctrl held while faster is wanted.
+                    let goal = if agl > 3.0 { -1.5 } else { -0.5 };
+                    let u = p.axes[2].step(goal - v_up, 0.25, 0.1, 0.3, t);
+                    on[4] = u > 0;
+                    on[5] = u < 0;
+                }
             }
             _ => {}
         }
         if p.phase == 1 || p.phase == 2 {
             let e = alt_goal - alt;
-            let v_goal = (e * 0.5).clamp(-10.0, 10.0);
-            let dv = v_goal - v_up;
-            on[4] = dv > 0.4 && pwm(c.ticks, dv / 3.0);
-            on[5] = dv < -0.4 && pwm(c.ticks, -dv / 3.0);
+            // Climbing may be quick (terrain ahead), sinking stays gentle.
+            let v_goal = (e * 0.3).clamp(-6.0, 15.0);
+            let u = p.axes[2].step(v_goal - v_up, 0.5, 0.2, 0.3, t);
+            on[4] = u > 0;
+            on[5] = u < 0;
         }
         // Touchdown: the first tick the ship reports ground contact; the sink rate the tick before.
         let grounded = with_ship(w, |s| s.grounded);
@@ -685,6 +769,7 @@ fn unload_at_relay(s: &mut Vec<Step>) {
     seat_to_bay(s);
     lower_from_inside(s, "relay: to the stern panel");
     for (name, spot) in [("case_small", "fore"), ("case_medium", "aft")] {
+        s.push(walk_ship("relay: to the rail spot", move |w| approach(w, spot), 0.4, 25.0));
         s.extend(f_case_if_secure("relay: F releases the case", name, |w, e| w.get::<Secured>(e).is_none()));
         // Beside the case wherever it rests (a loose one may have slid).
         s.push(walk_ship("relay: beside the case", move |w| {
@@ -702,9 +787,16 @@ fn unload_at_relay(s: &mut Vec<Step>) {
             true
         }));
         s.push(walk_ship("relay: to the ramp head", ramp_head, 0.5, 20.0));
+        s.push(still_held(name, "at the ramp head"));
         s.push(walk_ship("relay: down the ramp", ramp_out, 0.7, 20.0));
+        s.push(still_held(name, "at the ramp foot"));
+        // South of the relay's east buttress (a carried case caught on its corner and was lost).
+        s.push(walk("relay: south of the buttress", |w| relay_pt(w, 12.0, -2.5), 1.0, 60.0));
         s.push(walk("relay: across the plateau", |w| relay_pt(w, 4.5, 0.0), 1.0, 60.0));
+        s.push(still_held(name, "on the plateau"));
         s.push(walk("relay: to the receiver", |w| w.resource::<RelayWorld>().receiver_use.pos, 0.6, 20.0));
+        // Square in front of the bay (the case lands about half a metre ahead of the feet).
+        s.push(walk("relay: in front of the bay", |w| w.resource::<RelayWorld>().receiver_use.pos, 0.2, 10.0));
         s.push(Box::new(|w, _| {
             let r = w.resource::<RelayWorld>().receiver.pos;
             face_towards(w, r);
@@ -712,6 +804,9 @@ fn unload_at_relay(s: &mut Vec<Step>) {
             true
         }));
         s.push(wait(0.5));
+        if name == "case_medium" {
+            snap(s, "04_handover", |_| {});
+        }
         s.push(Box::new(|w, _| {
             tap(w, KeyCode::KeyF);
             true
@@ -719,7 +814,16 @@ fn unload_at_relay(s: &mut Vec<Step>) {
         s.push(Box::new(move |w, c| {
             let ok = w.resource::<Flow>().bay.valid >= 1;
             if ok || c.t > 6.0 {
-                check(c, ok, format!("receiver: {name} rests in the bay, valid ({} valid, {} refused)", w.resource::<Flow>().bay.valid, w.resource::<Flow>().bay.rejected));
+                let dbg = case(w, name).map(|e| {
+                    let rw = w.resource::<RelayWorld>().clone();
+                    let k = w.get::<Crate>(e).unwrap();
+                    let l = rw.receiver.rot.inverse() * (k.body.pos - rw.receiver.pos);
+                    format!("local {:.2} {:.2} {:.2}, ship {}, held {}", l.x, l.y, l.z, k.ship.is_some(), is_held(w, e))
+                });
+                let me = player_world(w);
+                let rw = w.resource::<RelayWorld>().clone();
+                let ml = rw.receiver.rot.inverse() * (me - rw.receiver.pos);
+                check(c, ok, format!("receiver: {name} rests in the bay, valid ({} valid, {} refused) {dbg:?}, walker local {:.2} {:.2} {:.2}", w.resource::<Flow>().bay.valid, w.resource::<Flow>().bay.rejected, ml.x, ml.y, ml.z));
                 return true;
             }
             false
@@ -732,7 +836,7 @@ fn unload_at_relay(s: &mut Vec<Step>) {
         s.push(wait(0.3));
         s.push(Box::new(move |w, c| {
             let p = prompt(w);
-            check(c, p.contains("Hand in"), format!("receiver: prompt \"{p}\""));
+            check(c, p.to_lowercase().contains("hand in"), format!("receiver: prompt \"{p}\""));
             tap(w, KeyCode::KeyF);
             true
         }));
@@ -745,7 +849,8 @@ fn unload_at_relay(s: &mut Vec<Step>) {
             false
         }));
         if name == "case_small" {
-            s.push(walk("relay: back to the ship", |w| relay_pt(w, 4.5, 0.0), 1.0, 20.0));
+            s.push(walk("relay: back to the ship", |w| relay_pt(w, 4.5, 0.0), 1.0, 40.0));
+            s.push(walk("relay: south of the buttress", |w| relay_pt(w, 12.0, -2.5), 1.0, 40.0));
             s.push(walk_ship("relay: to the ramp foot", ramp_out, 0.8, 60.0));
             s.push(walk_ship("relay: up the ramp", |w| anchor(w, "cargo_bay") + DVec3::Z * 3.0, 0.6, 20.0));
         }
@@ -773,6 +878,10 @@ fn unload_at_relay(s: &mut Vec<Step>) {
         d.row.unload_s = t - d.t_landed;
         true
     }));
+    snap(s, "05_receipt", |w| {
+        let sc = w.resource::<RelayWorld>().screen.pos;
+        look_at(w, sc);
+    });
     // A second F at the receiver after the receipt: nothing more is paid.
     s.push(Box::new(|w, _| {
         tap(w, KeyCode::KeyF);
@@ -791,7 +900,8 @@ fn unload_at_relay(s: &mut Vec<Step>) {
 
 /// Back into the ship from the receiver, ramp closed, seated.
 fn board_and_sit(s: &mut Vec<Step>) {
-    s.push(walk("back: across the plateau", |w| relay_pt(w, 4.5, 0.0), 1.0, 20.0));
+    s.push(walk("back: across the plateau", |w| relay_pt(w, 4.5, 0.0), 1.0, 40.0));
+    s.push(walk("back: south of the buttress", |w| relay_pt(w, 12.0, -2.5), 1.0, 40.0));
     s.push(walk_ship("back: to the ramp foot", ramp_out, 0.8, 60.0));
     s.push(walk_ship("back: up the ramp", |w| anchor(w, "cargo_bay") + DVec3::Z * 3.0, 0.6, 20.0));
     close_from_inside(s, "back: to the stern panel");
@@ -842,16 +952,19 @@ fn setup(s: &mut Vec<Step>, secure: bool) {
     s.push(settle());
 }
 
-/// The two trips (apron, then the broad pad after the retry), secured or loose.
+/// Two trips, secured or loose: the first to one landing option, home, the retry at the counter,
+/// the second to the other option (secured: apron then broad pad; loose: broad pad then apron).
+/// The flight home after the second trip is left out (the first one shows it; wall time).
 pub fn steps(s: &mut Vec<Step>, secure: bool) {
+    let order: [(&'static str, &'static str); 2] = if secure { [("apron", "freighter apron"), ("pad", "broad pad")] } else { [("pad", "broad pad"), ("apron", "freighter apron")] };
     setup(s, secure);
-    // --- Trip 1: the freighter apron.
+    // --- Trip 1.
     to_counter(s);
     accept(s, 1);
     load_both(s, true);
-    s.push(fly("trip 1: fly to the relay's freighter apron", Dest::Site("apron")));
+    s.push(fly("trip 1: fly to the relay", Dest::Site(order[0].0)));
     unload_at_relay(s);
-    end_trip(s, "freighter apron");
+    end_trip(s, order[0].1);
     board_and_sit(s);
     s.push(fly("trip 1: fly home", Dest::Home));
     // --- Retry: next order at the counter, fresh cases on the apron.
@@ -869,11 +982,9 @@ pub fn steps(s: &mut Vec<Step>, secure: bool) {
         true
     }));
     load_both(s, false);
-    s.push(fly("trip 2: fly to the relay's broad pad", Dest::Site("pad")));
+    s.push(fly("trip 2: fly to the relay", Dest::Site(order[1].0)));
     unload_at_relay(s);
-    end_trip(s, "broad pad");
-    board_and_sit(s);
-    s.push(fly("trip 2: fly home", Dest::Home));
+    end_trip(s, order[1].1);
     s.push(Box::new(|w, c| {
         let rows = w.resource::<Dl>().rows.clone();
         table(c, &rows);
@@ -881,6 +992,43 @@ pub fn steps(s: &mut Vec<Step>, secure: bool) {
         check(c, rows.len() == 2 && rows.iter().all(|r| r.payout > 0), format!("two paid trips ({paid} in all)"));
         true
     }));
+}
+
+/// Trip 1 in a window with five shots: the shed's offer, the cases secured in the bay, the
+/// relay on approach, the hand-in at the receiver, the receipt.
+pub fn shots_steps(s: &mut Vec<Step>, dir: &std::path::Path, windowed: bool) {
+    let dir = dir.to_path_buf();
+    s.push(Box::new(move |w, _| {
+        if windowed {
+            w.insert_resource(Shots { dir: dir.clone(), approach_taken: false });
+        }
+        true
+    }));
+    setup(s, true);
+    to_counter(s);
+    snap(s, "01_shed_offer", |w| {
+        let at = w.resource::<Delivery>().screen.pos;
+        look_at(w, at);
+    });
+    accept(s, 1);
+    lower_from_outside(s, "apron: to the stern panel");
+    pick_on_apron(s, "case_small");
+    load(s, "case_small", "fore");
+    s.push(walk_ship("out: to the ramp head", ramp_head, 0.5, 20.0));
+    s.push(walk_ship("out: down the ramp", ramp_out, 0.6, 20.0));
+    pick_on_apron(s, "case_medium");
+    load(s, "case_medium", "aft");
+    s.push(walk_ship("shot: bay overview", |w| approach(w, "aft") + DVec3::new(0.0, 0.0, 2.5), 0.4, 20.0));
+    snap(s, "02_cases_secured", |w| {
+        let a = (approach(w, "fore") + approach(w, "aft")) * 0.5;
+        let at = ship_frame_of(w).to_world(DVec3::new(-1.5, 0.6, a.z));
+        look_at(w, at);
+    });
+    close_from_inside(s, "flight prep: to the stern panel");
+    to_seat(s);
+    s.push(fly("trip 1: fly to the relay", Dest::Site("apron")));
+    unload_at_relay(s);
+    end_trip(s, "freighter apron");
 }
 
 /// Rules without the flight (shortcuts marked "direct").

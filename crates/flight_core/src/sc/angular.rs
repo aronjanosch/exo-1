@@ -239,7 +239,13 @@ pub fn step(s: &mut AngularState, f: &StepState, input: &FlightInput, m: &Modes,
             let current = DVec3::new(w.x, w.y, 0.0);
             let current = current * budget.share(hold, current.cross(f.lv));
             let delta = allowed - current;
-            allowed = current + delta * budget.share(budget.limit(priority), delta.cross(f.lv));
+            // Slowing the current turn frees thrust, it never needs any: with the climb at full vertical
+            // thrust the share came out 0 and the lift-off pitch rate was never damped (the ship hovered
+            // tilted and slid on descent, #386).
+            let slows = allowed.length_squared() <= current.length_squared() && allowed.dot(current) >= 0.0;
+            if !slows {
+                allowed = current + delta * budget.share(budget.limit(priority), delta.cross(f.lv));
+            }
         }
         let allowed = wanted.lerp(allowed, m.coupling);
         rate_capped = (allowed - wanted).length_squared() > 1e-18;

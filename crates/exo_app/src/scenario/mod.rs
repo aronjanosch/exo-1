@@ -62,6 +62,7 @@ mod starter_ship_cargo;
 mod starter_ship_cost;
 mod starter_ship_look;
 mod starter_ship_mech;
+mod starter_ship_move;
 mod starter_ship_physics;
 mod starter_ship_routes;
 mod starter_ship_tour;
@@ -608,6 +609,7 @@ pub fn build(name: &str, out_dir: &std::path::Path, windowed: bool, swap_rounds:
         "starter_ship_verify" | "starter_ship_verify_turned" => starter_ship_verify::verify_steps(&mut s),
         "starter_ship_cycles" => starter_ship_verify::cycle_steps(&mut s),
         "starter_ship_routes" => starter_ship_routes::routes_steps(&mut s),
+        "starter_ship_move" => starter_ship_move::steps(&mut s, out_dir),
         "cabin_cost" => starter_ship_cost::cost_steps(&mut s, windowed),
         "starter_ship_tour" => starter_ship_tour::tour_steps(&mut s, out_dir, windowed),
         "walk" => {

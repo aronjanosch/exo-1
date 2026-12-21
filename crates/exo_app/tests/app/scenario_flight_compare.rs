@@ -1,0 +1,15 @@
+//! #381: the same manoeuvres for the Kackfass-1 and the starter-ship freighter (`scenario/flight_compare.rs`).
+use crate::common;
+use exo_app::Options;
+
+#[test]
+fn flight_compare_kackfass_1() {
+    let o = Options { scenario: Some("flight_compare".into()), headless: true, out_dir: common::out_dir("flight-compare-k1"), ..Default::default() };
+    let _ = common::run_scenario(&o);
+}
+
+#[test]
+fn flight_compare_starter_ship() {
+    let o = Options { scenario: Some("flight_compare".into()), trial: Some("starter_ship".into()), headless: true, out_dir: common::out_dir("flight-compare-trial"), ..Default::default() };
+    let _ = common::run_scenario(&o);
+}

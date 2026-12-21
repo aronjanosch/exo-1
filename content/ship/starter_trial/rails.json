@@ -1,0 +1,30 @@
+{
+  "_comment": "Written by art/starter_ship/rails.py (#382): restraint spots of the cargo deck, ship frame, floor points; half = footprint half size x, z (m). The game reads it (starter_ship::cargo) and places rail_spot.glb on each.",
+  "model": "ship/starter_trial/rail_spot.glb",
+  "spots": [
+    {
+      "id": "fore",
+      "centre": [
+        -2.6,
+        1.2,
+        7.0
+      ],
+      "half": [
+        0.7,
+        0.8
+      ]
+    },
+    {
+      "id": "aft",
+      "centre": [
+        -2.6,
+        1.2,
+        9.9
+      ],
+      "half": [
+        0.7,
+        0.8
+      ]
+    }
+  ]
+}

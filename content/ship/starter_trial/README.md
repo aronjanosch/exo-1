@@ -52,7 +52,7 @@ spawns them from their anchors.
 | `ramp_lowered_deg` | `at[0]`: leaf angle below horizontal when lowered | | |
 | `ramp_control_outside`, `ramp_control_inside` | control positions (outside: ground) | facing | |
 | `door_service` | doorway bottom centre (cargo bay to reactor service) | normal, aft | [width, height, thickness] |
-| `clamp` | case restraint, floor point | case front | |
+| `clamp` | the #371 one-case clamp's floor point; not mounted since #382 (deck rails, `rails.json`) | case front | |
 | `window_mess`, `window_bridge` | glass centre | outward | [width, height, 0] |
 | `stair_foot`, `stair_top`, `mess`, `reactor_service`, `cargo_bay` | route waypoints on the floor | walking direction | |
 
@@ -65,3 +65,5 @@ spawns them from their anchors.
 | `helm.glb` | #369 | pilot chair, console, grab rail |
 | `interior.glb` | #370 | dressing, lamps, signs |
 | `interior_colliders.json` | #370 | furniture colliders, same `boxes[]` format |
+| `rails.json`, `rail_spot.glb` | #382 | deck rails: restraint spots (`id`, floor point `centre`, footprint `half` x/z), and the model placed on each spot (flush rails, marks, post with the node `latch`), both from `art/starter_ship/rails.py` |
+| `clamp.glb` | #371 | the one-case clamp study; kept, no longer mounted in the trial |

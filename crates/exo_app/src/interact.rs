@@ -4,7 +4,7 @@ use crate::dev_area::DevBox;
 use crate::controls::{Actions, Bindings, Input, Tap};
 use crate::displays::{ActiveDisplay, DisplayPanel, USE_RANGE};
 use crate::grab::Grab;
-use crate::restraint::{self, CaseLook, SecureRequest, Secured, ShipRestraint};
+use crate::restraint::{self, CaseLook, SecureRequest, Secured, ShipRails, ShipRestraint};
 use crate::home_run::flow::{DeskAction, Flow, FlowRequest, DESK_REACH, RECEIVER_REACH};
 use crate::items::{Items, LooseItem};
 use crate::ship::{helm_of, Helm, Ship};
@@ -177,7 +177,7 @@ pub fn interaction(
     crates: Query<(Entity, &Crate), Without<LooseItem>>,
     mut gp: ResMut<crate::gameplay::Gameplay>,
     (mut active, displays, spatial): (ResMut<ActiveDisplay>, Query<(Entity, &DisplayPanel)>, SpatialQuery),
-    (time, mut items, loose, door, doors): (Res<Time>, ResMut<Items>, Query<(Entity, &Crate, &LooseItem)>, Option<Res<EngineDoor>>, Query<&Position, With<Slab>>),
+    (time, mut items, loose, door, doors, rails): (Res<Time>, ResMut<Items>, Query<(Entity, &Crate, &LooseItem)>, Option<Res<EngineDoor>>, Query<&Position, With<Slab>>, Query<&ShipRails>),
     (boxes, supply, restraints, case_q, mut secure_out, flow, mut flow_out, usables, mut use_out): (Query<(&DevBox, &Position)>, Option<Res<crate::dev_area::extinguisher::Supply>>, Query<&ShipRestraint>, Query<(Option<&CaseLook>, Has<Secured>)>, MessageWriter<SecureRequest>, Option<Res<Flow>>, MessageWriter<FlowRequest>, Query<(Entity, &Usable)>, MessageWriter<UseRequest>),
 ) {
     let Ok(mut pl) = players.single_mut() else { return };
@@ -231,7 +231,26 @@ pub fn interaction(
     });
     let release_err = restraints.iter().next().and_then(|r| restraint::release_verdict(r, actor_local).err());
     let is_secured = |e: Entity| case_q.get(e).is_ok_and(|(_, s)| s);
-    let crate_or_release = |e: Entity, r: Reach| if is_secured(e) { Target::Release(e) } else { Target::Crate(e, r) };
+    // Deck rails (#382): what F would do with a set-down case (secure where it rests) or a secured
+    // one (release), by the pure rules.
+    let rails = rails.get(ship_e).ok();
+    let walker_local = in_own_cabin.then_some(pl.w.pos);
+    let rail_secure = |e: Entity| {
+        let r = rails?;
+        case_q.get(e).ok()?.0?;
+        let (_, c) = crates.get(e).ok()?;
+        Some(restraint::rail_verdict(r, ship_e, e, c, grab.held.is_some_and(|h| h.crate_e == e), actor_local, walker_local, crates.iter()))
+    };
+    let rail_release_err = |e: Entity| rails.zip(crates.get(e).ok()).and_then(|(r, (_, c))| restraint::rail_release_verdict(r, e, c, actor_local).err());
+    let crate_or_release = |e: Entity, r: Reach| {
+        if is_secured(e) {
+            Target::Release(e)
+        } else if matches!(rail_secure(e), Some(Ok(_))) {
+            Target::Secure(e)
+        } else {
+            Target::Crate(e, r)
+        }
+    };
     let panel_offer = if on_foot && grab.held.is_none() { gp.panel_offer() } else { None };
     // The home-run desk and receiver: one F where the crew stands at them, ahead of whatever
     // the view happens to rest on.
@@ -357,7 +376,7 @@ pub fn interaction(
         Some(Target::StandUp) if exit_refused.is_some() => PromptKind::Blocked,
         Some(Target::StandUp | Target::LeavePanel(_)) => PromptKind::Leave,
         Some(Target::SeatLocked) => PromptKind::Blocked,
-        Some(Target::Release(_)) if release_err.is_some() => PromptKind::Blocked,
+        Some(Target::Release(e)) if release_err.is_some() || rail_release_err(*e).is_some() => PromptKind::Blocked,
         Some(Target::Desk(DeskAction::Running { .. } | DeskAction::None)) => PromptKind::Blocked,
         Some(Target::Receiver) if flow.as_deref().is_some_and(|f| !f.bay.job || (f.bay.valid == 0 && f.bay.rejected == 0)) => PromptKind::Blocked,
         Some(Target::Use(e)) if usables.get(*e).is_ok_and(|(_, u)| u.blocked.is_some()) => PromptKind::Blocked,
@@ -436,7 +455,7 @@ pub fn interaction(
                 Target::Desk(_) => p.push_str(&format!(" — {}", display_core::home_run::DISPATCH_TITLE)),
                 _ => {}
             }
-            if matches!(t, Target::Drop(_) | Target::Secure(_)) {
+            if matches!(t, Target::Drop(_)) || matches!(t, Target::Secure(_)) && grab.held.is_some() {
                 p.push_str(&format!("  [{}] throw", key_label(&bindings, Tap::Throw)));
             }
             p
@@ -474,6 +493,11 @@ pub fn interaction(
                     set("Pick up", if case_q.get(*e).is_ok_and(|(l, _)| l.is_some()) { case_name(*e) } else { format!("{size} crate") });
                     if !hands_free(&items, &crates, &table, *e) {
                         note = (format!("▲ Hands full · {drop_key} drop"), Tone::Warn);
+                    } else if let Some(Err(r)) = rail_secure(*e)
+                        && restraint::rail_refusal_in_spot(r)
+                    {
+                        // On a rail spot that cannot lock it: say why (F still picks it up).
+                        note = (format!("▲ {}", restraint::rail_refusal_text(r)), Tone::Warn);
                     }
                 }
                 Target::Crate(e, Reach::Tool) => {
@@ -492,11 +516,16 @@ pub fn interaction(
                 }
                 Target::Secure(e) => {
                     set("Secure", case_name(*e));
-                    note = (format!("{throw_key} throw"), Tone::Normal);
+                    if grab.held.is_some() {
+                        note = (format!("{throw_key} throw"), Tone::Normal);
+                    } else if let Some(r) = rails {
+                        let spot = rail_secure(*e).and_then(|v| v.ok()).map(|a| r.bay.spots[a.spot].id.clone()).unwrap_or_default();
+                        note = (format!("Rail spot {spot}"), Tone::Normal);
+                    }
                 }
                 Target::Release(e) => {
                     set("Release", case_name(*e));
-                    if release_err.is_some() {
+                    if release_err.is_some() || rail_release_err(*e).is_some() {
                         note = ("▲ Too far from the restraint".into(), Tone::Warn);
                     }
                 }

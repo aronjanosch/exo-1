@@ -1,6 +1,7 @@
 //! Ship-wide restraint and fragility (#353): the restraint on the ship that holds one crate,
 //! the impact rule for fragile crates, and the latch model. Cargo code uses this module; it does
-//! not know the trial cases.
+//! not know the trial cases. A ship has either the one-case pocket (`ShipRestraint`, Home Run) or
+//! deck rails with several spots that lock a case where it rests (`ShipRails`, #382).
 use crate::cargo::{Crate, CrateInterp};
 use crate::grab::Grab;
 use crate::ship::Ship;
@@ -9,6 +10,7 @@ use bevy::math::DVec3;
 use bevy::prelude::*;
 use bevy::world_serialization::WorldAssetRoot;
 use grab_core::fragility::{apply_loss, ImpactMeter};
+use grab_core::rails::{DeckCase, Obstacle, RailBay, RailRefusal, RailRelease, RailSecure, SpotState, UnlatchRefusal};
 use grab_core::restraint::{try_release, try_secure, CaseQuery, ReleaseRefusal, Restraint, RestraintState, SecureAction, SecureRefusal};
 use grab_core::GrabConfig;
 
@@ -76,6 +78,9 @@ pub enum SecureResult {
     Released(Entity),
     Refused(Entity, SecureRefusal),
     ReleaseRefused(Entity, ReleaseRefusal),
+    /// Deck rails (#382).
+    RailRefused(Entity, RailRefusal),
+    UnlatchRefused(Entity, UnlatchRefusal),
 }
 
 /// Short reason for the prompt note.
@@ -148,7 +153,7 @@ pub fn release_verdict(r: &ShipRestraint, actor_local: DVec3) -> Result<(), Rele
 
 pub fn plugin(app: &mut App) {
     app.add_message::<SecureRequest>().add_message::<SecureResult>();
-    app.add_systems(FixedUpdate, restraint_step.before(crate::grab::grab_step).in_set(crate::phases::Fx::Cargo));
+    app.add_systems(FixedUpdate, (restraint_step, rails_step).chain().before(crate::grab::grab_step).in_set(crate::phases::Fx::Cargo));
 }
 
 #[allow(clippy::type_complexity, clippy::too_many_arguments)]
@@ -233,6 +238,177 @@ pub fn restraint_step(
     }
 }
 
+
+// ---- Deck rails (#382) ----
+
+/// Deck rails of a ship: several spots, each locking one case where it rests. F at a set-down
+/// case in a free spot secures it, F at a secured case releases it.
+#[derive(Component, Debug)]
+pub struct ShipRails {
+    pub bay: RailBay,
+    /// Model (asset path) placed at every spot's floor point; it carries the node `latch`.
+    pub model: &'static str,
+}
+
+/// On a case locked by the rails: which spot holds it (index into `ShipRails::bay.spots`, and its
+/// id). Comes and goes with `Secured`. Delivery and reports read "case X secured at spot Y" here.
+#[derive(Component, Clone, Debug, PartialEq, Eq)]
+pub struct SecuredAt {
+    pub spot: usize,
+    pub id: String,
+}
+
+/// Half size of the walker as a box for the rails' overlap test (capsule radius 0.35, 1.8 m tall).
+const WALKER_HALF: f64 = 0.35;
+const WALKER_HEIGHT: f64 = 1.8;
+
+/// Everything the squared-up case must not touch: the other cabin crates of this ship and the walker.
+pub fn rail_obstacles<'a>(ship: Entity, case: Entity, walker_local: Option<DVec3>, others: impl Iterator<Item = (Entity, &'a Crate)>) -> Vec<Obstacle> {
+    let mut v: Vec<Obstacle> = others.filter(|(o, c)| *o != case && c.ship == Some(ship) && !c.item).map(|(_, c)| Obstacle::of_box(c.body.pos, c.body.forward, c.body.up, c.body.half)).collect();
+    if let Some(w) = walker_local {
+        v.push(Obstacle { min: w - DVec3::new(WALKER_HALF, 0.0, WALKER_HALF), max: w + DVec3::new(WALKER_HALF, WALKER_HEIGHT, WALKER_HALF) });
+    }
+    v
+}
+
+/// What F at this (not held) case would do with the rails now.
+#[allow(clippy::too_many_arguments)]
+pub fn rail_verdict<'a>(r: &ShipRails, ship: Entity, e: Entity, c: &Crate, held: bool, actor_local: DVec3, walker_local: Option<DVec3>, others: impl Iterator<Item = (Entity, &'a Crate)>) -> Result<RailSecure, RailRefusal> {
+    let case = DeckCase { key: e.to_bits(), in_ship: c.ship == Some(ship), held, pos: c.body.pos, forward: c.body.forward, up: c.body.up, half: c.body.half, vel: c.body.vel };
+    r.bay.try_secure(case, actor_local, &rail_obstacles(ship, e, walker_local, others))
+}
+
+pub fn rail_release_verdict(r: &ShipRails, e: Entity, c: &Crate, actor_local: DVec3) -> Result<RailRelease, UnlatchRefusal> {
+    r.bay.try_release(e.to_bits(), c.body.pos, actor_local)
+}
+
+/// Short reason for the prompt note.
+pub fn rail_refusal_text(r: RailRefusal) -> &'static str {
+    match r {
+        RailRefusal::NotInThisShip => "Not in this ship",
+        RailRefusal::InHands => "Set it down on a rail spot first",
+        RailRefusal::AlreadySecured => "Already secured",
+        RailRefusal::Moving => "Still moving",
+        RailRefusal::NotOnDeck => "Stand it upright on the deck",
+        RailRefusal::NoSpot => "Not on a rail spot",
+        RailRefusal::Occupied => "Spot taken",
+        RailRefusal::JustReleased => "Just released",
+        RailRefusal::TooBig => "Too big for the spot",
+        RailRefusal::TooFarOff => "Push it further onto the spot",
+        RailRefusal::OutOfReach => "Too far away",
+        RailRefusal::Blocked => "Something is in the way",
+    }
+}
+
+/// Refusals that mean "the case stands in a spot, but not like this": worth a note on the prompt.
+pub fn rail_refusal_in_spot(r: RailRefusal) -> bool {
+    matches!(r, RailRefusal::Occupied | RailRefusal::TooBig | RailRefusal::TooFarOff | RailRefusal::Blocked | RailRefusal::NotOnDeck)
+}
+
+#[allow(clippy::type_complexity)]
+pub fn rails_step(
+    mut commands: Commands,
+    mut requests: MessageReader<SecureRequest>,
+    mut results: MessageWriter<SecureResult>,
+    grab: Res<Grab>,
+    players: Query<&Player>,
+    mut ships: Query<(Entity, &mut ShipRails), With<Ship>>,
+    mut crates: Query<(Entity, &mut Crate, &mut CrateInterp, Option<&mut Fragile>)>,
+) {
+    let Some((ship_e, mut rails)) = ships.iter_mut().next() else { return };
+    let Ok(pl) = players.single() else { return };
+    let walker = (pl.ship == Some(ship_e)).then_some(pl.w.pos);
+    let actor = walker.unwrap_or(DVec3::splat(f64::INFINITY));
+    let held = grab.held.map(|h| h.crate_e);
+    for req in requests.read().copied().collect::<Vec<_>>() {
+        match req {
+            SecureRequest::Secure(e) => {
+                let verdict = {
+                    let Ok((_, c, ..)) = crates.get(e) else { continue };
+                    rail_verdict(&rails, ship_e, e, c, held == Some(e), actor, walker, crates.iter().map(|(o, c, ..)| (o, c)))
+                };
+                let a = match verdict {
+                    Err(r) => {
+                        results.write(SecureResult::RailRefused(e, r));
+                        continue;
+                    }
+                    Ok(a) => a,
+                };
+                if !rails.bay.apply_secure(&a) {
+                    continue;
+                }
+                let Ok((_, mut c, mut interp, frag)) = crates.get_mut(e) else { continue };
+                c.body.pos = a.pos;
+                c.body.forward = a.forward;
+                c.body.up = DVec3::Y;
+                c.body.vel = a.vel_local;
+                c.body.impact = 0.0;
+                c.body.asleep = true;
+                c.push = DVec3::ZERO;
+                c.turn = 0.0;
+                c.locked = true;
+                // The squaring-up is a small, deliberate move: no interpolation across it.
+                let pose = (c.body.pos, c.body.rot());
+                interp.prev = pose;
+                interp.curr = pose;
+                if let Some(mut f) = frag {
+                    f.0.note_frame_change();
+                }
+                let id = rails.bay.spots[a.spot].id.clone();
+                commands.entity(e).insert((Secured, SecuredAt { spot: a.spot, id }));
+                results.write(SecureResult::Secured(e));
+            }
+            SecureRequest::Release(e) => {
+                let verdict = {
+                    let Ok((_, c, ..)) = crates.get(e) else { continue };
+                    rail_release_verdict(&rails, e, c, actor)
+                };
+                let r = match verdict {
+                    Err(r) => {
+                        results.write(SecureResult::UnlatchRefused(e, r));
+                        continue;
+                    }
+                    Ok(r) => r,
+                };
+                if !rails.bay.apply_release(&r) {
+                    continue;
+                }
+                let Ok((_, mut c, _, frag)) = crates.get_mut(e) else { continue };
+                c.body.vel = r.vel_local;
+                c.body.asleep = true;
+                c.locked = false;
+                if let Some(mut f) = frag {
+                    f.0.note_frame_change();
+                }
+                commands.entity(e).remove::<(Secured, SecuredAt)>();
+                results.write(SecureResult::Released(e));
+            }
+        }
+    }
+    // Housekeeping: a just-released case that was lifted or left its spot frees the spot for F
+    // again; a secured case that is gone (or not in this ship any more) frees its spot.
+    for i in 0..rails.bay.state.len() {
+        match rails.bay.state[i] {
+            SpotState::Released(k) => {
+                let e = Entity::from_bits(k);
+                let moved = held == Some(e) || crates.get(e).map_or(true, |(_, c, ..)| c.ship != Some(ship_e) || !rails.bay.spots[i].contains(c.body.pos));
+                if moved {
+                    rails.bay.note_moved(k);
+                }
+            }
+            SpotState::Secured(k) => {
+                let e = Entity::from_bits(k);
+                if crates.get(e).map_or(true, |(_, c, ..)| c.ship != Some(ship_e)) {
+                    rails.bay.forget(k);
+                    if let Ok(mut ec) = commands.get_entity(e) {
+                        ec.remove::<(Secured, SecuredAt)>();
+                    }
+                }
+            }
+            SpotState::Free => {}
+        }
+    }
+}
 
 // ---- Visuals (window only) ----
 

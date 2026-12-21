@@ -14,9 +14,15 @@ fn starter_ship_helm_sit_fly_stand_in_flight_and_reseat() {
 }
 
 #[test]
-fn starter_ship_cargo_same_case_apron_clamp_flight_and_back() {
+fn starter_ship_cargo_same_case_apron_rails_flight_and_back() {
     let o = Options { scenario: Some("starter_ship_cargo".into()), trial: Some("starter_ship".into()), headless: true, out_dir: common::out_dir("starter-ship-cargo"), ..Default::default() };
     let _ = common::run_scenario(&o);
+}
+
+/// #382: both cases loose, then both secured on the deck rails, through the same flight.
+#[test]
+fn starter_ship_rails_loose_vs_secured_same_flight() {
+    let _ = common::run_scenario(&starter("starter_ship_rails", "starter-ship-rails"));
 }
 
 #[test]

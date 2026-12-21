@@ -114,6 +114,9 @@ pub struct Options {
     pub perf: Option<perf::PerfOptions>,
     pub tuning_dir: Option<PathBuf>,
     pub settings_dir: Option<PathBuf>,
+    /// `--profile=<dir>`: a player's saves (`<dir>/saves`) and settings (`<dir>/settings`) live
+    /// there instead of beside the game, e.g. an empty profile for a playtest (#375).
+    pub profile: Option<PathBuf>,
     pub force_menu: bool,
     /// `--swap-rounds=<n>`: planet swaps by warp in the `swap` scenario (default and least 3).
     pub swap_rounds: usize,
@@ -155,6 +158,7 @@ impl Default for Options {
             perf: None,
             tuning_dir: None,
             settings_dir: None,
+            profile: None,
             force_menu: false,
             swap_rounds: 3,
             dev_area: false,
@@ -191,6 +195,7 @@ impl Options {
                 "--record" => o.record = Some(PathBuf::from(v)),
                 "--tuning-dir" => o.tuning_dir = Some(PathBuf::from(v)),
                 "--settings-dir" => o.settings_dir = Some(PathBuf::from(v)),
+                "--profile" => o.profile = Some(PathBuf::from(v)),
                 "--menu" => o.force_menu = true,
                 "--perf" => o.perf = Some(o.perf.take().unwrap_or_default()),
                 "--system-seed" => o.system_seed = Some(v.parse().expect("system-seed")),
@@ -226,6 +231,9 @@ impl Options {
             }
         }
         o.net = net_live::NetConfig::parse(&net_args);
+        if let Some(p) = &o.profile && o.settings_dir.is_none() {
+            o.settings_dir = Some(p.join("settings"));
+        }
         if matches!(o.scenario.as_deref(), Some("dev_area" | "displays" | "items" | "health")) && o.start.is_none() {
             o.start = Some(dev_area::PLACE.into());
         }
@@ -333,7 +341,11 @@ pub fn content_files(sub: &str) -> Vec<content_core::File> {
 /// the output. A trial gets a subfolder of its own: it raises content flags that must never be
 /// loaded into a normal game, nor a normal save into the trial.
 pub fn save_dir(o: &Options, player_run: bool) -> std::path::PathBuf {
-    let base = if player_run { savefile::SaveDir::default_dir() } else { o.out_dir.join("saves") };
+    let base = match &o.profile {
+        _ if !player_run => o.out_dir.join("saves"),
+        Some(p) => p.join("saves"),
+        None => savefile::SaveDir::default_dir(),
+    };
     match o.trial.as_deref() {
         Some(t) => base.join(format!("trial-{t}")),
         None => base,
@@ -491,8 +503,9 @@ pub fn build_app(o: &Options) -> App {
     savefile::plugin(&mut app, save_dir(o, player_run), player_run);
     app.add_plugins((flight_events::plugin, map::plugin, help::plugin, dev::plugin));
     // Scenarios start with the licences earned (their pilots are not the examinees), except the
-    // one about the licence itself and the dev menu's, which grants them.
-    if o.scenario.as_deref().is_some_and(|n| n != "licence" && n != "dev-menu") {
+    // one about the licence itself, the dev menu's, which grants them, and the starter trial's
+    // access run, which takes the player's path (#375).
+    if o.scenario.as_deref().is_some_and(|n| n != "licence" && n != "dev-menu" && n != "starter_ship_access") {
         app.add_systems(Startup, gameplay::grant_starting_licences);
     }
     if let Some(name) = &o.scenario {
@@ -570,6 +583,10 @@ mod option_tests {
         let trial = save_dir(&parse(&["--trial=home_run"]), true);
         assert_ne!(normal, trial);
         assert_eq!(trial, normal.join("trial-home_run"));
+        // A profile folder holds the player's saves and settings, the trial's in its subfolder.
+        let p = parse(&["--trial=starter_ship", "--profile=/x/empty"]);
+        assert_eq!(save_dir(&p, true), std::path::Path::new("/x/empty/saves/trial-starter_ship"));
+        assert_eq!(p.settings_dir.as_deref(), Some(std::path::Path::new("/x/empty/settings")));
         let scripted_normal = save_dir(&parse(&["--scenario=full"]), false);
         let scripted_trial = save_dir(&parse(&["--trial=home_run", "--scenario=home_run"]), false);
         assert_ne!(scripted_normal, scripted_trial);

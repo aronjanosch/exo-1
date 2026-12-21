@@ -126,6 +126,10 @@ pub struct Gameplay {
     pub trial_mode: bool,
     /// Trial jobs that ended since the flow last looked (job, how it ended).
     pub trial_ended: Vec<(JobId, JobState)>,
+    /// The starter-ship trial runs (#375): its helm is lent without the flight licence and the
+    /// older jobs (courier, school, wholesale) are not part of it. Never saved: the licence track
+    /// stays as it was, so no save carries a licence out of the trial.
+    pub starter_trial: bool,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -190,7 +194,7 @@ impl Gameplay {
         }
         let progress = Progress::new(&kernel);
         let jobs = Jobs::default();
-        let mut g = Gameplay { kernel, jobs_content, text, picker: Picker::new(NEW_GAME_SEED), notices: NoticeQueue::default(), shown: Vec::new(), progress, jobs, dedup: Dedup::default(), seq: 0, next_crate: 1, pads: Vec::new(), pads_for: None, queue: Vec::new(), log: Vec::new(), readout: String::new(), clock: 0.0, panel: None, tracked: None, briefings: Default::default(), abandon_asked: None, arrow: None, nav_hidden: false, seed: NEW_GAME_SEED, save_wanted: false, trial_mode: false, trial_ended: Vec::new() };
+        let mut g = Gameplay { kernel, jobs_content, text, picker: Picker::new(NEW_GAME_SEED), notices: NoticeQueue::default(), shown: Vec::new(), progress, jobs, dedup: Dedup::default(), seq: 0, next_crate: 1, pads: Vec::new(), pads_for: None, queue: Vec::new(), log: Vec::new(), readout: String::new(), clock: 0.0, panel: None, tracked: None, briefings: Default::default(), abandon_asked: None, arrow: None, nav_hidden: false, seed: NEW_GAME_SEED, save_wanted: false, trial_mode: false, trial_ended: Vec::new(), starter_trial: false };
         g.refresh_offers();
         g
     }
@@ -228,8 +232,29 @@ impl Gameplay {
         if self.trial_mode {
             self.raise_trial_flag();
         }
+        if self.starter_trial {
+            self.leave_out_older_jobs();
+        }
         self.refresh_offers();
         Ok(())
+    }
+
+    /// The starter-ship trial (#375) lends its one ship: the helm needs no licence and no exam,
+    /// and the older jobs are neither offered nor carried in from a returning trial save (an
+    /// earlier build offered them here; their counters and cues led away from the ship).
+    pub fn enter_starter_trial(&mut self) {
+        self.starter_trial = true;
+        self.leave_out_older_jobs();
+    }
+
+    fn leave_out_older_jobs(&mut self) {
+        let n = self.jobs.all().count();
+        if n > 0 {
+            self.jobs = Jobs::default();
+            self.tracked = None;
+            self.briefings.clear();
+            self.note(format!("starter trial: {n} older jobs left out"));
+        }
     }
 
     /// The trial's content (giver `drip_dispatch`, template `relay_instrument`) is offered only while this flag is raised;
@@ -276,6 +301,9 @@ impl Gameplay {
 
     /// active, and none for a once-only job that was completed. (No board yet.)
     pub fn refresh_offers(&mut self) {
+        if self.starter_trial {
+            return;
+        }
         let ids: Vec<_> = self.jobs_content.templates.values().filter(|t| t.record.giver.is_some()).map(|t| t.record.id.clone()).collect();
         for id in ids {
             let t = &self.jobs_content.templates[&id].record;
@@ -354,10 +382,12 @@ impl Gameplay {
         self.panel = Some(Panel { giver, page: 0 });
     }
 
-    /// its exam (the exam lends the ship). Without any such licence in the data, always.
+    /// its exam (the exam lends the ship). Without any such licence in the data, always; in the
+    /// starter-ship trial, which lends its ship, always.
     pub fn may_pilot(&self, who: ClientId) -> bool {
         let needed = self.jobs_content.licences_allowing("pilot_ship");
-        needed.is_empty()
+        self.starter_trial
+            || needed.is_empty()
             || needed.iter().any(|l| {
                 self.progress.value(&self.kernel, &l.track, Some(who)).is_some_and(|v| v >= 1) || self.jobs.active().any(|j| j.accepted_by == Some(who) && j.template == l.exam)
             })

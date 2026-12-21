@@ -54,7 +54,7 @@ impl Plugin for StarterShipPlugin {
         let geo = Geometry::load();
         println!("starter_ship: geometry '{}' with {} boxes, {} volumes, {} anchors", geo.source, geo.boxes.len(), geo.volumes.len(), geo.anchors.len());
         app.insert_resource(StarterShip { geo, airborne: self.airborne, ship: None, heading_deg: self.heading_deg });
-        app.add_systems(Startup, spawn);
+        app.add_systems(Startup, (spawn, |mut gp: ResMut<crate::gameplay::Gameplay>| gp.enter_starter_trial()));
         app.add_plugins(helm::plugin);
         cargo::plugin(app);
         app.add_plugins(mechanisms::plugin);

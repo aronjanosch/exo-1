@@ -76,18 +76,21 @@ fn case_f(s: &mut Vec<Step>, what: &'static str, pick: bool) {
         true
     }));
     s.push(wait(1.0));
-    s.push(Box::new(move |w, c| {
-        if pick && held(w).is_none() {
-            note(c, format!("TOUR {what}: first F did not pick it up (prompt \"{}\"), one more F", super::cargo::prompt(w)));
-            if let Some(e) = small_case(w) {
-                let at = crate_world_pos(w, e);
-                look_at(w, at);
+    // A case resting on a rail spot (#382) may take three F: secure, release, pick up.
+    for _ in 0..2 {
+        s.push(Box::new(move |w, c| {
+            if pick && held(w).is_none() {
+                note(c, format!("TOUR {what}: F did not pick it up (prompt \"{}\"), one more F", super::cargo::prompt(w)));
+                if let Some(e) = small_case(w) {
+                    let at = crate_world_pos(w, e);
+                    look_at(w, at);
+                }
+                tap(w, KeyCode::KeyF);
             }
-            tap(w, KeyCode::KeyF);
-        }
-        true
-    }));
-    s.push(wait(1.0));
+            true
+        }));
+        s.push(wait(1.0));
+    }
     s.push(Box::new(move |w, c| {
         with_player(w, |p| p.pitch = 0.0);
         let h = held(w).is_some();

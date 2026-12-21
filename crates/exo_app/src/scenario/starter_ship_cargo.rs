@@ -1,22 +1,24 @@
-//! `starter_ship_cargo` (#371): one case the whole way. Pick up the small case on the apron, carry it
-//! up the ramp, up the stair and back down, secure it in the bay's clamp, load the medium case as the
-//! loose control (the clamp refuses it), fly (lift-off, run and hard brake both ways, roll), measure
-//! both cases' displacement against the deck, land, release (and once more: a duplicate release),
-//! carry it out onto the ground, carry it back in and secure it again.
+//! `starter_ship_cargo` (#371, #382): one case the whole way. Pick up the small case on the apron, carry
+//! it up the ramp, up the stair and back down, set it down on the fore rail spot and secure it there
+//! (F at the case), load the medium case as the loose control (set down in the occupied fore spot:
+//! refused, it stays loose and available), fly (lift-off, run and hard brake both ways, roll),
+//! measure both cases' displacement against the deck, land, release (and once more: a duplicate
+//! release), carry it out onto the ground, carry it back in and secure it again; then the medium
+//! case goes onto the aft spot, so both are secured at the same time.
 //!
 //! Every action goes through `Controls` (keys held, F taps, the view turned at a target) unless a
 //! line says "direct": then the step writes a message or state itself, and the report says so.
 //! A per-tick tracker follows the small case: same entity, finite pose and condition, no second
-//! crate, no jump between ticks beyond what its velocity explains (secure and release snap it into
-//! and out of the clamp's pose on purpose and are not counted), and which frame it is in.
+//! crate, no jump between ticks beyond what its velocity explains (securing squares it up on its
+//! rail spot by up to 0.15 m on purpose; that tick is not counted), and which frame it is in.
 use super::cargo::{held, look_at};
 use super::starter_ship::{anchor, feet_local};
 use super::*;
 use crate::cargo::Crate;
-use crate::restraint::{SecureRequest, Secured, ShipRestraint};
+use crate::restraint::{SecureRequest, Secured, SecuredAt, ShipRails};
 use crate::starter_ship::cargo::TrialCase;
 use crate::starter_ship::StarterShip;
-use grab_core::restraint::RestraintState;
+use grab_core::rails::SpotState;
 
 fn case_e(w: &mut World, name: &str) -> Option<Entity> {
     w.query::<(Entity, &TrialCase)>().iter(w).find(|(_, t)| t.0 == name).map(|(e, _)| e)
@@ -30,8 +32,12 @@ fn cargo_count(w: &mut World) -> usize {
     w.query::<&Crate>().iter(w).filter(|c| !c.item).count()
 }
 
-fn restraint(w: &mut World) -> RestraintState {
-    w.query::<&ShipRestraint>().iter(w).next().map(|r| r.state).expect("the trial ship has a clamp")
+fn spots(w: &mut World) -> Vec<SpotState> {
+    w.query::<&ShipRails>().iter(w).next().map(|r| r.bay.state.clone()).expect("the trial ship has deck rails")
+}
+
+fn spot_id(w: &World, e: Entity) -> Option<String> {
+    w.get::<SecuredAt>(e).map(|s| s.id.clone())
 }
 
 fn secured(w: &World, e: Entity) -> bool {
@@ -54,7 +60,7 @@ fn deck_pos(w: &World, e: Entity) -> Option<DVec3> {
 }
 
 /// The per-tick tracker of the small case (see the module comment). `c.v["snap"]` set: this tick may
-/// move it into or out of the clamp pose.
+/// square it up on a rail spot (secure moves it up to 0.15 m on purpose).
 fn track(w: &mut World, c: &mut Ctx) {
     let Some(&bits) = c.v.get("small") else { return };
     let e = Entity::from_bits(bits as u64);
@@ -152,7 +158,7 @@ fn step(f: impl FnMut(&mut World, &mut Ctx) -> bool + Send + Sync + 'static) -> 
 }
 
 /// Looks at case `k` and taps F; polls until `done` holds (or 3 s), then checks it. `snap` lets
-/// the tracker skip the tick that moves the case into or out of the clamp.
+/// the tracker skip the tick that squares the case up on a rail spot.
 fn f_on(k: &'static str, what: &'static str, snap: bool, done: fn(&World, Entity) -> bool) -> Vec<Step> {
     vec![
         step(move |w, c| {
@@ -199,16 +205,49 @@ fn ramp_out(w: &World) -> DVec3 {
     h.at + h.forward * (h.size.y + 4.0) - DVec3::Y * h.at.y
 }
 
-/// Where the walker stands to work the clamp: 1.3 m out from the pocket along its forward.
-fn clamp_spot(w: &World) -> DVec3 {
-    let a = w.resource::<StarterShip>().geo.anchor("clamp");
-    a.at + a.forward * 1.3
+/// Floor point at the middle of rail spot `id`.
+fn rail_spot(w: &mut World, id: &str) -> DVec3 {
+    w.query::<&ShipRails>().iter(w).next().and_then(|r| r.bay.spots.iter().find(|s| s.id == id).map(|s| s.floor())).expect("rail spot")
 }
 
-fn look_at_clamp(w: &mut World) {
-    let pose = w.query::<&ShipRestraint>().iter(w).next().unwrap().def.pose;
-    let f = ship_frame_of(w);
-    look_at(w, f.to_world(pose));
+/// Where the walker stands to set a case down on spot `id`: just inside its inboard edge, `dz`
+/// along the rail from its middle.
+fn approach(id: &'static str, dz: f64) -> impl Fn(&World) -> DVec3 + Send + Sync + 'static {
+    move |w| {
+        let r = w.entity(w.resource::<StarterShip>().ship.unwrap()).get::<ShipRails>().unwrap();
+        let s = r.bay.spots.iter().find(|s| s.id == id).unwrap();
+        // Inside the footprint's inboard edge: a set-down case lands about 0.4 m ahead of the feet.
+        s.floor() + DVec3::new(s.half[0] - 0.1, 0.0, dz)
+    }
+}
+
+/// Look at the deck point `dz` along spot `id` from its middle, `up` above the floor, then F (set
+/// down the held case); polls until the case rests.
+fn set_down_on(id: &'static str, dz: f64, k: &'static str, what: &'static str) -> Vec<Step> {
+    vec![
+        step(move |w, _| {
+            let at = rail_spot(w, id) + DVec3::new(0.0, 0.35, dz);
+            let f = ship_frame_of(w);
+            look_at(w, f.to_world(at));
+            true
+        }),
+        wait_t(0.4),
+        step(|w, _| {
+            tap(w, KeyCode::KeyF);
+            true
+        }),
+        step(move |w, c| {
+            let e = eb(c, k);
+            let rest = w.get::<Crate>(e).is_some_and(|c| c.body.asleep && c.ship.is_some());
+            if rest && c.t > 0.5 || c.t > 5.0 {
+                let p = deck_pos(w, e).unwrap_or(DVec3::NAN);
+                let inside = w.query::<&ShipRails>().iter(w).next().is_some_and(|r| r.bay.spots.iter().any(|s| s.id == id && s.contains(p)));
+                check(c, rest && held(w).is_none() && inside, format!("{what}: set down at rest inside spot {id} at ({:.2}, {:.2}, {:.2})", p.x, p.y, p.z));
+                return true;
+            }
+            false
+        }),
+    ]
 }
 
 fn ship_agl(w: &mut World) -> f64 {
@@ -297,7 +336,7 @@ fn snap(dir: &std::path::Path, windowed: bool, tag: &'static str) -> Step {
 pub fn steps(s: &mut Vec<Step>, dir: &std::path::Path, windowed: bool) {
     // Window runs give the renderer a moment after each view change before the picture.
     let pause = if windowed { 1.5 } else { 0.0 };
-    // --- Setup: the two apron cases and the clamp.
+    // --- Setup: the two apron cases and the deck rails.
     s.push(Box::new(|w, c| {
         let (sm, md) = (case_e(w, "case_small"), case_e(w, "case_medium"));
         let ok = sm.is_some() && md.is_some();
@@ -305,12 +344,10 @@ pub fn steps(s: &mut Vec<Step>, dir: &std::path::Path, windowed: bool) {
         let (Some(sm), Some(md)) = (sm, md) else { return true };
         c.v.insert("small", sm.to_bits() as f64);
         c.v.insert("medium", md.to_bits() as f64);
-        let r = w.query::<&ShipRestraint>().iter(w).next().map(|r| r.def);
-        let a = w.resource::<StarterShip>().geo.anchor("clamp");
-        let at_anchor = r.is_some_and(|d| d.floor().distance(a.at) < 1e-9);
+        let n_spots = w.query::<&ShipRails>().iter(w).next().map_or(0, |r| r.bay.spots.len());
         let n = cargo_count(w);
         let outside = [sm, md].iter().all(|e| w.get::<Crate>(*e).is_some_and(|c| c.ship.is_none()));
-        check(c, at_anchor && n == 2 && outside, format!("setup: one clamp at the manifest anchor {at_anchor}, {n} crates, both outside {outside}"));
+        check(c, n_spots == 2 && n == 2 && outside, format!("setup: deck rails with {n_spots} spots, {n} crates, both outside {outside}"));
         c.v.insert("cond0", w.get::<Crate>(sm).unwrap().condition);
         true
     }));
@@ -374,19 +411,24 @@ pub fn steps(s: &mut Vec<Step>, dir: &std::path::Path, windowed: bool) {
         check(c, is_held(w, e) && (feet.y - geo.lower_deck).abs() < 0.2 && y > geo.lower_deck && y < geo.main_deck, format!("stair: carried back down to the lower deck (feet y {:.2}, case y {y:.2})", feet.y));
         true
     }));
-    // --- Secure it in the clamp (F).
-    // Round the stair's foot (its rail closes the side toward the clamp).
+    // --- Set it down on the fore rail spot (F), then secure it where it rests (F at the case).
+    // Round the stair's foot (its rail closes the side toward the spots).
     s.push(walk_to("carry: back into the bay's middle", |w| anchor(w, "cargo_bay") + DVec3::Z * 3.0, 0.6, 15.0));
-    s.push(walk_to("carry: to the clamp", clamp_spot, 0.35, 20.0));
-    s.push(step(|w, _| {
-        look_at_clamp(w);
+    s.push(walk_to("carry: to the fore spot", approach("fore", -0.4), 0.3, 20.0));
+    s.extend(set_down_on("fore", -0.45, "small", "rails: the small case"));
+    s.push(step(|w, c| {
+        let e = eb(c, "small");
+        let p = deck_pos(w, e).unwrap_or(DVec3::NAN);
+        let f = ship_frame_of(w);
+        look_at(w, f.to_world(p));
+        c.p.insert("small_rest", p);
         true
     }));
     s.push(wait_t(0.3));
     s.push(step(|w, c| {
         let tgt = w.resource::<crate::interact::Interaction>().target.clone();
         let e = eb(c, "small");
-        check(c, tgt == Some(crate::interact::Target::Secure(e)), format!("clamp: F would secure the small case (prompt \"{}\")", prompt(w)));
+        check(c, tgt == Some(crate::interact::Target::Secure(e)), format!("rails: F at the set-down case would secure it (prompt \"{}\")", prompt(w)));
         c.v.insert("snap", 1.0);
         tap(w, KeyCode::KeyF);
         true
@@ -395,10 +437,9 @@ pub fn steps(s: &mut Vec<Step>, dir: &std::path::Path, windowed: bool) {
         let e = eb(c, "small");
         let ok = secured(w, e);
         if ok || c.t > 3.0 {
-            let st = restraint(w);
-            let pose = w.query::<&ShipRestraint>().iter(w).next().unwrap().def.pose;
-            let at = deck_pos(w, e).map_or(f64::INFINITY, |p| p.distance(pose));
-            check(c, ok && st == RestraintState::Secured(e.to_bits()) && held(w).is_none() && at < 1e-6, format!("clamp: secured after {:.2} s, case in the clamp pose ({:.1} mm off), hands free", c.t, at * 1e3));
+            let st = spots(w);
+            let shift = deck_pos(w, e).map_or(f64::INFINITY, |p| p.distance(c.p["small_rest"]));
+            check(c, ok && spot_id(w, e).as_deref() == Some("fore") && st[0] == SpotState::Secured(e.to_bits()) && held(w).is_none() && shift <= 0.15 + 1e-6, format!("rails: secured on the fore spot after {:.2} s where it rested ({:.1} mm squaring-up), hands free", c.t, shift * 1e3));
             c.v.insert("snap", 0.0);
             return true;
         }
@@ -406,15 +447,17 @@ pub fn steps(s: &mut Vec<Step>, dir: &std::path::Path, windowed: bool) {
     }));
 
     s.push(wait_t(pause));
-    s.push(snap(dir, windowed, "clamp-locked-close"));
+    s.push(snap(dir, windowed, "rails-fore-secured-close"));
     s.push(walk_to("view: to the ramp head", |w| { let h = w.resource::<StarterShip>().geo.anchor("ramp_hinge"); h.at - h.forward * 0.6 }, 0.4, 20.0));
-    s.push(step(|w, _| {
-        look_at_clamp(w);
+    s.push(step(|w, c| {
+        let p = deck_pos(w, eb(c, "small")).unwrap();
+        let f = ship_frame_of(w);
+        look_at(w, f.to_world(p));
         true
     }));
     s.push(wait_t(pause));
-    s.push(snap(dir, windowed, "clamp-locked-from-ramp-head"));
-    // --- The medium case: the loose control. Carry it in; the occupied clamp refuses it.
+    s.push(snap(dir, windowed, "rails-from-ramp-head-fore-secured-aft-open"));
+    // --- The medium case: the loose control. Carry it in and set it down in the occupied fore spot.
     s.push(walk_to("out for the medium case: ramp head", |w| { let h = w.resource::<StarterShip>().geo.anchor("ramp_hinge"); h.at - h.forward * 1.0 }, 0.5, 20.0));
     s.push(walk_to("down the ramp", ramp_out, 0.6, 20.0));
     s.push(walk_to("apron: to the medium case", |w| anchor(w, "case_medium") + DVec3::Z * 1.6, 0.4, 20.0));
@@ -422,9 +465,21 @@ pub fn steps(s: &mut Vec<Step>, dir: &std::path::Path, windowed: bool) {
     s.push(wait_t(0.5));
     s.push(walk_to("medium: to the ramp foot", ramp_foot, 0.6, 25.0));
     s.push(walk_to("medium: up the ramp into the bay", |w| anchor(w, "cargo_bay") + DVec3::Z * 3.0, 0.6, 25.0));
-    s.push(walk_to("medium: to the clamp", clamp_spot, 0.35, 20.0));
-    s.push(step(|w, _| {
-        look_at_clamp(w);
+    s.push(walk_to("medium: beside the occupied fore spot", approach("fore", 0.6), 0.3, 20.0));
+    s.push(step(|w, c| {
+        let md = eb(c, "medium");
+        let carried = is_held(w, md) && w.get::<Crate>(md).is_some_and(|c| c.ship.is_some());
+        check(c, carried, "second case: the medium case was carried up the ramp into the bay".into());
+        let tgt = w.resource::<crate::interact::Interaction>().target.clone();
+        check(c, tgt == Some(crate::interact::Target::Drop(md)), format!("second case: while held, F only sets it down (target {tgt:?}, prompt \"{}\")", prompt(w)));
+        true
+    }));
+    s.extend(set_down_on("fore", 0.6, "medium", "second case: the medium case in the occupied fore spot"));
+    s.push(step(|w, c| {
+        let md = eb(c, "medium");
+        let p = deck_pos(w, md).unwrap_or(DVec3::NAN);
+        let f = ship_frame_of(w);
+        look_at(w, f.to_world(p));
         true
     }));
     s.push(wait_t(0.3));
@@ -432,10 +487,9 @@ pub fn steps(s: &mut Vec<Step>, dir: &std::path::Path, windowed: bool) {
         let (sm, md) = (eb(c, "small"), eb(c, "medium"));
         let tgt = w.resource::<crate::interact::Interaction>().target.clone();
         let p = prompt(w);
-        c.report.push(format!("second case: prompt at the occupied clamp \"{p}\""));
-        let carried = is_held(w, md) && w.get::<Crate>(md).is_some_and(|c| c.ship.is_some());
-        check(c, carried, "second case: the medium case was carried up the ramp into the bay".into());
-        check(c, tgt == Some(crate::interact::Target::Drop(md)), format!("second case: at the occupied clamp F only sets the medium case down (target {tgt:?})"));
+        let note = w.resource::<crate::interact::Interaction>().view.note.clone();
+        c.report.push(format!("second case: prompt at the occupied spot \"{p}\", note \"{note}\""));
+        check(c, matches!(tgt, Some(crate::interact::Target::Crate(e, _)) if e == md), format!("second case: at the occupied spot F offers only to pick it up (target {tgt:?}, note \"{note}\")"));
         // Direct: the secure message itself, as a second player's request would arrive.
         w.resource_mut::<Messages<SecureRequest>>().write(SecureRequest::Secure(md));
         let _ = sm;
@@ -444,35 +498,15 @@ pub fn steps(s: &mut Vec<Step>, dir: &std::path::Path, windowed: bool) {
     s.push(wait_t(0.3));
     s.push(step(|w, c| {
         let (sm, md) = (eb(c, "small"), eb(c, "medium"));
-        let st = restraint(w);
-        check(c, st == RestraintState::Secured(sm.to_bits()) && secured(w, sm) && !secured(w, md), format!("second case: a direct secure request for the medium case is refused; the small one stays secured ({st:?})"));
+        let st = spots(w);
+        let free = w.get::<Crate>(md).is_some_and(|c| !c.locked) && !secured(w, md);
+        check(c, st[0] == SpotState::Secured(sm.to_bits()) && secured(w, sm) && free, format!("second case: a direct secure request into the occupied spot is refused; the small one stays secured, the medium one stays loose and available ({st:?})"));
         true
-    }));
-    // Set it down loose in the middle of the bay, facing forward.
-    s.push(walk_to("medium: to the bay centre", |w| anchor(w, "cargo_bay") + DVec3::new(0.0, 0.0, 1.6), 0.4, 15.0));
-    s.push(step(|w, _| {
-        let f = ship_frame_of(w);
-        let at = anchor(w, "cargo_bay") + DVec3::new(0.0, 0.4, 0.0);
-        look_at(w, f.to_world(at));
-        true
-    }));
-    s.push(wait_t(0.5));
-    s.push(step(|w, _| {
-        tap(w, KeyCode::KeyF);
-        true
-    }));
-    s.push(step(|w, c| {
-        let md = eb(c, "medium");
-        let rest = w.get::<Crate>(md).is_some_and(|c| c.body.asleep && c.ship.is_some());
-        if rest && c.t > 0.5 || c.t > 5.0 {
-            let p = deck_pos(w, md).unwrap_or(DVec3::NAN);
-            check(c, rest && held(w).is_none(), format!("second case: the medium case rests loose on the bay floor at ({:.2}, {:.2}, {:.2}), recoverable", p.x, p.y, p.z));
-            return true;
-        }
-        false
     }));
 
-    // --- Fly with both aboard.
+    // --- Fly with both aboard. The ramp interlock (#368) keeps an open-ramp ship on the ground:
+    // close it from the stern panel first.
+    super::starter_ship_mech::close_from_inside(s, "flight prep: to the stern panel");
     to_helm(s, "");
     s.push(step(|w, _| {
         tap(w, KeyCode::KeyF);
@@ -562,15 +596,16 @@ pub fn steps(s: &mut Vec<Step>, dir: &std::path::Path, windowed: bool) {
     }));
     s.push(wait_t(0.5));
 
-    // --- Back to the clamp; release (F), a duplicate release (direct), pick up (F).
+    // --- Back to the fore spot; release (F), a duplicate release (direct), pick up (F).
     s.push(walk_to("landed: to the gallery", |w| anchor(w, "stair_top") - DVec3::Z * 1.0, 0.5, 25.0));
     s.push(walk_to("landed: down the stair", |w| anchor(w, "stair_foot") + DVec3::Z * 0.6, 0.5, 20.0));
     s.push(walk_to("landed: into the bay's middle", |w| anchor(w, "cargo_bay") + DVec3::Z * 3.0, 0.6, 15.0));
-    s.push(walk_to("landed: to the clamp", clamp_spot, 0.35, 20.0));
+    super::starter_ship_mech::lower_from_inside(s, "landed: to the stern panel");
+    s.push(walk_to("landed: to the fore spot", approach("fore", -0.4), 0.35, 20.0));
     s.extend(f_on("small", "release: F releases the small case", true, |w, e| !secured(w, e)));
     s.push(step(|w, c| {
         let e = eb(c, "small");
-        check(c, restraint(w) == RestraintState::Empty, "release: the clamp is empty".into());
+        check(c, spots(w)[0] == SpotState::Released(e.to_bits()) && spot_id(w, e).is_none(), format!("release: the fore spot let go ({:?})", spots(w)));
         // Direct: a second release request for the same case.
         w.resource_mut::<Messages<SecureRequest>>().write(SecureRequest::Release(e));
         c.v.insert("count_before", cargo_count(w) as f64);
@@ -580,11 +615,11 @@ pub fn steps(s: &mut Vec<Step>, dir: &std::path::Path, windowed: bool) {
     s.push(step(|w, c| {
         let e = eb(c, "small");
         let n = cargo_count(w) as f64;
-        check(c, restraint(w) == RestraintState::Empty && !secured(w, e) && n == c.v["count_before"], format!("duplicate release (direct): nothing changes, {n} crates"));
+        check(c, spots(w)[0] == SpotState::Released(e.to_bits()) && !secured(w, e) && n == c.v["count_before"], format!("duplicate release (direct): nothing changes, {n} crates"));
         true
     }));
     s.push(wait_t(pause));
-    s.push(snap(dir, windowed, "clamp-released"));
+    s.push(snap(dir, windowed, "rails-fore-released"));
     s.extend(f_on("small", "unload: F picks the released case up", false, is_held));
     s.push(wait_t(0.3));
     // --- Carry it out onto the ground.
@@ -619,36 +654,37 @@ pub fn steps(s: &mut Vec<Step>, dir: &std::path::Path, windowed: bool) {
     s.push(wait_t(0.3));
     s.push(walk_to("reload: to the ramp foot", ramp_foot, 0.6, 20.0));
     s.push(walk_to("reload: up the ramp", |w| anchor(w, "cargo_bay") + DVec3::Z * 3.0, 0.6, 20.0));
-    s.push(walk_to("reload: to the clamp", clamp_spot, 0.35, 20.0));
-    s.push(step(|w, _| {
-        look_at_clamp(w);
+    // The medium case stands loose near the fore spot's aft end: set the small one down at its
+    // fore end, clear of it.
+    s.push(walk_to("reload: to the fore spot", approach("fore", -0.4), 0.35, 20.0));
+    s.extend(set_down_on("fore", -0.5, "small", "reload: the small case"));
+    s.extend(f_on("small", "reload: F secures it again", true, |w, e| secured(w, e) && spot_id(w, e).as_deref() == Some("fore")));
+    // --- The medium case is still available: pick it up and secure it on the aft spot.
+    // Wherever the flight left the loose medium case: beside it, on its inboard side.
+    s.push(step(|w, c| {
+        let p = deck_pos(w, eb(c, "medium")).unwrap_or(DVec3::NAN);
+        let line = format!("medium after the flight: loose at ({:.2}, {:.2}, {:.2}) on the deck", p.x, p.y, p.z);
+        println!("{line}");
+        c.report.push(line);
         true
     }));
-    s.push(wait_t(0.3));
-    s.push(step(|w, c| {
-        c.v.insert("snap", 1.0);
-        tap(w, KeyCode::KeyF);
-        true
-    }));
-    s.push(step(|w, c| {
-        let e = eb(c, "small");
-        let ok = secured(w, e);
-        if ok || c.t > 3.0 {
-            check(c, ok && restraint(w) == RestraintState::Secured(e.to_bits()), format!("reload: secured again after {:.2} s", c.t));
-            c.v.insert("snap", 0.0);
-            return true;
-        }
-        false
-    }));
-    // --- The medium case is still recoverable: pick it up and set it down again.
-    s.push(walk_to("medium again: near it", |w| anchor(w, "cargo_bay") + DVec3::new(0.0, 0.0, 1.6), 0.5, 15.0));
+    s.push(walk_to("medium again: beside it", |w| {
+        let p = w.try_query::<(&TrialCase, &Crate)>().and_then(|mut q| q.iter(w).find(|(t, _)| t.0 == "case_medium").map(|(_, c)| c.body.pos)).unwrap_or(DVec3::ZERO);
+        DVec3::new((p.x + 1.3).min(1.0), p.y, p.z)
+    }, 0.4, 20.0));
     s.extend(f_on("medium", "medium again: F picks it up", false, is_held));
     s.push(wait_t(0.3));
-    s.push(step(|w, _| {
-        tap(w, KeyCode::KeyF);
+    s.push(walk_to("medium: to the aft spot", approach("aft", 0.0), 0.3, 15.0));
+    s.extend(set_down_on("aft", 0.0, "medium", "medium: on the aft spot"));
+    s.extend(f_on("medium", "medium: F secures it on the aft spot", true, |w, e| secured(w, e) && spot_id(w, e).as_deref() == Some("aft")));
+    s.push(step(|w, c| {
+        let (sm, md) = (eb(c, "small"), eb(c, "medium"));
+        let st = spots(w);
+        check(c, st == vec![SpotState::Secured(sm.to_bits()), SpotState::Secured(md.to_bits())], format!("both cases secured at the same time in separate spots ({st:?})"));
         true
     }));
-    s.push(wait_t(1.5));
+    s.push(wait_t(pause));
+    s.push(snap(dir, windowed, "rails-both-secured"));
     // --- Totals.
     s.push(step(|w, c| {
         let e = eb(c, "small");

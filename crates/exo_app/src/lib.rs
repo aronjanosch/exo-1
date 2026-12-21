@@ -133,6 +133,8 @@ pub struct Options {
     pub living_ship: Option<living_ship::LivingShipMode>,
     /// `--airborne`: the starter-ship trial starts hovering with the player in the seat.
     pub airborne: bool,
+    /// `--delivery`: the starter-ship trial's opt-in delivery variant (#384).
+    pub delivery: bool,
 }
 
 impl Default for Options {
@@ -172,6 +174,7 @@ impl Default for Options {
             trial: None,
             living_ship: None,
             airborne: false,
+            delivery: false,
         }
     }
 }
@@ -222,6 +225,7 @@ impl Options {
                     o.trial = Some(v.to_string());
                 }
                 "--airborne" => o.airborne = true,
+                "--delivery" => o.delivery = true,
                 "--perf-baseline" => o.perf.get_or_insert_default().baseline = PathBuf::from(v),
                 "--perf-save-baseline" => o.perf.get_or_insert_default().save_baseline = true,
                 "--perf-tolerance" => o.perf.get_or_insert_default().tolerance = v.parse().expect("perf-tolerance"),
@@ -248,6 +252,10 @@ impl Options {
         // The trial's own scenarios bring the trial with them.
         if o.scenario.as_deref().is_some_and(|n| n.starts_with(starter_ship::TRIAL)) && o.trial.is_none() {
             o.trial = Some(starter_ship::TRIAL.into());
+        }
+        o.delivery |= o.scenario.as_deref().is_some_and(|n| n.starts_with("starter_ship_delivery"));
+        if o.delivery && o.trial.as_deref() != Some(starter_ship::TRIAL) {
+            panic!("--delivery: only with --trial={}", starter_ship::TRIAL);
         }
         if o.airborne && o.trial.as_deref() != Some(starter_ship::TRIAL) {
             panic!("--airborne: only with --trial={}", starter_ship::TRIAL);
@@ -352,7 +360,7 @@ pub fn save_dir(o: &Options, player_run: bool) -> std::path::PathBuf {
         None => savefile::SaveDir::default_dir(),
     };
     match o.trial.as_deref() {
-        Some(t) => base.join(format!("trial-{t}")),
+        Some(t) => base.join(format!("trial-{t}{}", if o.delivery { "-delivery" } else { "" })),
         None => base,
     }
 }
@@ -493,7 +501,7 @@ pub fn build_app(o: &Options) -> App {
     }
     let starter = o.trial.as_deref() == Some(starter_ship::TRIAL);
     if starter {
-        app.add_plugins(starter_ship::StarterShipPlugin { airborne: o.airborne, heading_deg: starter_ship::scenario_heading(o.scenario.as_deref()) });
+        app.add_plugins(starter_ship::StarterShipPlugin { airborne: o.airborne, heading_deg: starter_ship::scenario_heading(o.scenario.as_deref()), delivery: o.delivery });
     }
     if let Some(ls_mode) = o.living_ship_active() {
         let src = if o.scenario.is_some() {
@@ -589,6 +597,7 @@ mod option_tests {
         let trial = save_dir(&parse(&["--trial=home_run"]), true);
         assert_ne!(normal, trial);
         assert_eq!(trial, normal.join("trial-home_run"));
+        assert_eq!(save_dir(&parse(&["--trial=starter_ship", "--delivery"]), true), normal.join("trial-starter_ship-delivery"));
         // A profile folder holds the player's saves and settings, the trial's in its subfolder.
         let p = parse(&["--trial=starter_ship", "--profile=/x/empty"]);
         assert_eq!(save_dir(&p, true), std::path::Path::new("/x/empty/saves/trial-starter_ship"));

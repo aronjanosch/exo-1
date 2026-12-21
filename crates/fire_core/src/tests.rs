@@ -181,3 +181,139 @@ fn a_fire_at_a_device_face_burns_it_at_once_and_one_further_out_by_its_range() {
     assert!(burn(1.4) > 0.0, "inside the range");
     assert_eq!(burn(1.6), 0.0, "beyond the range");
 }
+
+// The oxygen generator (`oxygen.rs`) and `Deck::add_oxygen`. The engine room is 10 x 8 x 3.2 m.
+const ROOM_M3: f64 = 10.0 * 8.0 * 3.2;
+
+#[test]
+fn full_power_makes_the_rate_and_more_power_than_full_makes_no_more() {
+    assert_eq!(generator_flow(1.0, 2.0, 1.0), 2.0);
+    assert_eq!(generator_flow(1.5, 2.0, 1.0), 2.0, "the voltage is capped at full");
+}
+
+#[test]
+fn half_power_makes_half_and_below_the_minimum_makes_nothing() {
+    assert!((generator_flow(0.5, 2.0, 1.0) - 1.0).abs() < 1e-12);
+    assert_eq!(generator_flow(0.49, 2.0, 1.0), 0.0);
+    assert_eq!(generator_flow(0.0, 2.0, 1.0), 0.0);
+    assert_eq!(generator_flow(f64::NAN, 2.0, 1.0), 0.0, "a NaN voltage makes nothing");
+}
+
+#[test]
+fn the_condition_counts_squared_like_barotrauma() {
+    assert!((generator_flow(1.0, 2.0, 0.5) - 0.5).abs() < 1e-12, "half condition gives a quarter of the air: 2 × 0.5² = 0.5");
+    assert_eq!(generator_flow(1.0, 2.0, 0.0), 0.0);
+}
+
+#[test]
+fn adding_air_tops_the_room_up_and_clamps_at_full() {
+    let mut d = Deck::new(FireTuning::default(), 1);
+    let r = d.add_room(ROOM_M3);
+    d.room_mut(r).oxygen = ROOM_M3 * 0.5;
+    d.add_oxygen(r, 10.0);
+    assert!((d.room(r).oxygen - (ROOM_M3 * 0.5 + 10.0)).abs() < 1e-9);
+    d.add_oxygen(r, 1.0e6);
+    assert_eq!(d.room(r).oxygen, ROOM_M3, "never past full");
+    d.add_oxygen(r, -5.0);
+    assert_eq!(d.room(r).oxygen, ROOM_M3, "a negative amount takes nothing");
+}
+
+#[test]
+fn full_power_refills_the_engine_room_from_half_in_about_a_minute() {
+    // 2.13 m³/s is the shipped `life_support.oxygen_generator_rate` (hull/hull.json).
+    let mut d = Deck::new(FireTuning::default(), 1);
+    let r = d.add_room(ROOM_M3);
+    d.room_mut(r).oxygen = ROOM_M3 * 0.5;
+    let rate = generator_flow(1.0, 2.13, 1.0);
+    for _ in 0..60 {
+        d.add_oxygen(r, rate);
+    }
+    assert!(d.room(r).oxygen_fraction() > 0.99, "after 60 s: {}", d.room(r).oxygen_fraction());
+}
+
+/// Barotrauma `Hull.OxygenConsumptionSpeed` (700 px²/s per character) over our engine room's
+/// 1000 × 320 px hull: 0.56 m³/s per breather (`life_support.breath_m3_per_s`, hull/hull.json).
+const BREATH: f64 = 0.56;
+
+/// The sealed room of `ROOM_M3`, full, no gap and no leak.
+fn sealed_room() -> (Deck, RoomId) {
+    let mut d = Deck::new(FireTuning::default(), 3);
+    let r = d.add_room(ROOM_M3);
+    (d, r)
+}
+
+/// `breathers` breathers at `rate` m³/s each, and a generator at `generator` m³/s, for `secs`.
+/// The glue does the same per step: the generator's air in, then the breathing out.
+fn breathe_for(d: &mut Deck, r: RoomId, breathers: usize, rate: f64, generator: f64, secs: f64) {
+    for _ in 0..(secs / DT).round() as usize {
+        d.add_oxygen(r, generator * DT);
+        d.breathe(r, breathers as f64 * rate * DT);
+    }
+}
+
+#[test]
+fn four_breathers_in_a_sealed_room_lose_about_two_and_a_quarter_m3_a_second() {
+    let (mut d, r) = sealed_room();
+    let before = d.room(r).oxygen;
+    breathe_for(&mut d, r, 4, BREATH, 0.0, 10.0);
+    let lost = before - d.room(r).oxygen;
+    assert!((lost - 2.24 * 10.0).abs() < 1e-6, "lost {lost} m³ in 10 s");
+}
+
+#[test]
+fn a_full_generator_holds_three_breathers_in_a_sealed_room() {
+    // 3 × 0.56 = 1.68 m³/s is under the generator's 2.13: the air does not fall.
+    let (mut d, r) = sealed_room();
+    d.room_mut(r).oxygen = ROOM_M3 * 0.5;
+    let start = d.room(r).oxygen;
+    breathe_for(&mut d, r, 3, BREATH, 2.13, 60.0);
+    assert!(d.room(r).oxygen >= start, "after 60 s: {}", d.room(r).oxygen);
+}
+
+#[test]
+fn breathing_never_takes_more_than_the_room_has_and_a_negative_amount_takes_nothing() {
+    let (mut d, r) = sealed_room();
+    d.room_mut(r).oxygen = 0.1;
+    d.breathe(r, 1.0);
+    assert_eq!(d.room(r).oxygen, 0.0, "clamped at empty");
+    d.add_oxygen(r, 5.0);
+    d.breathe(r, -5.0);
+    assert_eq!(d.room(r).oxygen, 5.0, "a negative amount takes nothing");
+}
+
+#[test]
+fn the_flow_splits_by_volume_among_the_open_vents() {
+    // Barotrauma OxygenGenerator.UpdateVents: each vent gets the flow times its hull's volume share.
+    let s = split_by_volume(4.0, &[(30.0, true), (10.0, true)]);
+    assert_eq!(s.len(), 2);
+    assert!((s[0] - 3.0).abs() < 1e-12 && (s[1] - 1.0).abs() < 1e-12, "{s:?}");
+}
+
+#[test]
+fn a_closed_vent_sends_all_the_flow_to_the_other() {
+    assert_eq!(split_by_volume(4.0, &[(30.0, false), (10.0, true)]), vec![0.0, 4.0]);
+    assert_eq!(split_by_volume(4.0, &[(30.0, true), (10.0, false)]), vec![4.0, 0.0]);
+}
+
+#[test]
+fn all_vents_closed_means_no_flow_goes_anywhere() {
+    assert_eq!(split_by_volume(4.0, &[(30.0, false), (10.0, false)]), vec![0.0, 0.0]);
+    // No vents at all: the generator does nothing (Barotrauma: `!ventList.Any()` returns).
+    assert!(split_by_volume(4.0, &[]).is_empty());
+}
+
+#[test]
+fn the_split_sums_to_the_flow_whenever_a_vent_is_open() {
+    for flow in [0.0, 0.7, 4.0, 123.5] {
+        for vents in [
+            vec![(30.0, true), (10.0, false), (5.0, true)],
+            vec![(1.0, true)],
+            vec![(12.0, true), (12.0, true), (0.0, true)],
+        ] {
+            let s = split_by_volume(flow, &vents);
+            let sum: f64 = s.iter().sum();
+            assert!((sum - flow).abs() < 1e-9, "flow {flow}, {vents:?} gave {s:?}");
+            assert!(s.iter().all(|x| *x >= 0.0));
+        }
+    }
+}

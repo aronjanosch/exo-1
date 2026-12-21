@@ -108,6 +108,14 @@ pub enum Tap {
     Dev7,
     Dev8,
     Dev9,
+    Dev0,
+    DevMinus,
+    DevEquals,
+    /// The 13th dev command (`[`).
+    DevBracket,
+    /// The 14th and 15th dev commands (`]` and `\`, #328).
+    DevBracketRight,
+    DevBackslash,
     /// SC model: master mode SCM or NAV. TODO(initiator): the key (B for now).
     MasterMode,
     /// SC model: comstab on or off. TODO(initiator): the key (U for now).
@@ -130,6 +138,8 @@ pub enum Tap {
     AbandonJob,
     DisplayLeave,
     Drop,
+    /// Takes a standing ore tub in both hands (F opens it, #327). TODO(initiator): the key (Z for now).
+    Carry,
     Inventory,
     /// Take a slot of the action bar into the hand (1 to 8; while the dev menu is open the digits
     /// run its commands instead).
@@ -171,7 +181,7 @@ impl Button {
 }
 
 impl Tap {
-    pub const ALL: [Tap; 47] = [
+    pub const ALL: [Tap; 54] = [
         Tap::Help,
         Tap::DevMenu,
         Tap::Dev1,
@@ -183,6 +193,12 @@ impl Tap {
         Tap::Dev7,
         Tap::Dev8,
         Tap::Dev9,
+        Tap::Dev0,
+        Tap::DevMinus,
+        Tap::DevEquals,
+        Tap::DevBracket,
+        Tap::DevBracketRight,
+        Tap::DevBackslash,
         Tap::Interact,
         Tap::Throw,
         Tap::HoverAssist,
@@ -210,6 +226,7 @@ impl Tap {
         Tap::AbandonJob,
         Tap::DisplayLeave,
         Tap::Drop,
+        Tap::Carry,
         Tap::Inventory,
         Tap::Slot1,
         Tap::Slot2,
@@ -248,6 +265,12 @@ impl Tap {
             Tap::Dev7 => "dev_7",
             Tap::Dev8 => "dev_8",
             Tap::Dev9 => "dev_9",
+            Tap::Dev0 => "dev_0",
+            Tap::DevMinus => "dev_minus",
+            Tap::DevEquals => "dev_equals",
+            Tap::DevBracket => "dev_bracket",
+            Tap::DevBracketRight => "dev_bracket_right",
+            Tap::DevBackslash => "dev_backslash",
             Tap::CameraFx => "camera_fx",
             Tap::MasterMode => "master_mode",
             Tap::Comstab => "comstab",
@@ -263,6 +286,7 @@ impl Tap {
             Tap::AbandonJob => "abandon_job",
             Tap::DisplayLeave => "display_leave",
             Tap::Drop => "drop",
+            Tap::Carry => "carry",
             Tap::Inventory => "inventory",
             Tap::Slot1 => "slot_1",
             Tap::Slot2 => "slot_2",
@@ -452,6 +476,7 @@ impl Bindings {
                 (_, Some(v)) => keys(t.name(), v),
                 (_, None) if Tap::KEYLESS.contains(&t) => Ok(Vec::new()),
                 (Tap::Drop, None) => Ok(vec![Input::Key(KeyCode::KeyG)]),
+                (Tap::Carry, None) => Ok(vec![Input::Key(KeyCode::KeyZ)]),
                 (Tap::Inventory, None) => Ok(vec![Input::Key(KeyCode::Tab)]),
                 (_, None) if Tap::SLOTS.contains(&t) => Ok(vec![Input::Key([KeyCode::Digit1, KeyCode::Digit2, KeyCode::Digit3, KeyCode::Digit4, KeyCode::Digit5, KeyCode::Digit6, KeyCode::Digit7, KeyCode::Digit8][Tap::SLOTS.iter().position(|x| *x == t).unwrap()])]),
                 (Tap::Interact, None) if obj.contains_key("seat") => keys("seat", &obj["seat"]),
@@ -469,6 +494,12 @@ impl Bindings {
                 (Tap::Dev7, None) => Ok(vec![Input::Key(KeyCode::Digit7)]),
                 (Tap::Dev8, None) => Ok(vec![Input::Key(KeyCode::Digit8)]),
                 (Tap::Dev9, None) => Ok(vec![Input::Key(KeyCode::Digit9)]),
+                (Tap::Dev0, None) => Ok(vec![Input::Key(KeyCode::Digit0)]),
+                (Tap::DevMinus, None) => Ok(vec![Input::Key(KeyCode::Minus)]),
+                (Tap::DevEquals, None) => Ok(vec![Input::Key(KeyCode::Equal)]),
+                (Tap::DevBracket, None) => Ok(vec![Input::Key(KeyCode::BracketLeft)]),
+                (Tap::DevBracketRight, None) => Ok(vec![Input::Key(KeyCode::BracketRight)]),
+                (Tap::DevBackslash, None) => Ok(vec![Input::Key(KeyCode::Backslash)]),
                 (Tap::CameraFx, None) => Ok(vec![Input::Key(KeyCode::F9)]),
                 (Tap::MasterMode, None) => Ok(vec![Input::Key(KeyCode::KeyB)]),
                 (Tap::Comstab, None) => Ok(vec![Input::Key(KeyCode::KeyU)]),

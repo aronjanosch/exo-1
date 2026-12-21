@@ -1,6 +1,6 @@
 //! Health: players have health, hazards hurt them, items heal them, death respawns them.
-use crate::dev_area::hazards::{shielded_at, spicy_irradiated, RodSpot, GLOW_BARREL, HOT_PLATE, NO_AIR, SPICY_ITEM, SPICY_RADIUS_M, SPICY_RAD_PER_S};
-use crate::dev_area::engine_room::EngineAir;
+use crate::dev_area::hazards::{shielded_at, spicy_irradiated, CanisterSpot, GLOW_BARREL, GLOW_BARREL_ON, HOT_PLATE, NO_AIR, SPICY_ITEM, VACUUM_ROOM, SPICY_RADIUS_M, SPICY_RAD_PER_S};
+use crate::dev_area::hull::ShipAir;
 use crate::dev_area::fire::FireHeat;
 use crate::dev_area::{area_of, DevArea, Zone, PAD_MAIN};
 use crate::controls::{Actions, Controls};
@@ -12,6 +12,7 @@ use crate::origin::WorldPose;
 use crate::walker::{Player, EYE_HEIGHT};
 use bevy::math::{DVec2, DVec3};
 use bevy::prelude::*;
+use health_core::skills::{CrewSkills, SKILL_LOSS_ON_DEATH_PCT};
 use health_core::{Env, Health, HealthEvent, HealthTuning, Life, Mobility};
 use item_core::wire::Vitals;
 use item_core::{FrameRef, PlayerId, Request, BAR_SLOTS};
@@ -23,6 +24,11 @@ pub const TREAT_SKILL: f64 = 50.0;
 /// A player's capsule: feet to head (m) and its radius.
 const CAPSULE_HEIGHT: f64 = 1.8;
 const CAPSULE_RADIUS: f64 = 0.4;
+
+/// Present while the dev menu's god mode is on (F10, 0): `health_step` keeps every body at full
+/// health. Host only, as the health step is: a client's switch does nothing.
+#[derive(Resource)]
+pub struct GodMode;
 
 pub fn plugin(app: &mut App) {
     let files = crate::content_files("gameplay");
@@ -55,12 +61,14 @@ pub struct HealthState {
     pub bodies: BTreeMap<PlayerId, Body>,
     /// The air each body stood in this step (its oxygen fraction, 0..1): a CPR needs good air.
     pub air: BTreeMap<PlayerId, f64>,
+    /// Every player's skills (#254): a death takes a share of what is above the start level; a respawn keeps them.
+    pub skills: CrewSkills<PlayerId>,
     sent: BTreeMap<PlayerId, Vitals>,
 }
 
 impl HealthState {
     pub fn new(tuning: HealthTuning) -> HealthState {
-        HealthState { tuning, bodies: BTreeMap::new(), air: BTreeMap::new(), sent: BTreeMap::new() }
+        HealthState { tuning, bodies: BTreeMap::new(), air: BTreeMap::new(), skills: CrewSkills::new(), sent: BTreeMap::new() }
     }
 
     pub fn forget(&mut self, id: PlayerId) {
@@ -69,7 +77,16 @@ impl HealthState {
         self.sent.remove(&id);
     }
 
-    fn body(&mut self, id: PlayerId) -> &mut Body {
+    /// A new crew after a game over: every body is back at full health, no skill is kept.
+    pub fn new_crew(&mut self) {
+        self.bodies.clear();
+        self.air.clear();
+        self.skills.clear();
+        self.sent.clear();
+    }
+
+    /// The body of a player, made at full health when it is first asked for.
+    pub fn body(&mut self, id: PlayerId) -> &mut Body {
         let t = &self.tuning;
         self.bodies.entry(id).or_insert_with(|| Body { health: Health::new(t, 0x51 + id as u64), respawn_in: None })
     }
@@ -157,10 +174,19 @@ pub fn noticeably(a: &Vitals, b: &Vitals) -> bool {
         || (a.headache_cost - b.headache_cost).abs() > 0.5
 }
 
+/// How far past the area's edge a point still counts as in the area (m).
+const AREA_MARGIN_M: f64 = 10.0;
+
 /// A player's place in the area (metres), if on foot on the planet and the dev area is there.
 pub(crate) fn area_pos(area: Option<&DevArea>, planet: &PlanetRes, p: Option<DVec3>) -> Option<[f64; 2]> {
     let (f, p) = (area?.frame?, p?);
-    Some(area_of(&f, planet, p))
+    // The area is flat ground: its coordinates mean nothing on the far side or beyond its edge.
+    if (p - planet.centre).normalize_or_zero().dot(f.dir) <= 0.0 {
+        return None;
+    }
+    let q = area_of(&f, planet, p);
+    let [hx, hy] = crate::dev_area::HALF_EXTENT;
+    (q[0].abs() <= hx + AREA_MARGIN_M && q[1].abs() <= hy + AREA_MARGIN_M).then_some(q)
 }
 
 pub(crate) fn walker_points(players: &Query<&Player>, remotes: &Query<(&RemoteWalker, &WorldPose)>) -> BTreeMap<PlayerId, DVec3> {
@@ -178,15 +204,16 @@ pub(crate) fn walker_points(players: &Query<&Player>, remotes: &Query<(&RemoteWa
 
 /// burn on a body (`FireHeat`, set by the fire step before this one) is its rate per second.
 #[allow(clippy::too_many_arguments)]
-fn health_step(time: Res<Time>, planet: Res<PlanetRes>, area: Option<Res<DevArea>>, air: Option<Res<EngineAir>>, items: Res<Items>, mut st: ResMut<HealthState>, players: Query<&Player>, remotes: Query<(&RemoteWalker, &WorldPose)>, net: Option<Res<Net>>, heat: Option<Res<FireHeat>>) {
+pub(crate) fn health_step(time: Res<Time>, planet: Res<PlanetRes>, area: Option<Res<DevArea>>, air: Option<Res<ShipAir>>, items: Res<Items>, mut st: ResMut<HealthState>, players: Query<&Player>, remotes: Query<(&RemoteWalker, &WorldPose)>, net: Option<Res<Net>>, heat: Option<Res<FireHeat>>, masks: Option<Res<crate::dev_area::gear::MaskAir>>, suits: Option<Res<crate::dev_area::gear::SuitWorn>>, god: Option<Res<GodMode>>) {
+    let god = god.is_some();
     if items.role == Role::Client {
         return;
     }
     let dt = time.delta_secs_f64();
     let at = walker_points(&players, &remotes);
     let bodies: Vec<(PlayerId, DVec3)> = at.iter().map(|(id, p)| (*id, *p)).collect();
-    let rods = spicy_spots(&items, &planet, &at, area.as_deref());
-    let irradiated = spicy_irradiated(&rods, &bodies, SPICY_RADIUS_M);
+    let spots = spicy_spots(&items, &planet, &at, area.as_deref());
+    let irradiated = spicy_irradiated(&spots, &bodies, SPICY_RADIUS_M);
     st.body(LOCAL);
     for slot in net.map(|n| n.peer_slots()).unwrap_or_default() {
         st.body(slot);
@@ -194,6 +221,11 @@ fn health_step(time: Res<Time>, planet: Res<PlanetRes>, area: Option<Res<DevArea
     let st = &mut *st;
     let t = &st.tuning;
     for (id, b) in st.bodies.iter_mut() {
+        if god {
+            b.health.respawn(t);
+            b.respawn_in = None;
+            continue;
+        }
         if b.health.state() == Life::Dead {
             if let Some(left) = b.respawn_in.as_mut() {
                 *left -= dt;
@@ -206,27 +238,38 @@ fn health_step(time: Res<Time>, planet: Res<PlanetRes>, area: Option<Res<DevArea
         }
         let here = area_pos(area.as_deref(), &planet, at.get(id).copied());
         let inside = |z: &Zone| here.is_some_and(|p| z.contains(p));
-        // Without the dev area's engine room there is no deck: the air is full.
-        let room_air = match (here, air.as_deref()) {
-            (Some(p), Some(a)) => a.oxygen_at(p),
-            _ => 1.0,
+        // Outside the area's rooms the air is the world's: none above the atmosphere.
+        let ambient = at.get(id).map_or(1.0, |p| planet.ambient_air(*p));
+        let room_air = match air.as_deref() {
+            Some(a) => a.air_at(here, ambient),
+            None => ambient,
+        };
+        // Vacuum is the world's or the room's pressure, not the mask's air (`health_core::vacuum`); a suit protects.
+        let vacuum_here = health_core::vacuum::in_vacuum(room_air) || inside(&VACUUM_ROOM);
+        // A body in a mask breathes the mask's air (r38), whatever the room holds.
+        let room_air = match masks.as_ref().and_then(|m| m.0.get(id)) {
+            Some(&o) => o,
+            None if inside(&NO_AIR) || inside(&VACUUM_ROOM) || inside(&crate::dev_area::DIG_SITE) => 0.0,
+            None => room_air,
         };
         let fire = heat.as_ref().and_then(|h| h.0.get(id)).copied().unwrap_or(0.0);
-        let rod_per_s = if irradiated.contains(id) { SPICY_RAD_PER_S } else { 0.0 };
-        let env = Env { oxygen: if inside(&NO_AIR) { 0.0 } else { room_air }, hot: inside(&HOT_PLATE), glow: inside(&GLOW_BARREL), fire, rod_per_s };
+        let spicy_per_s = if irradiated.contains(id) { SPICY_RAD_PER_S } else { 0.0 };
+        let suited = suits.as_ref().is_some_and(|s| s.0.contains(id));
+        let env = Env { oxygen: room_air, hot: inside(&HOT_PLATE), glow: GLOW_BARREL_ON && inside(&GLOW_BARREL), fire, spicy_per_s, vacuum: vacuum_here, suited };
         st.air.insert(*id, env.oxygen);
         for ev in b.health.step(t, dt, env) {
             if matches!(ev, HealthEvent::Died { .. }) {
                 b.respawn_in = Some(t.respawn_s);
+                st.skills.died(*id, SKILL_LOSS_ON_DEATH_PCT);
             }
         }
     }
 }
 
-fn spicy_spots(items: &Items, planet: &PlanetRes, at: &BTreeMap<PlayerId, DVec3>, area: Option<&DevArea>) -> Vec<RodSpot> {
+fn spicy_spots(items: &Items, planet: &PlanetRes, at: &BTreeMap<PlayerId, DVec3>, area: Option<&DevArea>) -> Vec<CanisterSpot> {
     let frame = FrameRef::Planet(planet.id.0 as u32);
-    let spot = |p: DVec3| RodSpot { at: p, shielded: area_pos(area, planet, Some(p)).is_some_and(shielded_at) };
-    let mut out: Vec<RodSpot> = items.host.loose.values().filter(|l| l.stack.item.kind.as_str() == SPICY_ITEM && l.at.frame == frame).map(|l| spot(DVec3::from_array(l.at.pos))).collect();
+    let spot = |p: DVec3| CanisterSpot { at: p, shielded: area_pos(area, planet, Some(p)).is_some_and(shielded_at) };
+    let mut out: Vec<CanisterSpot> = items.host.loose.values().filter(|l| l.stack.item.kind.as_str() == SPICY_ITEM && l.at.frame == frame).map(|l| spot(DVec3::from_array(l.at.pos))).collect();
     for (player, inv) in &items.host.inventories {
         let Some(&p) = at.get(player) else { continue };
         if (0..BAR_SLOTS).any(|i| inv.slot(i).is_some_and(|s| s.item.kind.as_str() == SPICY_ITEM)) {

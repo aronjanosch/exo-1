@@ -3,8 +3,10 @@
 //! - Values: `content/gameplay/repair/repair.json` (`device_core::minigame::Tuning`, strict loader).
 //!   TODO(initiator): starting values.
 use crate::controls::{Actions, Controls, Tap};
-use crate::dev_area::engine_room::{COOLANT_PUMP, JUNCTION_BOX, REACTOR};
-use crate::dev_area::reactor::{route, ReactorCounts, ReactorSim};
+use crate::dev_area::{layout::{walker_place, Place, JUNCTION_BOX, REACTOR}, hull::breach::{BREACH_IDS, BREACH_OUT_IDS}};
+use crate::dev_area::DevArea;
+use crate::env::PlanetRes;
+use crate::dev_area::ship::{route, ReactorCounts, ReactorSim};
 use crate::dev_area::DevBox;
 use crate::displays::ActiveDisplay;
 use crate::health::HealthState;
@@ -14,9 +16,11 @@ use avian3d::prelude::{Position, Rotation};
 use bevy::math::{DVec2, DVec3};
 use bevy::prelude::*;
 use device_core::minigame::{hurt_of, may_rise, minigame_on, ray_hits_box, Hurt, Machine, Press, Session, Tuning};
-use device_core::{Condition, DeviceEvent, Tool};
-use item_core::wire::{PartNews, ReactorNews, RepairAsk, RepairDevice, RepairTool};
+use device_core::{skill_gain, Condition, DeviceEvent, Tool, REPAIR_SKILL_GAIN};
+use health_core::skills::{Skill, START_SKILL};
+use item_core::wire::{PartNews, ReactorNews, RepairAsk, RepairDevice, RepairTool, HULL_SECTIONS};
 use item_core::PlayerId;
+use reactor_core::hull::{Side, SECTION_CENTRES};
 use reactor_core::{EngineRoom, RoomEvent, Source};
 use walker_core::Frame;
 
@@ -51,16 +55,16 @@ pub fn load_tuning(files: &[content_core::File]) -> Result<Tuning, Vec<String>> 
 
 pub fn tool_for(device: RepairDevice) -> RepairTool {
     match device {
-        RepairDevice::Reactor | RepairDevice::CoolantPump => RepairTool::Wrench,
-        RepairDevice::JunctionBox => RepairTool::Screwdriver,
+        RepairDevice::Reactor | RepairDevice::CoolantPump | RepairDevice::OxygenGenerator | RepairDevice::HullBreach => RepairTool::Wrench,
+        RepairDevice::JunctionBox(_) => RepairTool::Screwdriver,
     }
 }
 
 pub fn machine_of(device: RepairDevice) -> Machine {
     match device {
-        RepairDevice::JunctionBox => Machine::Electrical,
+        RepairDevice::JunctionBox(_) => Machine::Electrical,
         RepairDevice::Reactor => Machine::Hot,
-        RepairDevice::CoolantPump => Machine::Mechanical,
+        RepairDevice::CoolantPump | RepairDevice::OxygenGenerator | RepairDevice::HullBreach => Machine::Mechanical,
     }
 }
 
@@ -75,33 +79,58 @@ fn tool_of_effect(effect: &str) -> Option<RepairTool> {
 fn device_of(id: &str) -> Option<RepairDevice> {
     match id {
         REACTOR => Some(RepairDevice::Reactor),
-        COOLANT_PUMP => Some(RepairDevice::CoolantPump),
-        JUNCTION_BOX => Some(RepairDevice::JunctionBox),
+        id if JUNCTION_BOX.contains(&id) => JUNCTION_BOX.iter().position(|b| *b == id).map(RepairDevice::JunctionBox),
+        id if BREACH_IDS.contains(&id) || BREACH_OUT_IDS.contains(&id) => Some(RepairDevice::HullBreach),
         _ => None,
     }
 }
 
-fn condition(room: &EngineRoom, d: RepairDevice) -> &Condition {
+/// A machine's condition. The breach has none: its damage is `Breach` (see `fraction_of`), and
+/// the minigame and the hurt rules never see it (its hold is not a press).
+fn condition(room: &EngineRoom, d: RepairDevice) -> Option<&Condition> {
     match d {
-        RepairDevice::Reactor => room.reactor().condition(),
-        RepairDevice::CoolantPump => room.pump().condition(),
-        RepairDevice::JunctionBox => room.junction().condition(),
+        RepairDevice::Reactor => Some(room.reactor().condition()),
+        RepairDevice::CoolantPump => Some(room.pump().condition()),
+        RepairDevice::JunctionBox(i) => Some(room.junction(i).condition()),
+        RepairDevice::OxygenGenerator => Some(room.oxygen_generator().condition()),
+        RepairDevice::HullBreach => None,
     }
 }
 
-fn condition_mut(room: &mut EngineRoom, d: RepairDevice) -> &mut Condition {
+fn condition_mut(room: &mut EngineRoom, d: RepairDevice) -> Option<&mut Condition> {
     match d {
-        RepairDevice::Reactor => room.reactor_mut().condition_mut(),
-        RepairDevice::CoolantPump => room.pump_mut().condition_mut(),
-        RepairDevice::JunctionBox => room.junction_mut().condition_mut(),
+        RepairDevice::Reactor => Some(room.reactor_mut().condition_mut()),
+        RepairDevice::CoolantPump => Some(room.pump_mut().condition_mut()),
+        RepairDevice::JunctionBox(i) => Some(room.junction_mut(i).condition_mut()),
+        RepairDevice::OxygenGenerator => Some(room.oxygen_generator_mut().condition_mut()),
+        RepairDevice::HullBreach => None,
     }
 }
 
-fn source_of(d: RepairDevice) -> Source {
+/// The breach's share from the sections' damages (r40): 1 when every section is sound, else 1 minus
+/// the most damaged one. The session ends when the walls are whole.
+pub fn breach_share(damages: &[f64]) -> f64 {
+    1.0 - damages.iter().fold(0.0_f64, |m, &d| m.max(d))
+}
+
+/// The share of full (1 sound, 0 broken or the breach's whole damage) of any repairable device.
+fn fraction_of(room: &EngineRoom, d: RepairDevice) -> f64 {
     match d {
-        RepairDevice::Reactor => Source::Reactor,
-        RepairDevice::CoolantPump => Source::Pump,
-        RepairDevice::JunctionBox => Source::Junction,
+        RepairDevice::HullBreach => {
+            let damages: [f64; HULL_SECTIONS] = std::array::from_fn(|i| room.hull().damage(i));
+            breach_share(&damages)
+        }
+        _ => condition(room, d).map_or(1.0, |c| c.fraction()),
+    }
+}
+
+fn source_of(d: RepairDevice) -> Option<Source> {
+    match d {
+        RepairDevice::Reactor => Some(Source::Reactor),
+        RepairDevice::CoolantPump => Some(Source::Pump),
+        RepairDevice::JunctionBox(i) => Some(Source::Junction(i)),
+        RepairDevice::OxygenGenerator => Some(Source::OxygenGenerator),
+        RepairDevice::HullBreach => None,
     }
 }
 
@@ -112,11 +141,18 @@ fn tool_speed(t: RepairTool) -> Tool {
     }
 }
 
+/// The box is blown (#328): a repair is refused until a fuse is fitted.
+fn blown(r: Option<&ReactorNews>, d: RepairDevice) -> bool {
+    matches!(d, RepairDevice::JunctionBox(i) if r.is_some_and(|r| r.junction_blown[i]))
+}
+
 fn part_of(r: &ReactorNews, d: RepairDevice) -> PartNews {
     match d {
         RepairDevice::Reactor => r.reactor,
         RepairDevice::CoolantPump => r.pump,
-        RepairDevice::JunctionBox => r.junction,
+        RepairDevice::JunctionBox(i) => r.junctions[i],
+        RepairDevice::OxygenGenerator => r.oxygen_generator,
+        RepairDevice::HullBreach => PartNews { share: breach_share(&r.breaches), working: true },
     }
 }
 
@@ -128,6 +164,16 @@ pub struct HostSession {
     pub hits: u32,
     /// The session began on a broken machine: no rise before its hits.
     pub gated: bool,
+    /// The breach's hold is on (`RepairAsk::Hold`): the wall mends while it is.
+    pub holding: bool,
+    /// The wall section the wrench is aimed at (`RepairAsk::Aim`, r40): the hold mends the damaged
+    /// section nearest it.
+    pub section: usize,
+    /// The machine needed repair when the session began: its finish gives the mechanical skill (#254).
+    pub gains: bool,
+    /// The hold is from outside the wall (`RepairAsk::Outside`, r43): it mends to 0; from inside it
+    /// stops at the patch line.
+    pub outside: bool,
 }
 
 #[derive(Resource, Default, Debug)]
@@ -166,6 +212,12 @@ pub struct Play {
     pub flash: Option<(Press, f64)>,
     /// Seconds left of the stun after a miss: the controls are frozen, the ring keeps running.
     pub stun: f64,
+    /// The aimed wall section as sent (`RepairAsk::Aim`), so only a change is sent.
+    pub aim: Option<u8>,
+    /// The breach's hold as sent (`RepairAsk::Hold`), so only a change is sent.
+    pub holding: bool,
+    /// The side as sent (`RepairAsk::Outside`), so only a change is sent.
+    pub outside: bool,
 }
 
 #[derive(Resource, Default)]
@@ -187,6 +239,19 @@ pub fn plugin(app: &mut App) {
     );
 }
 
+/// The wall section whose patch the wrench is aimed at (r40), if any.
+fn aimed_section(eye: DVec3, look: DVec3, machines: &Query<(&DevBox, &Position, &Rotation)>, reach: f64) -> Option<usize> {
+    let dir = look.normalize_or_zero();
+    machines.iter().find_map(|(b, p, r)| {
+        let id: &str = &b.id;
+        let i = BREACH_IDS.iter().position(|&x| x == id).or_else(|| BREACH_OUT_IDS.iter().position(|&x| x == id))?;
+        let inv = r.0.inverse();
+        let o = inv * (eye - p.0);
+        let v = inv * dir;
+        ray_hits_box(o.to_array(), v.to_array(), (b.size * 0.5).to_array(), reach).then_some(i)
+    })
+}
+
 pub(crate) fn aimed(eye: DVec3, look: DVec3, machines: &Query<(&DevBox, &Position, &Rotation)>, reach: f64) -> Option<RepairDevice> {
     let dir = look.normalize_or_zero();
     machines.iter().find_map(|(b, p, r)| {
@@ -199,7 +264,7 @@ pub(crate) fn aimed(eye: DVec3, look: DVec3, machines: &Query<(&DevBox, &Positio
 }
 
 #[allow(clippy::too_many_arguments)]
-fn repair_client(time: Res<Time>, mut controls: ResMut<Controls>, mut actions: ResMut<Actions>, mut items: ResMut<Items>, cfg: Res<RepairConfig>, active: Res<ActiveDisplay>, mut play: ResMut<RepairPlay>, mut hurt: ResMut<RepairHurt>, players: Query<&Player>, machines: Query<(&DevBox, &Position, &Rotation)>) {
+fn repair_client(time: Res<Time>, mut controls: ResMut<Controls>, mut actions: ResMut<Actions>, mut items: ResMut<Items>, cfg: Res<RepairConfig>, active: Res<ActiveDisplay>, mut play: ResMut<RepairPlay>, mut hurt: ResMut<RepairHurt>, players: Query<&Player>, machines: Query<(&DevBox, &Position, &Rotation)>, area: Option<Res<DevArea>>, planet: Res<PlanetRes>) {
     let t = cfg.0;
     let dt = time.delta_secs_f64();
     let Ok(pl) = players.single() else {
@@ -217,7 +282,8 @@ fn repair_client(time: Res<Time>, mut controls: ResMut<Controls>, mut actions: R
     match play.0.take() {
         None => {
             let Some(d) = device else { return };
-            let usable = tool == Some(tool_for(d)) && part(d).is_some_and(|p| p.share < 1.0);
+            // A blown box waits for its fuse (#328): the repair does not start.
+            let usable = tool == Some(tool_for(d)) && part(d).is_some_and(|p| p.share < 1.0) && !blown(items.reactor.as_ref(), d);
             if !controls.click || !on_foot || !usable {
                 return;
             }
@@ -227,7 +293,7 @@ fn repair_client(time: Res<Time>, mut controls: ResMut<Controls>, mut actions: R
             items.repair_done = false;
             items.ask_repair(RepairAsk::Start { device: d, tool: tool_for(d) });
             let seed = (time.elapsed_secs_f64() * 1e6) as u64 ^ 0x299;
-            play.0 = Some(Play { device: d, slot, start: pl.w.pos, session: Session::new(t, seed), gated, flash: None, stun: 0.0 });
+            play.0 = Some(Play { device: d, slot, start: pl.w.pos, session: Session::new(t, seed), gated, flash: None, stun: 0.0, holding: false, aim: None, outside: false });
         }
         Some(mut p) => {
             // The key is taken here so that F ends the session and does nothing else.
@@ -236,7 +302,7 @@ fn repair_client(time: Res<Time>, mut controls: ResMut<Controls>, mut actions: R
             if host_done {
                 return;
             }
-            let ended = key || done || !on_foot || slot != p.slot || device != Some(p.device) || pl.w.pos.distance(p.start) > t.walk_away_m;
+            let ended = key || done || blown(items.reactor.as_ref(), p.device) || !on_foot || slot != p.slot || device != Some(p.device) || pl.w.pos.distance(p.start) > t.walk_away_m;
             if ended {
                 items.ask_repair(RepairAsk::Stop);
                 return;
@@ -253,7 +319,38 @@ fn repair_client(time: Res<Time>, mut controls: ResMut<Controls>, mut actions: R
                 actions.roll = 0.0;
                 actions.jump = false;
             }
-            if controls.click {
+            if p.device == RepairDevice::HullBreach {
+                // The breach has no ring and no hurt: the wrench is held on it while LMB is. The aim is
+                // sent before the hold when the hold starts, and again whenever it moves to another section.
+                // The side (r43) is the engine room (inside) or the outside room; a hold from the corridor
+                // or the airlock mends nothing.
+                controls.click = false;
+                let side = area.as_deref().and_then(|a| walker_place(a, &planet, pl.w.pos)).and_then(|place| match place {
+                    Place::Engine => Some(false),
+                    Place::Outside => Some(true),
+                    Place::Corridor | Place::Equipment | Place::Airlock | Place::Bridge => None,
+                });
+                let on = controls.primary_held && side.is_some();
+                let section = aimed_section(eye, pl.world_look(Frame::IDENTITY), &machines, t.reach_m).map(|i| i as u8);
+                if let Some(i) = section
+                    && on
+                    && section != p.aim
+                {
+                    p.aim = Some(i);
+                    items.ask_repair(RepairAsk::Aim(i));
+                }
+                if let Some(outside) = side
+                    && on
+                    && outside != p.outside
+                {
+                    p.outside = outside;
+                    items.ask_repair(RepairAsk::Outside(outside));
+                }
+                if on != p.holding {
+                    p.holding = on;
+                    items.ask_repair(RepairAsk::Hold(on));
+                }
+            } else if controls.click {
                 controls.click = false;
                 // With the minigame off (half or more condition) LMB does nothing here.
                 if let Some(press) = p.session.press(fraction) {
@@ -299,18 +396,20 @@ fn repair_host(time: Res<Time>, mut items: ResMut<Items>, cfg: Res<RepairConfig>
             RepairAsk::Start { device, tool } => {
                 // The tool must be the machine's, the machine must need it, and no one else may work on it.
                 let busy = sessions.sessions.iter().any(|h| h.device == device && h.player != player);
-                if tool != tool_for(device) || busy || condition(&sim.room, device).fraction() >= 1.0 {
+                let needs_fuse = matches!(device, RepairDevice::JunctionBox(i) if sim.room.junction(i).repair_allowed().is_err());
+                if tool != tool_for(device) || busy || needs_fuse || fraction_of(&sim.room, device) >= 1.0 {
                     refuse(&mut items, player);
                     continue;
                 }
-                let gated = !condition(&sim.room, device).functioning();
+                let gated = condition(&sim.room, device).is_some_and(|c| !c.functioning());
+                let gains = condition(&sim.room, device).is_some_and(|c| c.needs_repair());
                 sessions.sessions.retain(|h| h.player != player);
-                sessions.sessions.push(HostSession { player, device, tool, hits: 0, gated });
+                sessions.sessions.push(HostSession { player, device, tool, hits: 0, gated, holding: false, section: 0, gains, outside: false });
             }
             RepairAsk::Hit => {
                 let Some(h) = sessions.of_mut(player) else { continue };
                 let d = h.device;
-                let c = condition_mut(&mut sim.room, d);
+                let Some(c) = condition_mut(&mut sim.room, d) else { continue };
                 if !minigame_on(c.fraction(), &t) {
                     continue;
                 }
@@ -322,7 +421,7 @@ fn repair_host(time: Res<Time>, mut items: ResMut<Items>, cfg: Res<RepairConfig>
             RepairAsk::Miss => {
                 let Some(h) = sessions.of_mut(player) else { continue };
                 let d = h.device;
-                let c = condition_mut(&mut sim.room, d);
+                let Some(c) = condition_mut(&mut sim.room, d) else { continue };
                 if !minigame_on(c.fraction(), &t) {
                     continue;
                 }
@@ -338,22 +437,67 @@ fn repair_host(time: Res<Time>, mut items: ResMut<Items>, cfg: Res<RepairConfig>
                 }
             }
             RepairAsk::Stop => sessions.sessions.retain(|h| h.player != player),
+            RepairAsk::Hold(on) => {
+                if let Some(h) = sessions.of_mut(player)
+                    && h.device == RepairDevice::HullBreach
+                {
+                    h.holding = on;
+                }
+            }
+            RepairAsk::Aim(i) => {
+                if let Some(h) = sessions.of_mut(player)
+                    && h.device == RepairDevice::HullBreach
+                {
+                    h.section = (i as usize).min(SECTION_CENTRES.len() - 1);
+                }
+            }
+            RepairAsk::Outside(outside) => {
+                if let Some(h) = sessions.of_mut(player)
+                    && h.device == RepairDevice::HullBreach
+                {
+                    h.outside = outside;
+                }
+            }
         }
     }
     let dt = time.delta_secs_f64();
-    let mut full = Vec::new();
+    let mut full: Vec<HostSession> = Vec::new();
     for h in sessions.sessions.clone() {
-        // A broken machine waits for its hits; otherwise the rise runs at the session's tool's repair time.
-        if may_rise(h.gated, h.hits, condition(&sim.room, h.device).fraction(), &t) {
-            let e = condition_mut(&mut sim.room, h.device).repair_rise(dt, t.skill, tool_speed(h.tool));
-            emit(&mut counts, h.device, e);
+        if h.device == RepairDevice::HullBreach {
+            // The hold mends the damaged section nearest the one aimed at, at the pump's fix speed
+            // (`EngineRoom::mend_section`), from the side the player holds on (r43).
+            if h.holding
+                && let Some(i) = sim.room.hull().nearest_damaged(SECTION_CENTRES[h.section])
+            {
+                sim.room.mend_section(i, dt, if h.outside { Side::Outside } else { Side::Inside });
+            }
+        } else {
+            // A broken machine waits for its hits; otherwise the rise runs at the session's tool's repair time.
+            // A box that broke during the session is blown again: no rise until the fuse is in (#328).
+            let blown = matches!(h.device, RepairDevice::JunctionBox(i) if sim.room.junction(i).blown());
+            if !blown
+                && may_rise(h.gated, h.hits, fraction_of(&sim.room, h.device), &t)
+                && let Some(c) = condition_mut(&mut sim.room, h.device)
+            {
+                // The repairer's mechanical skill sets the rise (#254); the start level before any record.
+                let skill = health.as_deref().map_or(START_SKILL, |st| st.skills.of(h.player).mechanical);
+                let e = c.repair_rise(dt, skill, tool_speed(h.tool));
+                emit(&mut counts, h.device, e);
+            }
         }
-        if condition(&sim.room, h.device).fraction() >= 1.0 {
-            full.push(h.player);
+        if fraction_of(&sim.room, h.device) >= 1.0 {
+            full.push(h);
         }
     }
-    sessions.sessions.retain(|h| !full.contains(&h.player));
-    for player in full {
+    sessions.sessions.retain(|h| !full.iter().any(|f| f.player == h.player));
+    for h in full {
+        let player = h.player;
+        if h.gains
+            && let Some(st) = health.as_deref_mut()
+        {
+            let gain = skill_gain(REPAIR_SKILL_GAIN, st.skills.of(player).mechanical);
+            st.skills.gain(player, Skill::Mechanical, gain);
+        }
         if player == items.me() {
             items.repair_done = true;
         } else {
@@ -363,8 +507,8 @@ fn repair_host(time: Res<Time>, mut items: ResMut<Items>, cfg: Res<RepairConfig>
 }
 
 fn emit(counts: &mut ReactorCounts, d: RepairDevice, e: Option<DeviceEvent>) {
-    if let Some(event) = e {
-        route(RoomEvent::Device { source: source_of(d), event }, counts);
+    if let (Some(event), Some(source)) = (e, source_of(d)) {
+        route(RoomEvent::Device { source, event }, counts);
     }
 }
 
@@ -386,7 +530,7 @@ mod tests {
 
     #[test]
     fn a_player_who_left_loses_only_their_session() {
-        let h = |player| HostSession { player, device: RepairDevice::Reactor, tool: RepairTool::Wrench, hits: 0, gated: false };
+        let h = |player| HostSession { player, device: RepairDevice::Reactor, tool: RepairTool::Wrench, hits: 0, gated: false, holding: false, section: 0, gains: false, outside: false };
         let mut s = RepairSessions { sessions: vec![h(2), h(3)], ..Default::default() };
         s.forget(2);
         assert_eq!(s.sessions.iter().map(|h| h.player).collect::<Vec<_>>(), vec![3]);

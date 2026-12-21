@@ -1,7 +1,7 @@
 //! Items at the dev area's item table, through the item request path.
 use super::*;
 use crate::cargo::Crate;
-use crate::dev_area::{item_table, DevArea, ENGINEERING};
+use crate::dev_area::{dev::item_table, DevArea, DEV};
 use crate::interact::Interaction;
 use crate::items::{slot_at, slot_rect, HudWindow, InventoryUi, Items, LooseItem};
 use item_core::{Action, Reject, Request};
@@ -51,6 +51,7 @@ pub(super) fn collect(def: &'static str, name: &'static str) -> Vec<Step> {
             };
             look_at(w, at);
             c.v.insert("n0", items(w).client.view.count(def) as f64);
+            c.v.insert("out0", loose_of(w, def).iter().filter(|x| !x.3).count() as f64);
             true
         }),
         wait(0.1),
@@ -74,7 +75,8 @@ pub(super) fn collect(def: &'static str, name: &'static str) -> Vec<Step> {
         Box::new(move |w, c| {
             let confirmed = items(w).client.confirmed.count(def);
             let pending = items(w).client.pending.len();
-            let left = outside(w, def).is_some();
+            // The picked one is gone from the floor; a second one of the kind may still lie there (two plain canisters on the rack).
+            let left = loose_of(w, def).iter().filter(|x| !x.3).count() as f64 >= c.v["out0"];
             check(c, confirmed > c.v["n0"] as u32 && pending == 0 && !left, format!("items: the host confirmed the {def} (confirmed {confirmed}, in flight {pending}, still lying there {left})"));
             true
         }),
@@ -99,7 +101,7 @@ pub(super) fn at_the_table(s: &mut Vec<Step>) {
     s.push(wait(1.0));
     s.push(Box::new(|w, c| {
         let pl = planet(w);
-        let p = ENGINEERING.point([item_table::AT[0], item_table::AT[1] - 1.3]);
+        let p = DEV.point([item_table::AT[0], item_table::AT[1] - 1.3]);
         let (at, _) = w.resource::<DevArea>().ground(&pl, p, 0.5).expect("dev area");
         place_walker(w, at);
         begin(w, c, "items: collect at the table");
@@ -108,7 +110,7 @@ pub(super) fn at_the_table(s: &mut Vec<Step>) {
     s.push(stand_still_short());
     s.push(Box::new(|w, _| {
         let pl = planet(w);
-        let p = ENGINEERING.point(item_table::AT);
+        let p = DEV.point(item_table::AT);
         let (top, _) = w.resource::<DevArea>().ground(&pl, p, item_table::SIZE[1]).expect("dev area");
         look_at(w, top);
         true

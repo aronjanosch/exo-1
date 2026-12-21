@@ -24,10 +24,14 @@ mod boost;
 mod camera_g;
 mod cargo;
 mod coolant;
-mod rods;
+mod canisters;
+mod reactor_room;
+mod reactor_end;
+mod faults;
+mod hand_lamp;
+mod interior_look;
 mod dev_area;
 mod dev_menu;
-mod displays;
 mod figure;
 mod flight;
 mod help;
@@ -35,6 +39,12 @@ mod engine_room;
 mod fire;
 mod fire_grid;
 mod extinguisher;
+mod dig;
+mod dig_save;
+mod fabricator;
+mod sniffer;
+mod ore_tub;
+mod orders;
 mod repair;
 mod reactor;
 mod health;
@@ -51,8 +61,11 @@ mod reload;
 mod sc_linear;
 mod sc_flight_hud;
 mod savefile;
+mod airlock;
 mod space;
 mod swap;
+mod container;
+mod equipment;
 mod town;
 mod warp;
 
@@ -64,6 +77,12 @@ pub fn plugin(name: &str, headless: bool) -> impl Plugin {
     let name = name.to_string();
     move |app: &mut App| {
         app.add_systems(FixedUpdate, run_script.run_if(resource_exists::<Script>).before(crate::controls::resolve_actions).in_set(crate::phases::Fx::Input));
+        // The incident director is on in the shipped values (#328): a scenario runs without its random faults; `faults` switches it on itself.
+        app.add_systems(Startup, |sim: Option<ResMut<crate::dev_area::ship::ReactorSim>>| {
+            if let Some(mut sim) = sim {
+                sim.director.set_enabled(false);
+            }
+        });
         if name == "foreign" {
             // The remote ship is placed before the controllers read it, after net_pre.
             app.add_systems(FixedUpdate, net::foreign_drive.run_if(resource_exists::<ForeignDriver>).after(crate::net_live::net_pre).in_set(crate::phases::Fx::Input));
@@ -77,6 +96,10 @@ pub fn plugin(name: &str, headless: bool) -> impl Plugin {
             if headless {
                 app.add_systems(Update, swap::headless_view.in_set(crate::phases::Frame::Camera));
             }
+        }
+        if name == "airlock" {
+            app.init_resource::<airlock::AirlockAudit>();
+            app.add_systems(FixedLast, airlock::airlock_audit);
         }
         if name == "first-person-settings" && headless {
             app.init_resource::<ViewState>().init_resource::<ClearColor>().init_resource::<bevy::light::GlobalAmbientLight>();
@@ -593,6 +616,7 @@ pub fn build(name: &str, out_dir: &std::path::Path, windowed: bool, swap_rounds:
         "foreign_warp" => foreign_warp_steps(&mut s),
         "figure" => figure_steps(&mut s, &shot_step),
         "flight" => flight_steps(&mut s, &shot_step, out_dir, windowed),
+        "coupled-loop" => coupled_loop_steps(&mut s),
         "first-person-settings" => first_person_settings::steps(&mut s),
         "boost-hud" => boost::boost_hud_steps(&mut s),
         "help" => help::help_steps(&mut s),
@@ -616,22 +640,32 @@ pub fn build(name: &str, out_dir: &std::path::Path, windowed: bool, swap_rounds:
         "crate-ramp" => cargo::crate_ramp_steps(&mut s),
         "crate-hull" => cargo::crate_hull_steps(&mut s),
         "town" => town::town_steps(&mut s),
-        "dev_area" => {
-            dev_area::dev_area_steps(&mut s, &shot_step);
-            dev_area::look_sample_steps(&mut s, &shot_step);
-        }
-        "displays" => displays::displays_steps(&mut s),
+        "dev_area" => dev_area::dev_area_steps(&mut s, &shot_step),
         "items" => items::items_steps(&mut s, &shot_step),
+        "container" => container::container_steps(&mut s, &shot_step),
+        "equipment" => equipment::equipment_steps(&mut s, &shot_step),
         "hud" => hud::hud_steps(&mut s, &shot_step),
         "health" => health::health_steps(&mut s),
-        "engine_room" => engine_room::engine_room_steps(&mut s),
+        "engine_room" => engine_room::engine_room_steps(&mut s, &shot_step),
+        "airlock" => airlock::airlock_steps(&mut s),
         "reactor" => reactor::reactor_steps(&mut s),
-        "coolant" => coolant::coolant_steps(&mut s),
-        "rods" => rods::rods_steps(&mut s),
+        "coolant" => coolant::coolant_steps(&mut s, &shot_step),
+        "canisters" => canisters::canisters_steps(&mut s),
+        "reactor_room" => reactor_room::reactor_room_steps(&mut s, &shot_step),
         "blast" => blast::blast_steps(&mut s),
+        "reactor_end" => reactor_end::reactor_end_steps(&mut s),
+        "faults" => faults::faults_steps(&mut s, &shot_step),
+        "hand_lamp" => hand_lamp::hand_lamp_steps(&mut s, &shot_step),
+        "interior_look" => interior_look::interior_look_steps(&mut s, &shot_step),
         "fire" => fire::fire_steps(&mut s),
         "fire_grid" => fire_grid::fire_grid_steps(&mut s),
         "extinguisher" => extinguisher::extinguisher_steps(&mut s),
+        "dig" => dig::dig_steps(&mut s, &shot_step),
+        "dig_save" => dig_save::dig_save_steps(&mut s),
+        "fabricator" => fabricator::fabricator_steps(&mut s, &shot_step),
+        "sniffer" => sniffer::sniffer_steps(&mut s, &shot_step),
+        "ore_tub" => ore_tub::ore_tub_steps(&mut s, &shot_step),
+        "orders" => orders::orders_steps(&mut s, &shot_step),
         "repair" => repair::repair_steps(&mut s),
         "savefile" => savefile::savefile_steps(&mut s),
         "licence" => licence::licence_steps(&mut s),
@@ -751,9 +785,9 @@ pub fn build(name: &str, out_dir: &std::path::Path, windowed: bool, swap_rounds:
 }
 
 /// Scenarios written for the direct mouse (`aim`, the net bot's turn: pixels at 0.002 rad) keep
-/// it; `flight` uses the shipped default, the virtual joystick.
+/// it; the flight and coupled-loop checks use the shipped virtual joystick.
 pub fn uses_direct_mouse(name: &str) -> bool {
-    name != "flight"
+    !matches!(name, "flight" | "coupled-loop")
 }
 
 pub fn run_script(w: &mut World) {

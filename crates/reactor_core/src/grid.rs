@@ -9,13 +9,27 @@ pub enum Group {
     Engines,
     LifeSupport,
     Lights,
+    /// Idle until the r40 lanes drive them: they draw nothing (`from_tuning` starts their demand at 0).
+    Shields,
+    Weapons,
+    JumpDrive,
 }
 
 impl Group {
-    pub const ALL: [Group; 3] = [Group::Engines, Group::LifeSupport, Group::Lights];
+    pub const ALL: [Group; 6] = [Group::Engines, Group::LifeSupport, Group::Lights, Group::Shields, Group::Weapons, Group::JumpDrive];
 
     pub(crate) fn index(self) -> usize {
         self as usize
+    }
+
+    /// The junction box (0 = JB-1 engine room, 1 = JB-2 corridor, 2 = JB-3 turret room) the group
+    /// hangs on (#322): its toggle sits there and a broken box cuts the group.
+    pub fn junction(self) -> usize {
+        match self {
+            Group::Engines | Group::JumpDrive => 0,
+            Group::LifeSupport | Group::Lights => 1,
+            Group::Shields | Group::Weapons => 2,
+        }
     }
 }
 
@@ -46,6 +60,19 @@ pub struct Supply {
 
 const N: usize = Group::ALL.len();
 
+/// One group's switch and limit as a save holds them. The demands are the room's own each step.
+#[derive(Copy, Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct GroupSave {
+    pub breaker: bool,
+    pub limit: f64,
+}
+
+/// The grid's switches, in `Group::ALL` order.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct GridSave {
+    pub groups: [GroupSave; Group::ALL.len()],
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Grid {
     groups: [GroupState; N],
@@ -75,6 +102,9 @@ pub struct GridTuning {
     pub engines: GroupTuning,
     pub life_support: GroupTuning,
     pub lights: GroupTuning,
+    pub shields: GroupTuning,
+    pub weapons: GroupTuning,
+    pub jump_drive: GroupTuning,
 }
 
 impl Default for GridTuning {
@@ -83,6 +113,9 @@ impl Default for GridTuning {
             engines: GroupTuning { demand_kw: 800.0, priority: 2, min_ratio: 0.5, limit: 1.0 },
             life_support: GroupTuning { demand_kw: 400.0, priority: 3, min_ratio: 0.3, limit: 1.0 },
             lights: GroupTuning { demand_kw: 80.0, priority: 1, min_ratio: 0.3, limit: 1.0 },
+            shields: GroupTuning { demand_kw: 300.0, priority: 2, min_ratio: 0.3, limit: 1.0 },
+            weapons: GroupTuning { demand_kw: 400.0, priority: 2, min_ratio: 0.5, limit: 1.0 },
+            jump_drive: GroupTuning { demand_kw: 400.0, priority: 1, min_ratio: 0.5, limit: 1.0 },
         }
     }
 }
@@ -93,6 +126,9 @@ impl GridTuning {
             Group::Engines => self.engines,
             Group::LifeSupport => self.life_support,
             Group::Lights => self.lights,
+            Group::Shields => self.shields,
+            Group::Weapons => self.weapons,
+            Group::JumpDrive => self.jump_drive,
         }
     }
 }
@@ -106,14 +142,29 @@ impl Default for Grid {
 impl Grid {
     pub fn from_tuning(t: &GridTuning) -> Grid {
         let g = |s: GroupTuning| GroupState { demand_kw: s.demand_kw, breaker: true, priority: s.priority, min_ratio: s.min_ratio, limit: s.limit };
+        // The idle groups start at 0 kW: their tuned demand is what they ask for once r40 drives them,
+        // and the existing loads (and their tests) stay as they were.
+        let idle = |s: GroupTuning| GroupState { demand_kw: 0.0, ..g(s) };
         Grid {
-            groups: [g(t.engines), g(t.life_support), g(t.lights)],
+            groups: [g(t.engines), g(t.life_support), g(t.lights), idle(t.shields), idle(t.weapons), idle(t.jump_drive)],
             supply: [Supply::default(); N],
         }
     }
 }
 
 impl Grid {
+    pub fn to_save(&self) -> GridSave {
+        GridSave { groups: Group::ALL.map(|g| GroupSave { breaker: self.breaker(g), limit: self.limit(g) }) }
+    }
+
+    /// The switches of a save onto a grid made from the tuning (the demands stay the tuned ones).
+    pub fn apply_save(&mut self, s: &GridSave) {
+        for (g, gs) in Group::ALL.into_iter().zip(s.groups.iter()) {
+            self.set_breaker(g, gs.breaker);
+            self.set_limit(g, gs.limit);
+        }
+    }
+
     pub fn group(&self, g: Group) -> &GroupState {
         &self.groups[g.index()]
     }

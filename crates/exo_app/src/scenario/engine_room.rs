@@ -1,7 +1,7 @@
 //! Engine room: the corridor, the door, the room's air and the alarm.
 use super::*;
 use crate::crew_hud::Vitals;
-use crate::dev_area::engine_room::{self, EngineAir, EngineDoor, Place, ShipAlarm, Slab, CORRIDOR, DOOR_AT, ROOM};
+use crate::dev_area::{hull::ShipAir, hull::doors::{BridgeDoor, BridgeSlab, EngineDoor, Slab}, layout::{Place, BRIDGE_DOOR_AT, CORRIDOR, DOOR_AT, ROOM}, hull::alarms::ShipAlarm};
 use crate::dev_area::{area_of, DevArea};
 use crate::interact::Interaction;
 use crate::items::Items;
@@ -24,7 +24,7 @@ fn area_of_walker(w: &mut World) -> [f64; 2] {
 }
 
 fn place(w: &mut World) -> Place {
-    engine_room::place_of(area_of_walker(w))
+    crate::dev_area::layout::place_of(area_of_walker(w))
 }
 
 fn prompt(w: &World) -> String {
@@ -32,12 +32,12 @@ fn prompt(w: &World) -> String {
 }
 
 fn gap_open(w: &World) -> f64 {
-    let a = w.resource::<EngineAir>();
+    let a = w.resource::<ShipAir>();
     a.deck.gap(a.door).open
 }
 
 fn room_air(w: &World) -> f64 {
-    let a = w.resource::<EngineAir>();
+    let a = w.resource::<ShipAir>();
     a.oxygen_at(ROOM.centre)
 }
 
@@ -50,7 +50,7 @@ fn oxygen_shown(w: &World) -> Option<f64> {
     w.resource::<Vitals>().oxygen
 }
 
-pub(super) fn engine_room_steps(s: &mut Vec<Step>) {
+pub(super) fn engine_room_steps(s: &mut Vec<Step>, shot_step: &dyn Fn(&'static str) -> Step) {
     s.push(Box::new(|w, c| {
         if c.t == 0.0 {
             begin(w, c, "engine room: into the corridor");
@@ -144,8 +144,8 @@ pub(super) fn engine_room_steps(s: &mut Vec<Step>) {
     s.push(Box::new(|w, c| {
         if c.t == 0.0 {
             begin(w, c, "engine room: the air runs low");
-            let r = w.resource::<EngineAir>().engine;
-            w.resource_mut::<EngineAir>().deck.room_mut(r).oxygen = 0.0;
+            let r = w.resource::<ShipAir>().engine;
+            w.resource_mut::<ShipAir>().deck.room_mut(r).oxygen = 0.0;
             return false;
         }
         if c.t < 4.0 {
@@ -160,8 +160,8 @@ pub(super) fn engine_room_steps(s: &mut Vec<Step>) {
     s.push(Box::new(|w, c| {
         if c.t == 0.0 {
             begin(w, c, "engine room: the air comes back");
-            let r = w.resource::<EngineAir>().engine;
-            let mut a = w.resource_mut::<EngineAir>();
+            let r = w.resource::<ShipAir>().engine;
+            let mut a = w.resource_mut::<ShipAir>();
             let full = a.deck.room(r).volume;
             a.deck.room_mut(r).oxygen = full;
             return false;
@@ -207,6 +207,36 @@ pub(super) fn engine_room_steps(s: &mut Vec<Step>) {
         true
     }));
 
+    // The doors have no screens any more: F alone moves the bridge door too (`Target::BridgeDoor`).
+    for (name, want, verb) in [("opens", true, "[F] open"), ("shuts", false, "[F] close")] {
+        s.push(Box::new(move |w, c| {
+            if c.t == 0.0 {
+                begin(w, c, &format!("engine room: F {name} the bridge door"));
+                let p = ground_at(w, [BRIDGE_DOOR_AT[0], BRIDGE_DOOR_AT[1] - 1.5]);
+                place_walker(w, p);
+                let door = w.query::<(&BridgeSlab, &Position)>().iter(w).next().map(|(_, p)| p.0).expect("the bridge door is there");
+                face_towards(w, door);
+                return false;
+            }
+            if c.t < 0.5 {
+                return false;
+            }
+            if !c.v.contains_key(name) {
+                c.v.insert(name, 1.0);
+                let p = prompt(w);
+                check(c, p.starts_with(verb), format!("engine room: the prompt offers the bridge door ({p:?})"));
+                tap(w, KeyCode::KeyF);
+                return false;
+            }
+            if w.resource::<BridgeDoor>().open != want && c.t < 3.0 {
+                return false;
+            }
+            check(c, w.resource::<BridgeDoor>().open == want, format!("engine room: F {name} the bridge door"));
+            end(w, c, format!("open {want}"));
+            true
+        }));
+    }
+
     for (name, want) in [("Warn", Alarm::Warn), ("Danger", Alarm::Danger), ("None", Alarm::None)] {
         s.push(Box::new(move |w, c| {
             if c.t == 0.0 {
@@ -223,4 +253,69 @@ pub(super) fn engine_room_steps(s: &mut Vec<Step>) {
             true
         }));
     }
+
+    // The room panel beside the door (#313): F on it, LIGHTS off and on, a dead JB-1 ignores the field.
+    use super::reactor::{click_until, use_display};
+    use crate::dev_area::engineering::room_panel::{ENGINE_PANEL_ID, ENGINE_PANEL_NAME};
+    use crate::dev_area::layout::ENGINE_PANEL_AT;
+    use crate::dev_area::ship::ReactorSim;
+    use item_core::wire::ReactorAsk;
+    fn sim_off(w: &World) -> bool {
+        w.resource::<ReactorSim>().room.engine_lamps_off()
+    }
+    /// What the lamps' system reads: the news as the client has it.
+    fn news_dark(w: &World) -> bool {
+        crate::dev_area::hull::lights::engine_lamps_off_by_hand(w.resource::<Items>().reactor.as_ref())
+    }
+    fn panel_wait(what: &'static str, done: fn(&World) -> bool) -> Step {
+        Box::new(move |w, c| {
+            if c.t == 0.0 {
+                begin(w, c, what);
+                return false;
+            }
+            if done(w) {
+                end(w, c, format!("{:.1} s", c.t));
+                return true;
+            }
+            if c.t >= 5.0 {
+                check(c, false, format!("{what}: not within 5 s"));
+                return true;
+            }
+            false
+        })
+    }
+    use_display(s, ENGINE_PANEL_NAME, ENGINE_PANEL_ID, [ENGINE_PANEL_AT[0], ENGINE_PANEL_AT[1] - 1.5]);
+    s.push(shot_step("engine-room-panel-1_5m"));
+    s.push(Box::new(|w, c| {
+        begin(w, c, "engine room panel: the lamps start on");
+        check(c, !sim_off(w) && !news_dark(w), "engine room panel: lamps on at the start".into());
+        end(w, c, String::new());
+        true
+    }));
+    s.push(click_until(ENGINE_PANEL_ID, "lights", None, "engine room panel: LIGHTS switches the lamps off", sim_off));
+    s.push(panel_wait("engine room panel: the news carries it (the lamp level follows)", news_dark));
+    s.push(click_until(ENGINE_PANEL_ID, "lights", None, "engine room panel: LIGHTS again, the lamps are back", |w| !sim_off(w)));
+    s.push(panel_wait("engine room panel: the news is back to lit", |w| !news_dark(w)));
+    s.push(Box::new(|w, c| {
+        if c.t == 0.0 {
+            begin(w, c, "engine room panel: a dead JB-1 ignores the field");
+            w.resource_mut::<ReactorSim>().room.junction_mut(0).condition_mut().set_value(0.0);
+            return false;
+        }
+        if c.t < 0.5 {
+            return false;
+        }
+        if !c.v.contains_key("asked") {
+            c.v.insert("asked", 1.0);
+            w.resource_mut::<Items>().ask_reactor(ReactorAsk::SetEngineLamps(false));
+            return false;
+        }
+        if c.t < 1.5 {
+            return false;
+        }
+        check(c, !sim_off(w) && !news_dark(w), "engine room panel: JB-1 dead, the ask changed nothing".into());
+        w.resource_mut::<ReactorSim>().room.junction_mut(0).condition_mut().set_value(100.0);
+        end(w, c, String::new());
+        true
+    }));
 }

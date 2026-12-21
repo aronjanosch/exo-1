@@ -5,7 +5,10 @@ use glam::{DVec2, DVec3};
 use serde::{Deserialize, Serialize};
 
 pub mod grid;
+pub mod oxygen;
 pub mod tuning;
+
+pub use oxygen::{generator_flow, split_by_volume};
 
 #[cfg(test)]
 mod tests;
@@ -292,6 +295,19 @@ impl Deck {
 
     pub fn fires_in(&self, r: RoomId) -> impl Iterator<Item = &Fire> {
         self.fires.iter().filter(move |f| f.room == r)
+    }
+
+    /// Puts `amount` m³ of air into room `r` (a generator's flow times dt), never past full.
+    pub fn add_oxygen(&mut self, r: RoomId, amount: f64) {
+        let room = &mut self.rooms[r.0];
+        room.oxygen = (room.oxygen + amount.max(0.0)).min(room.volume);
+    }
+
+    /// Takes `amount` m³ of air out of room `r` for the breathers (each one's rate times dt), never
+    /// below empty. Barotrauma `Character.cs:3835-3848` drains the hull the same way.
+    pub fn breathe(&mut self, r: RoomId, amount: f64) {
+        let room = &mut self.rooms[r.0];
+        room.oxygen = (room.oxygen - amount.max(0.0)).max(0.0);
     }
 
     pub fn total_oxygen(&self) -> f64 {

@@ -1,0 +1,4 @@
+{
+  "_comment": "Gear's wall racks, in the supply format of fire/extinguisher.json (item_core::supply::RackSpec). Empty: the suits left the airlock (#309) and wait in containers (#311).",
+  "racks": []
+}

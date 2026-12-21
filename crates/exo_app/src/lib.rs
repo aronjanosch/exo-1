@@ -4,6 +4,7 @@ pub mod audio_slice;
 pub mod avian_crates;
 pub mod cargo;
 pub mod controls;
+pub mod controls_kit;
 pub mod crew_hud;
 pub mod daynight;
 pub mod dev;
@@ -13,12 +14,16 @@ pub mod displays;
 pub mod env;
 pub mod flight_events;
 pub mod frame_cost;
+pub mod gameover;
 pub mod gameplay;
+pub mod hand_lamp;
 pub mod grab;
 pub mod help;
 pub mod hot_reload;
 pub mod hud;
 pub mod interact;
+pub mod interior;
+pub mod container_window;
 pub mod items;
 pub mod look;
 pub mod map;
@@ -29,6 +34,8 @@ pub mod net_live;
 pub mod health;
 pub mod health_view;
 pub mod items_net;
+pub mod crate_net;
+pub mod ore_tub;
 pub mod notices;
 pub mod origin;
 pub mod perf;
@@ -381,18 +388,24 @@ pub fn build_app(o: &Options) -> App {
 
     app.insert_resource(frame_cost::FrameSpikes::with_threshold(o.spike_ms));
     app.add_plugins(frame_cost::plugin);
+    app.add_plugins(controls_kit::plugin);
     app.add_plugins((phases::plugin, hot_reload::plugin(o.tuning_dir.clone().unwrap_or_else(hot_reload::HotReload::source_dir)), origin::plugin, daynight::plugin, ring::plugin));
     app.add_plugins((controls::plugin, warp::plugin, ship::plugin, interact::plugin, walker::plugin, grab::plugin, avian_crates::plugin, cargo::plugin, hud::plugin, net_live::plugin));
-    app.add_plugins((gameplay::plugin, town::plugin, displays::plugin, items::plugin, crew_hud::plugin, items_net::plugin, health::plugin, repair::plugin, public_status::plugin, health_view::plugin));
+    app.add_plugins(ore_tub::plugin);
+    app.add_plugins(crate_net::plugin);
+    app.add_plugins((gameplay::plugin, town::plugin, displays::plugin, items::plugin, container_window::plugin, crew_hud::plugin, items_net::plugin, health::plugin, repair::plugin, public_status::plugin, health_view::plugin, gameover::plugin, hand_lamp::plugin));
     if o.warm_reactor {
-        app.insert_resource(dev_area::reactor::WarmAtCreation);
+        app.insert_resource(dev_area::ship::WarmAtCreation);
     }
     if o.dev_area() {
         app.add_plugins(dev_area::plugin);
     }
     // The save belongs to players: scripted and headless runs keep theirs in the output
     let player_run = o.scenario.is_none() && !o.headless;
-    savefile::plugin(&mut app, if player_run { savefile::SaveDir::default_dir() } else { o.out_dir.join("saves") }, player_run);
+    // The dev area starts a fresh ship every run: an autosave would bring back the last run's state
+    // (an empty coolant tank, a broken pump), not the ready ship the playtest starts from.
+    let load_save = player_run && o.start.as_deref() != Some(dev_area::PLACE);
+    savefile::plugin(&mut app, if player_run { savefile::SaveDir::default_dir() } else { o.out_dir.join("saves") }, load_save);
     app.add_plugins((flight_events::plugin, map::plugin, help::plugin, dev::plugin));
     // Scenarios start with the licences earned (their pilots are not the examinees), except the
     // one about the licence itself and the dev menu's, which grants them.
@@ -403,8 +416,11 @@ pub fn build_app(o: &Options) -> App {
         app.add_plugins(scenario::plugin(name, o.headless));
     }
     let test_crates = o.scenario.is_none() || o.scenario.as_deref() == Some("full");
+    let dev_area_start = o.start.as_deref() == Some(dev_area::PLACE);
     app.add_systems(Startup, move |mut commands: Commands, planet: Res<env::PlanetRes>, tuning: Res<tuning::Tuning>, off: Res<SpawnOffset>, crates: Res<cargo::Crates>| {
-        walker::spawn_player_at(&mut commands, &planet, &tuning.walker, start_up, off.0);
+        // In the dev area the walker starts inside the mini ship; the flight ship parks on the pad.
+        let walker_up = if dev_area_start { dev_area::spawn_up(&planet).unwrap_or(start_up) } else { start_up };
+        walker::spawn_player_at(&mut commands, &planet, &tuning.walker, walker_up, off.0);
         let ship = ship::spawn_ship(&mut commands, &planet, &tuning, start_up, off.0);
         if test_crates {
             let t = &crates.0;
@@ -412,9 +428,9 @@ pub fn build_app(o: &Options) -> App {
         }
     });
     if !o.headless {
-        app.add_plugins((view::plugin, controls::window_plugin, settings::window_plugin, terrain::plugin, daynight::window_plugin, grab::window_plugin, cargo::window_plugin));
+        app.add_plugins((view::plugin, controls::window_plugin, settings::window_plugin, terrain::plugin, daynight::window_plugin, interior::window_plugin, grab::window_plugin, cargo::window_plugin, ore_tub::window_plugin));
         app.add_plugins((audio::plugin, scatter::plugin, terrain_material::plugin, sky::plugin, sites::plugin, town::window_plugin, named_material::window_plugin, gameplay::window_plugin, notices::window_plugin, map::window_plugin, help::window_plugin, dev::window_plugin));
-        app.add_plugins((displays::window_plugin, items::window_plugin, crew_hud::window_plugin, items_net::window_plugin, health::window_plugin, repair_hud::window_plugin, effects::window_plugin, public_status::window_plugin, health_view::window_plugin));
+        app.add_plugins((displays::window_plugin, items::window_plugin, container_window::window_plugin, crew_hud::window_plugin, items_net::window_plugin, health::window_plugin, repair_hud::window_plugin, effects::window_plugin, public_status::window_plugin, health_view::window_plugin, gameover::window_plugin, hand_lamp::window_plugin));
         if o.dev_area() {
             app.add_plugins(dev_area::window_plugin);
         }

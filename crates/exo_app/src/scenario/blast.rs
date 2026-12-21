@@ -1,9 +1,9 @@
-//! The meltdown blast reaches a walker two metres off, not one at 25 m (a unit test covers the falloff).
+//! The implosion blast reaches a walker two metres off, not one at 25 m (a unit test covers the falloff).
 use super::*;
-use crate::dev_area::blast::{fire_points, BlastFlash, PendingBlasts};
-use crate::dev_area::reactor::{route, ReactorSim};
-use crate::dev_area::engine_room::{EngineAir, REACTOR_AT};
-use crate::dev_area::reactor::ReactorCounts;
+use crate::dev_area::engineering::blast::{fire_points, BlastFlash, PendingBlasts};
+use crate::dev_area::ship::{route, ReactorSim};
+use crate::dev_area::{hull::ShipAir, layout::REACTOR_FRONT_AT};
+use crate::dev_area::ship::ReactorCounts;
 use crate::dev_area::DevArea;
 use crate::health::HealthState;
 use crate::items::{Items, LOCAL};
@@ -50,17 +50,17 @@ pub(super) fn blast_steps(s: &mut Vec<Step>) {
             return false;
         }
         check(c, ready, "blast: the dev area and the walker's body are there".into());
-        let feet = ground(w, [REACTOR_AT[0], REACTOR_AT[1] + 2.0], 0.0);
+        let feet = ground(w, REACTOR_FRONT_AT, 0.0);
         place_walker(w, feet);
         end(w, c, "two metres from the reactor".into());
         true
     }));
 
-    s.push(run("blast: the core melts with fuel in it", 5.0, |w, c| {
+    s.push(run("blast: the core implodes with fill in it", 5.0, |w, c| {
         if c.t == 0.0 {
             c.v.insert("burn0", strength(w, "burn"));
             c.v.insert("rad0", strength(w, "radiation"));
-            let events = w.resource_mut::<ReactorSim>().room.reactor_mut().force_meltdown();
+            let events = w.resource_mut::<ReactorSim>().room.reactor_mut().force_implosion();
             let mut k = counts(w);
             for e in events {
                 if let ReactorEvent::Blast(b) = e {
@@ -75,8 +75,8 @@ pub(super) fn blast_steps(s: &mut Vec<Step>) {
             return None;
         }
         let k = counts(w);
-        check(c, k.meltdowns == 1 && k.blasts == 1, format!("blast: one melt and one blast ({} / {})", k.meltdowns, k.blasts));
-        Some("melted".into())
+        check(c, k.implosions == 1 && k.blasts == 1, format!("blast: one implode and one blast ({} / {})", k.implosions, k.blasts));
+        Some("imploded".into())
     }));
     s.push(run("blast: the walker two metres off takes burn and radiation", 1.0, |w, c| {
         let (burn, rad) = (strength(w, "burn"), strength(w, "radiation"));
@@ -89,7 +89,7 @@ pub(super) fn blast_steps(s: &mut Vec<Step>) {
         Some("flash".into())
     }));
     s.push(run("blast: three fires start round the core", 1.0, |w, c| {
-        let air = w.resource::<EngineAir>();
+        let air = w.resource::<ShipAir>();
         let missing = fire_points().iter().filter(|p| !air.deck.fires().iter().any(|f| (f.pos.x - p[0]).hypot(f.pos.y - p[1]) < 0.6)).count();
         check(c, missing == 0, format!("blast: a fire at each of the three points ({missing} missing)"));
         Some(format!("{} fires", air.deck.fires().len()))

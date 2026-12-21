@@ -2,14 +2,14 @@
 use super::items::{collect, items, look_at, outside, tap_then, DELAY};
 use super::*;
 use crate::controls::Controls;
-use crate::dev_area::engine_room::{ignition_at, EngineAir, ShipAlarm};
+use crate::dev_area::{layout::ignition_at, hull::ShipAir, hull::alarms::ShipAlarm};
 use crate::dev_area::fire::{ignite, FireGrid, FireModel, Sprays};
-use crate::dev_area::reactor::{ReactorCounts, ReactorSim};
-use crate::dev_area::{DevArea, ENGINEERING};
+use crate::dev_area::ship::{ReactorCounts, ReactorSim};
+use crate::dev_area::{dev::item_table, DevArea, DEV};
 use crate::health::HealthState;
 use crate::items::{Items, LOCAL};
 use health_core::Life;
-use crate::dev_area::reactor::alarm_of;
+use crate::dev_area::ship::alarm_of;
 use item_core::wire::{Alarm, ReactorAsk, ReactorFault};
 use reactor_core::Source;
 
@@ -18,8 +18,8 @@ use reactor_core::Source;
 const START: f64 = 0.5;
 const FLAME_LIFT: f64 = 0.3;
 
-fn air(w: &World) -> &EngineAir {
-    w.resource::<EngineAir>()
+fn air(w: &World) -> &ShipAir {
+    w.resource::<ShipAir>()
 }
 
 fn sim(w: &World) -> &ReactorSim {
@@ -101,7 +101,7 @@ pub(super) fn take_extinguisher(s: &mut Vec<Step>) {
             return false;
         }
         check(c, ready, "fire: the table and the host's body for the walker are there".into());
-        let p = ground(w, [ENGINEERING.centre[0] - 3.0, 1.6], 0.0);
+        let p = ground(w, DEV.point([item_table::AT[0], item_table::AT[1] - 1.3]), 0.0);
         place_walker(w, p);
         end(w, c, "in front of the table".into());
         true
@@ -175,9 +175,9 @@ pub(super) fn fire_steps(s: &mut Vec<Step>) {
             begin(w, c, "fire: the pump, the junction box and the reactor lose condition");
             let model = *w.resource::<FireModel>();
             w.resource_scope(|w, mut grid: Mut<FireGrid>| {
-                let mut a = w.resource_mut::<EngineAir>();
+                let mut a = w.resource_mut::<ShipAir>();
                 ignite(&mut a, &mut grid, model, Source::Pump, START);
-                ignite(&mut a, &mut grid, model, Source::Junction, START);
+                ignite(&mut a, &mut grid, model, Source::Junction(0), START);
             });
             return false;
         }
@@ -185,7 +185,7 @@ pub(super) fn fire_steps(s: &mut Vec<Step>) {
             return false;
         }
         let s = sim(w);
-        let (p, j, r) = (s.room.pump().condition().value(), s.room.junction().condition().value(), s.room.reactor().condition().value());
+        let (p, j, r) = (s.room.pump().condition().value(), s.room.junction(0).condition().value(), s.room.reactor().condition().value());
         end(w, c, format!("pump {p:.1}, junction {j:.1}, reactor {r:.1}"));
         true
     }));
@@ -193,7 +193,7 @@ pub(super) fn fire_steps(s: &mut Vec<Step>) {
     let spray_names = [
         (Source::Reactor, "fire: the spray puts out the reactor's fire"),
         (Source::Pump, "fire: the spray puts out the pump's fire"),
-        (Source::Junction, "fire: the spray puts out the junction box's fire"),
+        (Source::Junction(0), "fire: the spray puts out the junction box's fire"),
     ];
     for (src, name) in spray_names {
         let at = ignition_at(src);

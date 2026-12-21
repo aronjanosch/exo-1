@@ -1,8 +1,9 @@
 //! grab_core: crates and how hands and the grab tool move them, without engine types, in f64
 //! Learned from the hold-point regulators of other games
-//! (`research/grab-and-cargo.md` in the concept repo); our own implementation and numbers.
+//! (`docs/research/crew-ship/grab-and-cargo.md` in the concept repo); our own implementation and numbers.
 //! All values are starting points for the playtest (`TODO(initiator)` in the data).
 pub mod budget;
+pub mod holders;
 
 use glam::{DMat3, DQuat, DVec3};
 use serde::Deserialize;
@@ -19,6 +20,10 @@ pub struct CrateSize {
     pub hands: u8,
     /// Players it takes to lift it (the hold caps add up).
     pub holders: u8,
+    /// A purpose-built crate (the ore tub, #327): its edges are its own, outside the doubling
+    /// series of the standard sizes.
+    #[serde(default)]
+    pub standalone: bool,
 }
 
 impl CrateSize {
@@ -27,7 +32,7 @@ impl CrateSize {
     }
 }
 
-/// `content/cargo/crates.json`: sizes whose edges double from row to row.
+/// `content/cargo/crates.json`: sizes whose edges double from row to row (standalone rows aside).
 #[derive(Deserialize, Clone, Debug, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct CrateTable {
@@ -57,8 +62,7 @@ impl CrateTable {
             if t.sizes[..i].iter().any(|o| o.name == z.name) {
                 return Err(format!("{at}: name used twice"));
             }
-            if i > 0 {
-                let prev = &t.sizes[i - 1];
+            if let Some(prev) = t.sizes[..i].iter().rev().find(|o| !o.standalone).filter(|_| !z.standalone) {
                 if (0..3).any(|k| (z.extents[k] / prev.extents[k] - 2.0).abs() > 1e-6) {
                     return Err(format!("{at}: edges must double from '{}'", prev.name));
                 }
@@ -81,6 +85,10 @@ pub struct GrabConfig {
     /// The grab tool: full force to here (m), then linear down to zero at `tool_max_range`.
     pub tool_full_range: f64,
     pub tool_max_range: f64,
+    /// Whether the grab tool (the tractor pull from beyond the hands) is on. Parked (#307) since
+    /// 2026-10-17: crates are only picked up within `hand_range`, like other items.
+    #[serde(default = "tool_on")]
+    pub tool_enabled: bool,
     /// Force cap of one holder (N), hands and tool alike.
     pub hand_force: f64,
     /// Up to this mass (kg) the hold reaches `max_speed`; above it the speed cap falls as 1/mass.
@@ -124,6 +132,10 @@ pub struct GrabConfig {
     pub impact_safe_speed: f64,
     /// Condition lost per m/s of impact speed above the safe speed (condition runs 1 to 0).
     pub impact_loss_per_speed: f64,
+}
+
+fn tool_on() -> bool {
+    true
 }
 
 impl GrabConfig {
@@ -250,6 +262,18 @@ pub fn carry(cfg: &GrabConfig, hands: u8) -> Carry {
     } else {
         Carry { speed_share: 1.0, can_run: true, can_jump: true }
     }
+}
+
+/// Walk-speed share left by a carried container's load (the ore tub, #327): 1 empty, `full_share`
+/// with every place used, linear between. Out-of-range input is clamped, so the result is always
+/// within `full_share..=1` (and 1 for a container without places).
+pub fn load_speed_share(used: usize, places: usize, full_share: f64) -> f64 {
+    let full = if full_share.is_finite() { full_share.clamp(0.0, 1.0) } else { 1.0 };
+    if places == 0 {
+        return 1.0;
+    }
+    let fill = (used.min(places) as f64) / places as f64;
+    1.0 - fill * (1.0 - full)
 }
 
 /// Distance to `target` if it lies within `half_angle` (radians) of `look` and `max_dist` of `eye`.

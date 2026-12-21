@@ -1,7 +1,7 @@
 //! The systems only draw the effects: they read the snapshots (`Items::reactor`,
 //! `Items::fire`) and the local vitals (`crew_hud::Vitals`), so a client shows the same as the host.
 use crate::crew_hud::Vitals;
-use crate::dev_area::engine_room::{ignition_at, COOLANT_PUMP_AT, JUNCTION_BOX_AT, JUNCTION_BOX_SIZE, REACTOR_AT, REACTOR_SIZE};
+use crate::dev_area::{layout::{ignition_at, junction_centre, COOLANT_PUMP_AT, JUNCTION_BOX_SIZE, JUNCTION_SPARK_HEIGHT, OXYGEN_GENERATOR_AT, OXYGEN_GENERATOR_SIZE, REACTOR_AT, REACTOR_SIZE}};
 use crate::dev_area::DevArea;
 use crate::env::PlanetRes;
 use crate::health::UseHold;
@@ -12,6 +12,7 @@ use bevy::prelude::*;
 use bevy::math::DVec3;
 use bevy::ui::{ColorStop, RadialGradient, RadialGradientShape, UiPosition, BackgroundGradient};
 use item_core::wire::ReactorNews;
+use reactor_core::hull::{openness, SECTION_CENTRES};
 use reactor_core::Source;
 use std::f64::consts::TAU;
 
@@ -56,15 +57,14 @@ pub fn spark_every(overvolt: bool, broken: bool) -> Option<f64> {
     }
 }
 
-/// Sparks in one burst, their diameter at birth (m, 4 cm), their life (s) and the height of the
-/// burst above the floor (m, the box's front at 1 m).
+/// Sparks in one burst, their diameter at birth (m, 4 cm) and their life (s). The burst leaves the box's
+/// `spark_point` (`layout::JUNCTION_SPARK_HEIGHT`).
 pub const SPARKS_PER_BURST: usize = 6;
 pub const SPARK_SIZE: f32 = 0.045;
 pub const SPARK_LIFE: f32 = 0.6;
-pub const SPARK_HEIGHT: f64 = 1.0;
 
 pub fn is_critical(r: Option<&ReactorNews>) -> bool {
-    r.is_some_and(|r| r.power_on && r.temp > r.allowed[1])
+    r.is_some_and(|r| r.power_on && r.heat > r.allowed[1])
 }
 
 pub fn critical_lamp_lit(critical: bool, t: f64) -> bool {
@@ -100,28 +100,6 @@ pub fn lamp_lit(target: bool, since: f64, now: f64) -> bool {
     }
 }
 
-#[derive(Debug, Clone, Copy)]
-pub struct LampFlicker {
-    target: bool,
-    since: f64,
-}
-
-impl Default for LampFlicker {
-    fn default() -> LampFlicker {
-        LampFlicker { target: false, since: f64::NEG_INFINITY }
-    }
-}
-
-impl LampFlicker {
-    pub fn update(&mut self, target: bool, now: f64) -> bool {
-        if target != self.target {
-            self.target = target;
-            self.since = now;
-        }
-        lamp_lit(self.target, self.since, now)
-    }
-}
-
 /// Alphas are 0..1. `oxygen` is the vitals' air left (1 is full; None when the air is no issue).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ScreenFx {
@@ -152,12 +130,6 @@ pub fn progress_rgb(p: f64) -> [f32; 3] {
     let p = p.clamp(0.0, 1.0) as f32;
     let (a, b, k) = if p < 0.5 { (RED, ORANGE, p * 2.0) } else { (ORANGE, GREEN, (p - 0.5) * 2.0) };
     [a[0] + (b[0] - a[0]) * k, a[1] + (b[1] - a[1]) * k, a[2] + (b[2] - a[2]) * k]
-}
-
-pub const IMPELLER_DEG_PER_S: f64 = 240.0;
-
-pub fn impeller_angle(prev: f64, flow: f64, dt: f64) -> f64 {
-    (prev + IMPELLER_DEG_PER_S * flow.clamp(0.0, 1.0) * dt).rem_euclid(60.0)
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -204,20 +176,25 @@ struct Particle {
 }
 
 #[derive(Resource)]
-struct FxAssets {
+pub(crate) struct FxAssets {
     mesh: Handle<Mesh>,
 }
 
 #[derive(Resource)]
 struct Emitters {
-    smoke: [f64; 3],
-    spark: f64,
+    smoke: [f64; 6],
+    /// One clock per junction box (idle at `INFINITY`).
+    spark: [f64; 3],
     steam: f64,
+    /// Time since each section's last hiss puff (r37, by section in r40).
+    breach: [f64; SECTION_CENTRES.len()],
+    /// Time since the pump's last leak puff (r36).
+    leak: f64,
 }
 
 impl Default for Emitters {
     fn default() -> Emitters {
-        Emitters { smoke: [0.0; 3], spark: f64::INFINITY, steam: 0.0 }
+        Emitters { smoke: [0.0; 6], spark: [f64::INFINITY; 3], steam: 0.0, leak: 0.0, breach: [0.0; SECTION_CENTRES.len()] }
     }
 }
 
@@ -233,7 +210,7 @@ enum ScreenPart {
     Bad,
     Dark,
     Flash,
-    /// The meltdown blast's white flash (`dev_area::blast`).
+    /// The implosion blast's white flash (`dev_area::engineering::blast`).
     White,
     Grain(usize),
 }
@@ -275,7 +252,7 @@ fn particle_material(kind: Kind) -> StandardMaterial {
     }
 }
 
-fn spawn_particle(commands: &mut Commands, assets: &FxAssets, mats: &mut Assets<StandardMaterial>, kind: Kind, at: DVec3, vel: DVec3, gravity: f64, size: f32, life: f32) {
+pub(crate) fn spawn_particle(commands: &mut Commands, assets: &FxAssets, mats: &mut Assets<StandardMaterial>, kind: Kind, at: DVec3, vel: DVec3, gravity: f64, size: f32, life: f32) {
     let mat = mats.add(particle_material(kind));
     commands.spawn((Particle { vel, gravity, kind, size, life, age: 0.0, mat: mat.clone() }, WorldPos(at), Mesh3d(assets.mesh.clone()), MeshMaterial3d(mat), Transform::from_scale(Vec3::splat(0.001))));
 }
@@ -299,7 +276,7 @@ fn particles_step(mut commands: Commands, time: Res<Time>, mut mats: ResMut<Asse
     }
 }
 
-fn jet(up: DVec3, seed: u64, speed: f64, side: f64) -> DVec3 {
+pub(crate) fn jet(up: DVec3, seed: u64, speed: f64, side: f64) -> DVec3 {
     let a = noise(seed) * TAU;
     let s = noise(seed.wrapping_add(7)) * side;
     let t = up.any_orthonormal_vector();
@@ -311,7 +288,7 @@ fn device_fx(time: Res<Time>, items: Res<Items>, planet: Res<PlanetRes>, area: O
     let (Some(r), Some(area), Some(assets)) = (items.reactor, area.as_deref(), assets) else { return };
     let dt = time.delta_secs_f64();
     let t = time.elapsed_secs_f64();
-    let spots = [(REACTOR_AT, REACTOR_SIZE[1], r.reactor.share), (COOLANT_PUMP_AT, 1.2, r.pump.share), (JUNCTION_BOX_AT, JUNCTION_BOX_SIZE[1], r.junction.share)];
+    let spots = [(REACTOR_AT, REACTOR_SIZE[1], r.reactor.share), (COOLANT_PUMP_AT, 1.2, r.pump.share), (OXYGEN_GENERATOR_AT, OXYGEN_GENERATOR_SIZE[1], r.oxygen_generator.share), (junction_centre(0), JUNCTION_BOX_SIZE[1], r.junctions[0].share), (junction_centre(1), JUNCTION_BOX_SIZE[1], r.junctions[1].share), (junction_centre(2), JUNCTION_BOX_SIZE[1], r.junctions[2].share)];
     for (i, (at, lift, share)) in spots.into_iter().enumerate() {
         let Some(every) = smoke_every(smoke_level(share)) else {
             em.smoke[i] = 0.0;
@@ -326,24 +303,57 @@ fn device_fx(time: Res<Time>, items: Res<Items>, planet: Res<PlanetRes>, area: O
             }
         }
     }
-    if let Some(every) = spark_every(r.overvolt, !r.junction.working) {
+    for b in 0..r.junctions.len() {
+        let Some(every) = spark_every(r.overvolt, !r.junctions[b].working) else {
+            em.spark[b] = f64::INFINITY;
+            continue;
+        };
         // The first burst comes at once (the clock is idle, `INFINITY`, while nothing sparks).
-        if !em.spark.is_finite() {
-            em.spark = every;
+        if !em.spark[b].is_finite() {
+            em.spark[b] = every;
         }
-        em.spark += dt;
-        if em.spark >= every {
-            em.spark = 0.0;
-            // The burst leaves the box's front face (the side the room's centre is on), 1 m up.
-            if let Some((p, up)) = area.ground(&planet, ignition_at(Source::Junction), SPARK_HEIGHT) {
+        em.spark[b] += dt;
+        if em.spark[b] >= every {
+            em.spark[b] = 0.0;
+            // The burst leaves the box's `spark_point`, in front of its door.
+            if let Some((p, up)) = area.ground(&planet, ignition_at(Source::Junction(b)), JUNCTION_SPARK_HEIGHT) {
                 for k in 0..SPARKS_PER_BURST {
-                    let seed = ((t * 1000.0) as u64).wrapping_mul(31).wrapping_add(k as u64);
+                    let seed = ((t * 1000.0) as u64).wrapping_mul(31).wrapping_add(k as u64) ^ (b as u64) << 48;
                     spawn_particle(&mut commands, &assets, &mut mats, Kind::Spark, p, jet(up, seed, 1.5, 2.5), 9.8, SPARK_SIZE, SPARK_LIFE);
                 }
             }
         }
+    }
+    // The pump's leak (r36): a puff at its base, more of them the faster it leaks (0.4 s at the
+    // full 0.01 per s, 1.6 s at a quarter of it).
+    if r.coolant_leak > 0.0 {
+        em.leak += dt;
+        if em.leak >= 0.4 / (r.coolant_leak * 100.0) {
+            em.leak = 0.0;
+            if let Some((p, up)) = area.ground(&planet, COOLANT_PUMP_AT, 0.1) {
+                let seed = (t * 1000.0) as u64 ^ 0x5eed;
+                spawn_particle(&mut commands, &assets, &mut mats, Kind::Steam, p, jet(up, seed, 0.3, 0.1), 0.0, 0.2, 1.2);
+            }
+        }
     } else {
-        em.spark = f64::INFINITY;
+        em.leak = 0.0;
+    }
+    // The hull breach (r37, by section in r40): a hiss of steam-like air at each leaking section's
+    // wall, more of it the more open the hole (0.5 s at fully open, 1.5 s at a third of it).
+    for (i, centre) in SECTION_CENTRES.iter().enumerate() {
+        let open = openness(r.breaches[i]);
+        if open > 0.0 {
+            em.breach[i] += dt;
+            if em.breach[i] >= 0.5 / open {
+                em.breach[i] = 0.0;
+                if let Some((p, up)) = area.ground(&planet, *centre, 0.9) {
+                    let seed = (t * 1000.0) as u64 ^ 0xb2ea ^ ((i as u64) << 8);
+                    spawn_particle(&mut commands, &assets, &mut mats, Kind::Steam, p, jet(up, seed, 0.4, 0.2), 0.0, 0.25, 1.2);
+                }
+            }
+        } else {
+            em.breach[i] = 0.0;
+        }
     }
 }
 
@@ -412,7 +422,7 @@ fn edge(c: Color, a: f32, clear: f32) -> BackgroundGradient {
 }
 
 #[allow(clippy::too_many_arguments)]
-fn screen_sync(mut commands: Commands, time: Res<Time>, vitals: Res<Vitals>, hold: Res<UseHold>, blast: Res<crate::dev_area::blast::BlastFlash>, mut st: ResMut<ScreenState>, mut parts: Query<(&ScreenPart, &mut BackgroundColor, &mut BackgroundGradient, &mut Node)>) {
+fn screen_sync(mut commands: Commands, time: Res<Time>, vitals: Res<Vitals>, hold: Res<UseHold>, blast: Res<crate::dev_area::engineering::blast::BlastFlash>, mut st: ResMut<ScreenState>, mut parts: Query<(&ScreenPart, &mut BackgroundColor, &mut BackgroundGradient, &mut Node)>) {
     if !st.built {
         st.built = true;
         build_screen(&mut commands);
@@ -428,7 +438,7 @@ fn screen_sync(mut commands: Commands, time: Res<Time>, vitals: Res<Vitals>, hol
     st.hold = hold.0;
     let fx = screen_fx(vitals.burning, vitals.oxygen, vitals.radiation, now);
     let flash = st.flash_at.map_or(0.0, |at| flash_alpha(now - at));
-    let white = blast.0.map_or(0.0, |at| crate::dev_area::blast::flash_alpha(now - at));
+    let white = blast.0.map_or(0.0, |at| crate::dev_area::engineering::blast::flash_alpha(now - at) * blast.1);
     for (part, mut bg, mut gradient, mut node) in &mut parts {
         match *part {
             ScreenPart::Dark => *bg = BackgroundColor(Color::srgba(0.0, 0.0, 0.0, fx.dark)),
@@ -454,8 +464,8 @@ mod tests {
 
     #[test]
     fn the_critical_lamp_is_lit_only_while_critical_and_blinks_at_one_hertz() {
-        let off = ReactorNews { power_on: true, temp: 50.0, allowed: [20.0, 80.0], ..default() };
-        let crit = ReactorNews { temp: 85.0, ..off };
+        let off = ReactorNews { power_on: true, heat: 50.0, allowed: [20.0, 80.0], ..default() };
+        let crit = ReactorNews { heat: 85.0, ..off };
         assert!(!is_critical(None));
         assert!(!is_critical(Some(&off)), "inside the allowed band");
         assert!(is_critical(Some(&crit)));

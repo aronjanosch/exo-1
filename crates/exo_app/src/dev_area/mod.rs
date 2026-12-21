@@ -1,12 +1,12 @@
-//! The dev area: a small level rectangle on Hearth (`content/place/dev_area.json`) where
-//! each role's placeholder devices and displays stand, to try mechanics without the finished ship
-//! Area frame: metres, x east, y north, from the place's centre (`town::Frame`). Named zones split
-//! it: `CAPTAIN`, `LAB` and `ENGINEERING` side by side from west to east, `STORAGE` behind them
-//! beyond one line: each has its own module `dev_area/<role>.rs` whose plugin adds its
-//! `PlaceholderBox`es to `DevAreaDevices` (a box with an optional display panel) and its own
-//! systems; the line below `ROLES` adds that plugin. Boxes are static Avian cuboids on
+//! The dev area: a small level rectangle on Hearth (`content/place/dev_area.json`) to try the
+//! mechanics without the finished ship. Area frame: metres, x east, y north, from the place's
+//! centre (`town::Frame`). Two parts: in the south half the mini ship (`layout`), in the north half
+//! the open zones (dig site, hazards, dev; the role zones of engineering, bridge, turrets, lab and medbay
+//! are gone); the pad zone lies south-east of the ship. Each owner module
+//! (`hull`, `engineering`, `bridge`, `turrets`, `crew`, `gear`, `storage`,
+//! `hazards`, `fire`, `dev`, with `ship` the shared step) has its own plugin; a zone's boxes go into
+//! `DevAreaDevices` (a plain box). Boxes are static Avian cuboids on
 //! `Layer::World` (headless too); their look is window-only.
-use crate::displays::DisplayPanel;
 use crate::env::PlanetRes;
 use crate::origin::WorldPos;
 use crate::town::Frame;
@@ -16,23 +16,28 @@ use bevy::math::{DQuat, DVec2, DVec3};
 use bevy::prelude::*;
 use display_core::PanelId;
 
-pub mod blast;
-pub mod coolant;
-pub mod engine_room;
-pub mod extinguisher;
+pub mod bridge;
+pub mod crew;
+pub mod dev_asks;
+pub mod dev;
+pub mod dig;
+pub mod dispatch;
+pub mod fabricator;
+pub mod equipment;
+pub mod engineering;
 pub mod fire;
-pub mod look_samples;
+pub mod gear;
 pub mod hazards;
-pub mod item_table;
-pub mod reactor;
-pub mod reactor_screen;
-pub mod rods;
-pub mod test_console;
+pub mod hull;
+pub mod layout;
+pub mod ship;
+pub mod sniffer;
+pub mod storage;
+pub mod turrets;
 
 pub const PLACE: &str = "dev_area";
 /// Half the rectangle's size, east and north (m). The place's flatten edit reaches a little further.
 pub const HALF_EXTENT: [f64; 2] = [24.0, 20.0];
-pub const PAD_MAIN: [f64; 2] = [0.0, -12.0];
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Zone {
@@ -50,25 +55,24 @@ impl Zone {
     }
 }
 
-/// TODO(initiator): the zones' sizes and order. Each role zone is 14 x 12 m; the centres of
-/// neighbouring zones are 14 m apart.
-pub const CAPTAIN: Zone = Zone { name: "captain", centre: [-14.0, 6.0], half: [7.0, 6.0] };
-pub const LAB: Zone = Zone { name: "lab", centre: [0.0, 6.0], half: [7.0, 6.0] };
-pub const ENGINEERING: Zone = Zone { name: "engineering", centre: [14.0, 6.0], half: [7.0, 6.0] };
-pub const STORAGE: Zone = Zone { name: "storage", centre: [0.0, 16.0], half: [21.0, 4.0] };
-pub const PADS: Zone = Zone { name: "pads", centre: [0.0, -12.0], half: [24.0, 8.0] };
-pub const ZONES: [Zone; 5] = [CAPTAIN, LAB, ENGINEERING, STORAGE, PADS];
-
-/// A display mounted on a box: its id and name, its size, its centre in the box's frame (x right,
-/// y up from the ground, z towards the box's front) and how far it leans back.
-#[derive(Clone, Debug, PartialEq)]
-pub struct PanelSpec {
-    pub id: PanelId,
-    pub name: String,
-    pub size_m: [f64; 2],
-    pub at: [f64; 3],
-    pub tilt_deg: f64,
-}
+/// The open zones in the area's north half: the dig site, the hazards and the dev zone (item table). The role
+/// zones (engineering, bridge, turrets, lab, medbay) that mirrored the ship's rooms are gone. TODO(initiator): sizes and order are
+/// greybox values (#306).
+const ZONE_HALF: [f64; 2] = [5.5, 4.0];
+/// The dig site (#324): three ore veins, and a hollow of bad air inside these bounds (`health`: no breath). TODO(initiator): the size.
+pub const DIG_SITE: Zone = Zone { name: "dig site", centre: [-6.0, 15.5], half: ZONE_HALF };
+pub const HAZARDS: Zone = Zone { name: "hazards", centre: [6.0, 15.5], half: ZONE_HALF };
+pub const DEV: Zone = Zone { name: "dev", centre: [18.0, 15.5], half: ZONE_HALF };
+/// Open ground north of the ship (where the engineering zone stood): the scenarios stage tests there.
+pub const OPEN_GROUND: [f64; 2] = [-18.0, 6.0];
+/// The pad zone in the south-east, clear of the mini ship's airlock (its outer door at x 12.35) and of
+/// the lab zone to the north: the flight ship parks on the pad at its centre (`content/place/dev_area.json`,
+/// pad "main", radius 7 m). The ship faces west there (its nose along world -z) and its ramp points
+/// east; the suit lockers stand beside the ramp (`equipment`). TODO(initiator): the spot and the size.
+pub const PAD_ZONE: Zone = Zone { name: "pad", centre: [21.5, -14.5], half: [8.0, 9.0] };
+/// The pad where the flight ship parks (and where a downed walker respawns): the pad zone's centre.
+pub const PAD_MAIN: [f64; 2] = PAD_ZONE.centre;
+pub const ZONES: [Zone; 4] = [DIG_SITE, HAZARDS, DEV, PAD_ZONE];
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct PlaceholderBox {
@@ -78,10 +82,9 @@ pub struct PlaceholderBox {
     pub local_pos: [f64; 2],
     /// Width, height and depth (m): x right, y up, z towards the front.
     pub size: [f64; 3],
-    /// Counter-clockwise from above; 0 faces south (the pads), 180 north.
+    /// Counter-clockwise from above; 0 faces south (the pad zone), 180 north.
     pub turn_deg: f64,
     pub colour: [f32; 3],
-    pub panel: Option<PanelSpec>,
 }
 
 #[derive(Resource, Default, Debug)]
@@ -127,46 +130,43 @@ impl DevArea {
     }
 }
 
+/// The direction from the planet's centre to the walker's start in the mini ship (`layout::SPAWN`).
+pub fn spawn_up(planet: &PlanetRes) -> Option<DVec3> {
+    let frame = Frame::of_place(planet, PLACE)?;
+    let (at, _) = frame.ground(planet, layout::SPAWN[0], layout::SPAWN[1], 0.0);
+    Some((at - planet.centre).normalize())
+}
+
 /// Boxes reach this far into the ground, so a sloped edge does not show a gap (m).
 const SINK: f64 = 0.2;
 
 pub fn plugin(app: &mut App) {
     app.init_resource::<DevAreaDevices>().init_resource::<DevArea>();
     app.add_systems(Update, spawn_devices.in_set(crate::phases::Frame::World));
-    // ROLES: one line per role module.
-    app.add_plugins(test_console::plugin);
-    app.add_plugins(look_samples::plugin);
-    app.add_plugins(item_table::plugin);
-    app.add_plugins(hazards::plugin);
-    app.add_plugins(engine_room::plugin);
-    app.add_plugins(coolant::plugin);
-    app.add_plugins(rods::plugin);
-    app.add_plugins(reactor::plugin);
-    app.add_plugins(reactor_screen::plugin);
-    app.add_plugins(fire::plugin);
-    app.add_plugins(extinguisher::plugin);
+    // One plugin per owner; the layout spawns the inner ship's walls and screens.
+    app.add_plugins((ship::plugin, layout::plugin, hull::plugin, engineering::plugin, bridge::plugin, turrets::plugin));
+    app.add_plugins((crew::plugin, dev_asks::plugin, gear::plugin, equipment::plugin, fire::plugin, dig::plugin, sniffer::plugin, storage::plugin, fabricator::plugin, dispatch::plugin, hazards::plugin, dev::plugin));
 }
 
 pub fn window_plugin(app: &mut App) {
     app.add_systems(Update, (dress_boxes, mark_zones).after(spawn_devices).in_set(crate::phases::Frame::World));
-    engine_room::window_plugin(app);
+    hull::window_plugin(app);
+    engineering::window_plugin(app);
+    engineering::junction_boxes::window_plugin(app);
+    crew::window_plugin(app);
     fire::window_plugin(app);
-    // ROLES (window): one line per role module with a window part.
+    dig::window_plugin(app);
+    sniffer::window_plugin(app);
+    fabricator::window_plugin(app);
+    dispatch::window_plugin(app);
 }
 
-pub fn box_pose(frame: &Frame, planet: &PlanetRes, b: &PlaceholderBox) -> ((DVec3, DQuat), Option<DisplayPanel>) {
+pub fn box_pose(frame: &Frame, planet: &PlanetRes, b: &PlaceholderBox) -> (DVec3, DQuat) {
     let p = b.zone.point(b.local_pos);
     let (ground, up) = frame.ground(planet, p[0], p[1], 0.0);
     let rot = frame.rotation(up, b.turn_deg);
     let centre = ground + up * (b.size[1] - SINK) * 0.5;
-    let panel = b.panel.as_ref().map(|s| DisplayPanel {
-        id: s.id.clone(),
-        name: s.name.clone(),
-        size_m: DVec2::from(s.size_m),
-        centre: ground + rot * DVec3::from(s.at),
-        rot: rot * DQuat::from_rotation_x(-s.tilt_deg.to_radians()),
-    });
-    ((centre, rot), panel)
+    (centre, rot)
 }
 
 fn spawn_devices(mut commands: Commands, planet: Res<PlanetRes>, devices: Res<DevAreaDevices>, mut area: ResMut<DevArea>) {
@@ -182,7 +182,7 @@ fn spawn_devices(mut commands: Commands, planet: Res<PlanetRes>, devices: Res<De
     while area.spawned < devices.boxes.len() {
         let b = &devices.boxes[area.spawned];
         area.spawned += 1;
-        let ((centre, rot), panel) = box_pose(&frame, &planet, b);
+        let (centre, rot) = box_pose(&frame, &planet, b);
         let size = DVec3::new(b.size[0], b.size[1] + SINK, b.size[2]);
         let e = commands
             .spawn((
@@ -195,14 +195,16 @@ fn spawn_devices(mut commands: Commands, planet: Res<PlanetRes>, devices: Res<De
             ))
             .id();
         area.entities.push(e);
-        if let Some(d) = panel {
-            area.entities.push(commands.spawn(d).id());
-        }
     }
 }
 
 fn dress_boxes(mut commands: Commands, new: Query<(Entity, &DevBox), Added<DevBox>>, mut meshes: ResMut<Assets<Mesh>>, mut materials: ResMut<Assets<StandardMaterial>>) {
     for (e, b) in &new {
+        // The reactor's drum is the model's (`engineering::reactor_room`); its box is only the collision.
+        // The junction boxes' volumes are only collision and the repair's aim; the model is drawn by `engineering::junction_boxes`.
+        if b.id == layout::REACTOR || layout::is_junction_box(&b.id) || dig::is_vein_box(&b.id) {
+            continue;
+        }
         let [r, g, bl] = b.colour;
         commands.entity(e).insert((
             Mesh3d(meshes.add(Cuboid::new(b.size.x as f32, b.size.y as f32, b.size.z as f32))),
@@ -214,10 +216,9 @@ fn dress_boxes(mut commands: Commands, new: Query<(Entity, &DevBox), Added<DevBo
 /// Zone colours on the ground. TODO(initiator): the look.
 fn zone_colour(z: &Zone) -> Color {
     match z.name {
-        "captain" => Color::srgb(0.25, 0.4, 0.85),
-        "lab" => Color::srgb(0.2, 0.75, 0.6),
-        "engineering" => Color::srgb(0.95, 0.55, 0.15),
-        "storage" => Color::srgb(0.7, 0.7, 0.62),
+        "dig site" => Color::srgb(0.55, 0.75, 0.25),
+        "hazards" => Color::srgb(0.9, 0.2, 0.7),
+        "dev" => Color::srgb(0.5, 0.5, 0.5),
         _ => Color::srgb(0.85, 0.85, 0.2),
     }
 }
@@ -265,7 +266,7 @@ mod tests {
     #[test]
     #[should_panic(expected = "used twice")]
     fn a_device_id_is_unique() {
-        let b = PlaceholderBox { id: "x".into(), zone: LAB, local_pos: [0.0, 0.0], size: [1.0, 1.0, 1.0], turn_deg: 0.0, colour: [1.0; 3], panel: None };
+        let b = PlaceholderBox { id: "x".into(), zone: DEV, local_pos: [0.0, 0.0], size: [1.0, 1.0, 1.0], turn_deg: 0.0, colour: [1.0; 3] };
         let mut d = DevAreaDevices::default();
         d.add(b.clone());
         d.add(b);

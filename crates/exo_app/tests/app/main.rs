@@ -33,6 +33,7 @@ mod scenario_engine_room;
 mod scenario_extinguisher;
 mod scenario_fire;
 mod scenario_fire_grid;
+mod scenario_flight_compare;
 mod scenario_repair;
 mod scenario_rescue;
 mod scenario_hud;

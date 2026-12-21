@@ -6,6 +6,12 @@
 //! `Instant` (headless runs advance `Time<Real>` by a fixed tick). In a window the render thread
 //! runs a frame behind: a frame whose main-thread cost is small but whose time is long waited for
 //! the render (or the GPU, or the present).
+//! Console and memory stay bounded over hours (#377): `FrameReport` keeps the session in
+//! `diag_core::Report` (cold start apart from warm play, worst frames with their stage breakdown,
+//! coalesced spike lines) and prints a short summary at exit, with one small file beside it.
+mod meter;
+pub use meter::FrameMeterOn;
+
 use bevy::prelude::*;
 use std::collections::VecDeque;
 use std::time::Instant;
@@ -91,6 +97,10 @@ pub struct FrameRec {
     pub cost: FrameCost,
     pub render: RenderCost,
     pub phase: String,
+    /// Spawned entities as last counted (`FrameReport` counts once a second; 0 = not yet).
+    pub entities: u32,
+    /// Asset events this frame: meshes, images and materials added, loaded or changed.
+    pub assets: u32,
 }
 
 impl FrameRec {
@@ -131,6 +141,12 @@ impl FrameRec {
             s.push_str(": ");
             s.push_str(&parts.join(", "));
         }
+        if self.assets > 0 {
+            s.push_str(&format!(" | asset events {}", self.assets));
+        }
+        if self.entities > 0 {
+            s.push_str(&format!(" | entities {}", self.entities));
+        }
         if !self.phase.is_empty() {
             s.push_str(&format!(" [{}]", self.phase));
         }
@@ -141,6 +157,7 @@ impl FrameRec {
 #[derive(Resource)]
 pub struct FrameSpikes {
     pub threshold_ms: f64,
+    /// Spike lines on the console (coalesced by `FrameReport`).
     pub log: bool,
     pub keep_all: bool,
     pub all: Vec<FrameRec>,
@@ -202,9 +219,6 @@ impl FrameSpikes {
         }
         if rec.dt_ms > self.threshold_ms {
             self.over += 1;
-            if self.log {
-                println!("spike: {}", rec.line());
-            }
             self.last_spike = Some(rec.clone());
         }
         if self.worst.len() < WORST_KEPT || rec.dt_ms > self.worst[self.worst.len() - 1].dt_ms {
@@ -238,13 +252,32 @@ pub fn summary(ms: &[f64], over: f64) -> (f64, f64, f64, usize) {
     (percentile(&v, 0.5), percentile(&v, 0.99), v.last().copied().unwrap_or(0.0), v.iter().filter(|&&x| x > over).count())
 }
 
-fn frame_begin(mut spikes: ResMut<FrameSpikes>, mut cost: ResMut<FrameCost>, script: Option<Res<crate::scenario::Script>>, shared: Res<RenderShared>) {
+fn frame_begin(
+    mut spikes: ResMut<FrameSpikes>,
+    mut report: ResMut<FrameReport>,
+    mut cost: ResMut<FrameCost>,
+    script: Option<Res<crate::scenario::Script>>,
+    shared: Res<RenderShared>,
+) {
     let now = Instant::now();
     let start = *spikes.start.get_or_insert(now);
     let render = std::mem::take(&mut shared.0.lock().unwrap().0);
     if let (Some(mut rec), Some(t0)) = (spikes.open.take(), spikes.frame_start) {
         rec.dt_ms = (now - t0).as_secs_f64() * 1000.0;
         rec.render = render;
+        (rec.entities, rec.assets) = (report.entities, std::mem::take(&mut report.assets));
+        report.meter.push(rec.dt_ms);
+        let say = report.report.frame(rec.t, rec.dt_ms, || rec.line());
+        if spikes.log && say == diag_core::Say::Line {
+            println!("spike: {}", rec.line());
+        }
+        let counted = report.report.coalesce.tick(rec.t);
+        if let Some(c) = counted.filter(|_| spikes.log) {
+            println!(
+                "spikes: {} of {} frames over {:.0} ms in the last {:.0} s, worst {:.1} ms (worst frames in the report at exit)",
+                c.spikes, c.frames, spikes.threshold_ms, c.secs, c.worst_ms
+            );
+        }
         spikes.close(rec);
     }
     spikes.frame_start = Some(now);
@@ -389,6 +422,171 @@ fn render_plugin(app: &mut App, shared: RenderShared) {
     );
 }
 
+/// Seconds after the start that count as cold start: window, pipelines, the first terrain and the
+/// ship's assets load here (the Mac run's 1.8 s frame was frame 2).
+pub const COLD_S: f64 = 15.0;
+/// The meter's window: long enough for a steady p95, short enough to follow a change of scene.
+const METER_S: f64 = 3.0;
+const METER_CAP: usize = 1024;
+
+/// The session's frames, bounded however long it runs; summary on the console and in one small
+/// file at exit (never during play).
+#[derive(Resource)]
+pub struct FrameReport {
+    pub report: diag_core::Report<String>,
+    pub meter: diag_core::Rolling,
+    /// Where the summary goes at exit; the one before it is kept as `*-prev.txt`.
+    pub file: Option<std::path::PathBuf>,
+    pub windowed: bool,
+    pub entities: u32,
+    assets: u32,
+    counted_at: f64,
+    done: bool,
+}
+
+impl FrameReport {
+    pub fn new(threshold_ms: f64, file: Option<std::path::PathBuf>, windowed: bool) -> FrameReport {
+        FrameReport {
+            report: diag_core::Report::new(threshold_ms, COLD_S),
+            meter: diag_core::Rolling::new(METER_S, METER_CAP),
+            file,
+            windowed,
+            entities: 0,
+            assets: 0,
+            counted_at: f64::NEG_INFINITY,
+            done: false,
+        }
+    }
+
+    /// The run's report: a player's run beside its save, a scripted or headless one in its output.
+    pub fn for_run(o: &crate::Options) -> FrameReport {
+        let player_run = o.scenario.is_none() && !o.headless;
+        let dir = if player_run { crate::save_dir(o, true) } else { o.out_dir.clone() };
+        FrameReport::new(o.spike_ms, Some(dir.join("frame-report.txt")), !o.headless)
+    }
+
+    pub fn summary(&self) -> Vec<String> {
+        let mut out = self.report.summary(|d| d.clone());
+        let kind = if self.windowed { "windowed" } else { "headless: frame times are tick pacing, not rendering" };
+        out[0] = format!("{} [{kind}, {} build]", out[0], if cfg!(debug_assertions) { "debug" } else { "optimised" });
+        out.extend(LOG_TALLY.lock().map(|l| l.summary()).unwrap_or_default());
+        out
+    }
+
+    /// Prints the summary and writes the file, once.
+    pub fn finish(&mut self) {
+        if std::mem::replace(&mut self.done, true) {
+            return;
+        }
+        let lines = self.summary();
+        for l in &lines {
+            println!("{l}");
+        }
+        let Some(path) = &self.file else { return };
+        if let Some(d) = path.parent() {
+            let _ = std::fs::create_dir_all(d);
+        }
+        if path.exists() {
+            let _ = std::fs::rename(path, path.with_file_name("frame-report-prev.txt"));
+        }
+        match std::fs::write(path, lines.join("\n") + "\n") {
+            Ok(()) => println!("frame report: {}", path.display()),
+            Err(e) => println!("frame report: not written to {}: {e}", path.display()),
+        }
+    }
+}
+
+/// A run that ends without an `AppExit` the report saw (the window's own close path, a panic
+/// unwinding the world) still prints it once.
+impl Drop for FrameReport {
+    fn drop(&mut self) {
+        if self.report.frames() > 0 {
+            self.finish();
+        }
+    }
+}
+
+fn report_on_exit(mut exit: MessageReader<AppExit>, mut report: ResMut<FrameReport>) {
+    if exit.read().next().is_some() {
+        report.finish();
+    }
+}
+
+/// Entities once a second (`count_spawned` walks every slot), for the spike lines.
+fn count_entities(entities: &bevy::ecs::entity::Entities, mut report: ResMut<FrameReport>, spikes: Res<FrameSpikes>) {
+    let Some(t0) = spikes.start else { return };
+    let t = t0.elapsed().as_secs_f64();
+    if t - report.counted_at >= 1.0 {
+        report.counted_at = t;
+        report.entities = entities.count_spawned();
+    }
+}
+
+/// Asset events of the kinds a frame stalls on (uploads to the render world).
+fn count_assets(
+    meshes: Option<Res<Messages<AssetEvent<Mesh>>>>,
+    images: Option<Res<Messages<AssetEvent<Image>>>>,
+    mats: Option<Res<Messages<AssetEvent<StandardMaterial>>>>,
+    mut cur: Local<(bevy::ecs::message::MessageCursor<AssetEvent<Mesh>>, bevy::ecs::message::MessageCursor<AssetEvent<Image>>, bevy::ecs::message::MessageCursor<AssetEvent<StandardMaterial>>)>,
+    mut report: ResMut<FrameReport>,
+) {
+    fn busy<A: Asset>(e: &AssetEvent<A>) -> bool {
+        matches!(e, AssetEvent::Added { .. } | AssetEvent::Modified { .. } | AssetEvent::LoadedWithDependencies { .. })
+    }
+    let (cm, ci, cs) = &mut *cur;
+    let mut n = 0;
+    if let Some(m) = &meshes {
+        n += cm.read(m).filter(|e| busy(e)).count();
+    }
+    if let Some(m) = &images {
+        n += ci.read(m).filter(|e| busy(e)).count();
+    }
+    if let Some(m) = &mats {
+        n += cs.read(m).filter(|e| busy(e)).count();
+    }
+    report.assets += n as u32;
+}
+
+/// Warnings and errors of the whole run, each distinct text once (`diag_core::UniqueLog`), for the
+/// exit summary. A process-wide tally: the log layer is built before any world exists.
+pub static LOG_TALLY: std::sync::Mutex<diag_core::UniqueLog> = std::sync::Mutex::new(diag_core::UniqueLog::new(32));
+
+struct TallyLayer;
+
+struct Message(String);
+
+impl bevy::log::tracing::field::Visit for Message {
+    fn record_debug(&mut self, field: &bevy::log::tracing::field::Field, value: &dyn std::fmt::Debug) {
+        if field.name() == "message" {
+            self.0 = format!("{value:?}");
+        }
+    }
+    fn record_str(&mut self, field: &bevy::log::tracing::field::Field, value: &str) {
+        if field.name() == "message" {
+            self.0 = value.to_string();
+        }
+    }
+}
+
+impl<S: bevy::log::tracing::Subscriber> bevy::log::tracing_subscriber::Layer<S> for TallyLayer {
+    fn on_event(&self, event: &bevy::log::tracing::Event<'_>, _ctx: bevy::log::tracing_subscriber::layer::Context<'_, S>) {
+        let level = *event.metadata().level();
+        if level > bevy::log::Level::WARN {
+            return;
+        }
+        let mut m = Message(String::new());
+        event.record(&mut m);
+        if let Ok(mut tally) = LOG_TALLY.lock() {
+            tally.record(level == bevy::log::Level::ERROR, &format!("{}: {}", event.metadata().target(), m.0));
+        }
+    }
+}
+
+/// `LogPlugin::custom_layer`: the warning tally beside Bevy's own console output.
+pub fn log_layer(_app: &mut App) -> Option<bevy::log::BoxedLayer> {
+    Some(Box::new(TallyLayer))
+}
+
 pub fn plugin(app: &mut App) {
     let shared = RenderShared::default();
     app.insert_resource(shared.clone());
@@ -397,8 +595,15 @@ pub fn plugin(app: &mut App) {
     if !app.world().contains_resource::<FrameSpikes>() {
         app.init_resource::<FrameSpikes>();
     }
+    if !app.world().contains_resource::<FrameReport>() {
+        app.insert_resource(FrameReport::new(DEFAULT_THRESHOLD_MS, None, false));
+    }
     app.add_systems(First, frame_begin);
     app.add_systems(Last, (gpu_time, frame_end).chain());
+    app.add_systems(Last, (count_entities, count_assets, report_on_exit.after(bevy::window::ExitSystems)));
+    if app.get_sub_app(bevy::render::RenderApp).is_some() {
+        meter::plugin(app);
+    }
     if std::env::var("EXO_GPU_DIAG").is_ok() && app.get_sub_app(bevy::render::RenderApp).is_some() {
         app.add_plugins(bevy::render::diagnostic::RenderDiagnosticsPlugin);
     }

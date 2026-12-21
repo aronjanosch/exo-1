@@ -354,7 +354,11 @@ pub fn step(s: &mut LinearState, f: &StepState, input: &FlightInput, m: &Modes, 
     let automatic_braking = stick.length_squared() < 1e-18;
     // Releasing translation requests zero speed, not zero direction authority.
     // Keep the same heading reference for curve correction while slowing down.
-    let heading = if automatic_braking { s.aim * DVec3::NEG_Z } else { goal_stick.normalize_or_zero() };
+    // The heading is the goal the computer commands (proximity and landing limits applied), not the
+    // raw stick: a descent clipped by proximity assist is then along the goal, not drift, and does
+    // not win the up axis against the down key (the pre-#386 reference; a strafe-down near the
+    // ground climbed at about 1.3 g with the raw stick).
+    let heading = if automatic_braking { s.aim * DVec3::NEG_Z } else { (goal - fall - e.drift).normalize_or_zero() };
     let direction = f.inv * heading;
     let across = f.lv - direction * f.lv.dot(direction);
     let turning = input.turn.length_squared() > 1e-18 || input.mouse.length_squared() > 1e-18 || f.w_local.truncate().length_squared() > 1e-18;

@@ -446,3 +446,29 @@ fn anti_drift_does_not_drop_curve_thrust_when_the_hold_opposes_the_turn() {
     );
     assert!(outputs[1] <= 20.0 + 1e-9);
 }
+
+/// #386: down plus a horizontal key near the ground, with the spin noise of a physics body. The
+/// proximity limit clips the descent; the anti-drift split must take that clipped goal as its
+/// heading, or the clipped part counts as drift, wins the up axis and the ship climbs while the
+/// pilot holds down (the starter-ship pad approach stalled at 20 to 50 m).
+#[test]
+fn strafing_down_near_the_ground_sinks() {
+    for keys in [DVec3::new(1.0, -1.0, 0.0), DVec3::new(0.0, -1.0, -1.0), DVec3::new(-1.0, -1.0, -1.0)] {
+        let mut ship = ScShip::new(tuning());
+        let env = Air::default();
+        let mut body = body_at(DVec3::Y * 25.0);
+        fly(&mut ship, &mut body, &FlightInput { piloted: true, ..Default::default() }, &ModeCmds::default(), &env, 1.0);
+        let start = body.pos.y;
+        let input = thrust(keys);
+        for _ in 0..90 {
+            // The app's rigid body never rests at exactly zero spin.
+            body.ang_vel = DVec3::new(0.0, 1e-6, 0.0);
+            let out = ship.step(&body, &input, &ModeCmds::default(), &env, DT);
+            body.lin_vel = out.lin_vel;
+            body.ang_vel = out.ang_vel;
+            body.integrate(DT);
+        }
+        assert!(ship.modes.proximity, "the default assist is the case");
+        assert!(body.lin_vel.y < -0.5 && body.pos.y < start - 0.5, "keys {keys:?}: vy {:.2} m/s, height {:.2} -> {:.2} m", body.lin_vel.y, start, body.pos.y);
+    }
+}

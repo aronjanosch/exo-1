@@ -102,7 +102,21 @@ pub fn key_label(bindings: &Bindings, t: Tap) -> String {
         .filter(|(x, _)| *x == t)
         .flat_map(|(_, ks)| ks.iter())
         .find_map(|i| if let Input::Key(k) = i { Some(format!("{k:?}")) } else { None })
-        .map(|k| k.trim_start_matches("Key").trim_start_matches("Digit").to_string())
+        .map(|k| match k.as_str() {
+            // Punctuation keys print as their symbol, not their KeyCode name ("[Equal]" in the map footer).
+            "Equal" => "=".into(),
+            "Minus" => "-".into(),
+            "Period" => ".".into(),
+            "Comma" => ",".into(),
+            "Slash" => "/".into(),
+            "Semicolon" => ";".into(),
+            "Quote" => "'".into(),
+            "BracketLeft" => "[".into(),
+            "BracketRight" => "]".into(),
+            "Backslash" => "\\".into(),
+            "Backquote" => "`".into(),
+            _ => k.trim_start_matches("Key").trim_start_matches("Digit").to_string(),
+        })
         .unwrap_or_else(|| "?".into())
 }
 
@@ -532,7 +546,9 @@ pub fn interaction(
                 Target::Release(e) => {
                     set("Release", case_name(*e));
                     if release_err.is_some() || rail_release_err(*e).is_some() {
-                        note = ("▲ Too far from the restraint".into(), Tone::Warn);
+                        // The case is in sight but the latch is out of reach: say what to do, not
+                        // only why (the review shot read "Release" next to a bare refusal).
+                        note = ("▲ Step closer to release".into(), Tone::Warn);
                     }
                 }
                 Target::Door { open } => set(if *open { "Close" } else { "Open" }, "Engine room door".into()),

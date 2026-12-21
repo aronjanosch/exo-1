@@ -7,6 +7,7 @@ pub mod dressing;
 pub mod geometry;
 pub mod helm;
 pub mod hull;
+pub mod landing_aid;
 pub mod mechanisms;
 
 use crate::cargo::{crate_bundle, Crates};
@@ -56,6 +57,7 @@ impl Plugin for StarterShipPlugin {
         app.insert_resource(StarterShip { geo, airborne: self.airborne, ship: None, heading_deg: self.heading_deg });
         app.add_systems(Startup, spawn);
         app.add_plugins(helm::plugin);
+        app.add_plugins(landing_aid::plugin);
         cargo::plugin(app);
         app.add_plugins(mechanisms::plugin);
         dressing::plugin(app);
@@ -66,6 +68,7 @@ impl Plugin for StarterShipPlugin {
 pub fn window_plugin(app: &mut App) {
     app.add_systems(PostStartup, add_model);
     helm::window(app);
+    landing_aid::window_plugin(app);
     cargo::window_plugin(app);
     mechanisms::window_plugin(app);
     dressing::window_plugin(app);

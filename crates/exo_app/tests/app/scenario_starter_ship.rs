@@ -58,3 +58,16 @@ fn starter_ship_cycles_three_loops_without_growth() {
 fn starter_ship_tour_runs_headless() {
     let _ = common::run_scenario(&starter("starter_ship_tour", "starter-ship-tour"));
 }
+
+/// #378: cockpit, landing scope (K) and exterior view (L): switching keeps the flight controls,
+/// free-look does not steer, standing up returns to first person.
+#[test]
+fn starter_ship_view_switches_keep_controls_and_free_look_does_not_steer() {
+    let _ = common::run_scenario(&starter("starter_ship_view", "starter-ship-view"));
+}
+
+/// #378: scripted approach from the parked start to the nearest pad, the three views over it, touchdown.
+#[test]
+fn starter_ship_approach_to_the_pad_and_touchdown() {
+    let _ = common::run_scenario(&starter("starter_ship_approach", "starter-ship-approach"));
+}

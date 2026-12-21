@@ -22,7 +22,7 @@ pub fn plugin(app: &mut App) {
     app.add_systems(Startup, setup_warp_view.after(setup_view));
     app.add_systems(FixedLast, record_player_view);
     // Tap consumers: after the clicks are counted (disjoint taps, no order among them).
-    app.add_systems(FixedUpdate, (orbit_toggle, debug_hud_toggle).after(crate::audio::count_clicks).after(crate::controls::resolve_actions).in_set(Fx::Input));
+    app.add_systems(FixedUpdate, (orbit_toggle, debug_hud_toggle, exterior_input).after(crate::audio::count_clicks).after(crate::controls::resolve_actions).in_set(Fx::Input));
     app.add_systems(Update, (add_ship_visuals, add_remote_walker_visuals).in_set(Frame::Sync));
     app.add_systems(Update, update_camera.in_set(Frame::Camera));
     // After the camera (Frame::Camera): the tunnel and the camera both write `ClearColor`, the tunnel wins.
@@ -76,6 +76,8 @@ pub struct ViewState {
     pub debug_hud: bool,
     pub orbit_yaw: f64,
     pub orbit_pitch: f64,
+    /// #378: the seated pilot's third-person view around the own hull (L); first person when off.
+    pub exterior: flight_core::exterior::ExteriorView,
     /// Cabin, weightless body frame, seated in a first-person helm (#369): a change blends the view.
     cabin: (Option<Entity>, bool, bool),
     last_rot: DQuat,
@@ -971,6 +973,44 @@ pub fn orbit_toggle(mut actions: ResMut<Actions>, mut view: ResMut<ViewState>) {
     }
 }
 
+/// The hull the exterior view (#378) orbits: pivot in ship space and a bounding radius (m).
+#[derive(Component, Clone, Copy, Debug, PartialEq)]
+pub struct ExteriorHull {
+    pub pivot: DVec3,
+    pub radius: f64,
+}
+
+impl ExteriorHull {
+    /// From the hull's boxes (centre, full size; ship space): the box bound's centre and its
+    /// largest half extent, so the camera stays clear of the hull at the default distance.
+    pub fn from_boxes(boxes: impl Iterator<Item = (DVec3, DVec3)>) -> ExteriorHull {
+        let (lo, hi) = boxes.fold((DVec3::splat(f64::MAX), DVec3::splat(f64::MIN)), |(lo, hi), (c, s)| (lo.min(c - s * 0.5), hi.max(c + s * 0.5)));
+        if !(lo.is_finite() && hi.is_finite()) || lo.cmpgt(hi).any() {
+            return ExteriorHull { pivot: DVec3::ZERO, radius: EXTERIOR_FALLBACK_RADIUS };
+        }
+        ExteriorHull { pivot: (lo + hi) * 0.5, radius: ((hi - lo) * 0.5).max_element() }
+    }
+}
+
+/// Hull radius for a ship without `ExteriorHull` (m).
+const EXTERIOR_FALLBACK_RADIUS: f64 = 12.0;
+
+/// #378: the exterior view key, and its free-look. Only a seated pilot switches; standing up returns
+/// to first person. While the right mouse button is held in the exterior view, the mouse turns the
+/// camera around the hull and is taken from the flight input, so free-look never steers the ship
+/// (the stick keeps its deflection; throttle and modes are not touched).
+pub fn exterior_input(mut actions: ResMut<Actions>, controls: Res<crate::controls::Controls>, mut view: ResMut<ViewState>, players: Query<&Player>) {
+    let seated = players.single().is_ok_and(|p| p.seated);
+    if actions.take_tap(Tap::ExteriorView) {
+        view.exterior.toggle(seated);
+    }
+    view.exterior.update(seated);
+    if view.exterior.on && controls.secondary_held && !controls.released {
+        let m = std::mem::take(&mut actions.look);
+        view.exterior.look(bevy::math::DVec2::new(m.x as f64, m.y as f64));
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 pub fn update_camera(
     time: Res<Time>,
@@ -979,7 +1019,7 @@ pub fn update_camera(
     mut origin: ResMut<RenderOrigin>,
     mut view: ResMut<ViewState>,
     players: Query<(&Player, &PlayerInterp)>,
-    ships: Query<(&BodyInterp, Option<&crate::starter_ship::helm::HelmView>), With<Ship>>,
+    ships: Query<(&BodyInterp, Option<&crate::starter_ship::helm::HelmView>, Option<&ExteriorHull>), With<Ship>>,
     cabins: Query<(&avian3d::prelude::Position, &avian3d::prelude::Rotation, Option<&BodyInterp>), Or<(With<Ship>, With<crate::ship::RemoteShip>)>>,
     mut cam: Query<(&mut WorldPose, &mut DistanceFog, &mut Projection), With<MainCamera>>,
     mut clear: ResMut<ClearColor>,
@@ -991,7 +1031,7 @@ pub fn update_camera(
 ) {
     let f = fixed.overstep_fraction_f64();
     let Ok((pl, pi)) = players.single() else { return };
-    let Ok((si, helm_view)) = ships.single() else { return };
+    let Ok((si, helm_view, hull)) = ships.single() else { return };
     // #369: a ship with a first-person helm (starter-ship trial) seats the camera at the pilot's eye.
     let helm_view = helm_view.filter(|_| pl.seated);
     let Ok((mut pose, mut fog, mut proj)) = cam.single_mut() else { return };
@@ -1003,6 +1043,13 @@ pub fn update_camera(
         pose.pos = planet.centre + d * (planet.radius * 3.0).max(15_000.0);
         let up = if d.y.abs() < 0.99 { DVec3::Y } else { DVec3::X };
         pose.rot = walker_core::look_rot(-d, up);
+    } else if view.exterior.on && pl.seated {
+        // #378: the exterior view orbits the hull; the ground pulls it in rather than letting it clip.
+        let (sp, sr) = si.at(f);
+        let hull = hull.copied().unwrap_or(ExteriorHull { pivot: DVec3::ZERO, radius: EXTERIOR_FALLBACK_RADIUS });
+        let pivot = sp + sr * hull.pivot;
+        let dist = flight_core::exterior::distance(hull.radius);
+        (pose.pos, pose.rot) = flight_core::exterior::pose(pivot, sr, planet.up(pivot), &view.exterior, dist, |p| planet.above_ground(p) > flight_core::exterior::GROUND_CLEAR);
     } else if pl.seated && helm_view.is_none() {
         let (sp, sr) = si.at(f);
         let fx = &fx.0;

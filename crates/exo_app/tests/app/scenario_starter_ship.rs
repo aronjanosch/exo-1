@@ -91,3 +91,10 @@ fn starter_ship_view_switches_keep_controls_and_free_look_does_not_steer() {
 fn starter_ship_approach_to_the_pad_and_touchdown() {
     let _ = common::run_scenario(&starter("starter_ship_approach", "starter-ship-approach"));
 }
+
+/// #380: first-person movement trace aboard the trial (empty, small and medium case), the first F
+/// after touchdown; finite pose, right frame, no wall penetration, first F takes a valid case.
+#[test]
+fn starter_ship_move_trace_route_and_first_f_after_landing() {
+    let _ = common::run_scenario(&starter("starter_ship_move", "starter-ship-move"));
+}

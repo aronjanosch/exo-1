@@ -48,6 +48,8 @@ pub struct WalkStats {
     pub net_only: u64,
     pub uncovered: u64,
     pub depenetrations: u64,
+    /// The last step's contacts (traces, #380).
+    pub last: walker_core::StepInfo,
 }
 
 struct AvianWorld<'a, 'w, 's> {
@@ -365,6 +367,7 @@ pub fn walker_step(
     stats.steps += 1;
     stats.grounded += pl.w.grounded as u64;
     stats.depenetrations += (info.depenetrated > 0.0) as u64;
+    stats.last = info;
 
     if pl.ship.is_none() {
         // Safety net: count real fall-throughs where a patch exists,

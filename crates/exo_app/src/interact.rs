@@ -11,7 +11,7 @@ use crate::ship::{helm_of, Helm, Ship};
 use crate::starter_ship::helm::HelmExit;
 use crate::walker::{cabin_frame, CabinFloor, Player, EYE_HEIGHT};
 use avian3d::prelude::*;
-use bevy::math::{DVec2, DVec3};
+use bevy::math::{DQuat, DVec2, DVec3};
 use bevy::prelude::*;
 use display_core::hud::{PromptKind, PromptView};
 use display_core::Tone;
@@ -150,15 +150,21 @@ fn verb(t: &Target, size: &str, case: Option<&str>) -> String {
     }
 }
 
-/// True when ship or ground geometry lies on the straight line from the eye towards a crate,
-/// short of the crate's nearest extent `clear` (m).
-fn hidden_behind_hull(spatial: &SpatialQuery, eye: DVec3, centre: DVec3, clear: f64) -> bool {
-    let Ok(dir) = Dir3::new((centre - eye).as_vec3()) else { return false };
-    if clear <= 0.0 {
+/// True when ship or ground geometry hides the whole crate from the eye: the straight lines to its
+/// centre (short of its nearest extent) and to its eight corners (pulled a fifth towards the
+/// centre, stopping 5 cm short) are all blocked. The centre line alone refused a case whose upper
+/// half showed plainly over the stair rail: no prompt, F did nothing (#380).
+fn hidden_behind_hull(spatial: &SpatialQuery, eye: DVec3, centre: DVec3, rot: DQuat, half: DVec3) -> bool {
+    let filter = SpatialQueryFilter::from_mask([crate::Layer::World, crate::Layer::Ship]);
+    let blocked = |to: DVec3, clear: f64| {
+        let Ok(dir) = Dir3::new((to - eye).as_vec3()) else { return false };
+        clear > 0.0 && spatial.cast_ray(eye, dir, clear, false, &filter).is_some()
+    };
+    if !blocked(centre, eye.distance(centre) - half.max_element()) {
         return false;
     }
-    let filter = SpatialQueryFilter::from_mask([crate::Layer::World, crate::Layer::Ship]);
-    spatial.cast_ray(eye, dir, clear, false, &filter).is_some()
+    let corner = |i: u32| DVec3::new(if i & 1 == 0 { -1.0 } else { 1.0 }, if i & 2 == 0 { -1.0 } else { 1.0 }, if i & 4 == 0 { -1.0 } else { 1.0 });
+    (0..8).map(|i| centre + rot * (corner(i) * half * 0.8)).all(|p| blocked(p, eye.distance(p) - 0.05))
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -290,10 +296,10 @@ pub fn interaction(
         let mut item_target = None;
         let mut item_angle = None;
         for (e, c) in crates.iter().filter(|_| own_frame) {
-            let (centre, _) = crate_world(c, &frame);
+            let (centre, rot) = crate_world(c, &frame);
             let Some(dist) = in_cone(eye, look, centre, half, cfg.tool_max_range) else { continue };
             // Neither hands nor the tool reach through a wall or a closed door (#372 finding).
-            if hidden_behind_hull(&spatial, eye, centre, dist - c.body.half.max_element()) {
+            if hidden_behind_hull(&spatial, eye, centre, rot, c.body.half) {
                 continue;
             }
             let angle = (centre - eye).angle_between(look);

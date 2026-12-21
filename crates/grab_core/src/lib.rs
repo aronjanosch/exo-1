@@ -4,6 +4,7 @@
 //! All values are starting points for the playtest (`TODO(initiator)` in the data).
 pub mod budget;
 pub mod fragility;
+pub mod rails;
 pub mod restraint;
 
 use glam::{DMat3, DQuat, DVec3};

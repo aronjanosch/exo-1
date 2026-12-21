@@ -1,0 +1,17 @@
+{
+  "_comment": "Kackfass delivery (#384): the apron's two cases, an instrument (fragile, the small case) and bolts (the medium case), from the home plot to the Ridge Relay's receiver. The jobs model needs a pickup location with a pad; the cases are bound where they stand, so 'from' only names the region (the receipt says Home plot). Pays by trial_pay like the Home Run: 800 when both arrive, up to 200 more by the instrument's condition. Repeatable. Offered only while the flag trial_kackfass_delivery is raised. Numbers are TODO(initiator).",
+  "id": "kackfass_relay",
+  "title": "job.kackfass_relay.title",
+  "brief": "job.kackfass_relay.brief",
+  "giver": "plot_shed",
+  "available": { "flag_set": "trial_kackfass_delivery" },
+  "objectives": [
+    { "deliver": { "from": { "location": "drip_rock" }, "to": { "location": "ridge_relay" }, "commodity": { "one_of": ["instrument"] }, "amount": [1, 1] } },
+    { "deliver": { "from": { "location": "drip_rock" }, "to": { "location": "ridge_relay" }, "commodity": { "one_of": ["bolts"] }, "amount": [1, 1] } }
+  ],
+  "reward": 1000,
+  "grading": { "bands": [ { "share": 1.0, "pays": 1.0 } ], "condition_weight": 0.0 },
+  "trial_pay": { "guaranteed": 800, "bonus_max": 200, "fragile": ["instrument"] },
+  "track": "freight_xp",
+  "xp": 0
+}

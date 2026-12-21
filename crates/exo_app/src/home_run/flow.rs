@@ -71,6 +71,11 @@ pub struct Flow {
     /// Where F works (world space), once the places exist on this planet.
     pub desk_at: Option<DVec3>,
     pub receiver_at: Option<DVec3>,
+    /// A desk without the port (#384, the Kackfass delivery's shed): where F works and the
+    /// offer's distance is measured from. The port's desk wins when both exist.
+    pub desk_spot: Option<DVec3>,
+    /// The receipt's "return to" when the trip starts elsewhere than at the order's pickup place.
+    pub home_name: Option<String>,
     last_dispatch: Option<DispatchView>,
     last_receiver: Option<ReceiverView>,
 }
@@ -199,7 +204,7 @@ fn bay_items<'a>(rw: &RelayWorld, gp: &Gameplay, held: Option<Entity>, crates: i
 }
 
 #[allow(clippy::too_many_arguments, clippy::type_complexity)]
-fn flow_requests(
+pub(crate) fn flow_requests(
     mut commands: Commands,
     mut requests: MessageReader<FlowRequest>,
     mut clicks: MessageReader<DisplayAction>,
@@ -244,7 +249,7 @@ fn flow_requests(
 }
 
 #[allow(clippy::too_many_arguments)]
-fn flow_events(
+pub(crate) fn flow_events(
     mut commands: Commands,
     mut gp: ResMut<Gameplay>,
     mut flow: ResMut<Flow>,
@@ -295,14 +300,14 @@ fn flow_events(
     }
 }
 
-fn receipt_view(gp: &Gameplay, job: JobId) -> Option<ReceiptView> {
+fn receipt_view(gp: &Gameplay, flow: &Flow, job: JobId) -> Option<ReceiptView> {
     let r = gp.jobs.receipt(job)?;
-    let home = gp.jobs.get(job).and_then(|j| j.legs.first()).map(|l| loc_name(gp, &l.from)).unwrap_or_default().to_uppercase();
+    let home = flow.home_name.clone().unwrap_or_else(|| gp.jobs.get(job).and_then(|j| j.legs.first()).map(|l| loc_name(gp, &l.from)).unwrap_or_default()).to_uppercase();
     Some(ReceiptView { base: r.base, bonus: r.bonus, total: r.total, fragile_condition: (r.delivered > 0).then_some(r.fragile_condition), credited_balance: gp.progress.wallet(), return_to: home })
 }
 
 #[allow(clippy::too_many_arguments, clippy::type_complexity)]
-fn flow_views(
+pub(crate) fn flow_views(
     gp: Res<Gameplay>,
     mut flow: ResMut<Flow>,
     mut panels: ResMut<Panels>,
@@ -312,7 +317,7 @@ fn flow_views(
     crates: Query<CaseData>,
 ) {
     flow.desk = desk_action(&gp, &flow);
-    flow.desk_at = port.as_ref().map(|p| p.desk_world);
+    flow.desk_at = port.as_ref().map(|p| p.desk_world).or(flow.desk_spot);
     flow.receiver_at = relay.as_ref().map(|r| r.receiver_use.pos);
     let held = grab.held.map(|h| h.crate_e);
     let bay = relay.as_deref().map(|rw| bay_items(rw, &gp, held, crates.iter())).unwrap_or_default();
@@ -354,7 +359,7 @@ fn flow_views(
             Some(m) => DispatchView::Active { title: gp.text(&m.title), destination: loc_name(&gp, &m.destination), rows },
             None => DispatchView::Empty,
         }
-    } else if let Some(paid) = flow.paid.and_then(|j| receipt_view(&gp, j)) {
+    } else if let Some(paid) = flow.paid.and_then(|j| receipt_view(&gp, &flow, j)) {
         DispatchView::Paid { receipt: paid }
     } else if let Some(job) = trial_offer(&gp)
         && let Some(j) = gp.jobs.get(job)
@@ -362,8 +367,8 @@ fn flow_views(
         && let Some(leg) = j.legs.first()
     {
         let rows = j.legs.iter().map(|l| CaseRow { kind: kind_of(if tp.is_fragile(&l.commodity) { CaseKind::Instrument } else { CaseKind::Hardware }), label: l.commodity.to_string().to_uppercase(), state: CaseState::Waiting, condition: tp.is_fragile(&l.commodity).then_some(1.0) }).collect();
-        let dist = match (gp.pad_of(&leg.to), port.as_ref()) {
-            (Some(pad), Some(p)) => pad.centre.distance(p.desk_world),
+        let dist = match (gp.pad_of(&leg.to), flow.desk_at) {
+            (Some(pad), Some(desk)) => pad.centre.distance(desk),
             _ => f64::NAN,
         };
         let title = gp.jobs_content.templates.get(&j.template).map(|t| gp.text(&j.title_key(&t.record))).unwrap_or_default();
@@ -372,7 +377,7 @@ fn flow_views(
         DispatchView::Empty
     };
 
-    let receiver = if let Some(paid) = flow.paid.and_then(|j| receipt_view(&gp, j)) {
+    let receiver = if let Some(paid) = flow.paid.and_then(|j| receipt_view(&gp, &flow, j)) {
         ReceiverView::Receipt(paid)
     } else if let Some(job) = active {
         let m = gp.jobs.manifest(&gp.jobs_content, job);

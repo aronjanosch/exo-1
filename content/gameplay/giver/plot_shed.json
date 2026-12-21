@@ -1,0 +1,17 @@
+{
+  "_comment": "Giver of the Kackfass delivery variant (#384): the dispatch counter on the home plot's apron. Offered only while the flag trial_kackfass_delivery is raised, which only `--trial=starter_ship --delivery` does. loss 0: no standing lost when a trial run fails. Name and voice are TODO(initiator).",
+  "id": "plot_shed",
+  "name": "giver.plot_shed.name",
+  "kind": "legal",
+  "location": "drip_rock",
+  "available": { "flag_set": "trial_kackfass_delivery" },
+  "standing": "standing_plot_shed",
+  "gain": 10,
+  "loss": 0,
+  "voice": {
+    "greeting": { "first_job": "giver.plot_shed.greet.first", "regular": "giver.plot_shed.greet.regular", "after_failure": "giver.plot_shed.greet.failure" },
+    "intro": "giver.plot_shed.intro",
+    "reason": "giver.plot_shed.reason",
+    "sign_off": "giver.plot_shed.signoff"
+  }
+}

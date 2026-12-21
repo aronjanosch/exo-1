@@ -70,6 +70,19 @@ pub struct Pad {
 /// Flag only the home-run trial start raises; the trial's giver and template are gated on it.
 pub const TRIAL_FLAG: &str = "trial_home_run";
 
+/// Flag only the Kackfass delivery variant raises (#384); its giver and template are gated on it.
+pub const DELIVERY_FLAG: &str = "trial_kackfass_delivery";
+
+/// A trial leg whose cases already stand in the world (#384): the trial binds them to these ids.
+#[derive(Clone, Debug, PartialEq)]
+pub struct TrialBind {
+    pub job: JobId,
+    pub leg: usize,
+    pub commodity: CommodityId,
+    pub fragile: bool,
+    pub ids: Vec<CrateId>,
+}
+
 /// The trial's way-home cue shows only farther than this from the port (m).
 const TRIAL_HOME_CUE_M: f64 = 300.0;
 
@@ -130,6 +143,11 @@ pub struct Gameplay {
     /// older jobs (courier, school, wholesale) are not part of it. Never saved: the licence track
     /// stays as it was, so no save carries a licence out of the trial.
     pub starter_trial: bool,
+    /// The Kackfass delivery variant of the starter trial (#384): its one trial order is the
+    /// exception to "no jobs in the starter trial", and its cases are the apron's, not new ones.
+    pub delivery_trial: bool,
+    /// Legs of an accepted delivery order whose cases the trial still has to bind (#384).
+    pub trial_binds: Vec<TrialBind>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -194,7 +212,7 @@ impl Gameplay {
         }
         let progress = Progress::new(&kernel);
         let jobs = Jobs::default();
-        let mut g = Gameplay { kernel, jobs_content, text, picker: Picker::new(NEW_GAME_SEED), notices: NoticeQueue::default(), shown: Vec::new(), progress, jobs, dedup: Dedup::default(), seq: 0, next_crate: 1, pads: Vec::new(), pads_for: None, queue: Vec::new(), log: Vec::new(), readout: String::new(), clock: 0.0, panel: None, tracked: None, briefings: Default::default(), abandon_asked: None, arrow: None, nav_hidden: false, seed: NEW_GAME_SEED, save_wanted: false, trial_mode: false, trial_ended: Vec::new(), starter_trial: false };
+        let mut g = Gameplay { kernel, jobs_content, text, picker: Picker::new(NEW_GAME_SEED), notices: NoticeQueue::default(), shown: Vec::new(), progress, jobs, dedup: Dedup::default(), seq: 0, next_crate: 1, pads: Vec::new(), pads_for: None, queue: Vec::new(), log: Vec::new(), readout: String::new(), clock: 0.0, panel: None, tracked: None, briefings: Default::default(), abandon_asked: None, arrow: None, nav_hidden: false, seed: NEW_GAME_SEED, save_wanted: false, trial_mode: false, trial_ended: Vec::new(), starter_trial: false, delivery_trial: false, trial_binds: Vec::new() };
         g.refresh_offers();
         g
     }
@@ -265,8 +283,16 @@ impl Gameplay {
         self.refresh_offers();
     }
 
+    /// The delivery variant of the starter trial (#384): its desk takes the one order whose
+    /// template is gated on [`DELIVERY_FLAG`]. Call after [`Self::enter_starter_trial`].
+    pub fn enter_delivery_trial(&mut self) {
+        self.delivery_trial = true;
+        self.enter_trial();
+    }
+
     fn raise_trial_flag(&mut self) {
-        let ev = Event::new(HOST, 0, WorldEvent::FlagRaised { flag: gameplay_core::Flag::new(TRIAL_FLAG) });
+        let flag = if self.delivery_trial { DELIVERY_FLAG } else { TRIAL_FLAG };
+        let ev = Event::new(HOST, 0, WorldEvent::FlagRaised { flag: gameplay_core::Flag::new(flag) });
         // Raising a flag cannot be refused.
         let _ = self.progress.apply(&self.kernel, &ev);
     }
@@ -301,10 +327,12 @@ impl Gameplay {
 
     /// active, and none for a once-only job that was completed. (No board yet.)
     pub fn refresh_offers(&mut self) {
-        if self.starter_trial {
+        // The starter trial offers nothing, except its delivery variant's trial order (#384).
+        if self.starter_trial && !self.delivery_trial {
             return;
         }
-        let ids: Vec<_> = self.jobs_content.templates.values().filter(|t| t.record.giver.is_some()).map(|t| t.record.id.clone()).collect();
+        let only_trial = self.starter_trial;
+        let ids: Vec<_> = self.jobs_content.templates.values().filter(|t| t.record.giver.is_some() && (!only_trial || t.record.trial_pay.is_some())).map(|t| t.record.id.clone()).collect();
         for id in ids {
             let t = &self.jobs_content.templates[&id].record;
             let open = self.jobs.all().any(|j| j.template == id && matches!(j.state, JobState::Offered | JobState::Active));
@@ -635,6 +663,14 @@ fn carry_out(commands: &mut Commands, table: &Crates, gp: &mut Gameplay, goods: 
     match o {
         Outcome::SpawnCrates { job, leg, commodity, count, at } => {
             // The trial's cases stand at the port's pickup spots, not on the pad.
+            // The delivery variant's cases already stand on the apron: bind them (#384).
+            if gp.delivery_trial && gp.is_trial_job(job) {
+                let ids: Vec<CrateId> = (0..count).map(|_| { let id = CrateId(gp.next_crate); gp.next_crate += 1; id }).collect();
+                let fragile = gp.trial_pay(job).is_some_and(|tp| tp.is_fragile(&commodity));
+                gp.trial_binds.push(TrialBind { job, leg, commodity, fragile, ids: ids.clone() });
+                gp.push_job(HOST, JobEvent::CratesSpawned { job, leg, crates: ids });
+                return;
+            }
             if gp.trial_mode && gp.is_trial_job(job) && let Some(env) = env {
                 let ids: Vec<CrateId> = (0..count).map(|_| { let id = CrateId(gp.next_crate); gp.next_crate += 1; id }).collect();
                 let fragile = gp.trial_pay(job).is_some_and(|tp| tp.is_fragile(&commodity));

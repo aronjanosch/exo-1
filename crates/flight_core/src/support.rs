@@ -86,6 +86,10 @@ pub const LIFT_SPEED: f64 = 0.25;
 pub const DROP_SPEED: f64 = 1.0;
 pub const SLIDE_SPEED: f64 = 0.6;
 pub const TURN_RATE: f64 = 0.15;
+/// A foot carries for this long after its last contact while it stays within `HOLD_GAP` (s):
+/// Avian drops the contact of a resting, held body for a few ticks in a row (measured 0.05 s in
+/// the trial). Release only; the lock reads the gap at once.
+pub const CONTACT_HOLD_S: f64 = 0.25;
 /// A foot whose bottom is this close to the terrain (m) still stands, also without a contact this
 /// tick. Above it the foot is off the ground. Terrain under a foot is the analytic height; the
 /// collider's triangles differ from it by a few cm on the plot.
@@ -98,18 +102,20 @@ pub struct Support {
     reason: Reason,
     /// Seconds the release conditions have held without a break.
     still_s: f64,
+    /// Seconds since each foot's last contact (up to 8 feet).
+    since_contact: [f64; 8],
 }
 
 impl Default for Support {
     fn default() -> Self {
-        Support { landed: false, reason: Reason::FewFeet, still_s: 0.0 }
+        Support { landed: false, reason: Reason::FewFeet, still_s: 0.0, since_contact: [f64::INFINITY; 8] }
     }
 }
 
 impl Support {
     /// The start state for a ship spawned parked (`true`) or in the air.
     pub fn new(parked: bool) -> Self {
-        if parked { Support { landed: true, reason: Reason::Parked, still_s: SETTLE_S } } else { Support::default() }
+        if parked { Support { landed: true, reason: Reason::Parked, still_s: SETTLE_S, ..Support::default() } } else { Support::default() }
     }
 
     /// The ramp may lower; the ship stands on its feet.
@@ -131,6 +137,9 @@ impl Support {
     }
 
     fn decide(&mut self, feet: &[Foot], s: &Sample) -> (bool, Reason) {
+        for (i, f) in feet.iter().take(8).enumerate() {
+            self.since_contact[i] = if f.contact { 0.0 } else { self.since_contact[i] + s.dt };
+        }
         if s.parked {
             self.still_s = SETTLE_S;
             return (true, Reason::Parked);
@@ -139,7 +148,8 @@ impl Support {
             self.still_s = 0.0;
             return (false, Reason::Invalid);
         }
-        let carried = feet.iter().filter(|f| f.contact).count();
+        // Carrying: in contact now, or a moment ago with the foot still down.
+        let carried = feet.iter().enumerate().filter(|(i, f)| f.contact || (f.gap < HOLD_GAP && self.since_contact.get(*i).is_some_and(|t| *t <= CONTACT_HOLD_S))).count();
         let standing = feet.iter().filter(|f| f.contact || f.gap < HOLD_GAP).count();
         let need = MIN_FEET.min(feet.len().max(1));
         // A departure locks at once, landed or not.
@@ -162,7 +172,7 @@ impl Support {
         }
         if self.landed {
             // Standing and not departing: stays landed (contact may flicker, the feet are down).
-            return (true, self.reason);
+            return (true, Reason::Feet);
         }
         let still = s.v_up.abs() < STILL_UP && s.v_lat < STILL_LAT && s.w < STILL_TURN;
         if carried < need {
@@ -264,6 +274,20 @@ mod tests {
         });
         assert_eq!(flips, 0);
         assert!(s.landed());
+    }
+
+    #[test]
+    fn a_flickering_contact_on_touchdown_still_releases() {
+        // Measured in the trial: resting, the four contacts cycle 1111, 1010, 0010 every few ticks.
+        let mut s = Support::new(false);
+        let pattern = [[true; 4], [true, false, true, false], [false, false, true, false], [true; 4]];
+        run(&mut s, 30, |i| (feet(pattern[i % 4], [0.001; 4]), still()));
+        assert!(s.landed(), "{:?}", s.reason());
+        // Without any contact for longer than CONTACT_HOLD_S the feet no longer carry for a release.
+        let mut s = Support::new(false);
+        run(&mut s, 2, |_| (on_ground(), still()));
+        run(&mut s, 40, |_| (feet([false; 4], [0.02; 4]), still()));
+        assert!(!s.landed() && s.reason() == Reason::FewFeet);
     }
 
     #[test]

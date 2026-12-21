@@ -65,3 +65,10 @@ fn starter_ship_tour_runs_headless() {
 fn starter_ship_access_without_licence_empty_and_returning_profile() {
     let _ = common::run_scenario(&starter("starter_ship_access", "starter-ship-access"));
 }
+
+/// #380: first-person movement trace aboard the trial (empty, small and medium case), the first F
+/// after touchdown; finite pose, right frame, no wall penetration, first F takes a valid case.
+#[test]
+fn starter_ship_move_trace_route_and_first_f_after_landing() {
+    let _ = common::run_scenario(&starter("starter_ship_move", "starter-ship-move"));
+}

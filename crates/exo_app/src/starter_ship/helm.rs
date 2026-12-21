@@ -157,7 +157,12 @@ fn setup(mut commands: Commands, trial: Res<StarterShip>, helms: Query<&Helm>) {
     // `hull::add_hull` inserted the Helm through commands; read it from the manifest the same way.
     let helm = helms.get(ship).copied().unwrap_or_else(|_| helm_from(&trial.geo));
     let (pos, rot) = chair_pose(&helm);
-    commands.entity(ship).insert((HelmView::for_helm(&helm), HelmExit::default()));
+    // #378: the manifest's `pilot_eye` anchor places the seated eye; without it the default height.
+    let mut view = HelmView::for_helm(&helm);
+    if let Some(eye) = trial.geo.anchors.get("pilot_eye") {
+        view.eye = eye.at;
+    }
+    commands.entity(ship).insert((view, HelmExit::default(), crate::view::ExteriorHull::from_boxes(trial.geo.boxes.iter().map(|b| (b.centre, b.size)))));
     commands.entity(ship).with_children(|c| {
         c.spawn((
             Transform::from_translation(pos.as_vec3()).with_rotation(rot.as_quat()),

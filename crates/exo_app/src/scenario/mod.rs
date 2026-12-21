@@ -67,6 +67,7 @@ mod starter_ship_routes;
 mod starter_ship_support;
 mod starter_ship_tour;
 mod starter_ship_verify;
+mod starter_ship_view;
 mod swap;
 mod town;
 mod warp;
@@ -93,7 +94,7 @@ pub fn plugin(name: &str, headless: bool) -> impl Plugin {
                 app.add_systems(Update, swap::headless_view.in_set(crate::phases::Frame::Camera));
             }
         }
-        if name == "starter_ship_helm" && headless {
+        if (name == "starter_ship_helm" || name == "starter_ship_view" || name == "starter_ship_approach") && headless {
             starter_ship_helm::headless_camera(app);
         }
         if name == "first-person-settings" && headless {
@@ -613,6 +614,8 @@ pub fn build(name: &str, out_dir: &std::path::Path, windowed: bool, swap_rounds:
         "starter_ship_ramp_shots" => starter_ship_support::ramp_shots_steps(&mut s, &shot_step),
         "cabin_cost" => starter_ship_cost::cost_steps(&mut s, windowed),
         "starter_ship_tour" => starter_ship_tour::tour_steps(&mut s, out_dir, windowed),
+        "starter_ship_view" => starter_ship_view::view_steps(&mut s, out_dir, windowed),
+        "starter_ship_approach" => starter_ship_view::approach_steps(&mut s, out_dir, windowed),
         "walk" => {
             s.extend(stand_still("stand still 5 s (walker)"));
             s.push(walk("walk 20 s (run)", 20.0, true));

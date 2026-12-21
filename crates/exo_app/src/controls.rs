@@ -98,6 +98,8 @@ pub enum Tap {
     FrameMeter,
     /// Landing mode (K, SC model). TODO(initiator): the key (K for now).
     LandingMode,
+    /// Exterior view around the own hull while seated (#378). TODO(initiator): the key (L for now).
+    ExteriorView,
     TurnCap,
     Help,
     DevMenu,
@@ -173,7 +175,7 @@ impl Button {
 }
 
 impl Tap {
-    pub const ALL: [Tap; 48] = [
+    pub const ALL: [Tap; 49] = [
         Tap::Help,
         Tap::DevMenu,
         Tap::Dev1,
@@ -197,6 +199,7 @@ impl Tap {
         Tap::DebugHud,
         Tap::FrameMeter,
         Tap::LandingMode,
+        Tap::ExteriorView,
         Tap::TurnCap,
         Tap::CameraFx,
         Tap::MasterMode,
@@ -240,6 +243,7 @@ impl Tap {
             Tap::DebugHud => "debug_hud",
             Tap::FrameMeter => "frame_meter",
             Tap::LandingMode => "landing_mode",
+            Tap::ExteriorView => "exterior_view",
             Tap::TurnCap => "turn_cap",
             Tap::Help => "help",
             Tap::DevMenu => "dev_menu",
@@ -461,6 +465,7 @@ impl Bindings {
                 (Tap::Interact, None) if obj.contains_key("seat") => keys("seat", &obj["seat"]),
                 (Tap::Throw, None) => Ok(vec![Input::Key(KeyCode::KeyR)]),
                 (Tap::LandingMode, None) => Ok(vec![Input::Key(KeyCode::KeyK)]),
+                (Tap::ExteriorView, None) => Ok(vec![Input::Key(KeyCode::KeyL)]),
                 (Tap::TurnCap, None) => Ok(vec![Input::Key(KeyCode::F8)]),
                 (Tap::Help, None) => Ok(vec![Input::Key(KeyCode::F1)]),
                 (Tap::FrameMeter, None) => Ok(vec![Input::Key(KeyCode::Period), Input::Key(KeyCode::F2)]),

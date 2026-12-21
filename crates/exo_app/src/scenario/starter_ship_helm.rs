@@ -33,6 +33,8 @@ pub(super) fn headless_camera(app: &mut App) {
             .chain(),
     );
     app.add_systems(Update, crate::view::update_camera.in_set(crate::phases::Frame::Camera));
+    // #378: the exterior view key and its free-look (the window registers it with the view plugin).
+    app.add_systems(FixedUpdate, crate::view::exterior_input.after(crate::controls::resolve_actions).in_set(crate::phases::Fx::Input));
 }
 
 /// Camera pose in ship space, against the ship pose the camera was built from (headless: the

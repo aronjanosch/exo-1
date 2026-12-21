@@ -21,7 +21,7 @@ import bpy
 from mathutils import Vector
 from mathutils.bvhtree import BVHTree
 
-EYE_ABOVE_DECK = 1.2     # helm.rs EYE_ABOVE_DECK
+EYE_ABOVE_DECK = 1.35    # helm.rs EYE_ABOVE_DECK
 EYE_AHEAD = 0.05         # helm.rs EYE_AHEAD
 PITCH_DEG = -6.0         # helm.rs PITCH_DEG
 MAIN_DECK = 4.10         # support plane is 4.10 m below the main deck
@@ -156,6 +156,48 @@ def main():
         if hit[0] is not None:
             probes[f'az{az}_el{el}'] = {'by': owner[hit[2]], 'at': [round(v, 2) for v in hit[0]], 'dist': round(hit[3], 2)}
     out['look_down_blockers'] = probes
+
+    # #378: ground blind zone ahead, from the bow glass line (game z -14.0, Blender x +14.0), parked
+    # and hovering level at 10 m and 20 m of support-plane height. Over a narrow centre band
+    # (az -4..4, 1 deg) the best azimuth counts: a thin post on the nose line does not hide the
+    # ground behind it for a pilot who leans an inch. Unknown (None) when nothing looks down there.
+    bow_x = 14.0
+    def steepest(az):
+        last, el = None, 0.0
+        while el <= 85.0:
+            if ray(bvh, eye, az, -el)[0] is not None:
+                break
+            last = el
+            el += 0.5
+        return last
+    centre = [s for s in (steepest(az) for az in range(-4, 5)) if s is not None]
+    best = max(centre) if centre else None
+    def ahead_of_bow(support_h):
+        if not best:
+            return None
+        return round((eye.z + MAIN_DECK + support_h) / math.tan(math.radians(best)) - (bow_x - eye.x), 1)
+    out['blind_zone'] = {
+        'centre_band_steepest_clear_deg': best,
+        'ground_hidden_ahead_of_bow_m': {'parked': ahead_of_bow(0.0), 'hover_10m': ahead_of_bow(10.0), 'hover_20m': ahead_of_bow(20.0)},
+    }
+    # Open view fan per elevation: share of azimuths -90..90 (2.5 deg) that see out, and the
+    # furthest open azimuth to port (+) and starboard (-) reached without a gap over 10 deg.
+    fan = {}
+    for el in (10, 0, -10, -20, -30):
+        azs = [a * 2.5 for a in range(-36, 37)]
+        open_ = {a: ray(bvh, eye, a, el)[0] is None for a in azs}
+        def reach(sign):
+            far, gap = 0.0, 0.0
+            for a in (x * 2.5 * sign for x in range(0, 37)):
+                if open_[a]:
+                    far, gap = abs(a), 0.0
+                else:
+                    gap += 2.5
+                    if gap > 10.0:
+                        break
+            return far
+        fan[str(el)] = {'open_share': round(sum(open_.values()) / len(azs), 3), 'port_deg': reach(1), 'starboard_deg': reach(-1)}
+    out['view_fan'] = fan
     up = 0.0
     while up <= 80.0 and ray(bvh, eye, 0, up)[0] is None:
         up += 0.5

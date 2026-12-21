@@ -57,9 +57,10 @@ fn fold(ship: &mut ScShip, env: &impl flight_core::PlanetEnv, power: Option<f64>
     h
 }
 
-/// Recorded from the code before the power fraction existed (`ScTuning::default()`, this sequence).
-const GOLDEN_SPACE: u64 = 0x9fe42b4a131d4b64;
-const GOLDEN_AIR: u64 = 0x2ad167852f015f96;
+/// Recorded from the code before the power fraction existed (`ScTuning::default()`, this sequence),
+/// re-recorded at the #386 integration on round/all's flight code (checkpoint B, 690ba23).
+const GOLDEN_SPACE: u64 = 0xb4726c96ede6d5e3;
+const GOLDEN_AIR: u64 = 0xe5db7163f608aff9;
 
 #[test]
 fn full_power_is_bit_for_bit_the_old_path() {

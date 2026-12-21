@@ -368,6 +368,15 @@ pub fn step(s: &mut LinearState, f: &StepState, input: &FlightInput, m: &Modes, 
     } else {
         DVec3::ZERO
     };
+    // Anti-drift kills the velocity across the goal first, but never by pushing an axis against the
+    // velocity error: with W held and Space pressed the forward speed lies across the diagonal goal,
+    // and braking it is what neither key asks (it lost about 2.3 g forward per tap, #386).
+    let correction = motion_l - secondary;
+    let correction = DVec3::from_array(std::array::from_fn(|i| {
+        let (c, m) = (correction[i], motion_l[i]);
+        if c * m > 0.0 { c.signum() * c.abs().min(m.abs()) } else { 0.0 }
+    }));
+    let secondary = motion_l - correction;
     // Feed the ongoing curve into the *delivered* translation request. It is not
     // enough to reserve this thrust for rotation while spending it on forward speed.
     let current_turn = DVec3::new(f.w_local.x, f.w_local.y, 0.0).cross(f.lv) * m.coupling;

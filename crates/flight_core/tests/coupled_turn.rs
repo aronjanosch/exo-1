@@ -472,3 +472,31 @@ fn strafing_down_near_the_ground_sinks() {
         assert!(body.lin_vel.y < -0.5 && body.pos.y < start - 0.5, "keys {keys:?}: vy {:.2} m/s, height {:.2} -> {:.2} m", body.lin_vel.y, start, body.pos.y);
     }
 }
+
+/// #386: a vertical key joining W while the ship speeds up. The forward speed lies across the
+/// diagonal goal; anti-drift must not brake it (it took the up axis and braked about 2.3 g, so a
+/// pilot tapping Space to hold height crawled at a few m/s).
+#[test]
+fn a_vertical_key_while_speeding_up_does_not_brake_forward() {
+    for vertical in [1.0, -1.0] {
+        let mut ship = ScShip::new(tuning());
+        let env = Air::default();
+        let mut body = body_at(DVec3::Y * 400.0);
+        fly(&mut ship, &mut body, &FlightInput { piloted: true, ..Default::default() }, &ModeCmds::default(), &env, 1.0);
+        body.lin_vel = DVec3::NEG_Z * 30.0;
+        let input = thrust(DVec3::new(0.0, vertical, -1.0));
+        let mut fwd = 30.0;
+        for _ in 0..30 {
+            // The app's rigid body never rests at exactly zero spin.
+            body.ang_vel = DVec3::new(0.0, 1e-6, 0.0);
+            let out = ship.step(&body, &input, &ModeCmds::default(), &env, DT);
+            body.lin_vel = out.lin_vel;
+            body.ang_vel = out.ang_vel;
+            body.integrate(DT);
+            let now = -body.lin_vel.z;
+            assert!(now > fwd - 0.01, "vertical {vertical}: forward {fwd:.2} -> {now:.2} m/s with W held");
+            fwd = now;
+        }
+        assert!(body.lin_vel.y * vertical > 1.0, "vertical {vertical}: vy {:.2} m/s", body.lin_vel.y);
+    }
+}

@@ -3,6 +3,8 @@
 //! Geometry and anchors come from `content/ship/starter_trial/geometry.json` (ship body frame,
 //! README there).
 pub mod cargo;
+pub mod delivery;
+pub mod delivery_site;
 pub mod dressing;
 pub mod geometry;
 pub mod helm;
@@ -35,6 +37,9 @@ pub struct StarterShip {
     /// Heading of the parked ship, degrees about the local up (0: bow to -z). Scenarios turn the
     /// ship to test that nothing assumes the ship frame is the world's (`scenario_heading`).
     pub heading_deg: f64,
+    /// Where the ship was parked at the start (ground under the feet, rotation): the apron stays
+    /// there while the ship flies (#384).
+    pub park: Option<(DVec3, DQuat)>,
 }
 
 /// Scenarios named `starter_ship…_turned` park the ship turned by this much (#367 fixture).
@@ -48,20 +53,30 @@ pub fn scenario_heading(scenario: Option<&str>) -> f64 {
 pub struct StarterShipPlugin {
     pub airborne: bool,
     pub heading_deg: f64,
+    /// `--delivery` (#384): the opt-in delivery variant (shed, order, relay); off keeps the plain trial.
+    pub delivery: bool,
 }
 
 impl Plugin for StarterShipPlugin {
     fn build(&self, app: &mut App) {
         let geo = Geometry::load();
         println!("starter_ship: geometry '{}' with {} boxes, {} volumes, {} anchors", geo.source, geo.boxes.len(), geo.volumes.len(), geo.anchors.len());
-        app.insert_resource(StarterShip { geo, airborne: self.airborne, ship: None, heading_deg: self.heading_deg });
-        app.add_systems(Startup, (spawn, |mut gp: ResMut<crate::gameplay::Gameplay>| gp.enter_starter_trial()));
+        app.insert_resource(StarterShip { geo, airborne: self.airborne, ship: None, heading_deg: self.heading_deg, park: None });
+        app.add_systems(Startup, (spawn, enter_trial));
         app.add_plugins(helm::plugin);
         cargo::plugin(app);
         app.add_plugins(mechanisms::plugin);
         app.add_plugins(support::plugin);
         dressing::plugin(app);
+        if self.delivery {
+            delivery::plugin(app);
+        }
     }
+}
+
+/// The trial lends its ship and leaves the older jobs out (#375).
+pub fn enter_trial(mut gp: ResMut<crate::gameplay::Gameplay>) {
+    gp.enter_starter_trial();
 }
 
 /// Window runs: the hull model.
@@ -71,6 +86,7 @@ pub fn window_plugin(app: &mut App) {
     cargo::window_plugin(app);
     mechanisms::window_plugin(app);
     dressing::window_plugin(app);
+    delivery::window_plugin(app);
 }
 
 fn add_model(mut commands: Commands, trial: Res<StarterShip>, assets: Res<AssetServer>) {
@@ -80,7 +96,7 @@ fn add_model(mut commands: Commands, trial: Res<StarterShip>, assets: Res<AssetS
 }
 
 /// Ship frame point `p` to the world, projected on the terrain (+ `lift`).
-fn on_ground(planet: &PlanetRes, pos: DVec3, rot: DQuat, p: DVec3, lift: f64) -> DVec3 {
+pub(crate) fn on_ground(planet: &PlanetRes, pos: DVec3, rot: DQuat, p: DVec3, lift: f64) -> DVec3 {
     let dir = (pos + rot * p - planet.centre).normalize();
     planet.centre + dir * (planet.surface(dir) + lift)
 }
@@ -104,6 +120,7 @@ pub fn spawn(mut commands: Commands, planet: Res<PlanetRes>, tuning: Res<crate::
     let ship = spawn_ship_body(&mut commands, &tuning, pos, rot, hull::centre_of_mass(&geo).as_vec3());
     hull::add_hull(&mut commands, ship, &geo);
     trial.ship = Some(ship);
+    trial.park = Some((planet.centre + up * (planet.radius + ground), rot));
 
     let cfg = &tuning.walker;
     let player = if trial.airborne {

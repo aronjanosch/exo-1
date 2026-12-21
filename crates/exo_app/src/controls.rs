@@ -94,6 +94,8 @@ pub enum Tap {
     Warp,
     Decoupled,
     DebugHud,
+    /// The frame meter: fps and frame time in a corner (#377).
+    FrameMeter,
     /// Landing mode (K, SC model). TODO(initiator): the key (K for now).
     LandingMode,
     TurnCap,
@@ -171,7 +173,7 @@ impl Button {
 }
 
 impl Tap {
-    pub const ALL: [Tap; 47] = [
+    pub const ALL: [Tap; 48] = [
         Tap::Help,
         Tap::DevMenu,
         Tap::Dev1,
@@ -193,6 +195,7 @@ impl Tap {
         Tap::Warp,
         Tap::Decoupled,
         Tap::DebugHud,
+        Tap::FrameMeter,
         Tap::LandingMode,
         Tap::TurnCap,
         Tap::CameraFx,
@@ -235,6 +238,7 @@ impl Tap {
             Tap::Warp => "warp",
             Tap::Decoupled => "decoupled",
             Tap::DebugHud => "debug_hud",
+            Tap::FrameMeter => "frame_meter",
             Tap::LandingMode => "landing_mode",
             Tap::TurnCap => "turn_cap",
             Tap::Help => "help",
@@ -459,6 +463,7 @@ impl Bindings {
                 (Tap::LandingMode, None) => Ok(vec![Input::Key(KeyCode::KeyK)]),
                 (Tap::TurnCap, None) => Ok(vec![Input::Key(KeyCode::F8)]),
                 (Tap::Help, None) => Ok(vec![Input::Key(KeyCode::F1)]),
+                (Tap::FrameMeter, None) => Ok(vec![Input::Key(KeyCode::Period), Input::Key(KeyCode::F2)]),
                 (Tap::DevMenu, None) => Ok(vec![Input::Key(KeyCode::F10)]),
                 (Tap::Dev1, None) => Ok(vec![Input::Key(KeyCode::Digit1)]),
                 (Tap::Dev2, None) => Ok(vec![Input::Key(KeyCode::Digit2)]),

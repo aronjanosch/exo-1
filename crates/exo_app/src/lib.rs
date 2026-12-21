@@ -107,8 +107,10 @@ pub struct Options {
     /// Headless run paced at 60 physics ticks per wall second (network runs).
     pub realtime: bool,
     pub all_planets: bool,
-    /// `--spike-ms=`: frames slower than this print a `spike:` line.
+    /// `--spike-ms=<ms>`: frames slower than this count as spikes (console lines coalesced, `frame_cost`).
     pub spike_ms: f64,
+    /// `--frame-meter`: the frame meter (`frame_meter` key) is on from the start.
+    pub frame_meter: bool,
     pub mute: bool,
     pub net: Option<net_live::NetConfig>,
     pub perf: Option<perf::PerfOptions>,
@@ -150,6 +152,7 @@ impl Default for Options {
             realtime: false,
             all_planets: false,
             spike_ms: frame_cost::DEFAULT_THRESHOLD_MS,
+            frame_meter: false,
             mute: false,
             net: None,
             perf: None,
@@ -184,6 +187,8 @@ impl Options {
                 "--hidden" => o.hidden = true,
                 "--no-vsync" => o.no_vsync = true,
                 "--mute" => o.mute = true,
+                "--spike-ms" => o.spike_ms = v.parse().expect("spike-ms: milliseconds"),
+                "--frame-meter" => o.frame_meter = true,
                 "--radius" => o.radius = Some(v.parse().expect("radius")),
                 "--start" => o.start = Some(v.to_string()),
                 "--atmosphere" => o.atmosphere = Some(v.parse().expect("atmosphere")),
@@ -352,7 +357,7 @@ pub fn build_app(o: &Options) -> App {
         // Each update is exactly one physics tick, independent of wall time.
         app.insert_resource(TimeUpdateStrategy::ManualDuration(TICK));
     } else {
-        app.add_plugins(DefaultPlugins.set(bevy::asset::AssetPlugin { file_path: content_dir(), ..default() }).set(bevy::app::TaskPoolPlugin { task_pool_options: terrain::task_pools() }).set(WindowPlugin {
+        app.add_plugins(DefaultPlugins.set(bevy::log::LogPlugin { custom_layer: frame_cost::log_layer, ..default() }).set(bevy::asset::AssetPlugin { file_path: content_dir(), ..default() }).set(bevy::app::TaskPoolPlugin { task_pool_options: terrain::task_pools() }).set(WindowPlugin {
             primary_window: Some(Window { title: "EXO-1".into(), resolution: window_size().into(), visible: !o.hidden,
                 present_mode: if o.no_vsync { bevy::window::PresentMode::AutoNoVsync } else { bevy::window::PresentMode::AutoVsync },
                 ..default()
@@ -460,6 +465,7 @@ pub fn build_app(o: &Options) -> App {
     }
 
     app.insert_resource(frame_cost::FrameSpikes::with_threshold(o.spike_ms));
+    app.insert_resource(frame_cost::FrameReport::for_run(o)).insert_resource(frame_cost::FrameMeterOn(o.frame_meter));
     app.add_plugins(frame_cost::plugin);
     app.add_plugins((phases::plugin, hot_reload::plugin(o.tuning_dir.clone().unwrap_or_else(hot_reload::HotReload::source_dir)), origin::plugin, daynight::plugin, ring::plugin));
     app.add_plugins((controls::plugin, warp::plugin, ship::plugin, interact::plugin, walker::plugin, grab::plugin, avian_crates::plugin, cargo::plugin, hud::plugin, net_live::plugin));

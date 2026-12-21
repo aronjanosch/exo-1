@@ -1,6 +1,6 @@
 //! `starter_ship_rails` (#382): the same flight twice with both delivery cases in the bay, first
 //! loose, then secured on the deck rails, and the numbers side by side: displacement against the
-//! deck, impacts, condition. The flight: take-off, a gentle tap, a run and a hard brake, a roll
+//! deck, impacts, condition. The flight: take-off, a short nudge, a run and a hard brake, a roll
 //! each way, a rough touchdown (hover assist off a few metres up, Ctrl held).
 //!
 //! Direct (test shortcuts, reported as such): the two cases are spawned on the rail spots; the
@@ -116,7 +116,7 @@ fn segment(run: &'static str, name: &'static str, ks: &'static [KeyCode], secs: 
         let acc = if c.t > 0.0 { (v - c.p["seg_v"]).length() / c.dt } else { 0.0 };
         c.p.insert("seg_v", v);
         let now: Vec<(DVec3, f64)> = es.iter().map(|e| (deck_pos(w, *e), w.get::<Crate>(*e).map_or(0.0, |c| c.body.impact))).collect();
-        let touch_v = if with_ship(w, |s| s.grounded) && c.v.get("touch_v").is_none() { Some(v.length()) } else { None };
+        let touch_v = if name.contains("touchdown") && with_ship(w, |s| s.grounded) && c.v.get("touch_v").is_none() { Some(v.length()) } else { None };
         {
             let mut p = w.resource_mut::<Probe>();
             let cur = p.cur.as_mut().unwrap();
@@ -207,8 +207,8 @@ fn to_seat(s: &mut Vec<Step>, run: &'static str) {
 fn flight(s: &mut Vec<Step>, run: &'static str) {
     to_seat(s, run);
     s.push(segment(run, "take-off (Space)", &[KeyCode::Space], 8.0, 2.0, |w| ship_agl(w) > 20.0));
-    // The gentlest keyboard input: thrust keys are full thrust, so a short tap.
-    s.push(segment(run, "gentle tap (W 0.15 s)", &[KeyCode::KeyW], 0.15, 3.0, never));
+    // The gentlest keyboard input that moves the ship (a 0.15 s tap gave no measurable thrust).
+    s.push(segment(run, "short nudge (W 0.4 s)", &[KeyCode::KeyW], 0.4, 3.0, never));
     s.push(segment(run, "brake after nudge (X)", &[KeyCode::KeyX], 6.0, 1.0, speed_below));
     s.push(segment(run, "run (W 1.5 s)", &[KeyCode::KeyW], 1.5, 0.0, never));
     s.push(segment(run, "hard brake (X)", &[KeyCode::KeyX], 8.0, 2.0, speed_below));

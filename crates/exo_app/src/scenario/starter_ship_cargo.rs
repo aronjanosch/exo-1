@@ -210,13 +210,14 @@ fn rail_spot(w: &mut World, id: &str) -> DVec3 {
     w.query::<&ShipRails>().iter(w).next().and_then(|r| r.bay.spots.iter().find(|s| s.id == id).map(|s| s.floor())).expect("rail spot")
 }
 
-/// Where the walker stands to set a case down on spot `id`: just inboard of its footprint, `dz`
+/// Where the walker stands to set a case down on spot `id`: just inside its inboard edge, `dz`
 /// along the rail from its middle.
 fn approach(id: &'static str, dz: f64) -> impl Fn(&World) -> DVec3 + Send + Sync + 'static {
     move |w| {
         let r = w.entity(w.resource::<StarterShip>().ship.unwrap()).get::<ShipRails>().unwrap();
         let s = r.bay.spots.iter().find(|s| s.id == id).unwrap();
-        s.floor() + DVec3::new(s.half[0] + 0.45, 0.0, dz)
+        // Inside the footprint's inboard edge: a set-down case lands about 0.4 m ahead of the feet.
+        s.floor() + DVec3::new(s.half[0] - 0.1, 0.0, dz)
     }
 }
 
@@ -503,7 +504,9 @@ pub fn steps(s: &mut Vec<Step>, dir: &std::path::Path, windowed: bool) {
         true
     }));
 
-    // --- Fly with both aboard.
+    // --- Fly with both aboard. The ramp interlock (#368) keeps an open-ramp ship on the ground:
+    // close it from the stern panel first.
+    super::starter_ship_mech::close_from_inside(s, "flight prep: to the stern panel");
     to_helm(s, "");
     s.push(step(|w, _| {
         tap(w, KeyCode::KeyF);
@@ -597,6 +600,7 @@ pub fn steps(s: &mut Vec<Step>, dir: &std::path::Path, windowed: bool) {
     s.push(walk_to("landed: to the gallery", |w| anchor(w, "stair_top") - DVec3::Z * 1.0, 0.5, 25.0));
     s.push(walk_to("landed: down the stair", |w| anchor(w, "stair_foot") + DVec3::Z * 0.6, 0.5, 20.0));
     s.push(walk_to("landed: into the bay's middle", |w| anchor(w, "cargo_bay") + DVec3::Z * 3.0, 0.6, 15.0));
+    super::starter_ship_mech::lower_from_inside(s, "landed: to the stern panel");
     s.push(walk_to("landed: to the fore spot", approach("fore", -0.4), 0.35, 20.0));
     s.extend(f_on("small", "release: F releases the small case", true, |w, e| !secured(w, e)));
     s.push(step(|w, c| {
@@ -656,7 +660,18 @@ pub fn steps(s: &mut Vec<Step>, dir: &std::path::Path, windowed: bool) {
     s.extend(set_down_on("fore", -0.5, "small", "reload: the small case"));
     s.extend(f_on("small", "reload: F secures it again", true, |w, e| secured(w, e) && spot_id(w, e).as_deref() == Some("fore")));
     // --- The medium case is still available: pick it up and secure it on the aft spot.
-    s.push(walk_to("medium again: beside it", approach("fore", 0.6), 0.4, 15.0));
+    // Wherever the flight left the loose medium case: beside it, on its inboard side.
+    s.push(step(|w, c| {
+        let p = deck_pos(w, eb(c, "medium")).unwrap_or(DVec3::NAN);
+        let line = format!("medium after the flight: loose at ({:.2}, {:.2}, {:.2}) on the deck", p.x, p.y, p.z);
+        println!("{line}");
+        c.report.push(line);
+        true
+    }));
+    s.push(walk_to("medium again: beside it", |w| {
+        let p = w.try_query::<(&TrialCase, &Crate)>().and_then(|mut q| q.iter(w).find(|(t, _)| t.0 == "case_medium").map(|(_, c)| c.body.pos)).unwrap_or(DVec3::ZERO);
+        DVec3::new((p.x + 1.3).min(1.0), p.y, p.z)
+    }, 0.4, 20.0));
     s.extend(f_on("medium", "medium again: F picks it up", false, is_held));
     s.push(wait_t(0.3));
     s.push(walk_to("medium: to the aft spot", approach("aft", 0.0), 0.3, 15.0));

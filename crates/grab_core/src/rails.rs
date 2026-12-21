@@ -105,8 +105,9 @@ impl Obstacle {
         Obstacle { min: pos - e, max: pos + e }
     }
 
-    fn overlaps(&self, o: &Obstacle, skin: f64) -> bool {
-        (0..3).all(|i| self.min[i] < o.max[i] - skin && o.min[i] < self.max[i] - skin)
+    /// Volume shared with `o`, each side shrunk by `skin` (m³; 0 when apart or only touching).
+    fn shared(&self, o: &Obstacle, skin: f64) -> f64 {
+        (0..3).map(|i| (self.max[i].min(o.max[i]) - self.min[i].max(o.min[i]) - skin).max(0.0)).product()
     }
 }
 
@@ -252,10 +253,13 @@ impl RailBay {
         if !(d.is_finite() && d <= self.reach_m) {
             return Err(RailRefusal::OutOfReach);
         }
-        // Swept box: the squared-up box at the start and at the end, and everything between.
+        // Swept box: the squared-up box at the start and at the end, and everything between. It
+        // blocks where it reaches further into a case or the walker than the case already does
+        // where it stands (a walker beside a case that does not move is no obstacle).
         let e = DVec3::new(ex, case.half.y, ez);
         let swept = Obstacle { min: case.pos.min(pos) - e, max: case.pos.max(pos) + e };
-        if obstacles.iter().any(|o| swept.overlaps(o, SKIN)) {
+        let now = Obstacle::of_box(case.pos, case.forward, case.up, case.half);
+        if obstacles.iter().any(|o| swept.shared(o, SKIN) > now.shared(o, SKIN) + 1e-9) {
             return Err(RailRefusal::Blocked);
         }
         Ok(RailSecure { spot: i, key: case.key, pos, forward, shift, vel_local: DVec3::ZERO })

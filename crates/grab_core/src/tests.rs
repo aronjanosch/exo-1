@@ -567,10 +567,14 @@ mod rails_tests {
         // A neighbour pressed against its port face: the push into it is refused, not done through it.
         let n = Obstacle::of_box(DVec3::new(c.pos.x - 0.5 - 0.02, DECK + 0.254, 7.0), DVec3::NEG_Z, DVec3::Y, DVec3::splat(0.25));
         assert_eq!(b.try_secure(c, actor_by(&c), &[n]).unwrap_err(), RailRefusal::Blocked);
-        // The walker standing in the footprint.
-        let walker = Obstacle { min: DVec3::new(-2.9, DECK, 6.7), max: DVec3::new(-2.3, DECK + 1.8, 7.3) };
+        // The walker standing on the port side, where squaring-up pushes the case.
+        let walker = Obstacle { min: DVec3::new(c.pos.x - 0.25 - 0.01 - 0.7, DECK, 6.7), max: DVec3::new(c.pos.x - 0.25 - 0.01, DECK + 1.8, 7.3) };
+        assert_eq!(b.try_secure(c, actor_by(&c), &[walker]).unwrap_err(), RailRefusal::Blocked);
+        // A walker right beside a case that does not move (its box even grazing the case's) is
+        // no obstacle: nothing is pulled anywhere.
         let c2 = case(2, 0.25, -2.6, 7.2);
-        assert_eq!(b.try_secure(c2, actor_by(&c2), &[walker]).unwrap_err(), RailRefusal::Blocked);
+        let beside = Obstacle { min: DVec3::new(-2.6 + 0.2, DECK, 6.9), max: DVec3::new(-2.6 + 0.9, DECK + 1.8, 7.5) };
+        assert!(b.try_secure(c2, actor_by(&c2), &[beside]).is_ok());
         // A neighbour only touching (no overlap beyond the skin) does not block.
         let touching = Obstacle::of_box(DVec3::new(-2.6, DECK + 0.254, 7.2 + 0.5), DVec3::NEG_Z, DVec3::Y, DVec3::splat(0.25));
         assert!(b.try_secure(c2, actor_by(&c2), &[touching]).is_ok());

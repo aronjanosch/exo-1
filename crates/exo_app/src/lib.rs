@@ -133,6 +133,8 @@ pub struct Options {
     pub living_ship: Option<living_ship::LivingShipMode>,
     /// `--airborne`: the starter-ship trial starts hovering with the player in the seat.
     pub airborne: bool,
+    /// `--handling=stock|freighter`: the starter-ship trial's handling profile (#381, A/B).
+    pub handling: starter_ship::handling::Handling,
 }
 
 impl Default for Options {
@@ -172,6 +174,7 @@ impl Default for Options {
             trial: None,
             living_ship: None,
             airborne: false,
+            handling: Default::default(),
         }
     }
 }
@@ -222,6 +225,7 @@ impl Options {
                     o.trial = Some(v.to_string());
                 }
                 "--airborne" => o.airborne = true,
+                "--handling" => o.handling = starter_ship::handling::Handling::parse(v).unwrap_or_else(|| panic!("--handling: stock or freighter, not '{v}'")),
                 "--perf-baseline" => o.perf.get_or_insert_default().baseline = PathBuf::from(v),
                 "--perf-save-baseline" => o.perf.get_or_insert_default().save_baseline = true,
                 "--perf-tolerance" => o.perf.get_or_insert_default().tolerance = v.parse().expect("perf-tolerance"),
@@ -251,6 +255,9 @@ impl Options {
         }
         if o.airborne && o.trial.as_deref() != Some(starter_ship::TRIAL) {
             panic!("--airborne: only with --trial={}", starter_ship::TRIAL);
+        }
+        if o.handling != Default::default() && o.trial.as_deref() != Some(starter_ship::TRIAL) {
+            panic!("--handling: only with --trial={}", starter_ship::TRIAL);
         }
         if o.trial.as_deref() == Some(starter_ship::TRIAL) {
             if o.living_ship.is_some() || o.start.is_some() {
@@ -494,6 +501,7 @@ pub fn build_app(o: &Options) -> App {
     let starter = o.trial.as_deref() == Some(starter_ship::TRIAL);
     if starter {
         app.add_plugins(starter_ship::StarterShipPlugin { airborne: o.airborne, heading_deg: starter_ship::scenario_heading(o.scenario.as_deref()) });
+        app.insert_resource(o.handling);
     }
     if let Some(ls_mode) = o.living_ship_active() {
         let src = if o.scenario.is_some() {

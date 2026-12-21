@@ -1,0 +1,54 @@
+{
+  "_comment": "#381, starter-ship trial only, with --handling=freighter (crates/exo_app/src/starter_ship/handling.rs). The Kackfass-1's sc_angular.json (fields explained there) with two changes for the long freighter hull, whose pilot sits about 10 m ahead of the centre of mass: rate pitch 0.70, yaw 0.61, roll 1.75 rad/s (40, 35, 100 deg/s; the prototype 70, 60, 170), so a stick tap or a held turn swings the cockpit about 0.58 times as far as with the prototype's rates; damping_ratio 0.8 (prototype 0.5), so a released turn stops without swinging back; natural_frequency stays 8/s. Everything else as the prototype's file. TODO(initiator): every value, by feel against --handling=stock.",
+  "rate": {
+    "pitch": 0.7,
+    "yaw": 0.61,
+    "roll": 1.75
+  },
+  "boost_rate": {
+    "pitch": 1.15,
+    "yaw": 1.15,
+    "roll": 1.0
+  },
+  "rate_over_speed": {
+    "interp": "linear",
+    "points": [
+      [
+        0,
+        0.85
+      ],
+      [
+        0.5,
+        1.0
+      ],
+      [
+        1.0,
+        0.8
+      ]
+    ]
+  },
+  "natural_frequency": {
+    "pitch": 8.0,
+    "yaw": 8.0
+  },
+  "damping_ratio": {
+    "pitch": 0.8,
+    "yaw": 0.8
+  },
+  "reversal_share": 0.6,
+  "roll_decay": 6.0,
+  "roll_release_share": 0.5,
+  "landing_rate_share": 0.5,
+  "landing_full_below": 5.0,
+  "landing_off_above": 60.0,
+  "g_limit": {
+    "forward": 4.0,
+    "backward": 4.0,
+    "left": 4.0,
+    "right": 4.0,
+    "up": 4.0,
+    "down": 4.0
+  },
+  "brake_level_below": 3.0,
+  "brake_level_gain": 2.0
+}

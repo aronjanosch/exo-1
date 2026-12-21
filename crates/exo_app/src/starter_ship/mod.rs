@@ -5,6 +5,7 @@
 pub mod cargo;
 pub mod dressing;
 pub mod geometry;
+pub mod handling;
 pub mod helm;
 pub mod hull;
 pub mod landing_aid;
@@ -88,7 +89,7 @@ fn on_ground(planet: &PlanetRes, pos: DVec3, rot: DQuat, p: DVec3, lift: f64) ->
     planet.centre + dir * (planet.surface(dir) + lift)
 }
 
-pub fn spawn(mut commands: Commands, planet: Res<PlanetRes>, tuning: Res<crate::tuning::Tuning>, crates: Res<Crates>, mut trial: ResMut<StarterShip>) {
+pub fn spawn(mut commands: Commands, planet: Res<PlanetRes>, tuning: Res<crate::tuning::Tuning>, handling: Option<Res<handling::Handling>>, crates: Res<Crates>, mut trial: ResMut<StarterShip>) {
     let up = DVec3::Y;
     let rot = basis_for_up(up) * DQuat::from_rotation_y(trial.heading_deg.to_radians());
     let geo = trial.geo.clone();
@@ -104,7 +105,12 @@ pub fn spawn(mut commands: Commands, planet: Res<PlanetRes>, tuning: Res<crate::
     let lift = if trial.airborne { AIRBORNE_HEIGHT } else { 0.02 };
     let pos = planet.centre + up * (planet.radius + ground + lift);
     // Centre of mass of the hull's structure (contact response and the turning point; flight uses the type's mass and inertia).
-    let ship = spawn_ship_body(&mut commands, &tuning, pos, rot, hull::centre_of_mass(&geo).as_vec3());
+    // The handling profile (#381) changes this ship's flight values only, not the type's.
+    let handling = handling.map(|h| *h).unwrap_or_default();
+    let mut flown = tuning.clone();
+    handling.apply(&mut flown.ship_type.flight).unwrap_or_else(|e| panic!("starter_ship: handling '{}': {e}", handling.name()));
+    println!("starter_ship: handling '{}'", handling.name());
+    let ship = spawn_ship_body(&mut commands, &flown, pos, rot, hull::centre_of_mass(&geo).as_vec3());
     hull::add_hull(&mut commands, ship, &geo);
     trial.ship = Some(ship);
 

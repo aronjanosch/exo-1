@@ -508,7 +508,6 @@ pub fn build_app(o: &Options) -> App {
     }
     let starter = o.trial.as_deref() == Some(starter_ship::TRIAL);
     if starter {
-        app.add_plugins(starter_ship::StarterShipPlugin { airborne: o.airborne, heading_deg: starter_ship::scenario_heading(o.scenario.as_deref()) });
         app.insert_resource(o.handling);
         app.add_plugins(starter_ship::StarterShipPlugin { airborne: o.airborne, heading_deg: starter_ship::scenario_heading(o.scenario.as_deref()), delivery: o.delivery });
     }

@@ -5,6 +5,7 @@ use std::borrow::Cow;
 pub mod canvas;
 pub mod home_run;
 pub mod hud;
+pub mod map;
 pub mod target;
 pub mod theme;
 pub use canvas::{arc_points, Ink, Shape, TextFace};

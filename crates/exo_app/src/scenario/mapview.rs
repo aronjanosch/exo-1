@@ -80,7 +80,7 @@ pub fn map_steps(s: &mut Vec<Step>, out_dir: &std::path::Path, windowed: bool) {
         true
     }));
     s.push(Box::new(|w, c| {
-        let done = !w.resource::<MapView>().rgb.is_empty();
+        let done = w.resource::<MapView>().picture_px == MAP_PX;
         assert!(done || c.t < 20.0, "the map picture never came");
         done
     }));

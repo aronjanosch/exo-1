@@ -73,6 +73,9 @@ The switches of Star Citizen's flight control (the flight model is the SC model,
 | Key | Action | What it does | Pad |
 |---|---|---|---|
 | M | `map` | Open or close the map | – |
+| = / − | `map_zoom_in`, `map_zoom_out` | While the map is open: zoom in / out (around the player) | – |
+| Mouse wheel | – | While the map is open: zoom; the open map owns the wheel, nothing else reacts to it | – |
+| Z | `map_fit` | While the map is open: whole route ↔ nearby detail (pad, receiver, ramp side) | – |
 | T | `track_job` | Step to the next active job (compass marker and map target); with one job, hide or show the marker | – |
 | Y, Y | `abandon_job` | Drop the tracked job: the first press asks, the second drops it | – |
 | – | `next_offer` | Next offer at the counter. No key: jobs move to a terminal or a talk; scripts fire it | – |

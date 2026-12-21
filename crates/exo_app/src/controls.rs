@@ -51,6 +51,8 @@ pub struct Controls {
     pub secondary_held: bool,
     /// The primary mouse button went down since the last fixed step (a tap: a press and release
     pub click: bool,
+    /// Mouse wheel since the last fixed step, in notches (up positive); scripts set it too.
+    pub wheel: f32,
     /// Actions fired without a key (`Tap::KEYLESS`): scripts, terminals later. Resolved with
     pub actions: Vec<Tap>,
 }
@@ -125,6 +127,10 @@ pub enum Tap {
     Decline,
     NextOffer,
     Map,
+    /// While the map is open (#383): zoom in, zoom out, fit the route or back to nearby detail.
+    MapZoomIn,
+    MapZoomOut,
+    MapFit,
     TrackJob,
     /// Drop the tracked job: the first press asks, a second within a few seconds drops it.
     AbandonJob,
@@ -171,7 +177,7 @@ impl Button {
 }
 
 impl Tap {
-    pub const ALL: [Tap; 47] = [
+    pub const ALL: [Tap; 50] = [
         Tap::Help,
         Tap::DevMenu,
         Tap::Dev1,
@@ -206,6 +212,9 @@ impl Tap {
         Tap::Decline,
         Tap::NextOffer,
         Tap::Map,
+        Tap::MapZoomIn,
+        Tap::MapZoomOut,
+        Tap::MapFit,
         Tap::TrackJob,
         Tap::AbandonJob,
         Tap::DisplayLeave,
@@ -259,6 +268,9 @@ impl Tap {
             Tap::Decline => "decline",
             Tap::NextOffer => "next_offer",
             Tap::Map => "map",
+            Tap::MapZoomIn => "map_zoom_in",
+            Tap::MapZoomOut => "map_zoom_out",
+            Tap::MapFit => "map_fit",
             Tap::TrackJob => "track_job",
             Tap::AbandonJob => "abandon_job",
             Tap::DisplayLeave => "display_leave",
@@ -291,6 +303,9 @@ pub struct Actions {
     pub run: bool,
     pub jump: bool,
     pub warp_exit: bool,
+    /// Mouse wheel in notches (up positive). One owner takes it: the open map (#383, see
+    /// `map::owns_wheel`); whoever reads it after leaves it alone while the map owns it.
+    pub wheel: f32,
     taps: Vec<Tap>,
 }
 
@@ -479,6 +494,9 @@ impl Bindings {
                 (Tap::SkipNotices, None) => Ok(vec![Input::Key(KeyCode::Enter)]),
                 (Tap::Decline, None) => Ok(vec![Input::Key(KeyCode::Backspace)]),
                 (Tap::Map, None) => Ok(vec![Input::Key(KeyCode::KeyM)]),
+                (Tap::MapZoomIn, None) => Ok(vec![Input::Key(KeyCode::Equal)]),
+                (Tap::MapZoomOut, None) => Ok(vec![Input::Key(KeyCode::Minus)]),
+                (Tap::MapFit, None) => Ok(vec![Input::Key(KeyCode::KeyZ)]),
                 (Tap::TrackJob, None) => Ok(vec![Input::Key(KeyCode::KeyT)]),
                 (Tap::AbandonJob, None) => Ok(vec![Input::Key(KeyCode::KeyY)]),
                 (Tap::DisplayLeave, None) => Ok(vec![Input::Key(KeyCode::Escape)]),
@@ -690,6 +708,7 @@ pub fn resolve(b: &Bindings, c: &Controls) -> Actions {
         run: button(Button::Run),
         jump: button(Button::Jump),
         warp_exit: button(Button::WarpExit),
+        wheel: c.wheel,
         taps: b.taps.iter().filter(|(_, ks)| ks.iter().any(tapped)).map(|(t, _)| *t).collect(),
     }
 }
@@ -703,6 +722,7 @@ pub fn resolve_actions(mut c: ResMut<Controls>, b: Res<Bindings>, mut a: ResMut<
     c.taps.clear();
     c.pad_taps.clear();
     c.mouse = Vec2::ZERO;
+    c.wheel = 0.0;
 }
 
 /// FixedLast: taps nobody consumed this step are dropped (a tap in the wrong context does not
@@ -717,6 +737,7 @@ pub fn read_input(
     keys: Res<ButtonInput<KeyCode>>,
     mouse_buttons: Res<ButtonInput<MouseButton>>,
     motion: Res<AccumulatedMouseMotion>,
+    scroll: Res<bevy::input::mouse::AccumulatedMouseScroll>,
     mut cursor: Query<&mut CursorOptions>,
     windows: Query<&Window, With<bevy::window::PrimaryWindow>>,
     pads: Query<&Gamepad>,
@@ -752,6 +773,11 @@ pub fn read_input(
         }
     }
     c.held = keys.get_pressed().copied().collect();
+    // A trackpad scrolls in pixels; about 40 make one wheel notch.
+    c.wheel += match scroll.unit {
+        bevy::input::mouse::MouseScrollUnit::Line => scroll.delta.y,
+        bevy::input::mouse::MouseScrollUnit::Pixel => scroll.delta.y / 40.0,
+    };
     for k in b.tap_keys() {
         if keys.just_pressed(k) && !c.taps.contains(&k) {
             c.taps.push(k);

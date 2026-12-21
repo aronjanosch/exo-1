@@ -1,5 +1,5 @@
 """Starter ship moving parts (#368): the stern loading ramp leaf, the service door leaf and the
-outside ramp control post. Goofy repaired-freighter look: hull orange, a yellow/black loading
+outside ramp control panel. Goofy repaired-freighter look: hull orange, a yellow/black loading
 sill, dark non-slip treads, a chunky lever.
 
 This script is the only source of these models. Blender units are metres, bow +X, port +Y,
@@ -9,7 +9,8 @@ up +Z (the study convention). Each model sits on its own origin:
   Z 0, the body below it. Width along Y, length and thickness from the manifest anchor.
 - door.glb: origin at the doorway's bottom centre, leaf upright, width along Y, thickness
   along X.
-- ramp_control.glb: origin on the ground under the post, the panel's face looking aft (-X).
+- ramp_control.glb: the outside ramp panel bolted on the stern plating (#376, no post): origin at
+  the panel face centre, the face looking aft (-X), the back plate at X +0.12.
 
 The game turns each by RotY(+90 deg) (glTF to ship space, as the hull) on its leaf.
 
@@ -181,20 +182,30 @@ def build_door(mats, width, height, thick):
     return b.object('starter_door')
 
 
-def build_post(mats, height):
+def build_stern_panel(mats):
+    """The outside ramp control on the stern plating (#376): no post, a box bolted to the hull.
+
+    Origin at the panel face centre, the face looking aft (-X), the back on the plating at X +0.12.
+    The game adds its own lit state lamp, support lamp bar and moving lever in front of the face
+    (game local (x, y, z) = Blender (-z, -x, y)); this model gives them sockets and a pivot.
+    """
     b = Builder(mats)
-    # Base plate with stripes, a dark post, a chunky yellow head, a big red lever.
-    stripes(b, -0.3, 0.3, -0.3, 0.3, 0.0, 0.04, 6, axis='x')
-    b.box((-0.09, -0.09, 0.04), (0.09, 0.09, height - 0.13), 'tread')
-    b.box((-0.06, -0.19, height - 0.15), (0.12, 0.19, height + 0.13), 'stripe_y')
-    b.box((-0.065, -0.17, height + 0.13), (0.10, 0.17, height + 0.16), 'stripe_k')
-    # Lever on the aft face (-X): a pivot and a tilted arm with a knob.
-    b.cyl((-0.08, 0.07, height), 'y', 0.035, 0.08, 'steel')
-    arm = Matrix.Rotation(math.radians(-35), 4, 'Y')
-    b.box((-0.11, 0.05, height), (-0.09, 0.09, height + 0.24), 'steel', rot=arm)
-    b.cyl((-0.17, 0.07, height + 0.2), 'z', 0.045, 0.09, 'lever')
-    # A lamp socket (the game puts its own lit lamp on the panel's face).
-    b.box((-0.075, -0.12, height + 0.03), (-0.06, -0.04, height + 0.11), 'stripe_k')
+    # Hazard-striped back plate on the hull, a chunky yellow housing, a dark rain hood (goofy brow).
+    stripes(b, 0.09, 0.12, -0.25, 0.25, -0.23, 0.23, 8)
+    b.box((0.0, -0.17, -0.13), (0.09, 0.17, 0.13), 'stripe_y')
+    b.box((-0.07, -0.20, 0.13), (0.10, 0.20, 0.165), 'stripe_k')
+    # Four steel bolts in the back plate corners.
+    for y in (-0.21, 0.21):
+        for z in (-0.19, 0.19):
+            b.cyl((0.085, y, z), 'x', 0.018, 0.02, 'steel', segments=8)
+    # Sockets: state lamp (game (0.09, 0.06)), support bar (game (0.09, -0.05)).
+    b.box((-0.004, -0.135, 0.015), (0.0, -0.045, 0.105), 'stripe_k')
+    b.box((-0.004, -0.165, -0.08), (0.0, -0.015, -0.02), 'stripe_k')
+    # Lever pivot boss (game (-0.07, 0, 0.04)): the game's lever swings about it.
+    b.cyl((-0.02, 0.07, 0.0), 'x', 0.04, 0.04, 'steel')
+    # Up/down marks beside the lever: a small steel tick at each end of its swing.
+    b.box((-0.006, 0.12, 0.09), (0.0, 0.15, 0.11), 'steel')
+    b.box((-0.006, 0.12, -0.11), (0.0, 0.15, -0.09), 'lever')
     return b.object('starter_ramp_control')
 
 
@@ -257,13 +268,12 @@ def main():
     mats = make_materials()
     ramp = build_ramp(mats, rw, rl, rt)
     door = build_door(mats, dw, dh, dt)
-    # The post's panel height matches POST_HEIGHT in mechanisms.rs.
-    post = build_post(mats, 1.15)
+    post = build_stern_panel(mats)
     export(ramp, out / 'ramp.glb')
     export(door, out / 'door.glb')
     export(post, out / 'ramp_control.glb')
     if args.renders:
-        render([('ramp', ramp, (-rl / 2, 0, 0), rl * 1.2), ('door', door, (0, 0, dh / 2), dh * 1.1), ('ramp_control', post, (0, 0, 0.7), 1.6)], Path(args.renders))
+        render([('ramp', ramp, (-rl / 2, 0, 0), rl * 1.2), ('door', door, (0, 0, dh / 2), dh * 1.1), ('ramp_control', post, (0, 0, 0), 0.7)], Path(args.renders))
     print(f'{len(PROBLEMS)} problems')
 
 

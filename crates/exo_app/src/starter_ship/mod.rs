@@ -8,6 +8,7 @@ pub mod geometry;
 pub mod helm;
 pub mod hull;
 pub mod mechanisms;
+pub mod support;
 
 use crate::cargo::{crate_bundle, Crates};
 use crate::env::PlanetRes;
@@ -58,6 +59,7 @@ impl Plugin for StarterShipPlugin {
         app.add_plugins(helm::plugin);
         cargo::plugin(app);
         app.add_plugins(mechanisms::plugin);
+        app.add_plugins(support::plugin);
         dressing::plugin(app);
     }
 }

@@ -127,7 +127,7 @@ def build():
         "seat_stand": {"at": [0.0, MAIN, BOW + 3.4], "forward": [0.0, 0.0, -1.0]},
         "ramp_hinge": {"at": [0.0, LOWER, STERN + WALL], "forward": [0.0, 0.0, 1.0], "size": [RAMP_W, RAMP_LEN, 0.12]},
         "ramp_lowered_deg": {"at": [ramp_drop, 0.0, 0.0]},
-        "ramp_control_outside": {"at": [2.4, 0.0, STERN + 2.2], "forward": [-1.0, 0.0, 0.0]},
+        "ramp_control_outside": {"at": [2.75, 1.5, STERN + WALL + 0.12], "forward": [0.0, 0.0, 1.0]},
         "ramp_control_inside": {"at": [2.4, LOWER + 1.2, STERN - 0.15], "forward": [0.0, 0.0, -1.0]},
         "door_service": {"at": [0.0, LOWER, BULKHEAD], "forward": [0.0, 0.0, 1.0], "size": [DOOR_W, DOOR_H, 0.12]},
         "clamp": {"at": [-2.6, LOWER, 9.0], "forward": [1.0, 0.0, 0.0]},

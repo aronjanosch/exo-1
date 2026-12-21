@@ -227,10 +227,13 @@ mod tests {
             let a = g.anchor(name);
             assert!(cabin.contains(a.at + DVec3::Y * 0.05, 0.0), "{name} at {:?} is outside the cabin", a.at);
         }
-        for name in ["player_start", "case_small", "case_medium", "ramp_control_outside"] {
+        for name in ["player_start", "case_small", "case_medium"] {
             let a = g.anchor(name);
             assert!(!cabin.contains(a.at, 0.5), "{name} must be outside the cabin");
         }
+        // The outside ramp panel sits on the stern plating (#376): outside, reachable from the ground.
+        let a = g.anchor("ramp_control_outside");
+        assert!(!cabin.contains(a.at, 0.05) && (0.8..2.0).contains(&a.at.y), "ramp_control_outside at {:?}", a.at);
     }
 
     #[test]

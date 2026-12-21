@@ -4,12 +4,21 @@
 //!
 //! Layers: a leaf is `Layer::Ship` (the walker and the crate sweeps see it, crate bodies rest on
 //! it) but collides with crates only, never with `Layer::World`: a lowered ramp whose foot touches
-//! the terrain cannot lift or tip the landed ship. The same holds for the outside control post.
+//! the terrain cannot lift or tip the landed ship.
+//!
+//! Interlock (#376): lowering waits for `support::ShipSupport::landed()` (the feet carry the ship),
+//! one answer for the toggle, the leaf's step, the prompt and the support lamp. Lift-off waits for a
+//! closed ramp (`LaunchHold`).
+//!
+//! Controls: one panel inside at the ramp head, one outside on the stern hull beside the opening
+//! (#376: mounted on the hull, clear of the leaf's sweep, no pedestal). Each shows the leaf state on
+//! its lamp and lever and the support decision on a second lamp.
 //!
 //! Obstruction: the walker is no Avian body, so the look-ahead tests the leaf's next pose against
 //! spheres along the walker's capsule and points on every crate box, in ship space. Only a pose
 //! that closes in on a body counts, so a leaf moving away from someone standing on it is free.
 use super::geometry::{Anchor, Geometry};
+use super::support::ShipSupport;
 use super::StarterShip;
 use crate::cargo::{crate_world, Crate};
 use crate::env::PlanetRes;
@@ -27,12 +36,6 @@ use gameplay_core::notice::NoticeKind;
 pub const RAMP_TRAVEL_S: f64 = 3.5;
 /// Service door travel (s). TODO(initiator): feel.
 pub const DOOR_TRAVEL_S: f64 = 1.2;
-/// The ramp may move while the support plane is this close to the ground (m): the landing ends
-/// hovering about 0.2 m up, and the ground rules hold the ship there.
-pub const LANDED_CLEARANCE: f64 = 0.6;
-/// And while the ship is this slow (m/s, rad/s).
-pub const LANDED_SPEED: f64 = 0.3;
-pub const LANDED_TURN: f64 = 0.05;
 /// Below this clearance an unsecured ramp holds the ship on the ground (m).
 pub const HOLD_CLEARANCE: f64 = 2.0;
 /// Steepest lowered ramp (deg), when the ship rests high above the ground. TODO(initiator).
@@ -42,12 +45,13 @@ const LOOK_AHEAD_S: f64 = 0.06;
 const SKIN: f64 = 0.04;
 /// Reach of the controls from the eye (m).
 const CONTROL_REACH: f64 = 2.2;
-/// Height of the outside post's panel above the support plane (m).
-const POST_HEIGHT: f64 = 1.15;
+/// The outside panel's face stands this far off the hull (m): the anchor is the face, the box sits
+/// behind it on the plating.
+const OUTSIDE_DEPTH: f64 = 0.12;
 /// The pilot's "close the ramp" notice repeats at most this often (s).
 const HOLD_NOTICE_EVERY: f64 = 4.0;
 pub const HOLD_NOTICE_KEY: &str = "starter_ship.launch_hold";
-pub const INTERLOCK_TEXT: &str = "ship must be landed and still";
+pub const INTERLOCK_TEXT: &str = "ship must stand on its feet";
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum LeafKind {
@@ -202,7 +206,7 @@ impl Mechanism {
 #[derive(Component, Clone, Copy, Debug)]
 pub struct MechControl {
     pub mech: Entity,
-    /// The outside post: usable only while the ship is landed (stowed otherwise).
+    /// The outside panel on the stern hull.
     pub outside: bool,
     /// A manual release: works without power.
     pub manual: bool,
@@ -213,6 +217,20 @@ pub struct MechControl {
 pub struct ControlLamp {
     pub mech: Entity,
 }
+
+/// The support lamp of a ramp control: lit while the feet carry the ship (lowering allowed).
+#[derive(Component, Clone, Copy, Debug)]
+pub struct SupportLamp;
+
+/// A control's lever: its tilt follows the leaf (up closed, down open), so the shape shows the state.
+#[derive(Component, Clone, Copy, Debug)]
+pub struct ControlLever {
+    pub mech: Entity,
+}
+
+/// Lever tilt (rad about the panel's x) at closed and at open.
+const LEVER_CLOSED: f32 = -0.6;
+const LEVER_OPEN: f32 = 0.6;
 
 /// The trial's mechanisms, for scenarios.
 #[derive(Resource, Clone, Copy, Debug, Default)]
@@ -228,10 +246,10 @@ pub struct Mechanisms {
 
 pub fn plugin(app: &mut App) {
     app.init_resource::<Mechanisms>();
-    app.add_systems(PostStartup, spawn);
+    app.add_systems(PostStartup, (spawn, add_support_lamps).chain());
     app.add_systems(
         FixedUpdate,
-        (use_controls, step_leaves, sync_controls)
+        (super::support::update, use_controls, step_leaves, sync_controls)
             .chain()
             .after(crate::interact::interaction)
             .before(crate::walker::walker_step)
@@ -239,17 +257,13 @@ pub fn plugin(app: &mut App) {
     );
 }
 
-/// Window runs: the leaf and post models (boxes when a file is missing) and lamp colours.
+/// Window runs: the leaf and panel models (boxes when a file is missing), lamp colours, levers.
 pub fn window_plugin(app: &mut App) {
     app.add_systems(PostStartup, add_models.after(spawn));
-    app.add_systems(Update, colour_lamps);
+    app.add_systems(Update, (colour_lamps, colour_support_lamps, tilt_levers));
 }
 
-/// Marks an outside control post (its model replaces the post box).
-#[derive(Component)]
-pub struct Post;
-
-/// The box panel and lever of a control (the post's model has its own).
+/// The box panel of a control (the outside panel's model replaces it).
 #[derive(Component)]
 pub struct PanelBox;
 
@@ -262,7 +276,7 @@ fn add_models(
     mut commands: Commands,
     assets: Res<AssetServer>,
     mechs: Query<(Entity, &Mechanism)>,
-    posts: Query<(Entity, &ChildOf), With<Post>>,
+    controls: Query<(Entity, &MechControl)>,
     boxes: Query<(Entity, &ChildOf), With<PanelBox>>,
 ) {
     use bevy::world_serialization::WorldAssetRoot;
@@ -282,15 +296,14 @@ fn add_models(
         });
     }
     if model_exists("ramp_control.glb") {
-        for (post, parent) in &posts {
-            // The post box goes; the model stands on the ground under the panel.
-            commands.entity(post).remove::<(ShipPart, Mesh3d)>();
-            for (b, _) in boxes.iter().filter(|(_, p)| p.parent() == parent.parent()) {
+        for (ctl, _) in controls.iter().filter(|(_, c)| c.outside) {
+            // The panel box goes; the model's origin is the panel face centre (the control's spot),
+            // its back plate on the hull plating. The lamps and the lever stay the code's.
+            for (b, _) in boxes.iter().filter(|(_, p)| p.parent() == ctl) {
                 commands.entity(b).remove::<(ShipPart, Mesh3d)>();
             }
-            let h = POST_HEIGHT as f32;
-            commands.entity(parent.parent()).with_children(|c| {
-                c.spawn((WorldAssetRoot(assets.load(GltfAssetLabel::Scene(0).from_asset("ship/starter_trial/ramp_control.glb"))), Transform::from_xyz(0.0, -h, 0.0).with_rotation(turn), Visibility::default()));
+            commands.entity(ctl).with_children(|c| {
+                c.spawn((WorldAssetRoot(assets.load(GltfAssetLabel::Scene(0).from_asset("ship/starter_trial/ramp_control.glb"))), Transform::default().with_rotation(turn), Visibility::default()));
             });
         }
     }
@@ -308,22 +321,22 @@ fn spawn(mut commands: Commands, trial: Res<StarterShip>, mut mechs: ResMut<Mech
     mechs.ramp = Some(ramp_e);
     mechs.door = Some(door_e);
 
-    // Ramp: the post outside on the ground beside the foot, the panel inside on the stern wall.
+    // Ramp: a panel on the stern hull beside the opening (outside), one on the stern wall inside.
     let out = geo.anchor("ramp_control_outside");
-    mechs.ramp_outside = Some(spawn_control(&mut commands, ship, ramp_e, out.at + DVec3::Y * POST_HEIGHT, out.forward, true, Some(POST_HEIGHT), false));
+    mechs.ramp_outside = Some(spawn_control(&mut commands, ship, ramp_e, out.at, out.forward, true, false));
     let inside = geo.anchor("ramp_control_inside");
-    mechs.ramp_inside = Some(spawn_control(&mut commands, ship, ramp_e, inside.at, inside.forward, false, None, false));
+    mechs.ramp_inside = Some(spawn_control(&mut commands, ship, ramp_e, inside.at, inside.forward, false, false));
     // Door: one panel on each face of the bulkhead, starboard of the doorway (the leaf slides to port).
     let d = geo.anchor("door_service");
     let f = DVec3::new(d.forward.x, 0.0, d.forward.z).normalize_or(DVec3::Z);
     let side = DVec3::Y.cross(f).normalize() * -1.0;
     let beside = d.at - side * (d.size.x * 0.5 + 0.2) + DVec3::Y * 1.25;
     let face = d.size.z * 0.5 + 0.05;
-    mechs.door_aft = Some(spawn_control(&mut commands, ship, door_e, beside + f * face, f, false, None, false));
-    mechs.door_fwd = Some(spawn_control(&mut commands, ship, door_e, beside - f * face, -f, false, None, false));
+    mechs.door_aft = Some(spawn_control(&mut commands, ship, door_e, beside + f * face, f, false, false));
+    mechs.door_fwd = Some(spawn_control(&mut commands, ship, door_e, beside - f * face, -f, false, false));
     // The manual release, on the aft face port of the doorway, low: for a ship without power.
     let release = d.at + side * (d.size.x * 0.5 + 0.35) + DVec3::Y * 0.95 + f * face;
-    mechs.door_release = Some(spawn_control(&mut commands, ship, door_e, release, f, false, None, true));
+    mechs.door_release = Some(spawn_control(&mut commands, ship, door_e, release, f, false, true));
     println!("starter_ship: ramp (closed, {RAMP_TRAVEL_S} s) and service door (closed, {DOOR_TRAVEL_S} s) with four controls");
 }
 
@@ -352,12 +365,16 @@ fn spawn_leaf(commands: &mut Commands, ship: Entity, m: Mechanism, colour: Color
     e.unwrap()
 }
 
-/// A control at `at` (ship space) facing `facing`; `post`: a post of that height under it.
-#[allow(clippy::too_many_arguments)]
-fn spawn_control(commands: &mut Commands, ship: Entity, mech: Entity, at: DVec3, facing: DVec3, outside: bool, post: Option<f64>, manual: bool) -> Entity {
+/// A control at `at` (ship space) facing `facing`. `outside`: the stern hull panel, whose box sits
+/// behind `at` on the plating (`at` is its face). Ramp controls get a support lamp.
+fn spawn_control(commands: &mut Commands, ship: Entity, mech: Entity, at: DVec3, facing: DVec3, outside: bool, manual: bool) -> Entity {
     let f = DVec3::new(facing.x, 0.0, facing.z).normalize_or(DVec3::Z);
     let rot = yaw_of(f).as_quat();
     let usable = Usable { verb: "Lower".into(), name: "Cargo ramp".into(), at, ship: Some(ship), reach: CONTROL_REACH, blocked: None };
+    // Panel box centre on the control's local z: behind the face for the hull-mounted panel.
+    let back = if outside { -(OUTSIDE_DEPTH as f32) * 0.5 } else { 0.0 };
+    let depth = if outside { OUTSIDE_DEPTH as f32 } else { 0.1 };
+    let face = back + depth * 0.5;
     let mut e = None;
     commands.entity(ship).with_children(|ch| {
         let mut c = ch.spawn((
@@ -365,51 +382,48 @@ fn spawn_control(commands: &mut Commands, ship: Entity, mech: Entity, at: DVec3,
             Visibility::default(),
             usable,
             MechControl { mech, outside, manual },
-            Name::new("mech:control"),
+            Name::new(if outside { "mech:control_outside" } else { "mech:control" }),
         ));
         c.with_children(|p| {
-            // Panel box, a lamp on its face and a stubby lever.
-            p.spawn((Transform::default(), Visibility::default(), ShipPart { size: Vec3::new(0.34, 0.26, 0.1), color: super::hull::colour("accent") }, PanelBox));
+            // Panel box, the state lamp on its face and a stubby lever whose tilt follows the leaf.
+            p.spawn((Transform::from_xyz(0.0, 0.0, back), Visibility::default(), ShipPart { size: Vec3::new(0.34, 0.26, depth), color: super::hull::colour("accent") }, PanelBox));
             p.spawn((
-                Transform::from_xyz(0.09, 0.06, 0.06),
+                Transform::from_xyz(0.09, 0.06, face + 0.01),
                 Visibility::default(),
                 ShipPart { size: Vec3::splat(0.07), color: crate::ui_theme::GOOD },
                 ControlLamp { mech },
             ));
-            p.spawn((Transform::from_xyz(-0.07, 0.0, 0.09).with_rotation(Quat::from_rotation_x(-0.5)), Visibility::default(), ShipPart { size: Vec3::new(0.05, 0.05, 0.2), color: super::hull::colour("dark") }, PanelBox));
-            if let Some(h) = post {
-                p.spawn((
-                    Transform::from_xyz(0.0, -(h as f32) * 0.5 - 0.13, -0.02),
-                    Visibility::default(),
-                    ShipPart { size: Vec3::new(0.18, h as f32 - 0.26, 0.18), color: super::hull::colour("dark") },
-                    // Solid for the walker and the crates; it never touches the terrain as a body.
-                    Collider::cuboid(0.18, h - 0.26, 0.18),
-                    CollisionLayers::new(Layer::Ship, [Layer::Crate]),
-                    Post,
-                ));
-            }
+            p.spawn((
+                Transform::from_xyz(-0.07, 0.0, face + 0.04).with_rotation(Quat::from_rotation_x(LEVER_CLOSED)),
+                Visibility::default(),
+                ShipPart { size: Vec3::new(0.05, 0.05, 0.2), color: super::hull::colour("dark") },
+                ControlLever { mech },
+            ));
         });
         e = Some(c.id());
     });
     e.unwrap()
 }
 
-/// The ship is landed and still: the ramp may open.
-/// Downward speed does not count: a ship resting on its feet gets a constant settle push down
-/// (`LandingFeet`, 0.5 m/s) that the contact cancels, which made the interlock flicker every tick.
-pub fn landed(ship: &Ship, clearance: f64, v: DVec3, w: DVec3, up: DVec3) -> bool {
-    let vu = v.dot(up);
-    let speed = (v - up * vu).length().max(vu);
-    ship.parked || (clearance < LANDED_CLEARANCE && speed < LANDED_SPEED && w.length() < LANDED_TURN)
+/// The support lamp (a flat bar under the state lamp) on every ramp control; spawned after the
+/// controls so it knows which mechanism is the ramp.
+fn add_support_lamps(mut commands: Commands, controls: Query<(Entity, &MechControl)>, mechs: Query<&Mechanism>) {
+    for (e, ctl) in &controls {
+        if mechs.get(ctl.mech).is_ok_and(|m| m.which == Which::Ramp) {
+            let z = if ctl.outside { 0.0 } else { 0.05 };
+            commands.entity(e).with_children(|p| {
+                p.spawn((Transform::from_xyz(0.09, -0.05, z + 0.01), Visibility::default(), ShipPart { size: Vec3::new(0.12, 0.035, 0.03), color: crate::ui_theme::DIM }, SupportLamp));
+            });
+        }
+    }
 }
 
-#[allow(clippy::too_many_arguments)]
 fn use_controls(
+    time: Res<Time>,
     mut uses: MessageReader<UseRequest>,
     controls: Query<&MechControl>,
     mut mechs: Query<&mut Mechanism>,
-    ships: Query<(&Ship, &Position, &LinearVelocity, &AngularVelocity)>,
-    planet: Res<PlanetRes>,
+    mut support: ResMut<ShipSupport>,
     mut gp: ResMut<crate::gameplay::Gameplay>,
 ) {
     for UseRequest(e) in uses.read() {
@@ -418,10 +432,17 @@ fn use_controls(
         if !m.powered && !ctl.manual {
             continue;
         }
-        let may_open = !m.interlocked || ships.iter().next().is_some_and(|(s, p, v, w)| landed(s, s.ground.clearance_at(planet.as_ref(), p.0), v.0, w.0, planet.up(p.0)));
-        match m.leaf.toggle(may_open) {
-            Ok(motion) => println!("starter_ship: {} -> {motion:?} at {:.2}", m.name(), m.leaf.pos()),
-            Err(Refusal::Interlock) => toast(&mut gp, "starter_ship.interlock", format!("{}: {INTERLOCK_TEXT}", m.name())),
+        let may_open = !m.interlocked || support.landed();
+        let line = match m.leaf.toggle(may_open) {
+            Ok(motion) => format!("{} -> {motion:?} at {:.2}", m.name(), m.leaf.pos()),
+            Err(Refusal::Interlock) => {
+                toast(&mut gp, "starter_ship.interlock", format!("{}: {INTERLOCK_TEXT}", m.name()));
+                format!("{} lowering refused: not on its feet ({:?})", m.name(), support.support.reason())
+            }
+        };
+        println!("starter_ship: {line}");
+        if m.which == Which::Ramp {
+            support.note(time.elapsed_secs_f64(), line);
         }
     }
 }
@@ -438,15 +459,16 @@ fn step_leaves(
     planet: Res<PlanetRes>,
     tuning: Res<crate::tuning::Tuning>,
     players: Query<&Player>,
-    ships: Query<(Entity, &Ship, &Position, &Rotation, &LinearVelocity, &AngularVelocity)>,
+    ships: Query<(Entity, &Position, &Rotation), With<Ship>>,
     floors: Query<(&ChildOf, &Position, &Rotation, &ColliderTransform), With<CabinFloor>>,
     crates: Query<&Crate>,
+    mut support: ResMut<ShipSupport>,
     mut mechs: Query<(&mut Mechanism, &mut Transform)>,
 ) {
     let dt = time.delta_secs_f64();
-    let Some((ship_e, ship, sp, sr, v, w)) = ships.iter().next() else { return };
+    let Some((ship_e, sp, sr)) = ships.iter().next() else { return };
     let frame = cabin_frame(ship_e, (sp, sr), &floors);
-    let may_open_ship = landed(ship, ship.ground.clearance_at(planet.as_ref(), sp.0), v.0, w.0, planet.up(sp.0));
+    let may_open_ship = support.landed();
     let mut bodies: Vec<(DVec3, f64)> = Vec::new();
     if let Ok(pl) = players.single()
         && !pl.seated
@@ -488,7 +510,11 @@ fn step_leaves(
             m.geom.closes_in(from, to, &bodies)
         };
         if let Some(ev) = m.leaf.step(dt, obstructed, may_open) {
-            println!("starter_ship: {} {ev:?} at {:.2}", m.name(), m.leaf.pos());
+            let line = format!("{} {ev:?} at {:.2}", m.name(), m.leaf.pos());
+            println!("starter_ship: {line}");
+            if m.which == Which::Ramp {
+                support.note(time.elapsed_secs_f64(), line);
+            }
             m.last = Some(ev);
         }
         if moved || m.leaf.pos() != from || t.is_added() {
@@ -506,27 +532,21 @@ fn sync_controls(
     actions: Res<crate::controls::Actions>,
     players: Query<&Player>,
     mut commands: Commands,
-    mut ships: Query<(Entity, &Ship, &Position, &LinearVelocity, &AngularVelocity, Option<&mut LaunchHold>)>,
+    mut ships: Query<(Entity, &Ship, &Position, Option<&mut LaunchHold>)>,
     mechs: Query<&Mechanism>,
     mut controls: Query<(&MechControl, &mut Usable)>,
+    support: Res<ShipSupport>,
     mut gp: ResMut<crate::gameplay::Gameplay>,
     mut last_notice: Local<Option<f64>>,
-    mut was_landed: Local<Option<bool>>,
 ) {
-    let Some((ship_e, ship, sp, v, w, hold)) = ships.iter_mut().next() else { return };
+    let Some((ship_e, ship, sp, hold)) = ships.iter_mut().next() else { return };
     let clearance = ship.ground.clearance_at(planet.as_ref(), sp.0);
-    let is_landed = landed(ship, clearance, v.0, w.0, planet.up(sp.0));
-    if *was_landed != Some(is_landed) {
-        println!("starter_ship: ramp interlock {} (support {clearance:.2} m, {:.3} m/s, {:.3} rad/s, grounded {}, parked {})", if is_landed { "free: landed" } else { "holds: not landed" }, v.0.length(), w.0.length(), ship.grounded, ship.parked);
-        *was_landed = Some(is_landed);
-    }
+    let is_landed = support.landed();
     for (ctl, mut u) in &mut controls {
         let Ok(m) = mechs.get(ctl.mech) else { continue };
         let verb = m.verb();
         let blocked = if !m.powered && !ctl.manual {
             Some("no power: use the manual release".to_string())
-        } else if ctl.outside && clearance > LANDED_CLEARANCE {
-            Some("stowed in flight".to_string())
         } else if m.interlocked && verb == "Lower" && !is_landed {
             Some(INTERLOCK_TEXT.to_string())
         } else {
@@ -564,6 +584,32 @@ fn sync_controls(
         }
     } else if !seated {
         *last_notice = None;
+    }
+}
+
+/// Support lamps: lit while the feet carry the ship, dark otherwise. TODO(initiator): colour.
+fn colour_support_lamps(support: Res<ShipSupport>, lamps: Query<&MeshMaterial3d<StandardMaterial>, With<SupportLamp>>, mut materials: ResMut<Assets<StandardMaterial>>) {
+    let c = if support.landed() { crate::ui_theme::INK } else { Color::srgb(0.12, 0.12, 0.13) };
+    for mat in &lamps {
+        if let Some(mut mat) = materials.get_mut(&mat.0)
+            && mat.base_color != c
+        {
+            let lin = c.to_linear();
+            let k = if support.landed() { 3.0 } else { 0.0 };
+            mat.base_color = c;
+            mat.emissive = LinearRgba::rgb(lin.red * k, lin.green * k, lin.blue * k);
+        }
+    }
+}
+
+/// Levers follow their leaf: up closed, down open.
+fn tilt_levers(mechs: Query<&Mechanism>, mut levers: Query<(&ControlLever, &mut Transform)>) {
+    for (l, mut t) in &mut levers {
+        let Ok(m) = mechs.get(l.mech) else { continue };
+        let r = Quat::from_rotation_x(LEVER_CLOSED + (LEVER_OPEN - LEVER_CLOSED) * m.leaf.pos() as f32);
+        if t.rotation != r {
+            t.rotation = r;
+        }
     }
 }
 

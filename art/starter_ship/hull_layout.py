@@ -604,7 +604,10 @@ def anchors():
         "seat_stand": {"at": [0.0, MAIN, -10.6], "forward": [0.0, 0.0, -1.0]},
         "ramp_hinge": {"at": [0.0, LOWER, STERN_OUT], "forward": [0.0, 0.0, 1.0], "size": [RAMP_W, RAMP_LEN, RAMP_TH]},
         "ramp_lowered_deg": {"at": [round(ramp_lowered_deg(), 3), 0.0, 0.0]},
-        "ramp_control_outside": {"at": [2.4, 0.0, 16.2], "forward": [-1.0, 0.0, 0.0]},
+        # On the stern plating between the ribs at x 2.3 and 3.2, beside the opening and clear of the
+        # leaf's sweep (x +-1.45); `at` is the panel face (0.12 m off the plating), chest high from the
+        # ground (#376: replaces the ground post).
+        "ramp_control_outside": {"at": [2.75, 1.5, STERN_OUT + 0.12], "forward": [0.0, 0.0, 1.0]},
         "ramp_control_inside": {"at": [2.4, LOWER + 1.2, STERN - 0.15], "forward": [0.0, 0.0, -1.0]},
         "door_service": {"at": [0.0, LOWER, BULK], "forward": [0.0, 0.0, 1.0], "size": [DOOR_W, DOOR_H, 0.12]},
         "clamp": {"at": [-2.6, LOWER, 9.0], "forward": [1.0, 0.0, 0.0]},

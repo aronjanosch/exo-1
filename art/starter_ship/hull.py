@@ -395,6 +395,17 @@ def check(objs, man, glb):
             continue
         if name.startswith('window') or name.startswith('door_') or name in ('ramp_control_inside', 'handhold_stair', 'airlock_inactive', 'ramp_hinge', 'bridge_portal'):
             continue
+        if name == 'ramp_control_outside':
+            # Hull-mounted (#376): its back on the plating 0.12 m behind the face, clear of the leaf.
+            f = an['forward']
+            t, b = ray_boxes(boxes, tuple(at), (-f[0], -f[1], -f[2]))
+            if t is None or abs(t - 0.12) > 0.03:
+                problem(f'anchor {name} {at} not 0.12 m off the plating (hit {None if b is None else b["name"]} at {t})')
+            elif abs(at[0]) - 0.17 < L.RAMP_W / 2 + 0.2:
+                problem(f'anchor {name} {at} inside the ramp leaf sweep')
+            else:
+                print(f'anchor {name}: on {b["name"]}, {t:.2f} m off, clear of the ramp sweep')
+            continue
         if at[1] == 0.0:
             b = inside_any(boxes, (at[0], 0.9, at[2]), pad=0.35)
             if b:

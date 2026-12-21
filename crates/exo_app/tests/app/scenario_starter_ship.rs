@@ -58,3 +58,10 @@ fn starter_ship_cycles_three_loops_without_growth() {
 fn starter_ship_tour_runs_headless() {
     let _ = common::run_scenario(&starter("starter_ship_tour", "starter-ship-tour"));
 }
+
+/// #376: the ramp's support decision on one approach (unpark drop, low hover, descent, lift-off,
+/// keel on a rock); flips of the new decision and the old rule side by side.
+#[test]
+fn starter_ship_support_hover_descent_liftoff_rock() {
+    let _ = common::run_scenario(&starter("starter_ship_support", "starter-ship-support"));
+}

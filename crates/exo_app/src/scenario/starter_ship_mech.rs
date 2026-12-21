@@ -71,18 +71,20 @@ pub(crate) fn wait_leaf(name: &'static str, which: Which, want: Motion, limit: f
     })
 }
 
+/// On the ground in front of the stern panel (#376: on the hull, face aft), 0.8 m back.
 fn post_stand(w: &World) -> DVec3 {
-    anchor(w, "ramp_control_outside") + DVec3::new(0.2, 0.0, 1.2)
+    let a = anchor(w, "ramp_control_outside");
+    DVec3::new(a.x - 0.15, 0.0, a.z + 0.8)
 }
 
 fn panel_stand(w: &World) -> DVec3 {
     anchor(w, "ramp_control_inside") + DVec3::new(-0.2, -1.2, -0.95)
 }
 
-/// From the apron: walk to the post beside the ramp, lower the ramp, wait for it.
+/// From the apron: walk to the outside panel on the stern, lower the ramp, wait for it.
 pub(crate) fn lower_from_outside(s: &mut Vec<Step>, tag: &'static str) {
     s.push(go_to(tag, post_stand, 0.4));
-    s.push(press("ramp post: lower", |m| m.ramp_outside));
+    s.push(press("stern panel (outside): lower", |m| m.ramp_outside));
     s.push(wait_leaf("ramp lowered from outside", Which::Ramp, Motion::Open, RAMP_TRAVEL_S + 2.0));
 }
 
@@ -237,7 +239,7 @@ pub(super) fn steps(s: &mut Vec<Step>, shot: &dyn Fn(&'static str) -> Step, shot
     }));
     look_shot(s, ramp_mid, "ramp-closed-apron");
     // Spam F at the post: five presses on five ticks end in a valid state, no jump.
-    s.push(go_to("apron to the ramp post", post_stand, 0.4));
+    s.push(go_to("apron to the outside stern panel", post_stand, 0.4));
     s.push(Box::new(|w, c| {
         aim_at_control(w, |m| m.ramp_outside);
         tap(w, KeyCode::KeyF);

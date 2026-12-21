@@ -9,18 +9,18 @@ use crate::starter_ship::{hull, StarterShip};
 use crate::Layer;
 use bevy::ecs::system::SystemState;
 
-fn tilt_deg(w: &mut World) -> f64 {
+pub(super) fn tilt_deg(w: &mut World) -> f64 {
     let f = ship_frame_of(w);
     (f.rot * DVec3::Y).angle_between(planet(w).up(f.origin)).to_degrees()
 }
 
-fn support_agl(w: &mut World) -> f64 {
+pub(super) fn support_agl(w: &mut World) -> f64 {
     let o = ship_frame_of(w).origin;
     planet(w).above_ground(o)
 }
 
 /// Test shortcut, reported: the walker stands at a ship-frame spot in the cabin.
-fn put_in_cabin(w: &mut World, at: DVec3) {
+pub(super) fn put_in_cabin(w: &mut World, at: DVec3) {
     let e = ship_e(w);
     let f = ship_frame_of(w);
     let v = ship_vel(w);
@@ -193,7 +193,7 @@ fn hold_aboard(name: &'static str, secs: f64, keys_held: &'static [KeyCode], yaw
     })
 }
 
-fn tap_f_until(name: &'static str, want_seated: bool) -> Vec<Step> {
+pub(super) fn tap_f_until(name: &'static str, want_seated: bool) -> Vec<Step> {
     vec![
         Box::new(|w, _| {
             tap(w, KeyCode::KeyF);

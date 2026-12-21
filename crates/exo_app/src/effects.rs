@@ -229,7 +229,8 @@ const BURN_CLEAR: f32 = 72.0;
 const VIGNETTE_CLEAR: f32 = 55.0;
 
 pub fn window_plugin(app: &mut App) {
-    app.init_resource::<Emitters>().init_resource::<ScreenState>();
+    // The blast flash is a dev-area resource that the screen overlay reads in every run; idle (no flash) outside the dev area.
+    app.init_resource::<Emitters>().init_resource::<ScreenState>().init_resource::<crate::dev_area::engineering::blast::BlastFlash>();
     app.add_systems(Update, (spawn_assets, device_fx, steam_fx, critical_lamp_sync, particles_step).chain().in_set(Frame::Sync));
     app.add_systems(Update, screen_sync.in_set(Frame::Hud));
 }
@@ -284,24 +285,28 @@ pub(crate) fn jet(up: DVec3, seed: u64, speed: f64, side: f64) -> DVec3 {
     up * speed + (t * a.cos() + b * a.sin()) * s
 }
 
-fn device_fx(time: Res<Time>, items: Res<Items>, planet: Res<PlanetRes>, area: Option<Res<DevArea>>, assets: Option<Res<FxAssets>>, mut mats: ResMut<Assets<StandardMaterial>>, mut em: ResMut<Emitters>, mut commands: Commands) {
+fn device_fx(time: Res<Time>, items: Res<Items>, planet: Res<PlanetRes>, area: Option<Res<DevArea>>, trial: Option<Res<crate::living_ship::LivingShipTrial>>, assets: Option<Res<FxAssets>>, mut mats: ResMut<Assets<StandardMaterial>>, mut em: ResMut<Emitters>, mut commands: Commands) {
     let (Some(r), Some(area), Some(assets)) = (items.reactor, area.as_deref(), assets) else { return };
     let dt = time.delta_secs_f64();
     let t = time.elapsed_secs_f64();
-    let spots = [(REACTOR_AT, REACTOR_SIZE[1], r.reactor.share), (COOLANT_PUMP_AT, 1.2, r.pump.share), (OXYGEN_GENERATOR_AT, OXYGEN_GENERATOR_SIZE[1], r.oxygen_generator.share), (junction_centre(0), JUNCTION_BOX_SIZE[1], r.junctions[0].share), (junction_centre(1), JUNCTION_BOX_SIZE[1], r.junctions[1].share), (junction_centre(2), JUNCTION_BOX_SIZE[1], r.junctions[2].share)];
-    for (i, (at, lift, share)) in spots.into_iter().enumerate() {
-        let Some(every) = smoke_every(smoke_level(share)) else {
-            em.smoke[i] = 0.0;
-            continue;
-        };
-        em.smoke[i] += dt;
-        if em.smoke[i] >= every {
-            em.smoke[i] = 0.0;
-            if let Some((p, up)) = area.ground(&planet, at, lift) {
-                let seed = (t * 1000.0) as u64 ^ (i as u64) << 40;
-                spawn_particle(&mut commands, &assets, &mut mats, Kind::Smoke, p, jet(up, seed, 1.0, 0.3), 0.0, 0.3, 3.0);
+    if trial.is_none() {
+        let spots = [(REACTOR_AT, REACTOR_SIZE[1], r.reactor.share), (COOLANT_PUMP_AT, 1.2, r.pump.share), (OXYGEN_GENERATOR_AT, OXYGEN_GENERATOR_SIZE[1], r.oxygen_generator.share), (junction_centre(0), JUNCTION_BOX_SIZE[1], r.junctions[0].share), (junction_centre(1), JUNCTION_BOX_SIZE[1], r.junctions[1].share), (junction_centre(2), JUNCTION_BOX_SIZE[1], r.junctions[2].share)];
+        for (i, (at, lift, share)) in spots.into_iter().enumerate() {
+            let Some(every) = smoke_every(smoke_level(share)) else {
+                em.smoke[i] = 0.0;
+                continue;
+            };
+            em.smoke[i] += dt;
+            if em.smoke[i] >= every {
+                em.smoke[i] = 0.0;
+                if let Some((p, up)) = area.ground(&planet, at, lift) {
+                    let seed = (t * 1000.0) as u64 ^ (i as u64) << 40;
+                    spawn_particle(&mut commands, &assets, &mut mats, Kind::Smoke, p, jet(up, seed, 1.0, 0.3), 0.0, 0.3, 3.0);
+                }
             }
         }
+    } else {
+        em.smoke = [0.0; 6];
     }
     for b in 0..r.junctions.len() {
         let Some(every) = spark_every(r.overvolt, !r.junctions[b].working) else {
@@ -357,8 +362,12 @@ fn device_fx(time: Res<Time>, items: Res<Items>, planet: Res<PlanetRes>, area: O
     }
 }
 
-fn steam_fx(time: Res<Time>, items: Res<Items>, planet: Res<PlanetRes>, area: Option<Res<DevArea>>, cfg: Res<crate::dev_area::fire::FireConfig>, assets: Option<Res<FxAssets>>, mut mats: ResMut<Assets<StandardMaterial>>, mut em: ResMut<Emitters>, mut commands: Commands) {
-    let (Some(news), Some(area), Some(assets)) = (items.fire.as_ref(), area.as_deref(), assets) else { return };
+fn steam_fx(time: Res<Time>, items: Res<Items>, planet: Res<PlanetRes>, area: Option<Res<DevArea>>, trial: Option<Res<crate::living_ship::LivingShipTrial>>, cfg: Option<Res<crate::dev_area::fire::FireConfig>>, assets: Option<Res<FxAssets>>, mut mats: ResMut<Assets<StandardMaterial>>, mut em: ResMut<Emitters>, mut commands: Commands) {
+    if trial.is_some() {
+        em.steam = 0.0;
+        return;
+    }
+    let (Some(news), Some(area), Some(assets), Some(cfg)) = (items.fire.as_ref(), area.as_deref(), assets, cfg) else { return };
     em.steam += time.delta_secs_f64();
     if em.steam < 0.12 {
         return;

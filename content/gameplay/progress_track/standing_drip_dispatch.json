@@ -1,0 +1,1 @@
+{ "_comment": "Crew standing with Drip Dispatch (#354): work raises it, a failure lowers it, never below 0. Thresholds are starting values (TODO(initiator)).", "id": "standing_drip_dispatch", "name": "track.standing_drip_dispatch.name", "owner": "crew", "min": 0, "thresholds": [30, 100, 250] }

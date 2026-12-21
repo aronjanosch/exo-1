@@ -220,3 +220,77 @@ fn on_flat_ground_the_walker_lands_and_stays_on_the_floor() {
     assert!(w.grounded && w.pos.y.abs() < 0.02, "landed at {}", w.pos.y);
     assert_eq!(walk(&world, &mut w, 600, DVec2::new(0.0, 1.0)), 600);
 }
+
+/// Smallest gap (m) between the capsule and any solid of `world`; negative inside.
+fn gap(world: &Planes, w: &Walker) -> f64 {
+    world.world_planes().iter().map(|&(n, d)| world.capsule_dist(n, d, world.frame.to_world(w.pos), world.frame.rot * DVec3::Y)).fold(f64::INFINITY, f64::min)
+}
+
+/// #380: running diagonally into a corner, turning along it, never puts the capsule into a wall.
+#[test]
+fn running_into_a_corner_never_enters_the_walls() {
+    // Floor y = 0, a wall solid beyond x = 1 and one solid beyond z = -1.
+    let world = Planes { planes: vec![(DVec3::Y, 0.0), (DVec3::NEG_X, -1.0), (DVec3::Z, -1.0)], frame: Frame::IDENTITY };
+    let mut w = Walker::new(DVec3::new(-2.0, 0.01, 2.0), DVec3::new(1.0, 0.0, -1.0).normalize());
+    let mut worst = f64::INFINITY;
+    for i in 0..900 {
+        let yaw = if i % 120 < 60 { 0.02 } else { -0.02 };
+        let input = WalkInput { dir: DVec2::new(if i % 200 < 100 { 0.5 } else { -0.5 }, 1.0), run: true, yaw, ..Default::default() };
+        w.step(&Frame::IDENTITY, DVec3::Y, 9.81, &input, &world, DT);
+        assert!(w.pos.is_finite() && w.vel.is_finite(), "finite pose at step {i}: {:?}", w.pos);
+        worst = worst.min(gap(&world, &w));
+    }
+    println!("closest approach to the corner walls {:.4} m", worst);
+    assert!(worst > -1e-6, "capsule entered a wall by {:.4} m", -worst);
+}
+
+/// #380: walking up a ramp in the world and changing into the ship's frame at its head (as the
+/// starter ship's cargo ramp does) keeps the world position continuous and the feet on the floor.
+#[test]
+fn crossing_from_the_world_into_a_ship_frame_on_a_ramp_keeps_the_pose() {
+    let ship = Frame { origin: DVec3::new(30.0, 2.0, -4.0), rot: DQuat::from_rotation_y(0.7) * DQuat::from_rotation_x(0.02) };
+    // Ship space: flat ground, then a 20 deg ramp rising towards +x from x = 0.
+    let a = 20f64.to_radians();
+    let n = DVec3::new(-a.sin(), a.cos(), 0.0);
+    let mut world = Planes { planes: vec![(DVec3::Y, 0.0), (n, 0.0)], frame: ship };
+    let start = ship.to_world(DVec3::new(-1.0, 0.02, 0.0));
+    let mut w = Walker::new(start, ship.rot * DVec3::X);
+    let up_w = ship.rot * DVec3::Y;
+    let mut in_ship = false;
+    let mut prev = start;
+    let mut grounded = 0;
+    for i in 0..300 {
+        let (frame, up) = if in_ship { (ship, DVec3::Y) } else { (Frame::IDENTITY, up_w) };
+        w.step(&frame, up, 9.81, &WalkInput { dir: DVec2::new(0.0, 1.0), ..Default::default() }, &world, DT);
+        let now = frame.to_world(w.pos);
+        assert!(now.is_finite(), "finite pose at step {i}");
+        assert!(now.distance(prev) < 5.0 * DT * 1.6 + 1e-3, "no jump at step {i}: {:.4} m", now.distance(prev));
+        prev = now;
+        grounded += (i > 5 && w.grounded) as usize;
+        // The cabin starts part way up the ramp (x > 2.5 in ship space).
+        if !in_ship && ship.to_local(now).x > 2.5 {
+            w.change_frame(&Frame::IDENTITY, &ship, DVec3::ZERO);
+            assert!(ship.to_world(w.pos).distance(now) < 1e-9, "change of frame keeps the place");
+            in_ship = true;
+        }
+    }
+    world.frame = ship;
+    assert!(in_ship, "reached the deck");
+    let local = w.pos;
+    assert!((local.y - local.x * a.tan()).abs() < 0.03 && local.x > 8.0, "walking up the ramp: {local:?}");
+    assert!(gap(&world, &w) > -1e-6, "not inside the ramp");
+    assert_eq!(grounded, 294, "on the floor every step after landing");
+}
+
+/// #380: degenerate steps (no time, a heading along up, a zero input) leave a finite pose.
+#[test]
+fn degenerate_steps_keep_a_finite_pose() {
+    let world = flat();
+    let mut w = Walker::new(DVec3::new(0.0, 0.01, 0.0), DVec3::Y);
+    w.step(&Frame::IDENTITY, DVec3::Y, 9.81, &WalkInput { dir: DVec2::new(0.0, 1.0), ..Default::default() }, &world, 0.0);
+    assert!(w.pos.is_finite() && w.forward.is_finite() && (w.forward.length() - 1.0).abs() < 1e-9, "{:?} {:?}", w.pos, w.forward);
+    for _ in 0..60 {
+        w.step(&Frame::IDENTITY, DVec3::Y, 9.81, &WalkInput { dir: DVec2::new(1.0, 1.0), run: true, ..Default::default() }, &world, DT);
+    }
+    assert!(w.pos.is_finite() && w.grounded, "{:?}", w.pos);
+}

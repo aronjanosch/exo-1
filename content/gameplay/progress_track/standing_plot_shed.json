@@ -1,0 +1,1 @@
+{ "_comment": "Crew standing with the Plot Shed (#384, the Kackfass delivery variant): work raises it; the giver's loss is 0, so a failed trial run costs nothing. Thresholds are starting values (TODO(initiator)).", "id": "standing_plot_shed", "name": "track.standing_plot_shed.name", "owner": "crew", "min": 0, "thresholds": [30, 100, 250] }

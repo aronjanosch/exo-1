@@ -4,6 +4,9 @@
 //! All values are starting points for the playtest (`TODO(initiator)` in the data).
 pub mod budget;
 pub mod holders;
+pub mod fragility;
+pub mod rails;
+pub mod restraint;
 
 use glam::{DMat3, DQuat, DVec3};
 use serde::Deserialize;
@@ -132,6 +135,8 @@ pub struct GrabConfig {
     pub impact_safe_speed: f64,
     /// Condition lost per m/s of impact speed above the safe speed (condition runs 1 to 0).
     pub impact_loss_per_speed: f64,
+    /// Loose fragile cases: impact meter on the speed relative to the contact surface.
+    pub fragile: fragility::FragileProfile,
 }
 
 fn tool_on() -> bool {
@@ -147,6 +152,7 @@ impl GrabConfig {
         if c.impact_safe_speed < 0.0 || c.impact_loss_per_speed < 0.0 {
             return Err("grab.json: impact_safe_speed and impact_loss_per_speed must not be negative".into());
         }
+        c.fragile.validate().map_err(|e| format!("grab.json: fragile: {e}"))?;
         Ok(c)
     }
 }

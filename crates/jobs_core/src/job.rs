@@ -8,6 +8,7 @@ use serde::{Deserialize, Serialize};
 use crate::giver::{GiverHistory, GiverId};
 use crate::grading::{Grade, grade};
 use crate::id::{JobId, TemplateId};
+use crate::trial::{DeliveryRefusal, Manifest, ManifestRow, Receipt, TrialPay, trial_receipt};
 use crate::template::{CommoditySpec, JobContent, JobTemplate, ObjectiveSpec, PlaceSpec};
 
 pub const MAX_ACTIVE: usize = 2;
@@ -205,6 +206,9 @@ pub struct Jobs {
     attempts: BTreeMap<String, u32>,
     #[serde(default)]
     pub board: crate::board::Board,
+    /// What finished trial jobs paid, kept for the screens.
+    #[serde(default)]
+    receipts: BTreeMap<JobId, Receipt>,
 }
 
 pub const SECTION: &str = "jobs";
@@ -501,11 +505,17 @@ impl Jobs {
                 Ok(out)
             }
             JobEvent::CratesSpawned { job, leg, crates } => {
+                let taken: BTreeSet<CrateId> = self.jobs.values().filter(|o| o.id != *job).flat_map(|o| o.legs.iter().flat_map(|l| l.crates.keys().copied())).collect();
                 let j = self.jobs.get_mut(job).ok_or(Refusal::UnknownJob)?;
                 if j.state != JobState::Active {
                     return Err(Refusal::NotActive);
                 }
                 let l = j.legs.get_mut(*leg).ok_or(Refusal::BadSpawn)?;
+                // An id a job has ever held never comes back: a late event for a released crate
+                // must not count for a new job.
+                if crates.iter().any(|c| taken.contains(c)) {
+                    return Err(Refusal::BadSpawn);
+                }
                 let unique: BTreeSet<_> = crates.iter().collect();
                 if !l.crates.is_empty() || crates.len() as u32 != l.amount || unique.len() != crates.len() {
                     return Err(Refusal::BadSpawn);
@@ -541,7 +551,17 @@ impl Jobs {
                 }
             }
             WorldEvent::CrateDelivered { crate_id, at, condition } => {
-                if let Some(j) = self.job_with(*crate_id)
+                // A checked-delivery job never resets or guesses: a refused event changes nothing.
+                let trial = self.job_with(*crate_id).map(|j| j.id).filter(|id| self.is_trial(jc, *id));
+                if let Some(id) = trial {
+                    if let Ok(out) = self.deliver(jc, by, id, *crate_id, at, *condition) {
+                        return out;
+                    }
+                    return Vec::new();
+                }
+                // A condition that is no number says nothing about the crate: keep it carried.
+                if condition.is_finite()
+                    && let Some(j) = self.job_with(*crate_id)
                     && let Some(l) = j.leg_of(*crate_id)
                 {
                     let to = l.to.clone();
@@ -646,6 +666,74 @@ impl Jobs {
         notes
     }
 
+    fn is_trial(&self, jc: &JobContent, id: JobId) -> bool {
+        self.jobs.get(&id).and_then(|j| jc.templates.get(&j.template)).is_some_and(|t| t.record.trial_pay.is_some())
+    }
+
+    /// Whether `crate_id` may be handed in at `at` now. Reads only; nothing changes.
+    pub fn check_delivery(&self, job: JobId, crate_id: CrateId, at: &LocationId) -> Result<(), DeliveryRefusal> {
+        let j = self.jobs.get(&job).ok_or(DeliveryRefusal::UnknownJob)?;
+        if j.state != JobState::Active {
+            return Err(DeliveryRefusal::NotActive);
+        }
+        let (l, m) = j.legs.iter().find_map(|l| l.crates.get(&crate_id).map(|m| (l, m))).ok_or(DeliveryRefusal::NotOnManifest)?;
+        match m {
+            CrateMark::Lost => Err(DeliveryRefusal::NotOnManifest),
+            CrateMark::Delivered { .. } => Err(DeliveryRefusal::AlreadyReceived),
+            _ if l.to != *at => Err(DeliveryRefusal::WrongDestination { expected: l.to.clone() }),
+            CrateMark::Waiting => Err(DeliveryRefusal::NotPickedUp),
+            CrateMark::Carried => Ok(()),
+        }
+    }
+
+    /// A checked hand-in: either the whole delivery happens (and the job may complete and pay
+    /// once) or it is refused and nothing changes, so the cargo can be carried on.
+    pub fn deliver(&mut self, jc: &JobContent, by: ClientId, job: JobId, crate_id: CrateId, at: &LocationId, condition: f64) -> Result<Vec<Outcome>, DeliveryRefusal> {
+        self.check_delivery(job, crate_id, at)?;
+        // NaN fails `contains` too.
+        if !(0.0..=1.0).contains(&condition) {
+            return Err(DeliveryRefusal::InvalidCondition);
+        }
+        let j = self.jobs.get_mut(&job).expect("checked");
+        let l = j.leg_of(crate_id).expect("checked");
+        *l.crates.get_mut(&crate_id).expect("checked") = CrateMark::Delivered { condition };
+        j.participants.insert(by);
+        let mut out = Vec::new();
+        if let Some(t) = jc.templates.get(&j.template) {
+            out.push(Outcome::Notice(Notice::new(NoticeKind::Updated, "notice.job.delivered").arg("title", Arg::Key(j.title_key(&t.record))).arg("delivered", Arg::Number(j.delivered() as i64)).arg("asked", Arg::Number(j.asked() as i64))));
+        }
+        if j.finished() {
+            out.extend(self.end(jc, job, JobState::Completed));
+        }
+        Ok(out)
+    }
+
+    /// The case list of a trial job; none for an unknown job or one that does not pay by the
+    /// trial rule.
+    pub fn manifest(&self, jc: &JobContent, job: JobId) -> Option<Manifest> {
+        let j = self.jobs.get(&job)?;
+        let t = &jc.templates.get(&j.template)?.record;
+        let tp = t.trial_pay.as_ref()?;
+        let asked = j.asked().max(1) as i64;
+        let rows = j
+            .legs
+            .iter()
+            .flat_map(|l| l.crates.iter().map(move |(c, m)| (l, *c, *m)))
+            .map(|(l, crate_id, mark)| {
+                let fragile = tp.is_fragile(&l.commodity);
+                let guaranteed = (tp.guaranteed as f64 / asked as f64).round() as i64;
+                let max_bonus = if fragile { tp.bonus_max } else { 0 };
+                ManifestRow { crate_id, commodity: l.commodity.clone(), fragile, mark, max_reward: guaranteed + max_bonus, guaranteed, max_bonus }
+            })
+            .collect();
+        Some(Manifest { job, state: j.state, title: j.title_key(t), destination: j.legs.first()?.to.clone(), rows })
+    }
+
+    /// What a completed trial job paid.
+    pub fn receipt(&self, job: JobId) -> Option<&Receipt> {
+        self.receipts.get(&job)
+    }
+
     fn job_with(&mut self, c: CrateId) -> Option<&mut Job> {
         self.jobs.values_mut().find(|j| j.state == JobState::Active && j.legs.iter().any(|l| l.crates.contains_key(&c)))
     }
@@ -675,8 +763,27 @@ impl Jobs {
         {
             state = JobState::Failed;
         }
+        // A trial pays only when every case arrived. A short one ends Failed rather than
+        // Completed: no completion flag, and the desk may offer the trial again.
+        if t.trial_pay.is_some() && state == JobState::Completed && j.delivered() < j.asked() {
+            state = JobState::Failed;
+        }
         j.state = state;
         let mut g = grade(t, j.delivered(), j.asked(), j.legs.iter().map(Leg::condition_sum).sum());
+        let mut receipt = None;
+        if let Some(tp) = &t.trial_pay {
+            let r = trial_receipt_of(j, tp);
+            // Only a completed job pays; any other end (expiry, failure) pays nothing.
+            g.money = if state == JobState::Completed { r.total } else { 0 };
+            g.band = r.delivered as f64 / r.asked.max(1) as f64;
+            g.share = g.band;
+            g.condition = r.fragile_condition;
+            g.hazard = 1.0;
+            // A short trial still gets a receipt (total 0) so the screen can say why.
+            if matches!(state, JobState::Completed | JobState::Failed) {
+                receipt = Some(r);
+            }
+        }
         if exam.is_some() && state != JobState::Completed {
             g.money = 0;
             g.xp = 0;
@@ -732,12 +839,17 @@ impl Jobs {
                 exam_result = Some(ExamResult::Failed { retry_fee: x.retry_fee });
             }
         }
+        let receipt_lines = receipt.as_ref().map(|r| (r.base, r.bonus));
+        if let Some(r) = receipt {
+            self.receipts.insert(id, r);
+        }
+        let Some(j) = self.jobs.get_mut(&id) else { return out };
         let loose: Vec<CrateId> = j.legs.iter().flat_map(|l| l.crates.iter().filter(|(_, m)| !matches!(m, CrateMark::Delivered { .. })).map(|(c, _)| *c)).collect();
         if !loose.is_empty() {
             out.push(Outcome::ReleaseCrates { crates: loose });
         }
         out.push(Outcome::Ended { job: id, state, grade: Some(g) });
-        out.extend(end_notices(t, &j.title_key(t), state, &g, j.delivered(), j.asked(), standing, exam_result).into_iter().map(Outcome::Notice));
+        out.extend(end_notices(t, &j.title_key(t), state, &g, j.delivered(), j.asked(), standing, exam_result, receipt_lines).into_iter().map(Outcome::Notice));
         out.extend(settle_order(j, state != JobState::Expired));
         out
     }
@@ -745,7 +857,7 @@ impl Jobs {
 
 /// The notices of a finished job: the banner, then the payout itemised (base, share,
 /// condition, hazard; the lines add up to the pay), then XP.
-fn end_notices(t: &JobTemplate, title: &TextKey, state: JobState, g: &Grade, delivered: u32, asked: u32, standing: Option<(TextKey, i64)>, exam: Option<ExamResult>) -> Vec<Notice> {
+fn end_notices(t: &JobTemplate, title: &TextKey, state: JobState, g: &Grade, delivered: u32, asked: u32, standing: Option<(TextKey, i64)>, exam: Option<ExamResult>, trial: Option<(i64, i64)>) -> Vec<Notice> {
     let title = Arg::Key(title.clone());
     let (kind, key) = match (exam, state) {
         (Some(ExamResult::Passed), _) => (NoticeKind::Completed, "notice.exam.passed"),
@@ -763,12 +875,16 @@ fn end_notices(t: &JobTemplate, title: &TextKey, state: JobState, g: &Grade, del
     }
     // Running totals, each rounded, so the lines add up exactly to the rounded pay.
     let base = t.reward as f64;
-    let steps = [
-        ("notice.reward.base", base),
-        ("notice.reward.share", base * g.band),
-        ("notice.reward.condition", base * g.band * g.condition),
-        ("notice.reward.hazard", base * g.band * g.condition * g.hazard),
-    ];
+    // A trial pays base plus a condition bonus, both already whole numbers.
+    let steps = match trial {
+        Some((b, bonus)) => vec![("notice.reward.base", b as f64), ("notice.reward.condition", (b + bonus) as f64)],
+        None => vec![
+            ("notice.reward.base", base),
+            ("notice.reward.share", base * g.band),
+            ("notice.reward.condition", base * g.band * g.condition),
+            ("notice.reward.hazard", base * g.band * g.condition * g.hazard),
+        ],
+    };
     let mut prev = 0i64;
     for (key, total) in steps {
         let total = total.round() as i64;
@@ -817,4 +933,14 @@ fn prerequisites<'a>(jc: &'a JobContent, id: &'a TemplateId) -> impl Iterator<It
 
 fn completed(progress: &Progress, t: &TemplateId) -> bool {
     progress.has_flag(&Flag::new(format!("job_completed:{t}")))
+}
+
+fn trial_receipt_of(j: &Job, tp: &TrialPay) -> Receipt {
+    let (mut asked_f, mut got_f, mut sum) = (0u32, 0u32, 0.0);
+    for l in j.legs.iter().filter(|l| tp.is_fragile(&l.commodity)) {
+        asked_f += l.amount;
+        got_f += l.delivered();
+        sum += l.condition_sum();
+    }
+    trial_receipt(j.id, tp, j.delivered(), j.asked(), asked_f, got_f, sum)
 }

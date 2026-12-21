@@ -370,6 +370,77 @@
     "Your wallet declines.",
     "Come back with more credits."
   ],
+  "location.ridge_relay.name": "Ridge Relay",
+  "commodity.instrument.name": "instrument",
+  "commodity.bolts.name": "bolts",
+  "track.standing_drip_dispatch.name": "Drip Dispatch standing",
+  "job.relay_instrument.title": "RIDGE RELAY",
+  "job.relay_instrument.brief": "One instrument and one case of bolts to the relay on the ridge. Handle the instrument gently: it pays by its condition.",
+  "giver.drip_dispatch.name": "Drip Dispatch",
+  "giver.drip_dispatch.greet.first": [
+    "Fresh crew! The ridge has been waiting for you. Not patiently.",
+    "Welcome to Dispatch. Mind the puddles, they bite.",
+    "New hands. Good. The old ones are busy dripping."
+  ],
+  "giver.drip_dispatch.greet.regular": [
+    "Back again. The ridge sends its regards.",
+    "Our favourite crew. Do not tell the others.",
+    "Good to see you. The cases missed the ride."
+  ],
+  "giver.drip_dispatch.greet.failure": [
+    "About the last run. The instrument still rattles when it thinks of you.",
+    "We will not discuss the dent. Let us do better.",
+    "Another try. Dispatch believes in you, loudly."
+  ],
+  "giver.drip_dispatch.intro": [
+    "Two cases, one ridge.",
+    "Simple job. Terrain is the hard part.",
+    "Listen: instrument and bolts, up the ridge."
+  ],
+  "giver.drip_dispatch.reason": [
+    "The relay mast has no eyes until the instrument arrives.",
+    "The bolts hold the mast. The instrument is the mast's whole point.",
+    "Someone up there needs both. Preferably unbroken."
+  ],
+  "giver.drip_dispatch.signoff": [
+    "Gently with the instrument.",
+    "Strap it down. Then strap it again.",
+    "Off you go. The ridge is not getting closer."
+  ],
+  "track.standing_plot_shed.name": "Plot Shed standing",
+  "job.kackfass_relay.title": "RIDGE RELAY FREIGHT",
+  "job.kackfass_relay.brief": "Both cases on the apron go to the relay on the ridge, in the Kackfass. The instrument pays by its condition: strap it down or fly like a feather.",
+  "giver.plot_shed.name": "Plot Shed",
+  "giver.plot_shed.greet.first": [
+    "Welcome. The cases have been expecting someone with a ship this big.",
+    "You have a freighter now. Freighters freight. Here is freight.",
+    "Welcome to the Plot Shed. Population: you and two cases."
+  ],
+  "giver.plot_shed.greet.regular": [
+    "The ridge keeps ordering. We keep shipping.",
+    "Back already? The ridge says hello.",
+    "Same cases, new attempt. They do not remember the last one."
+  ],
+  "giver.plot_shed.greet.failure": [
+    "Fresh cases, fresh start, same ridge.",
+    "Nobody saw that. Try again.",
+    "The cases are back on the apron. Act natural."
+  ],
+  "giver.plot_shed.intro": [
+    "Small case is fragile, medium case is bolts. Both to the relay.",
+    "Two cases, one ridge, one very large ship.",
+    "Instrument and bolts, up to the relay."
+  ],
+  "giver.plot_shed.reason": [
+    "The relay hums wrong without its instrument.",
+    "The relay wants its instrument. The bolts are moral support.",
+    "Someone on the ridge ordered both. Possibly by accident."
+  ],
+  "giver.plot_shed.signoff": [
+    "Mind the ramp on the way down.",
+    "The rails in the bay snap shut with F.",
+    "Land where the ramp reaches the receiver, if you like short walks."
+  ],
   "giver.courier_office.name": "Dinglepost Couriers",
   "giver.courier_office.greet.first": [
     "New face! We always need a new face. The old ones keep quitting.",

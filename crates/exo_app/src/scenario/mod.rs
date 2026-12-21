@@ -34,7 +34,9 @@ mod dev_area;
 mod dev_menu;
 mod figure;
 mod flight;
+mod flight_compare;
 mod help;
+mod home_run;
 mod engine_room;
 mod fire;
 mod fire_grid;
@@ -57,12 +59,31 @@ mod licence;
 mod mapview;
 mod net;
 mod planet_flight;
+mod home_run_flight;
 mod reload;
+mod restraint;
 mod sc_linear;
 mod sc_flight_hud;
 mod savefile;
 mod airlock;
 mod space;
+mod starter_ship;
+mod starter_ship_access;
+mod starter_ship_helm;
+mod starter_ship_cargo;
+mod starter_ship_delivery;
+mod starter_ship_cost;
+mod starter_ship_look;
+mod starter_ship_map;
+mod starter_ship_mech;
+mod starter_ship_move;
+mod starter_ship_physics;
+mod starter_ship_rails;
+mod starter_ship_routes;
+mod starter_ship_support;
+mod starter_ship_tour;
+mod starter_ship_verify;
+mod starter_ship_view;
 mod swap;
 mod container;
 mod equipment;
@@ -87,7 +108,7 @@ pub fn plugin(name: &str, headless: bool) -> impl Plugin {
             // The remote ship is placed before the controllers read it, after net_pre.
             app.add_systems(FixedUpdate, net::foreign_drive.run_if(resource_exists::<ForeignDriver>).after(crate::net_live::net_pre).in_set(crate::phases::Fx::Input));
         }
-        if name == "planet-flight" && headless {
+        if (name == "planet-flight" || name == "home_run_flight") && headless {
             app.add_systems(Update, swap::headless_view.in_set(crate::phases::Frame::Camera));
         }
         if name == "swap" {
@@ -100,6 +121,9 @@ pub fn plugin(name: &str, headless: bool) -> impl Plugin {
         if name == "airlock" {
             app.init_resource::<airlock::AirlockAudit>();
             app.add_systems(FixedLast, airlock::airlock_audit);
+        }
+        if (name == "starter_ship_helm" || name == "starter_ship_view" || name == "starter_ship_approach") && headless {
+            starter_ship_helm::headless_camera(app);
         }
         if name == "first-person-settings" && headless {
             app.init_resource::<ViewState>().init_resource::<ClearColor>().init_resource::<bevy::light::GlobalAmbientLight>();
@@ -598,6 +622,36 @@ pub fn build(name: &str, out_dir: &std::path::Path, windowed: bool, swap_rounds:
     };
     let mut s: Vec<Step> = vec![settle()];
     match name {
+        "starter_ship_look" => starter_ship_look::look_steps(&mut s, &shot_step),
+        // `_turned`: the same route with the ship parked at `starter_ship::TURNED_HEADING_DEG`.
+        "starter_ship" | "starter_ship_turned" => {
+            starter_ship::walk_steps(&mut s);
+            starter_ship::flight_steps(&mut s);
+        }
+        "starter_ship_access" => starter_ship_access::access_steps(&mut s),
+        "starter_ship_map" => starter_ship_map::steps(&mut s, out_dir, windowed),
+        "starter_ship_helm" => starter_ship_helm::steps(&mut s, out_dir, windowed),
+        "starter_ship_cargo" => starter_ship_cargo::steps(&mut s, out_dir, windowed),
+        "starter_ship_rails" => starter_ship_rails::steps(&mut s),
+        "starter_ship_delivery_secured" => starter_ship_delivery::steps(&mut s, true),
+        "starter_ship_delivery_loose" => starter_ship_delivery::steps(&mut s, false),
+        "starter_ship_delivery_rules" => starter_ship_delivery::rules_steps(&mut s),
+        "starter_ship_delivery_shots" => starter_ship_delivery::shots_steps(&mut s, out_dir, windowed),
+        "starter_ship_rails_shots" => starter_ship_rails::shot_steps(&mut s, out_dir, windowed),
+        "starter_ship_mech" => starter_ship_mech::steps(&mut s, &shot_step, false),
+        "starter_ship_mech_shots" => starter_ship_mech::steps(&mut s, &shot_step, true),
+        "starter_ship_mech_refusal" => starter_ship_mech::refusal_steps(&mut s, &shot_step),
+        "starter_ship_physics" => starter_ship_physics::physics_steps(&mut s),
+        "starter_ship_verify" | "starter_ship_verify_turned" => starter_ship_verify::verify_steps(&mut s),
+        "starter_ship_cycles" => starter_ship_verify::cycle_steps(&mut s),
+        "starter_ship_routes" => starter_ship_routes::routes_steps(&mut s),
+        "starter_ship_support" => starter_ship_support::support_steps(&mut s, out_dir),
+        "starter_ship_ramp_shots" => starter_ship_support::ramp_shots_steps(&mut s, &shot_step),
+        "starter_ship_move" => starter_ship_move::steps(&mut s, out_dir, windowed),
+        "cabin_cost" => starter_ship_cost::cost_steps(&mut s, windowed),
+        "starter_ship_tour" => starter_ship_tour::tour_steps(&mut s, out_dir, windowed),
+        "starter_ship_view" => starter_ship_view::view_steps(&mut s, out_dir, windowed),
+        "starter_ship_approach" => starter_ship_view::approach_steps(&mut s, out_dir, windowed),
         "walk" => {
             s.extend(stand_still("stand still 5 s (walker)"));
             s.push(walk("walk 20 s (run)", 20.0, true));
@@ -622,11 +676,13 @@ pub fn build(name: &str, out_dir: &std::path::Path, windowed: bool, swap_rounds:
         "help" => help::help_steps(&mut s),
         "dev-menu" => dev_menu::dev_menu_steps(&mut s),
         "sc-linear" => sc_linear::sc_linear_steps(&mut s),
+        "flight_compare" => flight_compare::steps(&mut s),
         "sc-flight-hud" => sc_flight_hud::sc_flight_hud_steps(&mut s),
         "camera-g" => camera_g::camera_g_steps(&mut s),
         "slope-landing" => landing::slope_landing_steps(&mut s),
         "reload" => reload_steps(&mut s, out_dir),
         "warp" => warp_steps(&mut s, out_dir, windowed),
+        "home_run_flight" => home_run_flight::home_run_flight_steps(&mut s, out_dir),
         "planet-flight" => planet_flight::planet_flight_steps(&mut s, out_dir),
         "lod-morph" => planet_flight::lod_morph_steps(&mut s, out_dir, windowed),
         "swap" => swap_steps(&mut s, out_dir, windowed, swap_rounds.max(3)),
@@ -639,6 +695,8 @@ pub fn build(name: &str, out_dir: &std::path::Path, windowed: bool, swap_rounds:
         "crate-wake-stream" => cargo::crate_wake_stream_steps(&mut s),
         "crate-ramp" => cargo::crate_ramp_steps(&mut s),
         "crate-hull" => cargo::crate_hull_steps(&mut s),
+        "restraint" => restraint::restraint_steps(&mut s),
+        "home_run" => home_run::home_run_steps(&mut s, out_dir, windowed),
         "town" => town::town_steps(&mut s),
         "dev_area" => dev_area::dev_area_steps(&mut s, &shot_step),
         "items" => items::items_steps(&mut s, &shot_step),
@@ -672,6 +730,7 @@ pub fn build(name: &str, out_dir: &std::path::Path, windowed: bool, swap_rounds:
         "map" => mapview::map_steps(&mut s, out_dir, windowed),
         "planet-look" => crate::look::steps(&mut s, out_dir, windowed),
         "site-walk" => crate::look::site_walk_steps(&mut s),
+        "home_run_look" => crate::home_run::look::steps(&mut s, out_dir, windowed),
         "daynight" => crate::daynight::scenario_steps(&mut s),
         "space" => {
             s.push(Box::new(|w, _| {
@@ -779,6 +838,7 @@ pub fn build(name: &str, out_dir: &std::path::Path, windowed: bool, swap_rounds:
             s.push(shot_step("orbit"));
             s.push(wait(0.2));
         }
+        n if n.starts_with("living_ship") => crate::living_ship::scenario::steps(n, &mut s, out_dir, windowed),
         other => panic!("unknown scenario {other}"),
     }
     s

@@ -46,6 +46,11 @@ impl Ship {
     }
 }
 
+/// Lift-off is held while set (the starter ship's ramp is not closed): near the ground the ship
+/// stays put as if parked. Ships without it fly as before.
+#[derive(Component, Clone, Copy, Debug, Default, PartialEq)]
+pub struct LaunchHold(pub bool);
+
 /// A ship owned by another player: kinematic proxy driven from snapshots (net module).
 #[derive(Component)]
 pub struct RemoteShip {
@@ -60,8 +65,129 @@ pub struct ShipPart {
     pub color: Color,
 }
 
+/// The Kackfass-1 cabin box (ship space): ships without a `CabinShape` use it.
 pub fn cabin_contains(p: DVec3, margin: f64) -> bool {
     p.x.abs() < 1.95 + margin && p.y > -margin && p.y < 2.9 + margin && p.z.abs() < 4.0 + margin
+}
+
+/// One walkable space of a cabin: an axis-aligned box in ship space.
+#[derive(Clone, Debug, PartialEq)]
+pub struct CabinVolume {
+    pub name: String,
+    pub min: DVec3,
+    pub max: DVec3,
+}
+
+impl CabinVolume {
+    /// Height of a volume's floor top above its `min.y` (manifest rule: feet enter 0.2 m inside
+    /// and leave 0.3 m outside, so the floor top lies this far above the bottom face).
+    pub const FLOOR_ABOVE_MIN: f64 = 0.3;
+
+    pub fn contains(&self, p: DVec3, margin: f64) -> bool {
+        let m = DVec3::splat(margin);
+        p.cmpgt(self.min - m).all() && p.cmplt(self.max + m).all()
+    }
+
+    /// Floor top of this volume, ship space y.
+    pub fn floor(&self) -> f64 {
+        self.min.y + Self::FLOOR_ABOVE_MIN
+    }
+
+    fn covers_xz(&self, p: DVec3) -> bool {
+        p.x > self.min.x && p.x < self.max.x && p.z > self.min.z && p.z < self.max.z
+    }
+}
+
+/// Where a ship's inside is, in ship space: a point is in the cabin when it is in any volume.
+/// A ship without this component has the Kackfass-1 box (`cabin_contains`).
+#[derive(Component, Clone, Debug, PartialEq)]
+pub struct CabinShape {
+    pub volumes: Vec<CabinVolume>,
+}
+
+impl CabinShape {
+    /// `margin` < 0 asks for a point that deep inside (entering), > 0 lets it be that far out (leaving).
+    pub fn contains(&self, p: DVec3, margin: f64) -> bool {
+        self.volumes.iter().any(|v| v.contains(p, margin))
+    }
+
+    /// The volume a point is in (first match), e.g. to tell the decks apart.
+    pub fn volume_at(&self, p: DVec3, margin: f64) -> Option<&CabinVolume> {
+        self.volumes.iter().find(|v| v.contains(p, margin))
+    }
+
+    /// The highest deck floor at or below `p` (5 cm tolerance) whose volume covers `p` in x and z:
+    /// where something let go at `p` comes to rest, ship space y. None outside every volume.
+    /// Furniture and the stair are not volumes: this is the deck, not the collider surface.
+    pub fn floor_below(&self, p: DVec3) -> Option<f64> {
+        self.volumes.iter().filter(|v| v.covers_xz(p) && v.floor() <= p.y + 0.05).map(CabinVolume::floor).reduce(f64::max)
+    }
+}
+
+/// Cabin membership for a ship that may or may not carry a `CabinShape`. `p` is ship space; the
+/// walker enters at `margin` -0.2 and leaves at +0.3 (hysteresis, so standing on a boundary does
+/// not flip the frame every tick).
+pub fn in_cabin(shape: Option<&CabinShape>, p: DVec3, margin: f64) -> bool {
+    match shape {
+        Some(s) => s.contains(p, margin),
+        None => cabin_contains(p, margin),
+    }
+}
+
+/// Kackfass-1 floor top (ship space y): the floor box is 0.3 m thick from the origin.
+pub const KACKFASS_1_FLOOR: f64 = 0.3;
+
+/// Deck floor under a ship-space point for a ship that may or may not carry a `CabinShape`.
+pub fn cabin_floor_below(shape: Option<&CabinShape>, p: DVec3) -> Option<f64> {
+    match shape {
+        Some(s) => s.floor_below(p),
+        None => cabin_contains(p, 0.0).then_some(KACKFASS_1_FLOOR),
+    }
+}
+
+/// The pilot seat of a ship, ship space: `seat` is the walker's feet while seated, `stand`
+/// where F puts them back on the deck. A ship without it uses `SEAT_POS`.
+#[derive(Component, Clone, Copy, Debug, PartialEq)]
+pub struct Helm {
+    pub seat: DVec3,
+    pub stand: DVec3,
+    /// Direction the pilot faces, ship space.
+    pub forward: DVec3,
+}
+
+impl Helm {
+    pub const KACKFASS_1: Helm = Helm { seat: DVec3::new(0.0, 0.3, -3.0), stand: DVec3::new(0.0, 0.32, -2.0), forward: DVec3::NEG_Z };
+    /// The spot the seat is approached at and its prompt hangs on (the old `SEAT_POS`).
+    pub fn seat_point(&self) -> DVec3 {
+        self.seat + DVec3::Y * 0.3
+    }
+}
+
+/// A ship standing on landing feet (the starter-ship trial): hovering with gravity compensation,
+/// no input and its support plane this close above the terrain, it sinks onto its feet at the
+/// ground rules' settle speed instead of holding the hover. Without it a pilot who lets go of
+/// "down" a hand's width above the pad hovers there for good and the ramp foot hangs in the air.
+/// Ships without it keep the old behaviour.
+#[derive(Component, Clone, Copy, Debug, PartialEq)]
+pub struct LandingFeet {
+    /// m above the terrain (support plane, measured at the body origin) where the settle starts.
+    /// TODO(initiator): a placeholder; a landing aid should come from the flight model one day.
+    pub settle_reach: f64,
+}
+
+impl LandingFeet {
+    pub const STARTER: LandingFeet = LandingFeet { settle_reach: 0.6 };
+
+    /// The vertical part of `v` (world) pulled down to at least the settle speed along `up`.
+    pub fn settle(v: DVec3, up: DVec3) -> DVec3 {
+        let down = -GroundRules::GROUND_SETTLE_SPEED;
+        let vu = v.dot(up);
+        if vu > down { v + up * (down - vu) } else { v }
+    }
+}
+
+pub fn helm_of(h: Option<&Helm>) -> Helm {
+    h.copied().unwrap_or(Helm::KACKFASS_1)
 }
 
 pub fn basis_for_up(up: DVec3) -> DQuat {
@@ -83,12 +209,25 @@ pub fn spawn_ship(commands: &mut Commands, planet: &PlanetRes, tuning: &crate::t
         ground = ground.max(planet.surface(d) - planet.radius);
     }
     let pos = planet.centre + dir * (planet.radius + ground + 0.05);
+    let ship = spawn_ship_body(commands, tuning, pos, rot, Vec3::new(0.0, 1.4, -0.3));
+    let definition = &tuning.ship_type;
+    add_hull_for(commands, ship, Layer::Ship, definition.model.hull);
+    // The cargo restraint is placed for this hull's cabin.
+    if definition.model.hull == HullKind::Kackfass1 {
+        commands.entity(ship).insert(crate::restraint::ShipRestraint::kackfass_1());
+    }
+    ship
+}
+
+/// The flying body of the own ship without its hull: flight state, explicit mass and inertia from the
+/// ship type, parked (static). `com` is the centre of mass in ship space.
+pub fn spawn_ship_body(commands: &mut Commands, tuning: &crate::tuning::Tuning, pos: DVec3, rot: DQuat, com: Vec3) -> Entity {
     // Mass properties are f32 in Avian even with f64 positions.
     let definition = &tuning.ship_type;
     let body = &definition.flight.ship;
     let m = body.mass as f32;
     let inertia = body.inertia;
-    let ship = commands
+    commands
         .spawn((
             Ship {
                 model: definition.model.clone(),
@@ -109,14 +248,12 @@ pub fn spawn_ship(commands: &mut Commands, planet: &PlanetRes, tuning: &crate::t
             // Explicit mass: the ramp and the visuals must not add any.
             Mass(m),
             AngularInertia::new(Vec3::new(inertia.pitch as f32, inertia.yaw as f32, inertia.roll as f32)),
-            CenterOfMass(Vec3::new(0.0, 1.4, -0.3)),
+            CenterOfMass(com),
             (NoAutoMass, NoAutoAngularInertia, NoAutoCenterOfMass),
             (LinearDamping(0.0), AngularDamping(0.0), SweptCcd::default(), SleepingDisabled),
             Visibility::default(),
         ))
-        .id();
-    add_hull_for(commands, ship, Layer::Ship, definition.model.hull);
-    ship
+        .id()
 }
 
 /// `layer` is `Layer::Ship` for the own ship; remote proxies use `Layer::Remote` (no ship contact).
@@ -193,14 +330,14 @@ pub fn ship_control(
     controls: Res<crate::controls::Controls>,
     bindings: Res<Bindings>,
     warp: Res<crate::warp::WarpDrive>,
-    mut q: Query<(Entity, &mut Ship, &Position, &Rotation, &mut LinearVelocity, &mut AngularVelocity, &mut Mass, &mut AngularInertia)>,
+    mut q: Query<(Entity, &mut Ship, &Position, &Rotation, &mut LinearVelocity, &mut AngularVelocity, &mut Mass, &mut AngularInertia, (Option<&LandingFeet>, Option<&LaunchHold>))>,
     collisions: Collisions,
     colliders: Query<(Entity, &ColliderOf)>,
     crates: Query<&crate::cargo::Crate>,
     table: Res<crate::cargo::Crates>,
 ) {
     let dt = time.delta_secs_f64();
-    for (e, mut ship, pos, rot, mut lv, mut av, mut mass, mut inertia) in &mut q {
+    for (e, mut ship, pos, rot, mut lv, mut av, mut mass, mut inertia, (feet, hold)) in &mut q {
         // Contact physics uses the same type/cargo mass as the flight model, also after reloads.
         let cargo: f64 = crates.iter().filter(|c| c.locked && c.ship == Some(e)).map(|c| table.0.sizes[c.size].mass).sum();
         ship.sc.set_cargo_mass(cargo);
@@ -223,7 +360,13 @@ pub fn ship_control(
         if !ship.piloted || controls.released {
             ship.stick = VirtualStick::default();
         }
-        if ship.parked || warp.drive.phase.holds_ship() {
+        // The trial's ramp interlock (#368): an unsecured ramp keeps the ship where it stands.
+        let launch_hold = hold.is_some_and(|h| h.0) && !ship.parked;
+        if launch_hold {
+            lv.0 = DVec3::ZERO;
+            av.0 = DVec3::ZERO;
+        }
+        if ship.parked || launch_hold || warp.drive.phase.holds_ship() {
             if ship.piloted {
                 // Mouse movement during the hold is dropped, not applied at once afterwards
                 // the stick starts centred.
@@ -281,7 +424,9 @@ pub fn ship_control(
                 ship.ground.release();
             }
             let out = ship.sc.step(&body, &input, &cmds, planet.as_ref(), dt);
-            (out.lin_vel, out.ang_vel)
+            let settling = feet.is_some_and(|f| clearance < f.settle_reach) && still && !input.grounded && ship.sc.modes.grav_comp && lv.0.length() < GroundRules::GROUND_HOLD_SPEED;
+            let v = if settling { LandingFeet::settle(out.lin_vel, planet.up(pos.0)) } else { out.lin_vel };
+            (v, out.ang_vel)
         };
         lv.0 = v;
         av.0 = w;
@@ -342,4 +487,124 @@ pub fn thruster_fx(time: Res<Time>, mut fx: ResMut<ThrusterLevels>, q: Query<&Sh
     let t = ship.thrust_signal();
     let signal = flight_core::audio::ThrusterSignal { thrust: [t.x, t.y, t.z], boost: ship.boost_active(), parked: ship.parked };
     fx.0.step(signal, time.delta_secs_f64());
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use walker_core::Frame;
+
+    /// Two decks like the trial's: a lower deck aft, a main deck above and forward, a double-height
+    /// bay over the stair; the space under the main deck forward of the lower deck is outside.
+    fn two_decks() -> CabinShape {
+        let v = |name: &str, min: [f64; 3], max: [f64; 3]| CabinVolume { name: name.into(), min: DVec3::from(min), max: DVec3::from(max) };
+        CabinShape {
+            volumes: vec![
+                v("lower_deck", [-3.6, 0.9, -2.0], [3.6, 3.85, 14.25]),
+                v("cargo_bay", [-3.6, 0.9, 4.1], [3.6, 6.9, 14.25]),
+                v("main_deck", [-3.6, 3.8, -14.0], [3.6, 6.9, 4.6]),
+            ],
+        }
+    }
+
+    /// A ship turned and moved in the world, as the walker sees it (`Frame::to_local`).
+    fn frames() -> Vec<Frame> {
+        let r = DQuat::from_euler(bevy::math::EulerRot::YXZ, 2.356, 0.4, -0.7);
+        vec![
+            Frame::IDENTITY,
+            Frame { origin: DVec3::new(1.0e5, -3.0e4, 6.4e6), rot: DQuat::from_rotation_y(2.356) },
+            Frame { origin: DVec3::new(-250.0, 1.0e6, 42.0), rot: r },
+        ]
+    }
+
+    #[test]
+    fn membership_follows_the_ship_frame() {
+        let shape = two_decks();
+        for f in frames() {
+            let local = |p: DVec3| f.to_local(f.to_world(p));
+            // Bridge, mess, bay floor, mid-stair: inside; the void under the main deck forward of the
+            // lower deck, above the roof and beside the hull: outside.
+            for p in [DVec3::new(0.0, 4.15, -10.6), DVec3::new(-2.0, 4.15, -3.5), DVec3::new(0.0, 1.25, 9.0), DVec3::new(2.4, 2.65, 7.5)] {
+                assert!(in_cabin(Some(&shape), local(p), -0.2), "{p:?} inside in {f:?}");
+            }
+            for p in [DVec3::new(0.0, 2.0, -6.0), DVec3::new(0.0, 0.5, -8.0), DVec3::new(0.0, 7.5, 0.0), DVec3::new(4.2, 4.15, 0.0)] {
+                assert!(!in_cabin(Some(&shape), local(p), 0.3), "{p:?} outside in {f:?}");
+            }
+            // The world point of a cabin spot is not the cabin spot: a caller that forgets to_local fails.
+            if f.origin.length() > 1.0 {
+                assert!(!in_cabin(Some(&shape), f.to_world(DVec3::new(0.0, 4.15, -10.6)), 0.3));
+            }
+        }
+    }
+
+    #[test]
+    fn entering_and_leaving_have_hysteresis() {
+        let shape = two_decks();
+        // Starboard wall face of the main deck at x 3.6.
+        let at = |x: f64| DVec3::new(x, 4.15, -5.0);
+        assert!(!shape.contains(at(3.45), -0.2), "15 cm inside: not entered yet");
+        assert!(shape.contains(at(3.35), -0.2), "25 cm inside: entered");
+        assert!(shape.contains(at(3.85), 0.3), "25 cm outside: still in");
+        assert!(!shape.contains(at(3.95), 0.3), "35 cm outside: left");
+        // Feet on a deck are in with either margin (min.y is 0.3 m below the floor top).
+        for y in [1.2, 4.1] {
+            let p = DVec3::new(0.0, y + 0.02, if y < 2.0 { 9.0 } else { -5.0 });
+            assert!(shape.contains(p, -0.2) && shape.contains(p, 0.3), "feet on the deck at {y}");
+        }
+    }
+
+    #[test]
+    fn the_stair_links_the_decks_without_a_gap() {
+        // Feet along the stair (28 degrees from the bay floor at z 10.8 up to the gallery at z 4.6)
+        // stay in the cabin with the entering margin: no frame change halfway up.
+        let shape = two_decks();
+        for i in 0..=40 {
+            let s = i as f64 / 40.0;
+            let p = DVec3::new(2.4, 1.2 + 2.9 * s + 0.02, 10.8 - 6.2 * s);
+            assert!(shape.contains(p, -0.2), "stair point {p:?}");
+        }
+    }
+
+    #[test]
+    fn the_ramp_threshold_is_the_hinge_line() {
+        let shape = two_decks();
+        // Hinge at z 14.25, lower-deck floor top 1.2. Inside the door: in; on the lowered leaf
+        // (sloping down aft): out once 0.3 m past the line, not entered until 0.2 m inside.
+        assert!(shape.contains(DVec3::new(0.0, 1.22, 13.9), -0.2));
+        assert!(!shape.contains(DVec3::new(0.0, 1.22, 14.15), -0.2));
+        assert!(shape.contains(DVec3::new(0.0, 1.10, 14.45), 0.3));
+        assert!(!shape.contains(DVec3::new(0.0, 0.9, 14.7), 0.3));
+        assert!(!shape.contains(DVec3::new(0.0, 0.2, 16.5), 0.3), "ramp foot is outside");
+    }
+
+    #[test]
+    fn deck_floors_under_points() {
+        let shape = two_decks();
+        let near = |a: Option<f64>, b: f64| a.is_some_and(|a| (a - b).abs() < 1e-9);
+        assert!(near(shape.floor_below(DVec3::new(0.0, 4.5, -5.0)), 4.1));
+        assert!(near(shape.floor_below(DVec3::new(0.0, 1.5, 9.0)), 1.2));
+        // Over the bay at main-deck height: the lower deck, not an invisible floor.
+        assert!(near(shape.floor_below(DVec3::new(0.0, 4.5, 9.0)), 1.2));
+        assert_eq!(shape.floor_below(DVec3::new(0.0, 2.0, -8.0)), None, "void under the main deck");
+        assert_eq!(cabin_floor_below(None, DVec3::new(0.0, 1.0, 0.0)), Some(KACKFASS_1_FLOOR));
+        assert_eq!(cabin_floor_below(None, DVec3::new(0.0, 1.0, 9.0)), None);
+    }
+
+    #[test]
+    fn landing_feet_settle_only_pulls_down() {
+        let up = DVec3::Y;
+        assert_eq!(LandingFeet::settle(DVec3::new(1.0, 0.0, 0.0), up), DVec3::new(1.0, -GroundRules::GROUND_SETTLE_SPEED, 0.0));
+        assert_eq!(LandingFeet::settle(DVec3::new(0.0, -2.0, 0.0), up), DVec3::new(0.0, -2.0, 0.0), "faster down stays");
+        let tilted = DVec3::new(0.0, 1.0, 1.0).normalize();
+        assert!((LandingFeet::settle(DVec3::ZERO, tilted).dot(tilted) + GroundRules::GROUND_SETTLE_SPEED).abs() < 1e-12);
+    }
+
+    #[test]
+    fn ships_without_a_shape_keep_the_kackfass_box() {
+        for p in [DVec3::new(0.0, 0.32, 0.0), DVec3::new(1.8, 2.0, -3.8), DVec3::new(-1.0, 0.5, 3.9)] {
+            assert_eq!(in_cabin(None, p, 0.0), cabin_contains(p, 0.0));
+            assert!(in_cabin(None, p, 0.0));
+        }
+        assert!(!in_cabin(None, DVec3::new(0.0, 4.15, -10.6), 0.3), "the trial's bridge is outside the old box");
+    }
 }

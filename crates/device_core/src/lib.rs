@@ -2,6 +2,8 @@
 //! are starting points for the playtest (`TODO(initiator)`).
 use gameplay_core::rng::Rng;
 
+pub mod controls;
+pub mod leaf;
 pub mod minigame;
 
 #[cfg(test)]

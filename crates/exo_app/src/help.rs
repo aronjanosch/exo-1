@@ -76,6 +76,7 @@ const SHIP: &[Entry] = &[
     (&[Slot::Button(Button::Brake)], "Brake"),
     (&[Slot::Tap(Tap::Decoupled)], "Coupled / decoupled"),
     (&[Slot::Tap(Tap::LandingMode)], "Landing mode"),
+    (&[Slot::Tap(Tap::ExteriorView)], "Exterior view (hold right mouse: look around)"),
 ];
 
 const SHIP_SC: &[Entry] = &[
@@ -94,7 +95,7 @@ const SHIP_END: &[Entry] = &[
     (&[Slot::Tap(Tap::Interact)], "Stand up"),
 ];
 
-const ALWAYS: &[Entry] = &[(&[Slot::Tap(Tap::Help)], "This help"), (&[Slot::Tap(Tap::DebugHud)], "Debug lines")];
+const ALWAYS: &[Entry] = &[(&[Slot::Tap(Tap::Help)], "This help"), (&[Slot::Tap(Tap::DebugHud)], "Debug lines"), (&[Slot::Tap(Tap::FrameMeter)], "Frame meter (fps)")];
 
 pub fn entries(ctx: HelpContext) -> Vec<Entry> {
     let mut v: Vec<Entry> = Vec::new();

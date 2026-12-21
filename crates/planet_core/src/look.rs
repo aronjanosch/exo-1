@@ -171,19 +171,25 @@ impl Planet {
         let mut out = Vec::with_capacity(px * px * 3);
         for y in 0..px {
             for x in 0..px {
-                let s = self.sample(local_map_dir(centre, self.radius, radius_m, px, x, y));
-                let c = if s.water_depth > 0.0 {
-                    let k = (1.0 - (s.water_depth / 40.0).min(1.0) * 0.6) as f32;
-                    [0.10 * k, 0.32 * k, 0.78 * k + 0.1]
-                } else {
-                    let b = self.biome_color(s.biome.clamp(0, 255) as u8);
-                    let shade = (0.85 + (s.height_above_sea / 600.0).clamp(-0.2, 0.3) - (s.slope_deg / 60.0).min(0.35)) as f32;
-                    [b[0] * shade, b[1] * shade, b[2] * shade]
-                };
-                out.extend(c.iter().map(|v| (v.clamp(0.0, 1.0) * 255.0) as u8));
+                out.extend(self.map_colour(local_map_dir(centre, self.radius, radius_m, px, x, y)));
             }
         }
         out
+    }
+
+    /// One pixel of a local map (RGB8) at direction `d`: water by depth, land in its biome colour
+    /// shaded by height and slope. For maps in another projection than `local_map`'s.
+    pub fn map_colour(&self, d: V3) -> [u8; 3] {
+        let s = self.sample(d);
+        let c = if s.water_depth > 0.0 {
+            let k = (1.0 - (s.water_depth / 40.0).min(1.0) * 0.6) as f32;
+            [0.10 * k, 0.32 * k, 0.78 * k + 0.1]
+        } else {
+            let b = self.biome_color(s.biome.clamp(0, 255) as u8);
+            let shade = (0.85 + (s.height_above_sea / 600.0).clamp(-0.2, 0.3) - (s.slope_deg / 60.0).min(0.35)) as f32;
+            [b[0] * shade, b[1] * shade, b[2] * shade]
+        };
+        c.map(|v| (v.clamp(0.0, 1.0) * 255.0) as u8)
     }
 
     /// The planet seen from far away: one equirectangular colour map of `width` x

@@ -233,6 +233,10 @@ pub fn load(world: &mut World, env: &Envelope) -> Result<(), SaveError> {
     };
     for c in saved.crates {
         let Some(job) = c.job else { continue };
+        // A job the run left out (the starter trial's older jobs) brings no crates back.
+        if world.resource::<Gameplay>().jobs.get(jobs_core::JobId(job)).is_none() {
+            continue;
+        }
         let (pos, in_ship) = match c.place {
             CratePlace::Planet { planet, pos } if planet == here => (centre + DVec3::from_array(pos), None),
             CratePlace::Ship { pos } if ship.is_some() => (DVec3::from_array(pos), ship),

@@ -67,6 +67,25 @@ pub struct Pad {
     pub radius: f64,
 }
 
+/// Flag only the home-run trial start raises; the trial's giver and template are gated on it.
+pub const TRIAL_FLAG: &str = "trial_home_run";
+
+/// Flag only the Kackfass delivery variant raises (#384); its giver and template are gated on it.
+pub const DELIVERY_FLAG: &str = "trial_kackfass_delivery";
+
+/// A trial leg whose cases already stand in the world (#384): the trial binds them to these ids.
+#[derive(Clone, Debug, PartialEq)]
+pub struct TrialBind {
+    pub job: JobId,
+    pub leg: usize,
+    pub commodity: CommodityId,
+    pub fragile: bool,
+    pub ids: Vec<CrateId>,
+}
+
+/// The trial's way-home cue shows only farther than this from the port (m).
+const TRIAL_HOME_CUE_M: f64 = 300.0;
+
 /// The second abandon press must come within this time (s). TODO(initiator).
 const ABANDON_CONFIRM_S: f64 = 3.0;
 
@@ -112,8 +131,23 @@ pub struct Gameplay {
     briefings: std::collections::BTreeMap<JobId, (jobs_core::Mood, Briefing)>,
     abandon_asked: Option<(JobId, f64)>,
     pub arrow: Option<Arrow>,
+    /// The T key hides the navigation cue without dropping the tracked job.
+    pub nav_hidden: bool,
     pub seed: u64,
     pub save_wanted: bool,
+    /// The home-run trial runs: its desk and receiver replace the courier counter for trial givers.
+    pub trial_mode: bool,
+    /// Trial jobs that ended since the flow last looked (job, how it ended).
+    pub trial_ended: Vec<(JobId, JobState)>,
+    /// The starter-ship trial runs (#375): its helm is lent without the flight licence and the
+    /// older jobs (courier, school, wholesale) are not part of it. Never saved: the licence track
+    /// stays as it was, so no save carries a licence out of the trial.
+    pub starter_trial: bool,
+    /// The Kackfass delivery variant of the starter trial (#384): its one trial order is the
+    /// exception to "no jobs in the starter trial", and its cases are the apron's, not new ones.
+    pub delivery_trial: bool,
+    /// Legs of an accepted delivery order whose cases the trial still has to bind (#384).
+    pub trial_binds: Vec<TrialBind>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -129,6 +163,8 @@ pub struct Arrow {
     /// Turn from where the player looks to the target, degrees, + to the left, on the ground.
     pub bearing_deg: f64,
     pub dist_m: f64,
+    /// The place's name as the player reads it.
+    pub name: String,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -176,7 +212,7 @@ impl Gameplay {
         }
         let progress = Progress::new(&kernel);
         let jobs = Jobs::default();
-        let mut g = Gameplay { kernel, jobs_content, text, picker: Picker::new(NEW_GAME_SEED), notices: NoticeQueue::default(), shown: Vec::new(), progress, jobs, dedup: Dedup::default(), seq: 0, next_crate: 1, pads: Vec::new(), pads_for: None, queue: Vec::new(), log: Vec::new(), readout: String::new(), clock: 0.0, panel: None, tracked: None, briefings: Default::default(), abandon_asked: None, arrow: None, seed: NEW_GAME_SEED, save_wanted: false };
+        let mut g = Gameplay { kernel, jobs_content, text, picker: Picker::new(NEW_GAME_SEED), notices: NoticeQueue::default(), shown: Vec::new(), progress, jobs, dedup: Dedup::default(), seq: 0, next_crate: 1, pads: Vec::new(), pads_for: None, queue: Vec::new(), log: Vec::new(), readout: String::new(), clock: 0.0, panel: None, tracked: None, briefings: Default::default(), abandon_asked: None, arrow: None, nav_hidden: false, seed: NEW_GAME_SEED, save_wanted: false, trial_mode: false, trial_ended: Vec::new(), starter_trial: false, delivery_trial: false, trial_binds: Vec::new() };
         g.refresh_offers();
         g
     }
@@ -210,8 +246,55 @@ impl Gameplay {
         self.abandon_asked = None;
         self.save_wanted = false;
         self.note("loaded the save".into());
+        // A save from a normal start lacks the flag; the trial run needs it for its desk.
+        if self.trial_mode {
+            self.raise_trial_flag();
+        }
+        if self.starter_trial {
+            self.leave_out_older_jobs();
+        }
         self.refresh_offers();
         Ok(())
+    }
+
+    /// The starter-ship trial (#375) lends its one ship: the helm needs no licence and no exam,
+    /// and the older jobs are neither offered nor carried in from a returning trial save (an
+    /// earlier build offered them here; their counters and cues led away from the ship).
+    pub fn enter_starter_trial(&mut self) {
+        self.starter_trial = true;
+        self.leave_out_older_jobs();
+    }
+
+    fn leave_out_older_jobs(&mut self) {
+        let n = self.jobs.all().count();
+        if n > 0 {
+            self.jobs = Jobs::default();
+            self.tracked = None;
+            self.briefings.clear();
+            self.note(format!("starter trial: {n} older jobs left out"));
+        }
+    }
+
+    /// The trial's content (giver `drip_dispatch`, template `relay_instrument`) is offered only while this flag is raised;
+    /// a normal start never raises it.
+    pub fn enter_trial(&mut self) {
+        self.trial_mode = true;
+        self.raise_trial_flag();
+        self.refresh_offers();
+    }
+
+    /// The delivery variant of the starter trial (#384): its desk takes the one order whose
+    /// template is gated on [`DELIVERY_FLAG`]. Call after [`Self::enter_starter_trial`].
+    pub fn enter_delivery_trial(&mut self) {
+        self.delivery_trial = true;
+        self.enter_trial();
+    }
+
+    fn raise_trial_flag(&mut self) {
+        let flag = if self.delivery_trial { DELIVERY_FLAG } else { TRIAL_FLAG };
+        let ev = Event::new(HOST, 0, WorldEvent::FlagRaised { flag: gameplay_core::Flag::new(flag) });
+        // Raising a flag cannot be refused.
+        let _ = self.progress.apply(&self.kernel, &ev);
     }
 
     /// One above every crate id the jobs know (a save without a world section).
@@ -244,11 +327,18 @@ impl Gameplay {
 
     /// active, and none for a once-only job that was completed. (No board yet.)
     pub fn refresh_offers(&mut self) {
-        let ids: Vec<_> = self.jobs_content.templates.values().filter(|t| t.record.giver.is_some()).map(|t| t.record.id.clone()).collect();
+        // The starter trial offers nothing, except its delivery variant's trial order (#384).
+        if self.starter_trial && !self.delivery_trial {
+            return;
+        }
+        let only_trial = self.starter_trial;
+        let ids: Vec<_> = self.jobs_content.templates.values().filter(|t| t.record.giver.is_some() && (!only_trial || t.record.trial_pay.is_some())).map(|t| t.record.id.clone()).collect();
         for id in ids {
             let t = &self.jobs_content.templates[&id].record;
             let open = self.jobs.all().any(|j| j.template == id && matches!(j.state, JobState::Offered | JobState::Active));
-            let done = t.once_only && self.progress.has_flag(&gameplay_core::Flag::new(format!("job_completed:{id}")));
+            // A trial template whose condition does not hold (a normal start) makes no job at all.
+            let closed = t.trial_pay.is_some() && t.available.as_ref().is_some_and(|c| !c.holds(&self.kernel, &self.progress, Some(HOST)));
+            let done = closed || t.once_only && self.progress.has_flag(&gameplay_core::Flag::new(format!("job_completed:{id}")));
             if !open && !done {
                 let t = t.clone();
                 self.jobs.offer_fixed(&t);
@@ -258,10 +348,28 @@ impl Gameplay {
 
     pub fn counter_at(&self, p: DVec3) -> Option<GiverId> {
         let pad = self.pad_at(p)?;
-        self.jobs_content.givers.values().find(|g| g.record.location == pad.location).map(|g| g.record.id.clone())
+        // The trial's giver has its own desk, so the counter at a shared pad is always the other giver (deterministic).
+        self.jobs_content.givers.values().find(|g| g.record.location == pad.location && !self.is_trial_giver(&g.record.id)).map(|g| g.record.id.clone())
+    }
+
+    /// Whether a job comes from a template that pays by the trial rule.
+    pub fn is_trial_job(&self, job: JobId) -> bool {
+        self.trial_pay(job).is_some()
+    }
+
+    pub fn trial_pay(&self, job: JobId) -> Option<&jobs_core::TrialPay> {
+        self.jobs.get(job).and_then(|j| self.jobs_content.templates.get(&j.template)).and_then(|t| t.record.trial_pay.as_ref())
+    }
+
+    /// The giver of a trial template: in the trial its desk takes the offers, not the counter panel.
+    fn is_trial_giver(&self, giver: &GiverId) -> bool {
+        self.jobs_content.templates.values().any(|t| t.record.trial_pay.is_some() && t.record.giver.as_ref() == Some(giver))
     }
 
     pub fn offers_of(&self, giver: &GiverId) -> Vec<JobId> {
+        if self.trial_mode && self.is_trial_giver(giver) {
+            return Vec::new();
+        }
         let Some(g) = self.jobs_content.givers.get(giver) else { return Vec::new() };
         if g.record.available.as_ref().is_some_and(|c| !c.holds(&self.kernel, &self.progress, Some(HOST))) {
             return Vec::new();
@@ -302,10 +410,12 @@ impl Gameplay {
         self.panel = Some(Panel { giver, page: 0 });
     }
 
-    /// its exam (the exam lends the ship). Without any such licence in the data, always.
+    /// its exam (the exam lends the ship). Without any such licence in the data, always; in the
+    /// starter-ship trial, which lends its ship, always.
     pub fn may_pilot(&self, who: ClientId) -> bool {
         let needed = self.jobs_content.licences_allowing("pilot_ship");
-        needed.is_empty()
+        self.starter_trial
+            || needed.is_empty()
             || needed.iter().any(|l| {
                 self.progress.value(&self.kernel, &l.track, Some(who)).is_some_and(|v| v >= 1) || self.jobs.active().any(|j| j.accepted_by == Some(who) && j.template == l.exam)
             })
@@ -324,12 +434,16 @@ impl Gameplay {
         self.tracked = self.jobs.active().next().map(|j| j.id);
     }
 
+    /// With several active jobs T steps to the next; with one (or none) it hides and shows the
+    /// navigation cue, since there is nothing else to step to.
     pub fn track_next(&mut self) {
         let active: Vec<JobId> = self.jobs.active().map(|j| j.id).collect();
-        if active.is_empty() {
-            self.tracked = None;
+        if active.len() <= 1 {
+            self.tracked = active.first().copied();
+            self.nav_hidden = !self.nav_hidden;
             return;
         }
+        self.nav_hidden = false;
         let at = self.tracked.and_then(|t| active.iter().position(|j| *j == t));
         self.tracked = Some(active[at.map_or(0, |i| (i + 1) % active.len())]);
     }
@@ -461,7 +575,8 @@ pub fn update_pads(planet: Res<PlanetRes>, mut gp: ResMut<Gameplay>) {
     gp.pads_for = Some(planet.id);
 }
 
-pub fn watch_pads(mut gp: ResMut<Gameplay>, grab: Res<Grab>, mut crates: Query<(Entity, &Crate, &mut Goods)>) {
+// Trial cases are handed in at the receiver, never by resting on a pad.
+pub fn watch_pads(mut gp: ResMut<Gameplay>, grab: Res<Grab>, mut crates: Query<(Entity, &Crate, &mut Goods), Without<crate::home_run::flow::TrialCase>>) {
     let held = grab.held.as_ref().map(|h| h.crate_e);
     let mut events = Vec::new();
     for (e, c, mut g) in &mut crates {
@@ -489,7 +604,9 @@ pub fn watch_pads(mut gp: ResMut<Gameplay>, grab: Res<Grab>, mut crates: Query<(
     }
 }
 
-pub fn gameplay_step(mut commands: Commands, time: Res<Time>, table: Res<Crates>, mut actions: ResMut<crate::controls::Actions>, mut gp: ResMut<Gameplay>, goods: Query<(Entity, &Goods)>) {
+#[allow(clippy::too_many_arguments)]
+pub fn gameplay_step(mut commands: Commands, time: Res<Time>, table: Res<Crates>, mut actions: ResMut<crate::controls::Actions>, mut gp: ResMut<Gameplay>, goods: Query<(Entity, &Goods)>, port: Option<Res<crate::home_run::port::PortWorld>>, planet: Res<PlanetRes>, tuning: Res<crate::tuning::Tuning>) {
+    let env = port.as_deref().map(|port| crate::home_run::flow::SpawnEnv { port, planet: &planet, cfg: &tuning.grab });
     gp.clock += time.delta_secs_f64();
     let dt = time.delta_secs_f64();
     if actions.take_tap(crate::controls::Tap::SkipNotices) {
@@ -533,7 +650,7 @@ pub fn gameplay_step(mut commands: Commands, time: Res<Time>, table: Res<Crates>
             };
             g.save_wanted |= !outcomes.is_empty();
             for o in outcomes {
-                carry_out(&mut commands, &table, g, &goods, o);
+                carry_out(&mut commands, &table, g, &goods, env.as_ref(), o);
             }
         }
     }
@@ -542,9 +659,25 @@ pub fn gameplay_step(mut commands: Commands, time: Res<Time>, table: Res<Crates>
     gp.pace_notices(dt);
 }
 
-fn carry_out(commands: &mut Commands, table: &Crates, gp: &mut Gameplay, goods: &Query<(Entity, &Goods)>, o: Outcome) {
+fn carry_out(commands: &mut Commands, table: &Crates, gp: &mut Gameplay, goods: &Query<(Entity, &Goods)>, env: Option<&crate::home_run::flow::SpawnEnv>, o: Outcome) {
     match o {
         Outcome::SpawnCrates { job, leg, commodity, count, at } => {
+            // The trial's cases stand at the port's pickup spots, not on the pad.
+            // The delivery variant's cases already stand on the apron: bind them (#384).
+            if gp.delivery_trial && gp.is_trial_job(job) {
+                let ids: Vec<CrateId> = (0..count).map(|_| { let id = CrateId(gp.next_crate); gp.next_crate += 1; id }).collect();
+                let fragile = gp.trial_pay(job).is_some_and(|tp| tp.is_fragile(&commodity));
+                gp.trial_binds.push(TrialBind { job, leg, commodity, fragile, ids: ids.clone() });
+                gp.push_job(HOST, JobEvent::CratesSpawned { job, leg, crates: ids });
+                return;
+            }
+            if gp.trial_mode && gp.is_trial_job(job) && let Some(env) = env {
+                let ids: Vec<CrateId> = (0..count).map(|_| { let id = CrateId(gp.next_crate); gp.next_crate += 1; id }).collect();
+                let fragile = gp.trial_pay(job).is_some_and(|tp| tp.is_fragile(&commodity));
+                crate::home_run::flow::spawn_leg(commands, &table.0, env, job, leg, &commodity, fragile, &ids);
+                gp.push_job(HOST, JobEvent::CratesSpawned { job, leg, crates: ids });
+                return;
+            }
             let Some(pad) = gp.pad_of(&at).cloned() else {
                 gp.note(format!("no pad for {at} on this planet: the crates of job {} wait", job.0));
                 return;
@@ -572,7 +705,10 @@ fn carry_out(commands: &mut Commands, table: &Crates, gp: &mut Gameplay, goods: 
                 }
             }
         }
-        Outcome::Ended { job, .. } => {
+        Outcome::Ended { job, state, .. } => {
+            if gp.trial_mode && gp.is_trial_job(job) {
+                gp.trial_ended.push((job, state));
+            }
             for (e, g) in goods {
                 if g.job == job {
                     commands.entity(e).remove::<Goods>();
@@ -613,10 +749,13 @@ pub fn update_readout(
     players: Query<&crate::walker::Player>,
     ships: Query<(&avian3d::prelude::Position, &avian3d::prelude::Rotation), With<crate::ship::Ship>>,
     planet: Res<PlanetRes>,
+    trial: Option<Res<crate::home_run::Port>>,
+    relay: Option<Res<crate::home_run::relay::RelayWorld>>,
 ) {
+    // Seated, the compass shows the bow, so the cue is measured from the bow as well.
     let view = players.single().ok().zip(ships.iter().next()).map(|(pl, (p, r))| {
         let f = crate::walker::ship_frame(p, r);
-        (pl.world_pos(f), pl.world_look(f))
+        (pl.world_pos(f), if pl.seated { r.0 * DVec3::NEG_Z } else { pl.world_look(f) })
     });
     let point = |gp: &Gameplay, l: &LocationId| -> Option<String> {
         let (pos, look) = view?;
@@ -624,12 +763,44 @@ pub fn update_readout(
         let name = gp.kernel.locations.get(l).map(|r| gp.text(&r.record.name))?;
         Some(pointer(&name, pos, look, pad.centre, planet.up(pos)))
     };
-    let arrow = gp.tracked.and_then(|t| gp.jobs.get(t)).filter(|j| j.state == JobState::Active).and_then(jobs_core::map::next_stop).and_then(|(target, stop)| {
+    let name_of = |gp: &Gameplay, l: &LocationId| gp.kernel.locations.get(l).map(|r| gp.text(&r.record.name)).unwrap_or_default();
+    let mut arrow = gp.tracked.and_then(|t| gp.jobs.get(t)).filter(|j| j.state == JobState::Active).and_then(|j| {
+        let (target, stop) = jobs_core::map::next_stop(j)?;
+        // The trial's cases stand in plain sight at the port, so once they exist the cue leads to the relay, not to the pickup stop.
+        let cases_out = gp.trial_mode && gp.is_trial_job(j.id) && j.legs.iter().all(|l| !l.crates.is_empty());
+        match (cases_out, stop) {
+            (true, jobs_core::map::Stop::Pickup) => j.legs.iter().find(|l| !l.resolved()).map(|l| (l.to.clone(), jobs_core::map::Stop::Dropoff)),
+            _ => Some((target, stop)),
+        }
+    }).and_then(|(target, stop)| {
         let (pos, look) = view?;
         let pad = gp.pad_of(&target)?;
-        let (bearing_deg, dist_m) = bearing(pos, look, pad.centre, planet.up(pos));
-        Some(Arrow { target, stop, bearing_deg, dist_m })
+        // The relay's pad is broad; the trial hands in at the receiver, so the cue ends there.
+        let aim = match (&relay, stop, gp.trial_mode && gp.tracked.is_some_and(|t| gp.is_trial_job(t))) {
+            (Some(rw), jobs_core::map::Stop::Dropoff, true) => rw.receiver.pos,
+            _ => pad.centre,
+        };
+        let (bearing_deg, dist_m) = bearing(pos, look, aim, planet.up(pos));
+        let name = name_of(&gp, &target);
+        Some(Arrow { target, stop, bearing_deg, dist_m, name })
     });
+    // After the receipt the trial points home; the jobs model has no return stop.
+    if arrow.is_none()
+        && trial.is_some()
+        && gp.jobs.active().next().is_none()
+        && gp.jobs.all().any(|j| j.state == JobState::Completed)
+        && let Some((pos, look)) = view
+        && let home = LocationId::new(crate::home_run::PORT_PLACE)
+        && let Some(pad) = gp.pad_of(&home)
+    {
+        let (bearing_deg, dist_m) = bearing(pos, look, pad.centre, planet.up(pos));
+        if dist_m > TRIAL_HOME_CUE_M {
+            arrow = Some(Arrow { target: home.clone(), stop: jobs_core::map::Stop::Dropoff, bearing_deg, dist_m, name: name_of(&gp, &home) });
+        }
+    }
+    if gp.nav_hidden {
+        arrow = None;
+    }
     gp.arrow = arrow;
     let money = gp.progress.wallet();
     let mut s = format!("{money} {}", gp.text(&TextKey::new("track.wallet.name")));
@@ -638,6 +809,10 @@ pub fn update_readout(
         s += &format!("   {xp} {}", gp.text(&TextKey::new("track.freight_xp.name")));
     }
     for j in gp.jobs.active() {
+        // In the trial the HUD and the desk screen tell the job; the debug row stays silent.
+        if gp.trial_mode && gp.is_trial_job(j.id) {
+            continue;
+        }
         let Some(t) = gp.jobs_content.templates.get(&j.template) else { continue };
         let to = j.legs.first().map(|l| gp.kernel.locations.get(&l.to).map(|r| gp.text(&r.record.name)).unwrap_or_default()).unwrap_or_default();
         s += &format!("\n{}: {}/{} delivered to {to}", gp.text(&t.record.title), j.delivered(), j.asked());
@@ -690,7 +865,7 @@ fn update_panel(mut gp: ResMut<Gameplay>, bindings: Res<crate::controls::Binding
 #[derive(Resource, Default)]
 pub struct PadRings(Option<warp_core::PlanetId>);
 
-fn update_pad_rings(mut commands: Commands, planet: Res<PlanetRes>, gp: Res<Gameplay>, mut rings: ResMut<PadRings>, mut meshes: ResMut<Assets<Mesh>>, mut mats: ResMut<Assets<StandardMaterial>>, assets: Res<AssetServer>) {
+fn update_pad_rings(mut commands: Commands, trial: Option<Res<crate::home_run::Port>>, planet: Res<PlanetRes>, gp: Res<Gameplay>, mut rings: ResMut<PadRings>, mut meshes: ResMut<Assets<Mesh>>, mut mats: ResMut<Assets<StandardMaterial>>, assets: Res<AssetServer>) {
     if rings.0 == Some(planet.id) || gp.pads_for != Some(planet.id) {
         return;
     }
@@ -698,6 +873,11 @@ fn update_pad_rings(mut commands: Commands, planet: Res<PlanetRes>, gp: Res<Game
     let mat = mats.add(StandardMaterial { base_color: Color::srgb(1.0, 0.85, 0.3), emissive: LinearRgba::rgb(4.0, 2.6, 0.6), ..default() });
     let pad_model = assets.load(GltfAssetLabel::Scene(0).from_asset("props/landing_pad.glb"));
     for p in &gp.pads {
+        // The trial's port art has its own pad paint; the pad stays for the rules, only the ring goes.
+        let at_port = gp.kernel.locations.get(&p.location).is_some_and(|l| l.record.place.as_str() == crate::home_run::PORT_PLACE);
+        if trial.is_some() && at_port {
+            continue;
+        }
         // The disc's deck is 0.4 m up; sink it so the deck sits just above the flattened ground.
         commands.spawn((
             WorldAssetRoot(pad_model.clone()),

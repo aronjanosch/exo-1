@@ -19,12 +19,14 @@ pub mod gameplay;
 pub mod hand_lamp;
 pub mod grab;
 pub mod help;
+pub mod home_run;
 pub mod hot_reload;
 pub mod hud;
 pub mod interact;
 pub mod interior;
 pub mod container_window;
 pub mod items;
+pub mod living_ship;
 pub mod look;
 pub mod map;
 pub mod named_material;
@@ -45,6 +47,7 @@ pub mod repair;
 pub mod rescue;
 pub mod public_status;
 pub mod repair_hud;
+pub mod restraint;
 pub mod ring;
 pub mod savefile;
 pub mod scatter;
@@ -56,6 +59,7 @@ pub mod ship;
 pub mod terrain;
 pub mod terrain_material;
 pub mod ship_showcase;
+pub mod starter_ship;
 pub mod town;
 pub mod tuning;
 pub mod ui_theme;
@@ -110,13 +114,18 @@ pub struct Options {
     /// Headless run paced at 60 physics ticks per wall second (network runs).
     pub realtime: bool,
     pub all_planets: bool,
-    /// `--spike-ms=`: frames slower than this print a `spike:` line.
+    /// `--spike-ms=<ms>`: frames slower than this count as spikes (console lines coalesced, `frame_cost`).
     pub spike_ms: f64,
+    /// `--frame-meter`: the frame meter (`frame_meter` key) is on from the start.
+    pub frame_meter: bool,
     pub mute: bool,
     pub net: Option<net_live::NetConfig>,
     pub perf: Option<perf::PerfOptions>,
     pub tuning_dir: Option<PathBuf>,
     pub settings_dir: Option<PathBuf>,
+    /// `--profile=<dir>`: a player's saves (`<dir>/saves`) and settings (`<dir>/settings`) live
+    /// there instead of beside the game, e.g. an empty profile for a playtest (#375).
+    pub profile: Option<PathBuf>,
     pub force_menu: bool,
     /// `--swap-rounds=<n>`: planet swaps by warp in the `swap` scenario (default and least 3).
     pub swap_rounds: usize,
@@ -125,6 +134,16 @@ pub struct Options {
     pub showcase: bool,
     pub system_seed: Option<u64>,
     pub system_kind: campaign_core::SystemKind,
+    /// `--trial=<name>`: a playable trial with its own plugin (`home_run`).
+    pub trial: Option<String>,
+    /// Opt-in Living Ship trial mode (#358); `None` keeps all normal starts unchanged.
+    pub living_ship: Option<living_ship::LivingShipMode>,
+    /// `--airborne`: the starter-ship trial starts hovering with the player in the seat.
+    pub airborne: bool,
+    /// `--handling=stock|freighter`: the starter-ship trial's handling profile (#381, A/B).
+    pub handling: starter_ship::handling::Handling,
+    /// `--delivery`: the starter-ship trial's opt-in delivery variant (#384).
+    pub delivery: bool,
 }
 
 impl Default for Options {
@@ -147,11 +166,13 @@ impl Default for Options {
             realtime: false,
             all_planets: false,
             spike_ms: frame_cost::DEFAULT_THRESHOLD_MS,
+            frame_meter: false,
             mute: false,
             net: None,
             perf: None,
             tuning_dir: None,
             settings_dir: None,
+            profile: None,
             force_menu: false,
             swap_rounds: 3,
             dev_area: false,
@@ -159,6 +180,11 @@ impl Default for Options {
             showcase: false,
             system_seed: None,
             system_kind: campaign_core::SystemKind::Normal,
+            trial: None,
+            living_ship: None,
+            airborne: false,
+            handling: Default::default(),
+            delivery: false,
         }
     }
 }
@@ -178,6 +204,8 @@ impl Options {
                 "--hidden" => o.hidden = true,
                 "--no-vsync" => o.no_vsync = true,
                 "--mute" => o.mute = true,
+                "--spike-ms" => o.spike_ms = v.parse().expect("spike-ms: milliseconds"),
+                "--frame-meter" => o.frame_meter = true,
                 "--radius" => o.radius = Some(v.parse().expect("radius")),
                 "--start" => o.start = Some(v.to_string()),
                 "--atmosphere" => o.atmosphere = Some(v.parse().expect("atmosphere")),
@@ -185,6 +213,7 @@ impl Options {
                 "--record" => o.record = Some(PathBuf::from(v)),
                 "--tuning-dir" => o.tuning_dir = Some(PathBuf::from(v)),
                 "--settings-dir" => o.settings_dir = Some(PathBuf::from(v)),
+                "--profile" => o.profile = Some(PathBuf::from(v)),
                 "--menu" => o.force_menu = true,
                 "--perf" => o.perf = Some(o.perf.take().unwrap_or_default()),
                 "--system-seed" => o.system_seed = Some(v.parse().expect("system-seed")),
@@ -196,16 +225,69 @@ impl Options {
                         _ => panic!("--system-kind: harbour, normal or hostile, not '{v}'"),
                     }
                 }
+                "--trial" => {
+                    if v != home_run::TRIAL && v != starter_ship::TRIAL {
+                        panic!("--trial: unknown trial '{v}' (known: {}, {})", home_run::TRIAL, starter_ship::TRIAL);
+                    }
+                    if o.trial.as_deref().is_some_and(|t| t != v) {
+                        panic!("--trial: one trial per run, not '{}' and '{v}'", o.trial.as_deref().unwrap_or(""));
+                    }
+                    o.trial = Some(v.to_string());
+                }
+                "--airborne" => o.airborne = true,
+                "--handling" => o.handling = starter_ship::handling::Handling::parse(v).unwrap_or_else(|| panic!("--handling: stock or freighter, not '{v}'")),
+                "--delivery" => o.delivery = true,
                 "--perf-baseline" => o.perf.get_or_insert_default().baseline = PathBuf::from(v),
                 "--perf-save-baseline" => o.perf.get_or_insert_default().save_baseline = true,
                 "--perf-tolerance" => o.perf.get_or_insert_default().tolerance = v.parse().expect("perf-tolerance"),
                 "--perf-slow" => o.perf.get_or_insert_default().slow_ms = v.parse().expect("perf-slow"),
+                "--living-ship" => {
+                    o.living_ship = Some(
+                        living_ship::LivingShipMode::parse(v)
+                            .unwrap_or_else(|| panic!("--living-ship: calm, stalled, fire, playback or ab_flight, not '{v}'")),
+                    );
+                }
                 _ => panic!("unknown argument {a}"),
             }
         }
         o.net = net_live::NetConfig::parse(&net_args);
+        if let Some(p) = &o.profile && o.settings_dir.is_none() {
+            o.settings_dir = Some(p.join("settings"));
+        }
         if matches!(o.scenario.as_deref(), Some("dev_area" | "displays" | "items" | "health")) && o.start.is_none() {
             o.start = Some(dev_area::PLACE.into());
+        }
+        if o.trial.as_deref() == Some(home_run::TRIAL) && o.start.is_none() {
+            o.start = Some(home_run::PORT_PLACE.into());
+        }
+        // The trial's own scenarios bring the trial with them.
+        if o.scenario.as_deref().is_some_and(|n| n.starts_with(starter_ship::TRIAL)) && o.trial.is_none() {
+            o.trial = Some(starter_ship::TRIAL.into());
+        }
+        o.delivery |= o.scenario.as_deref().is_some_and(|n| n.starts_with("starter_ship_delivery"));
+        if o.delivery && o.trial.as_deref() != Some(starter_ship::TRIAL) {
+            panic!("--delivery: only with --trial={}", starter_ship::TRIAL);
+        }
+        if o.airborne && o.trial.as_deref() != Some(starter_ship::TRIAL) {
+            panic!("--airborne: only with --trial={}", starter_ship::TRIAL);
+        }
+        if o.handling != Default::default() && o.trial.as_deref() != Some(starter_ship::TRIAL) {
+            panic!("--handling: only with --trial={}", starter_ship::TRIAL);
+        }
+        if o.trial.as_deref() == Some(starter_ship::TRIAL) {
+            if o.living_ship.is_some() || o.start.is_some() {
+                panic!("--trial={}: starts on its own plot; drop --living-ship and --start", starter_ship::TRIAL);
+            }
+            // The plot at the pole (`start_plot`): no dev area, no showcase beside the ship.
+            o.start = None;
+        }
+        if o.living_ship.is_some()
+            || o.scenario.as_deref().is_some_and(|s| s.starts_with("living_ship"))
+        {
+            if o.start.is_none() {
+                o.start = Some(dev_area::PLACE.into());
+            }
+            o.warm_reactor = true;
         }
         if let Some(p) = &mut o.perf {
             // Under vsync a frame takes the display's period, not the game's time.
@@ -223,7 +305,7 @@ impl Options {
             }
         }
         // A run without a scenario starts on the dev area, with its reactor warm and the ship models beside it.
-        if o.scenario.is_none() && o.start.is_none() {
+        if o.scenario.is_none() && o.start.is_none() && o.trial.as_deref() != Some(starter_ship::TRIAL) {
             o.start = Some(dev_area::PLACE.into());
             o.warm_reactor = true;
             o.showcase = true;
@@ -237,7 +319,22 @@ impl Options {
         self.dev_area || self.start.as_deref() == Some(dev_area::PLACE)
     }
     pub fn menu(&self) -> bool {
-        !self.headless && (self.force_menu || self.scenario.is_none() && self.net.is_none())
+        !self.headless && (self.force_menu || self.scenario.is_none() && self.net.is_none() && self.living_ship.is_none())
+    }
+    pub fn living_ship_active(&self) -> Option<living_ship::LivingShipMode> {
+        self.living_ship.or_else(|| {
+            let name = self.scenario.as_deref()?;
+            if name.starts_with("living_ship") && name != "living_ship_perf_base" {
+                Some(match name {
+                    "living_ship_stalled" => living_ship::LivingShipMode::Stalled,
+                    "living_ship_fire" => living_ship::LivingShipMode::Fire,
+                    "living_ship_playback" | "living_ship_motion" => living_ship::LivingShipMode::Playback,
+                    _ => living_ship::LivingShipMode::Calm,
+                })
+            } else {
+                None
+            }
+        })
     }
 }
 
@@ -267,6 +364,21 @@ pub fn content_files(sub: &str) -> Vec<content_core::File> {
     out
 }
 
+/// Where this run keeps its save. Players keep `saves/`; scripted and headless runs keep theirs in
+/// the output. A trial gets a subfolder of its own: it raises content flags that must never be
+/// loaded into a normal game, nor a normal save into the trial.
+pub fn save_dir(o: &Options, player_run: bool) -> std::path::PathBuf {
+    let base = match &o.profile {
+        _ if !player_run => o.out_dir.join("saves"),
+        Some(p) => p.join("saves"),
+        None => savefile::SaveDir::default_dir(),
+    };
+    match o.trial.as_deref() {
+        Some(t) => base.join(format!("trial-{t}{}", if o.delivery { "-delivery" } else { "" })),
+        None => base,
+    }
+}
+
 pub fn build_app(o: &Options) -> App {
     let mut app = App::new();
     if o.headless {
@@ -279,8 +391,8 @@ pub fn build_app(o: &Options) -> App {
         // Each update is exactly one physics tick, independent of wall time.
         app.insert_resource(TimeUpdateStrategy::ManualDuration(TICK));
     } else {
-        app.add_plugins(DefaultPlugins.set(bevy::asset::AssetPlugin { file_path: content_dir(), ..default() }).set(bevy::app::TaskPoolPlugin { task_pool_options: terrain::task_pools() }).set(WindowPlugin {
-            primary_window: Some(Window { title: "EXO-1".into(), resolution: (1600u32, 900u32).into(), visible: !o.hidden,
+        app.add_plugins(DefaultPlugins.set(bevy::log::LogPlugin { custom_layer: frame_cost::log_layer, ..default() }).set(bevy::asset::AssetPlugin { file_path: content_dir(), ..default() }).set(bevy::app::TaskPoolPlugin { task_pool_options: terrain::task_pools() }).set(WindowPlugin {
+            primary_window: Some(Window { title: "EXO-1".into(), resolution: window_size().into(), visible: !o.hidden,
                 present_mode: if o.no_vsync { bevy::window::PresentMode::AutoNoVsync } else { bevy::window::PresentMode::AutoVsync },
                 ..default()
             }),
@@ -387,6 +499,7 @@ pub fn build_app(o: &Options) -> App {
     }
 
     app.insert_resource(frame_cost::FrameSpikes::with_threshold(o.spike_ms));
+    app.insert_resource(frame_cost::FrameReport::for_run(o)).insert_resource(frame_cost::FrameMeterOn(o.frame_meter));
     app.add_plugins(frame_cost::plugin);
     app.add_plugins(controls_kit::plugin);
     app.add_plugins((phases::plugin, hot_reload::plugin(o.tuning_dir.clone().unwrap_or_else(hot_reload::HotReload::source_dir)), origin::plugin, daynight::plugin, ring::plugin));
@@ -400,24 +513,44 @@ pub fn build_app(o: &Options) -> App {
     if o.dev_area() {
         app.add_plugins(dev_area::plugin);
     }
+    if o.trial.as_deref() == Some(home_run::TRIAL) {
+        app.add_plugins(home_run::HomeRunPlugin);
+    }
+    let starter = o.trial.as_deref() == Some(starter_ship::TRIAL);
+    if starter {
+        app.insert_resource(o.handling);
+        app.add_plugins(starter_ship::StarterShipPlugin { airborne: o.airborne, heading_deg: starter_ship::scenario_heading(o.scenario.as_deref()), delivery: o.delivery });
+    }
+    if let Some(ls_mode) = o.living_ship_active() {
+        let src = if o.scenario.is_some() {
+            living_ship::InputSource::ScriptedControls
+        } else {
+            living_ship::InputSource::Interactive
+        };
+        app.insert_resource(living_ship::LivingShipTrial::new(ls_mode, src));
+        app.add_plugins(living_ship::plugin);
+    }
     // The save belongs to players: scripted and headless runs keep theirs in the output
     let player_run = o.scenario.is_none() && !o.headless;
     // The dev area starts a fresh ship every run: an autosave would bring back the last run's state
-    // (an empty coolant tank, a broken pump), not the ready ship the playtest starts from.
+    // (an empty coolant tank, a broken pump), not the ready ship the playtest starts from. A trial
+    // keeps its own save folder (`save_dir`).
     let load_save = player_run && o.start.as_deref() != Some(dev_area::PLACE);
-    savefile::plugin(&mut app, if player_run { savefile::SaveDir::default_dir() } else { o.out_dir.join("saves") }, load_save);
+    savefile::plugin(&mut app, save_dir(o, player_run), load_save);
     app.add_plugins((flight_events::plugin, map::plugin, help::plugin, dev::plugin));
     // Scenarios start with the licences earned (their pilots are not the examinees), except the
-    // one about the licence itself and the dev menu's, which grants them.
-    if o.scenario.as_deref().is_some_and(|n| n != "licence" && n != "dev-menu") {
+    // one about the licence itself, the dev menu's, which grants them, and the starter trial's
+    // access run, which takes the player's path (#375).
+    if o.scenario.as_deref().is_some_and(|n| n != "licence" && n != "dev-menu" && n != "starter_ship_access") {
         app.add_systems(Startup, gameplay::grant_starting_licences);
     }
     if let Some(name) = &o.scenario {
         app.add_plugins(scenario::plugin(name, o.headless));
     }
-    let test_crates = o.scenario.is_none() || o.scenario.as_deref() == Some("full");
+    let test_crates = (o.scenario.is_none() || o.scenario.as_deref() == Some("full")) && !starter;
     let dev_area_start = o.start.as_deref() == Some(dev_area::PLACE);
-    app.add_systems(Startup, move |mut commands: Commands, planet: Res<env::PlanetRes>, tuning: Res<tuning::Tuning>, off: Res<SpawnOffset>, crates: Res<cargo::Crates>| {
+    // The starter-ship trial spawns its own ship, player and cases (`starter_ship::spawn`).
+    if !starter { app.add_systems(Startup, move |mut commands: Commands, planet: Res<env::PlanetRes>, tuning: Res<tuning::Tuning>, off: Res<SpawnOffset>, crates: Res<cargo::Crates>| {
         // In the dev area the walker starts inside the mini ship; the flight ship parks on the pad.
         let walker_up = if dev_area_start { dev_area::spawn_up(&planet).unwrap_or(start_up) } else { start_up };
         walker::spawn_player_at(&mut commands, &planet, &tuning.walker, walker_up, off.0);
@@ -426,13 +559,22 @@ pub fn build_app(o: &Options) -> App {
             let t = &crates.0;
             commands.spawn(cargo::crate_bundle(t, "small", Some(ship), cargo::cabin_floor_pos(t, "small", 1.2, 1.5), DVec3::NEG_Z));
         }
-    });
+    }); }
     if !o.headless {
         app.add_plugins((view::plugin, controls::window_plugin, settings::window_plugin, terrain::plugin, daynight::window_plugin, interior::window_plugin, grab::window_plugin, cargo::window_plugin, ore_tub::window_plugin));
         app.add_plugins((audio::plugin, scatter::plugin, terrain_material::plugin, sky::plugin, sites::plugin, town::window_plugin, named_material::window_plugin, gameplay::window_plugin, notices::window_plugin, map::window_plugin, help::window_plugin, dev::window_plugin));
         app.add_plugins((displays::window_plugin, items::window_plugin, container_window::window_plugin, crew_hud::window_plugin, items_net::window_plugin, health::window_plugin, repair_hud::window_plugin, effects::window_plugin, public_status::window_plugin, health_view::window_plugin, gameover::window_plugin, hand_lamp::window_plugin));
         if o.dev_area() {
             app.add_plugins(dev_area::window_plugin);
+        }
+        if o.trial.as_deref() == Some(home_run::TRIAL) {
+            app.add_plugins(home_run::window_plugin);
+        }
+        if starter {
+            app.add_plugins(starter_ship::window_plugin);
+        }
+        if o.living_ship_active().is_some() {
+            app.add_plugins(living_ship::window_plugin);
         }
         if o.menu() {
             app.add_plugins(menu::plugin);
@@ -444,7 +586,7 @@ pub fn build_app(o: &Options) -> App {
     } else if o.scenario.as_deref() == Some("swap") {
         app.init_asset::<StandardMaterial>().init_asset::<terrain_material::TerrainMaterial>().init_asset::<sky::WaterMaterial>();
         app.add_plugins(terrain::plugin);
-    } else if o.scenario.as_deref() == Some("planet-flight") {
+    } else if matches!(o.scenario.as_deref(), Some("planet-flight" | "home_run_flight")) {
         app.init_asset::<StandardMaterial>().init_asset::<terrain_material::TerrainMaterial>().init_asset::<sky::WaterMaterial>();
         app.init_asset::<bevy::world_serialization::WorldAsset>();
         app.add_plugins((terrain::plugin, scatter::plugin, sites::plugin));
@@ -454,7 +596,7 @@ pub fn build_app(o: &Options) -> App {
 
 #[cfg(test)]
 mod option_tests {
-    use super::Options;
+    use super::{save_dir, Options};
 
     fn parse(list: &[&str]) -> Options {
         Options::from_args(list.iter().map(|s| s.to_string()))
@@ -471,6 +613,65 @@ mod option_tests {
     fn a_scenario_or_an_explicit_start_keeps_its_own_place() {
         assert_eq!(parse(&["--scenario=full"]).start, None);
         assert_eq!(parse(&["--start=drip_rock"]).start.as_deref(), Some("drip_rock"));
+    }
+
+    #[test]
+    fn a_trial_keeps_its_own_save_folder() {
+        // The trial raises a content flag that is saved; it must never reach a normal game's slot.
+        let normal = save_dir(&parse(&[]), true);
+        let trial = save_dir(&parse(&["--trial=home_run"]), true);
+        assert_ne!(normal, trial);
+        assert_eq!(trial, normal.join("trial-home_run"));
+        assert_eq!(save_dir(&parse(&["--trial=starter_ship", "--delivery"]), true), normal.join("trial-starter_ship-delivery"));
+        // A profile folder holds the player's saves and settings, the trial's in its subfolder.
+        let p = parse(&["--trial=starter_ship", "--profile=/x/empty"]);
+        assert_eq!(save_dir(&p, true), std::path::Path::new("/x/empty/saves/trial-starter_ship"));
+        assert_eq!(p.settings_dir.as_deref(), Some(std::path::Path::new("/x/empty/settings")));
+        let scripted_normal = save_dir(&parse(&["--scenario=full"]), false);
+        let scripted_trial = save_dir(&parse(&["--trial=home_run", "--scenario=home_run"]), false);
+        assert_ne!(scripted_normal, scripted_trial);
+    }
+
+    #[test]
+    fn the_home_run_trial_starts_on_its_port_place() {
+        let o = parse(&["--trial=home_run", "--scenario=home_run_look"]);
+        assert_eq!(o.start.as_deref(), Some("drip_rock"));
+        assert_eq!(parse(&["--trial=home_run", "--start=dev_area"]).start.as_deref(), Some("dev_area"));
+    }
+
+    #[test]
+    #[should_panic(expected = "unknown trial")]
+    fn an_unknown_trial_panics() {
+        parse(&["--trial=nope"]);
+    }
+
+    #[test]
+    fn the_starter_ship_trial_starts_on_the_pole_plot_without_the_dev_area() {
+        let o = parse(&["--trial=starter_ship"]);
+        assert_eq!(o.trial.as_deref(), Some("starter_ship"));
+        assert_eq!(o.start, None);
+        assert!(!o.dev_area() && !o.showcase && !o.airborne);
+        assert!(parse(&["--trial=starter_ship", "--airborne"]).airborne);
+        // Home Run keeps its own place.
+        assert_eq!(parse(&["--trial=home_run"]).start.as_deref(), Some("drip_rock"));
+    }
+
+    #[test]
+    #[should_panic(expected = "one trial per run")]
+    fn two_trials_panic() {
+        parse(&["--trial=home_run", "--trial=starter_ship"]);
+    }
+
+    #[test]
+    #[should_panic(expected = "only with --trial=starter_ship")]
+    fn airborne_without_the_trial_panics() {
+        parse(&["--airborne"]);
+    }
+
+    #[test]
+    #[should_panic(expected = "drop --living-ship")]
+    fn the_starter_ship_with_living_ship_panics() {
+        parse(&["--trial=starter_ship", "--living-ship=calm"]);
     }
 
     #[test]
@@ -492,4 +693,9 @@ mod option_tests {
     fn a_bad_system_kind_panics() {
         parse(&["--system-kind=tiny"]);
     }
+}
+
+/// Window size: 1600x900, or `EXO_WINDOW=WxH` for a smaller-screen review shot.
+fn window_size() -> (u32, u32) {
+    std::env::var("EXO_WINDOW").ok().and_then(|v| v.split_once('x').and_then(|(w, h)| Some((w.parse().ok()?, h.parse().ok()?)))).unwrap_or((1600, 900))
 }

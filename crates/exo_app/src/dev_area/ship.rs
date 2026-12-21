@@ -87,7 +87,14 @@ impl ReactorSim {
     }
 
     pub fn created(cfg: &Tuning, warm: bool) -> ReactorSim {
-        let mut room = EngineRoom::from_tuning(cfg, SEED);
+        let room = ReactorSim::fresh_room(cfg, SEED, warm);
+        ReactorSim { room, manual: false, injection: 0.0, converter: 0.0, alarmed: false, sent: None, since_send: f64::MAX, director: Director::new(&cfg.director, SEED), alarms: [RoomAlarm::new(cfg.alarm); ROOMS], clearing: false, bots: Bots::new(&cfg.bots) }
+    }
+
+    /// The ready room every start uses (wear off, power on, tank full, battery charged), from a
+    /// seed: the dev area's `SEED`, or a trial's own seed (the Living Ship's reset).
+    pub fn fresh_room(cfg: &Tuning, seed: u64, warm: bool) -> EngineRoom {
+        let mut room = EngineRoom::from_tuning(cfg, seed);
         // The ship starts ready: the warm-up wears nothing (`dev::Wear` turns wear on later).
         room.set_wear(false);
         room.set_power(true);
@@ -106,7 +113,7 @@ impl ReactorSim {
         let start = room.battery().tuning().start_charge.clamp(0.0, 1.0);
         room.battery_mut().set_charge_kwmin(cap * start);
         room.battery_mut().set_recharge(1.0);
-        ReactorSim { room, manual: false, injection: 0.0, converter: 0.0, alarmed: false, sent: None, since_send: f64::MAX, director: Director::new(&cfg.director, SEED), alarms: [RoomAlarm::new(cfg.alarm); ROOMS], clearing: false, bots: Bots::new(&cfg.bots) }
+        room
     }
 
     /// The CLEAR JAM hold's time (r41): while it is on, the gun's jam clears after its hold.

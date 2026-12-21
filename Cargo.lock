@@ -2569,6 +2569,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "diag_core"
+version = "0.1.0"
+
+[[package]]
 name = "dig_core"
 version = "0.1.0"
 dependencies = [
@@ -2779,6 +2783,7 @@ dependencies = [
  "crew_core",
  "daynight_core",
  "device_core",
+ "diag_core",
  "dig_core",
  "display_core",
  "fire_core",

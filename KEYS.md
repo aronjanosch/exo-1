@@ -43,7 +43,8 @@ F on a display (a machine's or console's screen, looked at from up to 2.5 m) fre
 | Shift | `boost` | Boost (capacitor) | left stick click |
 | X | `brake` | Brake; in the SC model along the flight path | East |
 | C | `decoupled` | Coupled ↔ decoupled, blends over 4 s | D-pad left |
-| K | `landing_mode` | Landing mode (SC switch, see below): precision near the ground | – |
+| K | `landing_mode` | Landing mode (SC switch, see below): precision near the ground; in the starter ship it also raises the landing scope beside the console | – |
+| L | `exterior_view` | Exterior view around the own hull while seated, L again back to the cockpit; standing up returns to the cockpit. Hold the right mouse button to look around the hull (the ship does not steer from it) (provisional) | – |
 | F | `interact` | Stand up | North |
 
 ### SC flight model (the default)
@@ -73,7 +74,10 @@ The switches of Star Citizen's flight control (the flight model is the SC model,
 | Key | Action | What it does | Pad |
 |---|---|---|---|
 | M | `map` | Open or close the map | – |
-| T | `track_job` | Track the next active job (arrow and map target) | – |
+| = / − | `map_zoom_in`, `map_zoom_out` | While the map is open: zoom in / out (around the player) | – |
+| Mouse wheel | – | While the map is open: zoom; the open map owns the wheel, nothing else reacts to it | – |
+| Z | `map_fit` | While the map is open: whole route ↔ nearby detail (pad, receiver, ramp side) | – |
+| T | `track_job` | Step to the next active job (compass marker and map target); with one job, hide or show the marker | – |
 | Y, Y | `abandon_job` | Drop the tracked job: the first press asks, the second drops it | – |
 | – | `next_offer` | Next offer at the counter. No key: jobs move to a terminal or a talk; scripts fire it | – |
 | Backspace | `decline` | Close the counter without taking the job | – |
@@ -86,6 +90,7 @@ The switches of Star Citizen's flight control (the flight model is the SC model,
 | Key | Action | What it does |
 |---|---|---|
 | F3 | `debug_hud` | Debug lines under the HUD: frame time, chunks, flight values, model |
+| . (period) or F2 | `frame_meter` | Frame meter top right: fps, mean frame time and its p95 over the last 3 s (the frame report at exit has the rest). On a Mac F2 needs fn; `.` does not |
 | F9 | `camera_fx` | Camera effects on/off: shake, lag, field of view from G |
 | V | `debug_fly` | Debug flight on foot |
 | O | `orbit_camera` | Orbit camera |

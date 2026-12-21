@@ -135,6 +135,7 @@ Scenarios (`--scenario=<name>`), reports and screenshots go to `--out=<dir>` (de
 | `site-walk` | The walker walks from outside a ruin into it and stands on its flattened pad. |
 | `daynight` | One day runs in 12 s on every planet: sun against `daynight_core`, brightness order, night light, lit side agrees with the star. |
 | `space` | Fly to space, stop, walk out of the ship and drift, the suit, and back into the cabin. |
+| `crew_approach` | Crew flight trial (#339): the open-space approach with the engines on the reactor; uncoupled stop, A healthy, a power cut and its return, a coast then a burn, 180 s of routine flight, B (worn pump) unattended, E-COOL first and repair first, a retry with stale input. Prints one `ROW` per run. |
 | `full` | The whole run: walk, board, take off, fly to space and back, land, walk out and in. |
 
 Other options: `--radius=<m>` (first planet, overrides the file), `--start=<place>` (start beside a place's pad instead of the dev area, e.g. `drip_rock`; a run without a scenario starts on the dev area: a small level test ground with the devices, displays, a warm reactor and the ship models beside it), `--system-seed=<u64>` (debug: fly a generated star system instead of the file; `--system-kind=<harbour|normal|hostile>`, default normal, picks its template), `--record=<file>` (write the run's ship and walker path for the replay matrix), `--no-vsync` (frame-time measurements; with vsync every frame reads the display's period).
@@ -180,6 +181,19 @@ cargo run -p exo_app -- --net-connect=127.0.0.1:17441 --slot=2 --sim-delay=150 -
 ```
 
 (The table stands in both worlds, but its items are the host's: they reach the client as events. Walk to the table and press F on an item in both windows, G drops, R throws, Tab opens the inventory.) `cargo ts items_net` plays the same with two app instances in one process on loopback.
+
+### Crew flight trial (`--crew-approach`)
+
+An opt-in two-person approach (#339): the host flies, a guest works the pump on the same ship, the engines draw on the ship's reactor. Normal starts are unchanged.
+
+```sh
+cargo dev --crew-approach=healthy                                              # solo, A
+cargo dev --crew-approach=worn                                                 # solo, B (pump worn to 25/100)
+cargo dev --net-host --crew-approach=healthy                                   # host (pilot)
+cargo dev --net-connect=<host-ip>:17441 --slot=2 --crew-approach=healthy       # guest (engineer)
+```
+
+The host picks A or B (`healthy` or `worn`); the guest's value only switches the trial on there. The ship starts 3 km before a yellow beacon, gliding decoupled at 100 m/s; the pilot sits at the helm, the guest stands in the cabin with a wrench. Goal: within 100 m of the beacon below 5 m/s for 3 s; passing 100 m beyond it counts as an overshoot, a stop after that as a recovery. **F5** (host) starts the attempt again: ship, reactor, crew places, result. Panel (blue block, right side of the cabin): look at the upper half and press F to cycle the pump mode (High, Low, Off), the lower half for E-COOL (25 % of the tank, 10 s, 90 s cooldown). Pump (yellow block, left side): select the wrench and hold the left mouse button while looking at it. The pilot sees range, closing speed and the estimated stopping margin on the right; the engineer sees engine power, temperature, flow and the limit next to the panel. `cargo ts scenario_crew_approach` runs both starts headless; `crew_lan_host` and `crew_lan_guest` are the two-process check (`scenario/crew_lan.rs`).
 
 ## Controls
 

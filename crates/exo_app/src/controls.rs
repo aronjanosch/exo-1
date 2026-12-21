@@ -103,6 +103,8 @@ pub enum Tap {
     /// Exterior view around the own hull while seated (#378). TODO(initiator): the key (L for now).
     ExteriorView,
     TurnCap,
+    /// Crew trial (#345): the host starts the approach again.
+    TrialRetry,
     Help,
     DevMenu,
     Dev1,
@@ -191,7 +193,7 @@ impl Button {
 }
 
 impl Tap {
-    pub const ALL: [Tap; 59] = [
+    pub const ALL: [Tap; 60] = [
         Tap::Help,
         Tap::DevMenu,
         Tap::Dev1,
@@ -223,6 +225,7 @@ impl Tap {
         Tap::LandingMode,
         Tap::ExteriorView,
         Tap::TurnCap,
+        Tap::TrialRetry,
         Tap::CameraFx,
         Tap::MasterMode,
         Tap::Comstab,
@@ -271,6 +274,7 @@ impl Tap {
             Tap::LandingMode => "landing_mode",
             Tap::ExteriorView => "exterior_view",
             Tap::TurnCap => "turn_cap",
+            Tap::TrialRetry => "trial_retry",
             Tap::Help => "help",
             Tap::DevMenu => "dev_menu",
             Tap::Dev1 => "dev_1",
@@ -507,6 +511,7 @@ impl Bindings {
                 (Tap::LandingMode, None) => Ok(vec![Input::Key(KeyCode::KeyK)]),
                 (Tap::ExteriorView, None) => Ok(vec![Input::Key(KeyCode::KeyL)]),
                 (Tap::TurnCap, None) => Ok(vec![Input::Key(KeyCode::F8)]),
+                (Tap::TrialRetry, None) => Ok(vec![Input::Key(KeyCode::F5)]),
                 (Tap::Help, None) => Ok(vec![Input::Key(KeyCode::F1)]),
                 (Tap::FrameMeter, None) => Ok(vec![Input::Key(KeyCode::Period), Input::Key(KeyCode::F2)]),
                 (Tap::DevMenu, None) => Ok(vec![Input::Key(KeyCode::F10)]),

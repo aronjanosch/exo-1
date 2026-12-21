@@ -146,6 +146,17 @@ pub fn limits(sys: &warp_core::System) -> Limits {
     Limits { planets: sys.planets.len() as u32, ship_position: sys.max_ship_offset(), ship_speed: sys.max_ship_speed() }
 }
 
+/// A peer's walker as the host last heard it, in the host's own cabin frame.
+#[derive(Clone, Copy, Debug)]
+pub struct CabinPose {
+    /// Ship-local position of the walker (m), exactly as the peer sent it: unchecked.
+    pub pos: DVec3,
+    /// The sender's snapshot counter: grows with each snapshot, so "newer than X" is `seq > X`.
+    pub seq: u32,
+    /// Seconds since that snapshot arrived.
+    pub age_s: f64,
+}
+
 #[derive(Component)]
 pub struct RemoteWalker {
     pub owner: u32,
@@ -369,6 +380,31 @@ impl Net {
 
     pub fn proxy_of(&self, owner: u32) -> Option<Entity> {
         self.proxies.get(&owner).copied()
+    }
+
+    /// Host: where a joined peer's walker is in the host's own cabin, ship-local m, from the
+    /// peer's latest snapshot. `None` when the peer is not connected, is outside, or is aboard
+    /// another ship (so a walker in its own ship or on a third ship is never "aboard" here).
+    /// The caller decides how old a pose may be (`CabinPose::age_s`) and whether it lies inside
+    /// the cabin.
+    pub fn cabin_pose_of(&self, slot: u32) -> Option<CabinPose> {
+        if !self.cfg.host || !self.peers.contains_key(&slot) {
+            return None;
+        }
+        let s = self.hist.get(&slot)?.history.back()?;
+        if s.owner != slot || s.frame != FrameKind::Ship || s.frame_id != self.cfg.slot {
+            return None;
+        }
+        Some(CabinPose { pos: s.wp, seq: s.seq, age_s: self.now() - self.seen.get(&slot).copied()? })
+    }
+
+    /// Client: tells the host this peer leaves, so its slot is freed at once instead of after the
+    /// reliable channel has stalled. The packet already exists on the wire (`Packet::Bye`).
+    pub fn say_bye(&mut self) {
+        if let (false, Some(host)) = (self.cfg.host, self.host_addr) {
+            let bye = Packet::Bye { slot: self.cfg.slot as u8 }.encode();
+            self.send(&bye, host);
+        }
     }
 
     pub fn take_new_peers(&mut self) -> Vec<u32> {

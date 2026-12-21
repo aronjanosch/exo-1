@@ -30,6 +30,8 @@ mod reactor_end;
 mod faults;
 mod hand_lamp;
 mod interior_look;
+mod crew_approach;
+mod crew_lan;
 mod dev_area;
 mod dev_menu;
 mod figure;
@@ -725,6 +727,9 @@ pub fn build(name: &str, out_dir: &std::path::Path, windowed: bool, swap_rounds:
         "ore_tub" => ore_tub::ore_tub_steps(&mut s, &shot_step),
         "orders" => orders::orders_steps(&mut s, &shot_step),
         "repair" => repair::repair_steps(&mut s),
+        "crew_approach" => crew_approach::crew_approach_steps(&mut s, out_dir, windowed),
+        "crew_lan_host" => crew_lan::host_steps(&mut s, out_dir, windowed),
+        "crew_lan_guest" => crew_lan::guest_steps(&mut s, out_dir, windowed),
         "savefile" => savefile::savefile_steps(&mut s),
         "licence" => licence::licence_steps(&mut s),
         "map" => mapview::map_steps(&mut s, out_dir, windowed),

@@ -88,10 +88,17 @@ impl Engine {
     /// The thrust the ship feels, %: 0 below `MIN_VOLTAGE`, else `|force|` times the voltage (at most
     /// 1) times the condition factor.
     pub fn thrust(&self, voltage: f64) -> f64 {
+        self.force.abs() * self.thrust_share(voltage)
+    }
+
+    /// The share of the force that becomes thrust at `voltage`, 0..1: 0 below `MIN_VOLTAGE`, else
+    /// the voltage (at most 1) times the condition factor. `thrust` is `|force|` times this; the
+    /// crew flight's drive link reads it as the electrical loss (`drive_link::supply`).
+    pub fn thrust_share(&self, voltage: f64) -> f64 {
         if voltage < MIN_VOLTAGE {
             return 0.0;
         }
         let condition_factor = 0.5 + 0.5 * self.condition;
-        self.force.abs() * voltage.min(1.0) * condition_factor
+        voltage.min(1.0) * condition_factor
     }
 }

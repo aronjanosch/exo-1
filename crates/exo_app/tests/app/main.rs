@@ -2,7 +2,10 @@
 mod common;
 
 mod collision_t1;
+mod crew_pump;
 mod contacts;
+mod crew_feedback;
+mod scenario_crew_approach;
 mod headless_ticks;
 mod mouse_look;
 mod out_dirs;
@@ -73,6 +76,7 @@ mod scenario_swap;
 mod items_net;
 mod crate_net;
 mod sniffer_net;
+mod crew_rig;
 mod session;
 
 #[test]

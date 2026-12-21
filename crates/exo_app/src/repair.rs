@@ -3,6 +3,8 @@
 //! - Values: `content/gameplay/repair/repair.json` (`device_core::minigame::Tuning`, strict loader).
 //!   TODO(initiator): starting values.
 use crate::controls::{Actions, Controls, Tap};
+use crate::crew_trial::pump::{trial_aim, PumpAim};
+use crate::crew_trial::{CrewPoses, CrewTrial, Denied, StationId, TrialStations};
 use crate::dev_area::{layout::{walker_place, Place, JUNCTION_BOX, REACTOR}, hull::breach::{BREACH_IDS, BREACH_OUT_IDS}};
 use crate::dev_area::DevArea;
 use crate::env::PlanetRes;
@@ -16,6 +18,7 @@ use avian3d::prelude::{Position, Rotation};
 use bevy::math::{DVec2, DVec3};
 use bevy::prelude::*;
 use device_core::minigame::{hurt_of, may_rise, minigame_on, ray_hits_box, Hurt, Machine, Press, Session, Tuning};
+use device_core::pump_trial::{attempt_step, AttemptInput, Stop};
 use device_core::{skill_gain, Condition, DeviceEvent, Tool, REPAIR_SKILL_GAIN};
 use health_core::skills::{Skill, START_SKILL};
 use item_core::wire::{PartNews, ReactorNews, RepairAsk, RepairDevice, RepairTool, HULL_SECTIONS};
@@ -68,7 +71,7 @@ pub fn machine_of(device: RepairDevice) -> Machine {
     }
 }
 
-fn tool_of_effect(effect: &str) -> Option<RepairTool> {
+pub(crate) fn tool_of_effect(effect: &str) -> Option<RepairTool> {
     match effect {
         "repair_mechanical" => Some(RepairTool::Wrench),
         "repair_electrical" => Some(RepairTool::Screwdriver),
@@ -181,6 +184,10 @@ pub struct RepairSessions {
     pub sessions: Vec<HostSession>,
     pub hits: u32,
     pub misses: u32,
+    /// Repairs taken to full so far: one per finished session, never two for one.
+    pub completed: u32,
+    /// The crew trial's generation each session began in (only while the trial runs).
+    pub generations: Vec<(PlayerId, u32)>,
 }
 
 impl RepairSessions {
@@ -192,6 +199,7 @@ impl RepairSessions {
     /// their body and spray).
     pub fn forget(&mut self, player: PlayerId) {
         self.sessions.retain(|h| h.player != player);
+        self.generations.retain(|g| g.0 != player);
     }
 }
 
@@ -200,6 +208,48 @@ impl RepairSessions {
 pub struct RepairHurt {
     pub machine: Option<Machine>,
     pub at: Option<f64>,
+}
+
+/// The crew trial's resources, read together. The trial runs when `CrewTrial` exists; outside it
+/// every repair rule is the one of the dev area.
+#[derive(bevy::ecs::system::SystemParam)]
+pub struct TrialRes<'w> {
+    trial: Option<Res<'w, CrewTrial>>,
+    stations: Option<Res<'w, TrialStations>>,
+    poses: Option<Res<'w, CrewPoses>>,
+}
+
+impl TrialRes<'_> {
+    pub fn running(&self) -> bool {
+        self.trial.is_some()
+    }
+
+    pub fn generation(&self) -> u32 {
+        self.trial.as_ref().map_or(0, |t| t.generation)
+    }
+
+    pub fn ship(&self) -> Option<Entity> {
+        self.stations.as_ref().and_then(|s| s.ship)
+    }
+
+    pub fn pump(&self) -> Option<(DVec3, f64)> {
+        self.stations.as_ref().and_then(|s| s.station(StationId::Pump))
+    }
+
+    /// The host's check for one actor at the pump: aboard, within reach, from the host's own poses.
+    /// A trial without stations or poses refuses everyone.
+    pub fn authorize_pump(&self, slot: PlayerId) -> Result<(), Denied> {
+        match (&self.stations, &self.poses) {
+            (Some(s), Some(p)) => s.authorize(p, slot, StationId::Pump),
+            _ => Err(Denied::NotAboard),
+        }
+    }
+}
+
+/// The tool in the hand of `player` as the host has it (the client's view is only a prediction).
+fn host_tool(items: &Items, player: PlayerId) -> Option<RepairTool> {
+    let inv = items.host.inventory(player);
+    inv.slot(inv.selected).and_then(|s| items.defs.of(s)).and_then(|d| d.use_effect.as_deref()).and_then(tool_of_effect)
 }
 
 pub struct Play {
@@ -264,7 +314,7 @@ pub(crate) fn aimed(eye: DVec3, look: DVec3, machines: &Query<(&DevBox, &Positio
 }
 
 #[allow(clippy::too_many_arguments)]
-fn repair_client(time: Res<Time>, mut controls: ResMut<Controls>, mut actions: ResMut<Actions>, mut items: ResMut<Items>, cfg: Res<RepairConfig>, active: Res<ActiveDisplay>, mut play: ResMut<RepairPlay>, mut hurt: ResMut<RepairHurt>, players: Query<&Player>, machines: Query<(&DevBox, &Position, &Rotation)>, area: Option<Res<DevArea>>, planet: Res<PlanetRes>) {
+fn repair_client(time: Res<Time>, mut controls: ResMut<Controls>, mut actions: ResMut<Actions>, mut items: ResMut<Items>, cfg: Res<RepairConfig>, active: Res<ActiveDisplay>, mut play: ResMut<RepairPlay>, mut hurt: ResMut<RepairHurt>, players: Query<&Player>, machines: Query<(&DevBox, &Position, &Rotation)>, area: Option<Res<DevArea>>, planet: Res<PlanetRes>, trial: TrialRes, frames: Query<(&Position, &Rotation)>, aim_out: Option<ResMut<PumpAim>>) {
     let t = cfg.0;
     let dt = time.delta_secs_f64();
     let Ok(pl) = players.single() else {
@@ -272,13 +322,25 @@ fn repair_client(time: Res<Time>, mut controls: ResMut<Controls>, mut actions: R
         return;
     };
     let host_done = std::mem::take(&mut items.repair_done);
+    // In the trial the pump is a ship-local station of the trial ship: the aim and the distances
+    // are taken in that ship's frame, so they hold while it moves and turns. Otherwise the dev
+    // area's boxes in the world frame, as before.
     let eye = pl.w.pos + pl.up * EYE_HEIGHT;
-    let device = aimed(eye, pl.world_look(Frame::IDENTITY), &machines, t.reach_m);
+    let (device, here, aboard) = if trial.running() {
+        let frame = trial.ship().and_then(|e| frames.get(e).ok()).map_or(Frame::IDENTITY, |(p, r)| crate::walker::ship_frame(p, r));
+        let a = trial.pump().map(|(at, _)| trial_aim(pl, frame, at, t.reach_m)).unwrap_or_default();
+        if let Some(mut out) = aim_out {
+            *out = a;
+        }
+        (a.aimed.then_some(RepairDevice::CoolantPump), a.eye, pl.ship.is_none() || pl.ship == trial.ship())
+    } else {
+        (aimed(eye, pl.world_look(Frame::IDENTITY), &machines, t.reach_m), pl.w.pos, pl.ship.is_none())
+    };
     let slot = items.client.view.selected;
     let tool = items.client.view.slot(slot).and_then(|s| items.defs.of(s)).and_then(|d| d.use_effect.as_deref()).and_then(tool_of_effect);
     // The snapshot is the client's view of the condition; without one, nothing can be repaired.
     let part = |d: RepairDevice| items.reactor.as_ref().map(|r| part_of(r, d));
-    let on_foot = pl.ship.is_none() && !pl.seated && !pl.fly && active.using().is_none() && !controls.free_cursor;
+    let on_foot = aboard && !pl.seated && !pl.fly && active.using().is_none() && !controls.free_cursor;
     match play.0.take() {
         None => {
             let Some(d) = device else { return };
@@ -293,7 +355,7 @@ fn repair_client(time: Res<Time>, mut controls: ResMut<Controls>, mut actions: R
             items.repair_done = false;
             items.ask_repair(RepairAsk::Start { device: d, tool: tool_for(d) });
             let seed = (time.elapsed_secs_f64() * 1e6) as u64 ^ 0x299;
-            play.0 = Some(Play { device: d, slot, start: pl.w.pos, session: Session::new(t, seed), gated, flash: None, stun: 0.0, holding: false, aim: None, outside: false });
+            play.0 = Some(Play { device: d, slot, start: here, session: Session::new(t, seed), gated, flash: None, stun: 0.0, holding: false, aim: None, outside: false });
         }
         Some(mut p) => {
             // The key is taken here so that F ends the session and does nothing else.
@@ -302,7 +364,9 @@ fn repair_client(time: Res<Time>, mut controls: ResMut<Controls>, mut actions: R
             if host_done {
                 return;
             }
-            let ended = key || done || blown(items.reactor.as_ref(), p.device) || !on_foot || slot != p.slot || device != Some(p.device) || pl.w.pos.distance(p.start) > t.walk_away_m;
+            // The trial's repair is a hold: letting go of the button ends the attempt.
+            let released = trial.running() && !controls.primary_held;
+            let ended = key || done || released || blown(items.reactor.as_ref(), p.device) || !on_foot || slot != p.slot || device != Some(p.device) || here.distance(p.start) > t.walk_away_m;
             if ended {
                 items.ask_repair(RepairAsk::Stop);
                 return;
@@ -383,7 +447,7 @@ fn refuse(items: &mut Items, player: PlayerId) {
     }
 }
 
-fn repair_host(time: Res<Time>, mut items: ResMut<Items>, cfg: Res<RepairConfig>, sim: Option<ResMut<ReactorSim>>, mut sessions: ResMut<RepairSessions>, counts: Option<ResMut<ReactorCounts>>, mut health: Option<ResMut<HealthState>>) {
+fn repair_host(time: Res<Time>, mut items: ResMut<Items>, cfg: Res<RepairConfig>, sim: Option<ResMut<ReactorSim>>, mut sessions: ResMut<RepairSessions>, counts: Option<ResMut<ReactorCounts>>, mut health: Option<ResMut<HealthState>>, trial: TrialRes) {
     let asks = std::mem::take(&mut items.repair_asks);
     if items.role == Role::Client {
         return;
@@ -397,9 +461,16 @@ fn repair_host(time: Res<Time>, mut items: ResMut<Items>, cfg: Res<RepairConfig>
                 // The tool must be the machine's, the machine must need it, and no one else may work on it.
                 let busy = sessions.sessions.iter().any(|h| h.device == device && h.player != player);
                 let needs_fuse = matches!(device, RepairDevice::JunctionBox(i) if sim.room.junction(i).repair_allowed().is_err());
-                if tool != tool_for(device) || busy || needs_fuse || fraction_of(&sim.room, device) >= 1.0 {
+                // In the trial only the pump is repaired, by someone aboard and within reach who has
+                // the wrench in hand on the host's books (the ask's own claim of a tool is not enough).
+                let trial_ok = !trial.running() || (device == RepairDevice::CoolantPump && trial.authorize_pump(player).is_ok() && host_tool(&items, player) == Some(RepairTool::Wrench));
+                if tool != tool_for(device) || busy || needs_fuse || !trial_ok || fraction_of(&sim.room, device) >= 1.0 {
                     refuse(&mut items, player);
                     continue;
+                }
+                sessions.generations.retain(|g| g.0 != player);
+                if trial.running() {
+                    sessions.generations.push((player, trial.generation()));
                 }
                 let gated = condition(&sim.room, device).is_some_and(|c| !c.functioning());
                 let gains = condition(&sim.room, device).is_some_and(|c| c.needs_repair());
@@ -436,7 +507,7 @@ fn repair_host(time: Res<Time>, mut items: ResMut<Items>, cfg: Res<RepairConfig>
                     b.health.add(&st.tuning, "burn", burn);
                 }
             }
-            RepairAsk::Stop => sessions.sessions.retain(|h| h.player != player),
+            RepairAsk::Stop => sessions.forget(player),
             RepairAsk::Hold(on) => {
                 if let Some(h) = sessions.of_mut(player)
                     && h.device == RepairDevice::HullBreach
@@ -461,6 +532,30 @@ fn repair_host(time: Res<Time>, mut items: ResMut<Items>, cfg: Res<RepairConfig>
         }
     }
     let dt = time.delta_secs_f64();
+    if trial.running() {
+        // Throughout the attempt, not only at its start: a retry, a step out of reach, a lost
+        // wrench or a disconnect ends it, and the actor is told so (their hold ends).
+        let mut ended = Vec::new();
+        for h in &sessions.sessions {
+            let generation = sessions.generations.iter().find(|g| g.0 == h.player).map(|g| g.1);
+            let input = AttemptInput {
+                generation_current: generation == Some(trial.generation()),
+                in_reach: h.device == RepairDevice::CoolantPump && trial.authorize_pump(h.player).is_ok(),
+                holds_tool: host_tool(&items, h.player) == Some(h.tool),
+                holding: true,
+                share: fraction_of(&sim.room, h.device),
+            };
+            if let Some(stop) = attempt_step(&input)
+                && stop != Stop::Done
+            {
+                ended.push(h.player);
+            }
+        }
+        for player in ended {
+            sessions.forget(player);
+            refuse(&mut items, player);
+        }
+    }
     let mut full: Vec<HostSession> = Vec::new();
     for h in sessions.sessions.clone() {
         if h.device == RepairDevice::HullBreach {
@@ -490,6 +585,8 @@ fn repair_host(time: Res<Time>, mut items: ResMut<Items>, cfg: Res<RepairConfig>
         }
     }
     sessions.sessions.retain(|h| !full.iter().any(|f| f.player == h.player));
+    sessions.generations.retain(|g| !full.iter().any(|f| f.player == g.0));
+    sessions.completed += full.len() as u32;
     for h in full {
         let player = h.player;
         if h.gains

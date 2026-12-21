@@ -7,6 +7,7 @@ pub mod helm;
 pub mod hull;
 pub mod engine;
 pub mod director;
+pub mod drive_link;
 pub mod enemy;
 pub mod engine_room;
 pub mod grid;

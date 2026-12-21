@@ -81,7 +81,7 @@ impl RemoteBodies {
 }
 
 #[allow(clippy::too_many_arguments)]
-pub fn items_net_in(mut commands: Commands, time: Res<Time>, mut net: ResMut<Net>, mut crate_net: ResMut<crate::crate_net::CrateNet>, mut items: ResMut<Items>, mut bodies: ResMut<RemoteBodies>, loose: Query<Entity, With<LooseItem>>, mut repairs: Option<ResMut<RepairSessions>>, mut sprays: Option<ResMut<Sprays>>, mut health: Option<ResMut<HealthState>>) {
+pub fn items_net_in(mut commands: Commands, time: Res<Time>, mut net: ResMut<Net>, mut crate_net: ResMut<crate::crate_net::CrateNet>, mut items: ResMut<Items>, mut bodies: ResMut<RemoteBodies>, loose: Query<Entity, With<LooseItem>>, mut repairs: Option<ResMut<RepairSessions>>, mut sprays: Option<ResMut<Sprays>>, mut health: Option<ResMut<HealthState>>, mut gate: crate::crew_trial::rig::GuestGate) {
     let now = time.elapsed_secs_f64();
     if items.role == Role::Local {
         items.role = if net.cfg.host { Role::Host } else { Role::Client };
@@ -148,8 +148,13 @@ pub fn items_net_in(mut commands: Commands, time: Res<Time>, mut net: ResMut<Net
                         items.ask_room(a);
                         true
                     }
+                    // `slot` is the authenticated sender (the peer the datagram came from). While the
+                    // crew trial runs, a guest's reactor ask must pass the host's checks first; a
+                    // refused ask is dropped here, so nothing is charged and nothing changes.
                     Some(ToHost::Reactor(a)) => {
-                        items.ask_reactor(a);
+                        if gate.reactor(slot, &a) {
+                            items.ask_reactor(a);
+                        }
                         true
                     }
                     Some(ToHost::Spray(a)) => {
@@ -181,7 +186,9 @@ pub fn items_net_in(mut commands: Commands, time: Res<Time>, mut net: ResMut<Net
                         true
                     }
                     Some(ToHost::Pull(from)) => {
-                        items.pull_asks.push((slot, from));
+                        if gate.pull(slot, net.cfg.slot) {
+                            items.pull_asks.push((slot, from));
+                        }
                         true
                     }
                     Some(ToHost::Treat(t)) => {

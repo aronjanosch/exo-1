@@ -662,6 +662,9 @@ pub struct EngineRoom {
     level: AlarmLevel,
     engines_full_kw: f64,
     engine: Engine,
+    /// The pilot's requested effort, 0..1 (the drive link's `feed`), before the engine's force
+    /// lerp; the engine's target is what the grid is asked for via the force.
+    drive_effort: f64,
     wander: bool,
     wander_rng: Rng,
     wander_target: f64,
@@ -741,6 +744,7 @@ impl EngineRoom {
             wears: true,
             engines_full_kw: t.grid.engines.demand_kw,
             engine: Engine::new(),
+            drive_effort: 0.0,
             wander: t.helm.engine_wander,
             wander_rng: Rng::new(seed ^ 0x7a1d_e51a),
             wander_target: 1.0,
@@ -834,6 +838,11 @@ impl EngineRoom {
     }
 
     /// Seconds until the emergency cooling can be pressed again (0 when it can).
+    /// s left of the running emergency cooling, 0 when off.
+    pub fn ecool_left_s(&self) -> f64 {
+        self.ecool_left
+    }
+
     pub fn ecool_ready_in_s(&self) -> f64 {
         self.ecool_cd
     }
@@ -1140,6 +1149,20 @@ impl EngineRoom {
     /// The thrust the engines give now, % (`Engine::thrust` at the junction box's voltage).
     pub fn engine_thrust(&self) -> f64 {
         self.engine.thrust(self.voltage())
+    }
+
+    /// kW the Engines group asks for at full force (the grid's start demand).
+    pub fn engines_full_kw(&self) -> f64 {
+        self.engines_full_kw
+    }
+
+    /// The pilot's requested effort of the last `drive_link::feed`, 0..1 (0 before the first).
+    pub fn drive_effort(&self) -> f64 {
+        self.drive_effort
+    }
+
+    pub(crate) fn set_drive_effort(&mut self, u: f64) {
+        self.drive_effort = u.clamp(0.0, 1.0);
     }
 
     pub fn engine_wander(&self) -> bool {

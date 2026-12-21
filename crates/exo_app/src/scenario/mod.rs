@@ -610,6 +610,7 @@ pub fn build(name: &str, out_dir: &std::path::Path, windowed: bool, swap_rounds:
         "starter_ship_delivery_secured" => starter_ship_delivery::steps(&mut s, true),
         "starter_ship_delivery_loose" => starter_ship_delivery::steps(&mut s, false),
         "starter_ship_delivery_rules" => starter_ship_delivery::rules_steps(&mut s),
+        "starter_ship_delivery_shots" => starter_ship_delivery::shots_steps(&mut s, out_dir, windowed),
         "starter_ship_rails_shots" => starter_ship_rails::shot_steps(&mut s, out_dir, windowed),
         "starter_ship_mech" => starter_ship_mech::steps(&mut s, &shot_step, false),
         "starter_ship_mech_shots" => starter_ship_mech::steps(&mut s, &shot_step, true),

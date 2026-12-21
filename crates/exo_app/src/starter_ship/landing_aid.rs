@@ -148,10 +148,11 @@ fn lamp(mats: &mut Assets<StandardMaterial>, c: Color, glow: f32) -> Handle<Stan
     mats.add(StandardMaterial { base_color: c, emissive: LinearRgba::rgb(l.red * glow, l.green * glow, l.blue * glow), unlit: glow > 0.0, ..default() })
 }
 
-/// The dial's rotation in ship space: its face (+y of the meshes) towards the pilot's eye, nose up.
+/// The dial's rotation in ship space: its face (+y of the meshes) towards the pilot's eye, the
+/// dial's nose at the top as the pilot sees it (the ship's up projected onto the face).
 fn dial_rot(eye: Vec3, centre: Vec3) -> Quat {
     let n = (eye - centre).normalize_or(Vec3::Y);
-    let fwd = (Vec3::NEG_Z - n * Vec3::NEG_Z.dot(n)).normalize_or(Vec3::NEG_Z);
+    let fwd = (Vec3::Y - n * Vec3::Y.dot(n)).normalize_or(Vec3::NEG_Z);
     let right = fwd.cross(n).normalize_or(Vec3::X);
     // Mesh frame: x right, y the face normal, -z the dial's "nose up".
     Quat::from_mat3(&Mat3::from_cols(right, n, -fwd))
@@ -186,10 +187,11 @@ fn spawn_dial(mut commands: Commands, trial: Res<StarterShip>, ships: Query<&cra
     commands.entity(ship).with_children(|c| {
         c.spawn((Part::Root, Transform::from_translation(seat + STOWED).with_rotation(rot), Visibility::Hidden, Name::new("landing scope")))
             .with_children(|d| {
-                // Housing: an orange can with a dark glass dial, a short post into the pod.
-                d.spawn((Mesh3d(disc.clone()), MeshMaterial3d(body.clone()), Transform::from_xyz(0.0, -0.02, 0.0).with_scale(Vec3::new(DIAL_R + 0.03, 0.04, DIAL_R + 0.03))));
+                // Housing: an orange plate carrying the dark dial, the bars, the bubble and the
+                // landed lamp; a post down the back into the pod.
+                d.spawn((Mesh3d(cube.clone()), MeshMaterial3d(body.clone()), Transform::from_xyz(0.0, -0.016, 0.02).with_scale(Vec3::new(2.0 * DIAL_R + 0.15, 0.03, 2.0 * DIAL_R + 0.17))));
                 d.spawn((Mesh3d(disc.clone()), MeshMaterial3d(dark.clone()), Transform::from_xyz(0.0, 0.001, 0.0).with_scale(Vec3::new(DIAL_R, 0.004, DIAL_R))));
-                d.spawn((Mesh3d(cube.clone()), MeshMaterial3d(body.clone()), Transform::from_xyz(0.0, -0.12, 0.06).with_scale(Vec3::new(0.05, 0.2, 0.05))));
+                d.spawn((Mesh3d(cube.clone()), MeshMaterial3d(body.clone()), Transform::from_xyz(0.0, -0.045, DIAL_R + 0.2).with_scale(Vec3::new(0.05, 0.04, 0.3))));
                 // Range rings at half and full range, the hull's outline cross on the centre.
                 for r in [0.5, 1.0] {
                     d.spawn((Mesh3d(ring.clone()), MeshMaterial3d(grid.clone()), Transform::from_translation(face(0.0, 0.0, 0.004)).with_scale(Vec3::new(DIAL_R * r, 0.002, DIAL_R * r))));
@@ -204,13 +206,13 @@ fn spawn_dial(mut commands: Commands, trial: Res<StarterShip>, ships: Query<&cra
                 d.spawn((Part::Pad, Mesh3d(ring.clone()), MeshMaterial3d(yellow.clone()), Transform::from_translation(face(0.0, 0.0, 0.006)).with_scale(Vec3::new(0.02, 0.002, 0.02)), Visibility::Hidden));
                 d.spawn((Part::Drift, Mesh3d(cube.clone()), MeshMaterial3d(white.clone()), Transform::from_translation(face(0.0, 0.0, 0.01)).with_scale(Vec3::new(0.004, 0.003, 0.001))));
                 // Bars beside the dial: height (port), descent (starboard), on dark backs.
-                for x in [-(DIAL_R + 0.03), DIAL_R + 0.03] {
-                    d.spawn((Mesh3d(cube.clone()), MeshMaterial3d(dark.clone()), Transform::from_translation(face(x, 0.0, -0.002)).with_scale(Vec3::new(0.022, 0.006, 2.0 * DIAL_R))));
+                for x in [-(DIAL_R + 0.04), DIAL_R + 0.04] {
+                    d.spawn((Mesh3d(cube.clone()), MeshMaterial3d(dark.clone()), Transform::from_translation(face(x, 0.0, 0.001)).with_scale(Vec3::new(0.024, 0.002, 2.0 * DIAL_R))));
                 }
-                d.spawn((Part::Height, Mesh3d(cube.clone()), MeshMaterial3d(look.clear.clone()), Transform::from_translation(face(-(DIAL_R + 0.03), 0.0, 0.004)).with_scale(Vec3::new(0.014, 0.004, 0.001))));
-                d.spawn((Part::Descent, Mesh3d(cube.clone()), MeshMaterial3d(look.green.clone()), Transform::from_translation(face(DIAL_R + 0.03, 0.0, 0.004)).with_scale(Vec3::new(0.014, 0.004, 0.001))));
+                d.spawn((Part::Height, Mesh3d(cube.clone()), MeshMaterial3d(look.clear.clone()), Transform::from_translation(face(-(DIAL_R + 0.04), 0.0, 0.004)).with_scale(Vec3::new(0.014, 0.004, 0.001))));
+                d.spawn((Part::Descent, Mesh3d(cube.clone()), MeshMaterial3d(look.green.clone()), Transform::from_translation(face(DIAL_R + 0.04, 0.0, 0.004)).with_scale(Vec3::new(0.014, 0.004, 0.001))));
                 // Level bubble in a small dark well below the dial.
-                d.spawn((Mesh3d(disc.clone()), MeshMaterial3d(dark.clone()), Transform::from_translation(face(0.0, DIAL_R + 0.045, -0.004)).with_scale(Vec3::new(0.035, 0.008, 0.035))));
+                d.spawn((Mesh3d(disc.clone()), MeshMaterial3d(dark.clone()), Transform::from_translation(face(0.0, DIAL_R + 0.045, 0.001)).with_scale(Vec3::new(0.035, 0.004, 0.035))));
                 d.spawn((Part::Bubble, Mesh3d(ball.clone()), MeshMaterial3d(look.green.clone()), Transform::from_translation(face(0.0, DIAL_R + 0.045, 0.004)).with_scale(Vec3::splat(0.01)), Visibility::Hidden));
                 d.spawn((Part::North, Mesh3d(ball.clone()), MeshMaterial3d(look.red.clone()), Transform::from_translation(face(0.0, -DIAL_R, 0.006)).with_scale(Vec3::splat(0.007)), Visibility::Hidden));
                 d.spawn((Part::Landed, Mesh3d(ball.clone()), MeshMaterial3d(look.off.clone()), Transform::from_translation(face(0.0, -DIAL_R - 0.045, 0.006)).with_scale(Vec3::splat(0.016))));

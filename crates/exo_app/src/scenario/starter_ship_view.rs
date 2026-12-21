@@ -320,8 +320,9 @@ fn drive_axis(w: &mut World, pos: KeyCode, neg: KeyCode, want: f64, have: f64) {
 const APPROACH_KEYS: [KeyCode; 6] = [KeyCode::KeyW, KeyCode::KeyS, KeyCode::KeyA, KeyCode::KeyD, KeyCode::Space, KeyCode::ControlLeft];
 
 /// A scripted pilot: fly at `height` over the pad, then hold over it at `hover` m. Done when the
-/// footprint centre is within 0.5 m of the pad centre and still.
-fn approach(name: &'static str, height: f64, hover: f64, limit: f64) -> Step {
+/// footprint centre is within 0.5 m of the pad centre and still. `shot_at`: one shot when the pad
+/// is first this close (m), the pad still ahead of the bow.
+fn approach(name: &'static str, height: f64, hover: f64, limit: f64, shot_at: Option<(f64, std::path::PathBuf, bool, &'static str)>) -> Step {
     Box::new(move |w, c| {
         let centre = footprint_centre(w);
         let Some((pad, _)) = nearest_pad(&planet(w), centre) else {
@@ -332,6 +333,12 @@ fn approach(name: &'static str, height: f64, hover: f64, limit: f64) -> Step {
             begin(w, c, name);
         }
         let err = horizontal(w, centre, pad);
+        if let Some((d, dir, windowed, tag)) = &shot_at {
+            if err.length() < *d && !c.v.contains_key("approach_shot") {
+                c.v.insert("approach_shot", c.t);
+                shot(w, c, dir, *windowed, tag);
+            }
+        }
         let v = ship_vel(w);
         let vh = split(w, centre, v);
         let want = want_towards(err, 6.0);
@@ -414,14 +421,14 @@ fn touch_down(name: &'static str, limit: f64) -> Step {
 fn three_views(s: &mut Vec<Step>, shot: &dyn Fn(&'static str) -> Step) {
     s.push(hold_until("hold over the pad (X)", &[KeyCode::KeyX], 2.0, |w| ship_vel(w).length() < 0.1));
     s.push(shot("pad-fp-unaided"));
-    s.push(wait(0.3));
+    s.push(wait(1.0));
     s.push(switch("K: landing mode on (over the pad)", KeyCode::KeyK, false));
     s.push(scope_until("landing scope (over the pad)", true, 2.0));
     s.push(shot("pad-fp-scope"));
-    s.push(wait(0.3));
+    s.push(wait(1.0));
     s.push(switch("L: exterior (over the pad)", KeyCode::KeyL, true));
     s.push(shot("pad-exterior"));
-    s.push(wait(0.3));
+    s.push(wait(1.0));
     s.push(switch("L: back to the cockpit (over the pad)", KeyCode::KeyL, false));
 }
 
@@ -445,10 +452,10 @@ pub(super) fn approach_steps(s: &mut Vec<Step>, out_dir: &std::path::Path, windo
         true
     }));
     s.push(hold_until("lift off (Space)", &[KeyCode::Space], 10.0, |w| above_ground(w) > 20.0));
-    s.push(approach("approach the pad at 20 m, hold at 12 m", 20.0, 12.0, 90.0));
+    s.push(approach("approach the pad at 20 m, hold at 12 m", 20.0, 12.0, 90.0, Some((66.0, dir.clone(), windowed, "approach-66m-fp"))));
     s.push(shot("approach-12m-fp"));
     three_views(s, &shot);
     s.push(touch_down("touch down on the pad (landing mode, scope)", 60.0));
     s.push(shot("landed-fp-scope"));
-    s.push(wait(0.5));
+    s.push(wait(1.5));
 }

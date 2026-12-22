@@ -12,6 +12,7 @@ pub mod dressing;
 pub mod geometry;
 pub mod handling;
 pub mod helm;
+pub mod hold_spray;
 pub mod hull;
 pub mod junction_box;
 pub mod landing_aid;
@@ -86,6 +87,7 @@ impl Plugin for StarterShipPlugin {
         machines::plugin(app, self.cold_start);
         box_blows::plugin(app);
         junction_box::plugin(app);
+        hold_spray::plugin(app);
         app.add_plugins((sound::plugin, shove::plugin));
         if self.delivery {
             delivery::plugin(app);

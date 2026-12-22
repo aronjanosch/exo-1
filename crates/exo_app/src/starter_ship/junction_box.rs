@@ -98,6 +98,13 @@ impl Default for JunctionBox {
 }
 
 impl JunctionBox {
+    /// Host and alone: flames at the box take `share` of its condition. The guests hear it with the
+    /// next state; on a guest it does nothing lasting.
+    pub fn burn(&mut self, share: f64) {
+        self.sim.burn(share);
+        self.condition = self.sim.condition();
+    }
+
     fn state(&self) -> BoxState {
         BoxState { condition: self.condition, heat: self.heat, burnt: self.burnt, engines_on: self.engines_on, repairer: self.repairer, pass: self.pass }
     }

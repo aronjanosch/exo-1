@@ -56,7 +56,7 @@ pub(super) fn quiet_hud_steps(s: &mut Vec<Step>, shot_step: &dyn Fn(&'static str
     }, |w| anchor(w, "cargo_bay") + DVec3::Y * 1.5, false));
     s.push(wait(4.0));
     s.push(shot_step("outside-calm"));
-    s.push(wait(0.3));
+    s.push(wait(1.0));
 }
 
 /// One spot in both lights: the planet's ambient light (share 0), then the cabin's own (share 1).

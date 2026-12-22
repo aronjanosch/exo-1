@@ -485,6 +485,123 @@ fn both_looks(s: &mut Vec<Step>, shot: &dyn Fn(&'static str) -> Step, model: &'s
     s.push(wait(0.3));
 }
 
+/// #399: a STOP seen from the helm in the air, by day and by night: running, the pins down, on batteries,
+/// running again. Pictures only; the reactor is asked directly.
+pub(super) fn helm_power_steps(s: &mut Vec<Step>, out_dir: &std::path::Path, windowed: bool) {
+    use crate::starter_ship::machines::ShipMachines;
+    use reactor_core::aboard::Want;
+    let dir = out_dir.to_path_buf();
+    let shot = |tag: &'static str| shot_step(dir.clone(), windowed, tag);
+    let stop = || -> Step {
+        Box::new(|w, _| {
+            let mut m = w.resource_mut::<ShipMachines>();
+            m.direct(Want::LiftCover).unwrap();
+            m.direct(Want::Stop).unwrap();
+            keys(w, &[KeyCode::Space], true);
+            true
+        })
+    };
+    let run = || -> Step {
+        Box::new(|w, _| {
+            w.resource_mut::<ShipMachines>().renew(false);
+            keys(w, &[KeyCode::Space], false);
+            true
+        })
+    };
+    s.push(settle());
+    s.extend(sit_at_helm());
+    s.push(switch("K: landing mode on", KeyCode::KeyK, false));
+    s.push(hold_until("lift off (Space)", &[KeyCode::Space], 30.0, |w| above_ground(w) > 60.0));
+    s.push(wait(2.0));
+    s.push(shot("day-running"));
+    s.push(wait(0.6));
+    s.push(stop());
+    s.push(wait(0.6));
+    s.push(shot("day-pins-down"));
+    s.push(wait(0.6));
+    s.push(wait(5.5));
+    s.push(shot("day-batteries"));
+    s.push(wait(0.6));
+    s.push(run());
+    s.push(wait(2.0));
+    s.push(shot("day-back"));
+    s.push(wait(0.6));
+    s.push(Box::new(|w, _| {
+        let up = planet(w).up(ship_frame_of(w).origin);
+        if let Some(mut sun) = w.get_resource_mut::<crate::daynight::Sun>() {
+            sun.fixed = Some(-up);
+        }
+        true
+    }));
+    s.push(stop());
+    s.push(wait(5.5));
+    s.push(shot("night-batteries"));
+    s.push(wait(0.6));
+    s.push(run());
+    s.push(wait(1.0));
+}
+
+/// #399: a gentle landing leaves the terrain table alone, a hard one jams a corner, and F at the frame frees
+/// it. The landings are told, not flown.
+pub(super) fn table_jam_steps(s: &mut Vec<Step>, out_dir: &std::path::Path, windowed: bool) {
+    use crate::starter_ship::machines::ShipMachines;
+    let dir = out_dir.to_path_buf();
+    let shot = |tag: &'static str| shot_step(dir.clone(), windowed, tag);
+    let landing = |sink: f64| -> Step {
+        Box::new(move |w, _| {
+            let ship = ship_e(w);
+            w.write_message(crate::cargo_motion::ShipTouchdown { ship, sink });
+            true
+        })
+    };
+    let jam = |w: &World| w.resource::<ShipMachines>().table_jam;
+    s.push(settle());
+    s.extend(sit_at_helm());
+    s.push(wait(1.5));
+    s.push(landing(1.0));
+    s.push(wait(0.3));
+    s.push(Box::new(move |w, c| {
+        check(c, jam(&*w) == 0, "table jam: a gentle landing jams nothing".into());
+        true
+    }));
+    s.push(landing(5.0));
+    s.push(wait(1.0));
+    s.push(Box::new(move |w, c| {
+        let j = jam(&*w);
+        check(c, (1..=4).contains(&j), format!("table jam: a hard landing jams a corner ({j})"));
+        true
+    }));
+    s.push(shot("jammed"));
+    s.push(wait(0.3));
+    s.push(Box::new(|w, _| {
+        let e = ship_e(w);
+        let seat = w.resource::<crate::starter_ship::StarterShip>().geo.anchor("seat").at;
+        with_player(w, |pl| {
+            pl.seated = false;
+            pl.ship = Some(e);
+            pl.w.pos = seat + DVec3::new(0.85, 0.05, -0.35);
+            pl.w.halt();
+        });
+        starter_ship_crew::look_at_local(w, seat + DVec3::new(0.36, 0.62, -0.84));
+        true
+    }));
+    s.push(wait(1.0));
+    s.push(shot("beside-the-chair"));
+    s.push(wait(0.3));
+    s.push(Box::new(|w, _| {
+        println!("table jam: prompt '{}'", w.resource::<crate::interact::Interaction>().prompt);
+        tap(w, KeyCode::KeyF);
+        true
+    }));
+    s.push(wait(0.5));
+    s.push(Box::new(move |w, c| {
+        check(c, jam(&*w) == 0, format!("table jam: F at the frame frees it ({})", jam(&*w)));
+        true
+    }));
+    s.push(shot("freed"));
+    s.push(wait(1.0));
+}
+
 /// #399: one landing on the pad seen in both looks at 40, 10 and 3 m and on the ground, in landing
 /// mode. The scripted pilot does not look at either, so the touchdown numbers are the same flight.
 pub(super) fn table_steps(s: &mut Vec<Step>, out_dir: &std::path::Path, windowed: bool, night: bool) {

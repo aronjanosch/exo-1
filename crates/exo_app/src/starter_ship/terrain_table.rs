@@ -7,9 +7,13 @@
 //!
 //! The pins show terrain and the pad, no buildings and no other ships.
 use super::landing_aid::{dial_rot, nearest_pad, under_feet, RAY_M};
+use super::helm_power::HelmPower;
+use super::machines::{ShipMachines, TableThump};
 use super::StarterShip;
+use crate::cargo_motion::ShipTouchdown;
 use crate::controls::{Actions, Tap};
 use crate::env::PlanetRes;
+use crate::interact::Usable;
 use crate::ship::{RemoteShip, Ship};
 use crate::tuning::Tuning;
 use crate::walker::Player;
@@ -74,7 +78,9 @@ impl Default for TerrainTable {
 pub fn plugin(app: &mut App) {
     app.init_resource::<OldLook>();
     app.add_systems(Startup, add_table.after(super::spawn));
-    app.add_systems(FixedUpdate, (switch_look, measure).chain().in_set(crate::phases::Fx::Effects));
+    app.add_systems(Startup, add_thumps.after(super::spawn));
+    // The jam reads the feet before `measure` moves on to the ship at rest.
+    app.add_systems(FixedUpdate, (switch_look, jam_corner, measure, offer_thump).chain().in_set(crate::phases::Fx::Effects));
 }
 
 pub fn window_plugin(app: &mut App) {
@@ -86,6 +92,44 @@ pub fn window_plugin(app: &mut App) {
 fn add_table(mut commands: Commands, trial: Res<StarterShip>) {
     if let Some(ship) = trial.ship {
         commands.entity(ship).insert(TerrainTable::default());
+    }
+}
+
+/// Where a hand reaches the table's frame from beside the chair (seat space), and from how far (m).
+const THUMPS: [DVec3; 2] = [DVec3::new(-0.36, 0.62, -0.84), DVec3::new(0.36, 0.62, -0.84)];
+const THUMP_REACH: f64 = 1.7;
+
+fn add_thumps(mut commands: Commands, trial: Res<StarterShip>) {
+    let Some(ship) = trial.ship else { return };
+    let seat = trial.geo.anchor("seat").at;
+    commands.entity(ship).with_children(|c| {
+        for at in THUMPS {
+            let at = seat + at;
+            let usable = Usable { verb: "Thump".into(), name: "Terrain table".into(), at, ship: Some(ship), reach: 0.0, blocked: None };
+            c.spawn((Transform::from_translation(at.as_vec3()), Visibility::default(), usable, TableThump, Name::new("table thump")));
+        }
+    });
+}
+
+/// A hard landing jams the corner that hit; on a guest's side the host's word counts.
+fn jam_corner(mut landings: MessageReader<ShipTouchdown>, trial: Res<StarterShip>, tuning: Res<Tuning>, tables: Query<&TerrainTable>, mut machines: ResMut<ShipMachines>) {
+    for l in landings.read() {
+        if trial.ship != Some(l.ship) || l.sink < tuning.terrain_table.jam_sink {
+            continue;
+        }
+        if let Some(r) = tables.get(l.ship).ok().and_then(|t| t.readout.as_ref()) {
+            machines.jam(table::hit_corner(r));
+        }
+    }
+}
+
+/// The frame asks for a thump only while a corner is jammed.
+fn offer_thump(machines: Res<ShipMachines>, mut thumps: Query<&mut Usable, With<TableThump>>) {
+    let reach = if machines.table_jam == 0 { 0.0 } else { THUMP_REACH };
+    for mut u in &mut thumps {
+        if u.reach != reach {
+            u.reach = reach;
+        }
     }
 }
 
@@ -185,8 +229,8 @@ const NODES: [(&str, Part); 15] = [
 
 /// The model's root under the ship; `unbound` until its scene has spawned.
 #[derive(Component)]
-struct PartsRoot {
-    unbound: bool,
+pub(super) struct PartsRoot {
+    pub(super) unbound: bool,
 }
 
 /// Root of everything here, in seat space.
@@ -194,7 +238,7 @@ struct PartsRoot {
 struct Instruments;
 
 #[derive(Component)]
-struct PinField {
+pub(super) struct PinField {
     mesh: Handle<Mesh>,
     /// Drawn table heights and palette places.
     shown: Vec<f32>,
@@ -202,6 +246,9 @@ struct PinField {
     /// 0 asleep (all pins down, no marks) .. 1 awake.
     wake: f32,
     since: f32,
+    /// Something still moved at the last upload.
+    restless: bool,
+    jam: u8,
 }
 
 /// The table's plane in seat space.
@@ -291,7 +338,7 @@ fn spawn_parts(mut commands: Commands, trial: Res<StarterShip>, assets: Res<Asse
     commands.entity(ship).with_children(|c| {
         c.spawn((Instruments, Transform::from_translation(seat), Visibility::default(), Name::new("cockpit instruments"))).with_children(|c| {
             c.spawn((
-                PinField { mesh: mesh.clone(), shown: vec![PIN_LEVEL; n], uv: vec![[0.5 / SHADES as f32, 0.5 / ROWS as f32]; n], wake: 0.0, since: 0.0 },
+                PinField { mesh: mesh.clone(), shown: vec![PIN_LEVEL; n], uv: vec![[0.5 / SHADES as f32, 0.5 / ROWS as f32]; n], wake: 0.0, since: 0.0, restless: false, jam: 0 },
                 Mesh3d(mesh),
                 MeshMaterial3d(pins),
                 NotShadowCaster,
@@ -328,12 +375,12 @@ fn bind_parts(mut commands: Commands, mut models: Query<(Entity, &mut PartsRoot)
     }
 }
 
-fn draw_pins(time: Res<Time>, trial: Res<StarterShip>, tuning: Res<Tuning>, tables: Query<&TerrainTable>, mut fields: Query<&mut PinField>, mut meshes: ResMut<Assets<Mesh>>) {
+pub(super) fn draw_pins(time: Res<Time>, trial: Res<StarterShip>, (tuning, power): (Res<Tuning>, Res<HelmPower>), tables: Query<&TerrainTable>, mut fields: Query<&mut PinField>, mut meshes: ResMut<Assets<Mesh>>) {
     let (Some(t), Ok(mut f)) = (trial.ship.and_then(|e| tables.get(e).ok()), fields.single_mut()) else { return };
     let dt = time.delta_secs();
     f.since += dt;
     let to = if t.awake { 1.0 } else { 0.0 };
-    if f.wake == 0.0 && to == 0.0 || f.since < MESH_SECS {
+    if f.wake == 0.0 && to == 0.0 && power.drop == 0.0 && power.hop == 0.0 && power.jam == f.jam && !f.restless || f.since < MESH_SECS {
         return;
     }
     let step = f.since;
@@ -342,14 +389,21 @@ fn draw_pins(time: Res<Time>, trial: Res<StarterShip>, tuning: Res<Tuning>, tabl
     let ease = 1.0 - (-step / 0.08).exp();
     let mut moved = false;
     let f = &mut *f;
+    f.jam = power.jam;
     for i in 0..PINS * PINS {
         let h = (PIN_LEVEL + t.ground.get(i).map_or(0.0, |g| tuning.terrain_table.rise(g - t.base)) as f32 * f.wake).max(PIN_LOW);
+        let (stuck, off) = table::jam(power.jam, i);
+        let h = h + (PIN_LEVEL + off as f32 - h) * stuck as f32;
+        // The thump that frees them makes the whole field hop once.
+        let h = h + 0.02 * power.hop;
+        // A STOP drops them all; the model hangs over the pins, so its gap to them stays true.
+        let h = h + (PIN_LOW - h) * power.drop;
         // The last hair is taken at once: a table at rest uploads nothing.
         let next = if (h - f.shown[i]).abs() < 2e-4 { h } else { f.shown[i] + (h - f.shown[i]) * ease };
         let m = t.readout.as_ref().map_or_else(Default::default, |r| table::marks(&tuning.terrain_table, table::pin_at(i), r));
         let (row, w) = if m.cross > m.ring { (2.0, m.cross) } else { (0.0, m.ring) };
         let row = row + if m.pad > 0.5 { 1.0 } else { 0.0 } + if m.shadow && t.awake { 4.0 } else { 0.0 };
-        let shade = (w as f32 * f.wake * (SHADES - 1) as f32).round();
+        let shade = (w as f32 * f.wake * (1.0 - power.drop) * (SHADES - 1) as f32).round();
         let uv = [(shade + 0.5) / SHADES as f32, (row + 0.5) / ROWS as f32];
         if (next - f.shown[i]).abs() > 1e-5 || uv != f.uv[i] {
             moved = true;
@@ -357,6 +411,7 @@ fn draw_pins(time: Res<Time>, trial: Res<StarterShip>, tuning: Res<Tuning>, tabl
         f.shown[i] = next;
         f.uv[i] = uv;
     }
+    f.restless = moved;
     if !moved {
         return;
     }
@@ -399,7 +454,7 @@ struct Hands {
 fn draw_parts(
     time: Res<Time>,
     trial: Res<StarterShip>,
-    (old, tuning): (Res<OldLook>, Res<Tuning>),
+    (old, tuning, power): (Res<OldLook>, Res<Tuning>, Res<HelmPower>),
     ships: Query<(&TerrainTable, Option<&super::helm::HelmView>)>,
     fields: Query<&PinField>,
     mut roots: Query<&mut Visibility, With<Instruments>>,
@@ -442,7 +497,7 @@ fn draw_parts(
             Part::Flame(side) => {
                 // The jet leaves opposite to the push; the model's flame points down.
                 let push = thrust.length().min(1.0);
-                show = push > 0.03;
+                show = push > 0.03 && power.engines > 0.5;
                 let flicker = 1.0 + 0.12 * (time.elapsed_secs() * 41.0 + side).sin();
                 model * Transform::from_translation(FLAME_ROOT * Vec3::new(side, 1.0, 1.0))
                     .with_rotation(Quat::from_rotation_arc(Vec3::Y, thrust.normalize_or(Vec3::Y)))

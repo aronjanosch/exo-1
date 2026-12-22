@@ -661,6 +661,8 @@ pub fn build(name: &str, out_dir: &std::path::Path, windowed: bool, swap_rounds:
         "starter_ship_tour" => starter_ship_tour::tour_steps(&mut s, out_dir, windowed),
         "starter_ship_view" => starter_ship_view::view_steps(&mut s, out_dir, windowed),
         "starter_ship_table" => starter_ship_view::table_steps(&mut s, out_dir, windowed, false),
+        "starter_ship_table_jam" => starter_ship_view::table_jam_steps(&mut s, out_dir, windowed),
+        "starter_ship_helm_power" => starter_ship_view::helm_power_steps(&mut s, out_dir, windowed),
         "starter_ship_table_night" => starter_ship_view::table_steps(&mut s, out_dir, windowed, true),
         "starter_ship_approach" => starter_ship_view::approach_steps(&mut s, out_dir, windowed),
         "walk" => {

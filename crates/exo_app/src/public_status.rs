@@ -47,7 +47,7 @@ fn treat_out(mut items: ResMut<Items>, hold: Res<UseHold>, mut st: ResMut<TreatS
 
 /// exist with the dev area only.
 #[allow(clippy::too_many_arguments)]
-fn public_out(mut items: ResMut<Items>, st: Res<HealthState>, hold: Res<UseHold>, sprays: Option<Res<Sprays>>, repairs: Res<RepairSessions>, rescue: Res<Rescuers>, mut treat: ResMut<TreatState>, masks: Option<Res<crate::dev_area::gear::MaskWorn>>, suits: Option<Res<crate::dev_area::gear::SuitWorn>>, lamps: Res<crate::hand_lamp::LampOn>) {
+fn public_out(mut items: ResMut<Items>, st: Res<HealthState>, hold: Res<UseHold>, sprays: Option<Res<Sprays>>, repairs: Res<RepairSessions>, rescue: Res<Rescuers>, mut treat: ResMut<TreatState>, masks: Option<Res<crate::dev_area::gear::MaskWorn>>, suits: Option<Res<crate::dev_area::gear::SuitWorn>>, lamps: Res<crate::hand_lamp::LampOn>, aboard: Option<Res<crate::starter_ship::hold_spray::Spraying>>) {
     if items.role != Role::Host {
         return;
     }
@@ -73,7 +73,7 @@ fn public_out(mut items: ResMut<Items>, st: Res<HealthState>, hold: Res<UseHold>
                 Doing::Nothing
             } else if let Some(s) = repairs.sessions.iter().find(|s| s.player == *id) {
                 Doing::Repairing(s.device)
-            } else if sprays.as_ref().is_some_and(|s| s.0.contains_key(id)) {
+            } else if sprays.as_ref().is_some_and(|s| s.0.contains_key(id)) || aboard.as_ref().is_some_and(|s| s.0.contains(id)) {
                 Doing::Spraying
             } else if let Some(patient) = rescue.by_rescuer.get(id) {
                 Doing::Reviving(*patient)

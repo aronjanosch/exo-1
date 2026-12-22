@@ -58,7 +58,7 @@ fn loaded(c: &mut Crew, secs: f64, host: &mut Events, guest: &mut Events) {
 }
 
 /// Turns and tilts the walker towards a ship-frame point.
-fn look(app: &mut App, to: DVec3) {
+pub(crate) fn look(app: &mut App, to: DVec3) {
     face(app, to);
     player(app, |p| {
         let d = to - (p.w.pos + DVec3::Y * EYE_HEIGHT);
@@ -73,7 +73,7 @@ fn at_box(app: &mut App) {
     look(app, DVec3::new(-2.6, 2.05, 4.22));
 }
 
-fn button(app: &mut App, on: bool) {
+pub(crate) fn button(app: &mut App, on: bool) {
     let mut c = app.world_mut().resource_mut::<Controls>();
     c.primary_held = on;
     c.click = on;
@@ -107,7 +107,7 @@ fn ask(guest: &mut App, a: BoxAsk) {
     assert!(guest.world_mut().resource_mut::<Net>().send_reliable(None, &wire::encode(&ToHost::Box(a))));
 }
 
-fn joined(port_base: u16) -> Crew {
+pub(crate) fn joined(port_base: u16) -> Crew {
     let (h, port) = host(port_base);
     let mut c = crew(h, port);
     with_state(&mut c);

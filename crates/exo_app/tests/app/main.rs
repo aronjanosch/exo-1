@@ -83,6 +83,7 @@ mod starter_box;
 mod starter_cargo;
 mod starter_crew;
 mod starter_sound;
+mod starter_spray;
 mod starter_order;
 mod session;
 

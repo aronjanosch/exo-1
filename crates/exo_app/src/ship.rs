@@ -4,6 +4,7 @@ use crate::Layer;
 use avian3d::prelude::*;
 use bevy::math::{DMat3, DQuat, DVec2, DVec3};
 use bevy::prelude::*;
+use flight_core::support::FeetHold;
 use flight_core::sc::{ModeCmds, ScShip};
 use flight_core::ship_type::{HullKind, ShipModel};
 use flight_core::{BodyState, FlightInput, GroundRules, Lag, VirtualStick};
@@ -340,6 +341,7 @@ pub fn ship_control(
     table: Res<crate::cargo::Crates>,
     mut trial_power: Option<ResMut<crate::crew_trial::TrialPower>>,
     trial_stations: Option<Res<crate::crew_trial::TrialStations>>,
+    (support, mut feet_hold): (Option<Res<crate::starter_ship::support::ShipSupport>>, Local<FeetHold>),
 ) {
     let dt = time.delta_secs_f64();
     // A ship somebody else flies is not simulated here: sound, HUD and effects read what its
@@ -433,6 +435,11 @@ pub fn ship_control(
             FlightInput { thrust: actions.move_dir, roll: actions.roll, boost: actions.boost, brake: actions.brake, mouse, turn: turn.clamp(DVec2::NEG_ONE, DVec2::ONE), piloted: true, grounded: ship.grounded }
         } else {
             FlightInput { piloted: false, grounded: ship.grounded, ..ship.test_input }
+        };
+        // The feet as of the last tick (`support::update` runs after this).
+        let input = match support.as_deref().filter(|_| feet.is_some()) {
+            Some(s) => FlightInput { thrust: feet_hold.step(s.feet.iter().any(|f| f.contact), input.thrust, dt), ..input },
+            None => input,
         };
         let body = BodyState { pos: pos.0, rot: rot.0, lin_vel: lv.0, ang_vel: av.0 };
         let ship = &mut *ship;

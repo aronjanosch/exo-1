@@ -1,7 +1,7 @@
 //! Renders every voice to WAV with a spectrogram and `metrics.md`, for checking without ears:
 //! `cargo run -p sound_core --release --example render -- <outdir>`
 //! The takes (both of slam and latch, in their rooms) go to `<outdir>/takes`; `-- <outdir> takes`
-//! renders only those.
+//! renders only those, `-- <outdir> table` only the loudness table (`loudness.md`).
 #[path = "support/fft.rs"]
 mod fft;
 #[path = "support/image.rs"]
@@ -10,6 +10,8 @@ mod image;
 mod measure;
 #[path = "support/spectrogram.rs"]
 mod spectrogram;
+#[path = "support/table.rs"]
+mod table;
 #[path = "support/takes.rs"]
 mod takes;
 
@@ -428,6 +430,10 @@ fn main() -> std::io::Result<()> {
         std::process::exit(2);
     };
     std::fs::create_dir_all(&dir)?;
+    table::render(&dir)?;
+    if std::env::args().nth(2).as_deref() == Some("table") {
+        return Ok(());
+    }
     takes::render(&dir.join("takes"))?;
     if std::env::args().nth(2).as_deref() == Some("takes") {
         return Ok(());

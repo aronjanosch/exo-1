@@ -7,7 +7,7 @@ use crate::hear::{Carry, Path};
 use crate::{Hear, Latch, Take};
 
 /// Matched by measure, per take and kind (secure, release, refused).
-const LEVEL: [[f32; 3]; 2] = [[0.42, 0.45, 0.40], [0.71, 0.70, 0.31]];
+const LEVEL: [[f32; 3]; 2] = [[0.134, 0.144, 0.128], [0.215, 0.19, 0.099]];
 /// The major scale, in semitones, one step per latch in a row.
 const SCALE: [f32; 8] = [0.0, 2.0, 4.0, 5.0, 7.0, 9.0, 11.0, 12.0];
 const C5: f32 = 523.25;

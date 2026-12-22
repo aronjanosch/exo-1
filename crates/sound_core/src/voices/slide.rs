@@ -5,7 +5,7 @@ use crate::dsp::{Stereo, Band, Bank, Lp, Mode, Rng, SR, Smooth, Strike, decay, s
 use crate::hear::{Carry, Path};
 
 pub const VOICES: usize = 4;
-const LEVEL: f32 = 0.33;
+const LEVEL: f32 = 0.185;
 /// The crate's resonances: ratio to the lowest, decay time in s, gain.
 const CRATE: [(f32, f32, f32); 4] = [(1.0, 0.012, 0.75), (1.73, 0.009, 0.6), (2.61, 0.007, 0.45), (4.17, 0.005, 0.3)];
 /// How long a stopped voice rings on.

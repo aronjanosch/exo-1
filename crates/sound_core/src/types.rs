@@ -195,6 +195,8 @@ pub enum AlarmLevel {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Event {
     Impact { speed_mps: f32, mass_kg: f32, hear: Hear },
+    /// A case put down on purpose, at its first contact and instead of that contact's `Impact`.
+    SetDown { mass_kg: f32, hear: Hear },
     Latch { latch: Latch, hear: Hear },
     Landing { sink_mps: f32, hear: Hear },
     ReactorStart { hear: Hear },

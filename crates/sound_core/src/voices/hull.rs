@@ -6,7 +6,7 @@ use crate::hear::{Carry, Path};
 
 /// Below this the cabin field takes it all.
 const QUIET: f32 = 0.15;
-const LEVEL: f32 = 0.11;
+const LEVEL: f32 = 0.078;
 
 pub struct Hull {
     rng: Rng,

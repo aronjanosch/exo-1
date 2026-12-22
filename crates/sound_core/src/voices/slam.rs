@@ -23,8 +23,10 @@ pub struct Slam {
 impl Slam {
     pub fn new(take: Take, speed_mps: f32, mass_kg: f32, hear: Hear, seed: u64) -> Slam {
         let mut rng = Rng::new(seed);
-        // Already the whole story at the threshold; a flight hit is a little more of it.
-        let force = ((sane(speed_mps, 0.0, 30.0) - 3.0) / 6.0).clamp(0.0, 1.0);
+        // The whole story from the threshold on, but 9 dB under the hardest hits: only those are
+        // as loud as a slam gets. A shove (10 m/s) is 4 dB under.
+        let force = ((sane(speed_mps, 0.0, 30.0) - 5.0) / 13.0).clamp(0.0, 1.0);
+        let loud = 10f32.powf(0.45 * (force.powf(0.6) - 1.0));
         let mass = sane(mass_kg, 1.0, 2000.0);
         let size = (60.0 / mass).powf(0.12).clamp(0.8, 1.25);
         let heft = (mass / 60.0).powf(0.1).clamp(0.85, 1.1);
@@ -34,7 +36,7 @@ impl Slam {
         };
         let i = (take == Take::B) as usize;
         // Less into the room than it could: the hit has to stand out from its own tail.
-        Slam { path: Path::new(hear, Carry::Slam).with_wet(0.6), layers, n: 0, len: samples(LEN_S[i]), amp: [LEVEL_A, LEVEL_B][i] * (0.82 + 0.18 * force) * heft, rng }
+        Slam { path: Path::new(hear, Carry::Slam).with_wet(0.6), layers, n: 0, len: samples(LEN_S[i]), amp: [LEVEL_A, LEVEL_B][i] * loud * heft, rng }
     }
 
     pub fn level(&self) -> f32 {

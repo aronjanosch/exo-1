@@ -6,7 +6,7 @@ use crate::dsp::{Rng, Stereo, samples, sane, soft_limit};
 use crate::hear::{Carry, Path};
 use crate::{Hear, Take};
 
-const LEVEL: [f32; 2] = [0.4, 0.4];
+const LEVEL: [f32; 2] = [0.28, 0.28];
 const LEN_S: f32 = 0.45;
 
 pub struct BreakLoose {

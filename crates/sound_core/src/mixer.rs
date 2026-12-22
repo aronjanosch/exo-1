@@ -2,6 +2,7 @@ use crate::dsp::{Rng, SR, Smooth, Stereo, samples, sane, soft_limit};
 use crate::voices::{alarm::Alarm, break_loose::BreakLoose, coffee::Coffee, door::Door, extinguisher::Extinguisher, fire::Fire, ramp::Ramp, engines::Engines, hull::Hull, impact::Impact, junction::Junction, landing::Landing, latch::LatchShot, pool::{Pool, Shot}, reactor::Reactor, reactor_start::ReactorStart, scram::Scram, slide::Slides, sparks::Sparks};
 use crate::hear::{Carry, audible};
 use crate::reverb::{ROOMS, Reverb};
+use crate::voices::set_down::SetDown;
 use crate::voices::slam::Slam;
 use crate::{Event, Hear, Latch, Part, ShipState, ShotId, Take};
 
@@ -138,6 +139,7 @@ impl ShipSound {
         let id = ShotId(self.last_shot);
         let shot = match e {
             Event::Impact { speed_mps, mass_kg, hear } => self.impact(speed_mps, mass_kg, hear)?,
+            Event::SetDown { mass_kg, hear } => Shot::SetDown(SetDown::new(mass_kg, hear, self.rng.u32().into())),
             Event::Latch { latch, hear } => self.latch(latch, hear),
             Event::Landing { sink_mps, hear } => Shot::Landing(Landing::new(sink_mps, hear, self.rng.u32().into())?),
             Event::ReactorStart { hear } => {

@@ -122,7 +122,7 @@ pub fn render(dir: &Path) -> std::io::Result<()> {
             let slam = |speed_mps| Event::Impact { speed_mps, mass_kg: 60.0, hear: *hear };
             let latch = |latch| Event::Latch { latch, hear: *hear };
             let files = [
-                ("slam", Part::Slam, 12.0, vec![(0.2, slam(3.2)), (4.2, slam(6.0)), (8.2, slam(18.0))]),
+                ("slam", Part::Slam, 12.0, vec![(0.2, slam(5.2)), (4.2, slam(6.0)), (8.2, slam(18.0))]),
                 ("latch", Part::Latch, 10.5, vec![(0.2, latch(Latch::Secure)), (1.5, latch(Latch::Secure)), (2.8, latch(Latch::Secure)), (4.1, latch(Latch::Secure)), (6.3, latch(Latch::Release)), (8.3, latch(Latch::Refused))]),
                 ("thud_gentle", Part::Slam, 2.0, vec![(0.2, slam(1.4))]),
             ];

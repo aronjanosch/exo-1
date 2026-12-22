@@ -5,7 +5,7 @@ use crate::hear::{Carry, Path};
 use std::f32::consts::PI;
 
 /// The drive shakes the whole frame, so the bridge hears how hard it works.
-const LEVEL: f32 = 0.054;
+const LEVEL: f32 = 0.038;
 
 pub struct Engines {
     seed: u64,

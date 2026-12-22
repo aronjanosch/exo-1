@@ -60,10 +60,13 @@ enum Man {
     Back1s,
     RightThenBrake,
     LeftThenBrake,
+    /// Hard brake from a cruise held at 40 and 80 m/s with the speed limiter.
+    BrakeFrom40,
+    BrakeFrom80,
 }
 
 /// The manoeuvres of `starter_ship_box`.
-const BOX: [Man; 11] = [
+const BOX: [Man; 13] = [
     Man::Runup,
     Man::Sideways1s,
     Man::Left1s,
@@ -74,6 +77,8 @@ const BOX: [Man; 11] = [
     Man::BrakeFromCruise,
     Man::RightThenBrake,
     Man::LeftThenBrake,
+    Man::BrakeFrom40,
+    Man::BrakeFrom80,
     Man::DropLanding,
 ];
 
@@ -115,6 +120,8 @@ impl Man {
             Man::Back1s => "back_1s",
             Man::RightThenBrake => "right_1s_then_brake",
             Man::LeftThenBrake => "left_1s_then_brake",
+            Man::BrakeFrom40 => "brake_from_40",
+            Man::BrakeFrom80 => "brake_from_80",
         }
     }
 
@@ -134,7 +141,16 @@ impl Man {
     }
 
     fn from_cruise(self) -> bool {
-        matches!(self, Man::Cruise | Man::WideTurn | Man::BrakeFromCruise | Man::RightThenBrake | Man::LeftThenBrake)
+        matches!(self, Man::Cruise | Man::WideTurn | Man::BrakeFromCruise | Man::RightThenBrake | Man::LeftThenBrake | Man::BrakeFrom40 | Man::BrakeFrom80)
+    }
+
+    /// Share of the full cruise speed (120 m/s) the limiter holds in the run-up.
+    fn limiter(self) -> f64 {
+        match self {
+            Man::BrakeFrom40 => 1.0 / 3.0,
+            Man::BrakeFrom80 => 2.0 / 3.0,
+            _ => 1.0,
+        }
     }
 
     /// Measured time from the first key (s).
@@ -142,7 +158,7 @@ impl Man {
         match self {
             Man::Cruise => 3.0,
             Man::Takeoff => 8.0,
-            Man::Runup | Man::WideTurn | Man::Sideways1s | Man::Roll1s | Man::YawTurn1s | Man::BrakeFromCruise | Man::Left1s | Man::Back1s => 6.0,
+            Man::Runup | Man::WideTurn | Man::Sideways1s | Man::Roll1s | Man::YawTurn1s | Man::BrakeFromCruise | Man::Left1s | Man::Back1s | Man::BrakeFrom40 | Man::BrakeFrom80 => 6.0,
             Man::SidewaysSustained | Man::HardLanding | Man::DropLanding | Man::Hardest | Man::Left3s | Man::RightThenBrake | Man::LeftThenBrake => 8.0,
             Man::SoftLanding => 20.0,
         }
@@ -295,7 +311,7 @@ fn steer(w: &mut World, man: Man, k: u64, dt: f64, cur: &mut Cur) {
         Man::Roll1s if t < 1.0 => held.push(KeyCode::KeyE),
         Man::YawTurn1s if t < 1.0 => yaw = 1.0,
         Man::SidewaysSustained if t < 5.0 => held.push(if (t as u64).is_multiple_of(2) { KeyCode::KeyD } else { KeyCode::KeyA }),
-        Man::BrakeFromCruise => {
+        Man::BrakeFromCruise | Man::BrakeFrom40 | Man::BrakeFrom80 => {
             cur.done_thrust |= speed < 0.5;
             if !cur.done_thrust {
                 held.push(KeyCode::KeyX);
@@ -553,6 +569,7 @@ fn finish(w: &mut World, c: &mut Ctx, run: &'static str, man: Man, places: [&'st
         Man::DropLanding => (s.sink.is_some_and(|v| v > 8.0), format!("contact at {:?} m/s sink", s.sink)),
         Man::Left1s | Man::Left3s | Man::Back1s => (s.acc_side > 5.0, format!("accel {:.1} m/s2", s.acc_side)),
         Man::RightThenBrake | Man::LeftThenBrake => (s.speed_start > 60.0 && s.speed_end < 1.0, format!("{:.1} to {:.2} m/s", s.speed_start, s.speed_end)),
+        Man::BrakeFrom40 | Man::BrakeFrom80 => ((s.speed_start - 120.0 * man.limiter()).abs() < 6.0 && s.speed_end < 1.0, format!("{:.1} to {:.2} m/s", s.speed_start, s.speed_end)),
         Man::Hardest => (s.boosted && s.acc_side > 10.0 && s.angvel > 1.0, format!("boost {}, sideways {:.1} m/s2, roll {:.2} rad/s", s.boosted, s.acc_side, s.angvel)),
     };
     check(c, ok, format!("{n}: the manoeuvre happened ({what})"));
@@ -597,6 +614,7 @@ fn manoeuvre(s: &mut Vec<Step>, run: &'static str, man: Man, at: Option<[(f64, f
     s.push(Box::new(move |w, _| {
         release_all(w);
         place_ship(w, man.height());
+        with_ship(w, |s| s.sc.modes.limiter = man.limiter());
         true
     }));
     s.push(wait(2.0));

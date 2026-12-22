@@ -629,6 +629,8 @@ pub fn build(name: &str, out_dir: &std::path::Path, windowed: bool, swap_rounds:
     let mut s: Vec<Step> = vec![settle()];
     match name {
         "starter_ship_look" => starter_ship_look::look_steps(&mut s, &shot_step),
+        "starter_ship_quiet_hud" => starter_ship_look::quiet_hud_steps(&mut s, &shot_step),
+        "starter_ship_light" => starter_ship_look::light_steps(&mut s, &shot_step),
         // `_turned`: the same route with the ship parked at `starter_ship::TURNED_HEADING_DEG`.
         "starter_ship" | "starter_ship_turned" => {
             starter_ship::walk_steps(&mut s);

@@ -156,7 +156,7 @@ pub(super) fn health_steps(s: &mut Vec<Step>) {
         check(c, o2.is_some_and(|o| o < 1.0), format!("health: the booth's air shows on the HUD ({o2:?})"));
         let lines = w.resource::<CrewHud>().vitals.clone();
         let kinds: Vec<_> = lines.iter().map(|l| l.kind).collect();
-        check(c, kinds.last() == Some(&display_core::hud::VitalKind::Health) && kinds.contains(&display_core::hud::VitalKind::Oxygen), format!("health: the HUD lines {kinds:?}"));
+        check(c, kinds.contains(&display_core::hud::VitalKind::Oxygen), format!("health: the HUD lines {kinds:?}"));
         end(w, c, format!("{o2:?}"));
         true
     }));

@@ -533,7 +533,7 @@ pub(super) fn helm_power_steps(s: &mut Vec<Step>, out_dir: &std::path::Path, win
     s.push(wait(5.5));
     s.push(shot("night-batteries"));
     s.push(run());
-    s.push(wait(0.5));
+    s.push(wait(1.0));
 }
 
 /// #399: one landing on the pad seen in both looks at 40, 10 and 3 m and on the ground, in landing

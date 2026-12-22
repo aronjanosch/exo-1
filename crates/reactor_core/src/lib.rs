@@ -1,5 +1,6 @@
 //! reactor_core: the engine room of the ship, without engine types,
 //! starting points for the playtest (`TODO(initiator)`).
+pub mod aboard;
 pub mod airlock;
 pub mod bots;
 pub mod battery;

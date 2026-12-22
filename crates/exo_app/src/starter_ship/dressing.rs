@@ -46,6 +46,13 @@ pub struct Dressing {
 #[derive(Component)]
 pub struct DressingModel;
 
+/// A cabin light as the dressing file has it: the mains dim it from here (`machines_view`).
+#[derive(Component, Clone, Copy, Debug)]
+pub struct CabinLight {
+    pub lumens: f32,
+    pub colour: Color,
+}
+
 fn v3(v: &Value, what: &str) -> Result<DVec3, String> {
     let a = v.as_array().filter(|a| a.len() == 3).ok_or_else(|| format!("{what}: expected [x, y, z]"))?;
     let f = |i: usize| a[i].as_f64().ok_or_else(|| format!("{what}: not a number"));
@@ -135,7 +142,7 @@ fn add_colliders(mut commands: Commands, trial: Res<StarterShip>, dressing: Res<
     println!("starter_ship: dressing with {} furniture colliders, {} lights", dressing.boxes.len(), dressing.lights.len());
 }
 
-fn add_visuals(mut commands: Commands, trial: Res<StarterShip>, dressing: Res<Dressing>, assets: Res<AssetServer>) {
+pub(super) fn add_visuals(mut commands: Commands, trial: Res<StarterShip>, dressing: Res<Dressing>, assets: Res<AssetServer>) {
     let Some(ship) = trial.ship else { return };
     commands.entity(ship).with_children(|c| {
         if let Some((path, offset, turn)) = &dressing.model {
@@ -148,6 +155,7 @@ fn add_visuals(mut commands: Commands, trial: Res<StarterShip>, dressing: Res<Dr
         }
         for l in &dressing.lights {
             c.spawn((
+                CabinLight { lumens: l.lumens, colour: if l.warm { WARM } else { COOL } },
                 PointLight { color: if l.warm { WARM } else { COOL }, intensity: l.lumens, range: l.range, shadow_maps_enabled: l.shadows, ..default() },
                 Transform::from_translation(l.at.as_vec3()),
                 Visibility::default(),

@@ -42,7 +42,8 @@ pub(super) fn route(name: &'static str, study: &'static str, wps: Vec<(&'static 
         *c.v.get_mut("len").unwrap() += pw.distance(c.p["last"]);
         c.p.insert("last", pw);
         let f = ship_frame_of(w);
-        face_towards(w, f.to_world(t + DVec3::Y * 1.0));
+        let head = super::starter_ship::round_the_shaft(w, t);
+        face_towards(w, f.to_world(head + DVec3::Y * 1.0));
         keys(w, &[KeyCode::KeyW], true);
         let d = DVec2::new(p.x - t.x, p.z - t.z).length();
         // Same deck too: the decks overlap in plan, a waypoint below the walker is not reached.

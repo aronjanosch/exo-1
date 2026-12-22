@@ -33,8 +33,8 @@ use crate::starter_ship::StarterShip;
 use crate::walker::EYE_HEIGHT;
 use device_core::leaf::Motion;
 
-const HOST: u32 = 1;
-const GUEST: u32 = 2;
+pub(super) const HOST: u32 = 1;
+pub(super) const GUEST: u32 = 2;
 /// Where the pilot stands to meet the guest in the mess: 2.4 m from the `mess` anchor (ship frame).
 const HOST_SPOT: DVec3 = DVec3::new(-2.6, 4.1, -5.5);
 /// Where the guest walks to in flight: in view of the helm through the bridge portal.
@@ -53,7 +53,7 @@ struct PoseLog {
 }
 
 /// Poll until this side's copy of the leaf is in `want`, and print where it is.
-fn sees(name: &'static str, limit: f64, which: Which, want: Motion) -> Step {
+pub(super) fn sees(name: &'static str, limit: f64, which: Which, want: Motion) -> Step {
     until(name, limit, move |w, _| {
         let m = *w.resource::<Mechanisms>();
         let e = match which {
@@ -70,7 +70,7 @@ fn sees(name: &'static str, limit: f64, which: Which, want: Motion) -> Step {
 }
 
 /// Wait until `done`, at most `limit` s of game time, and check that it happened.
-fn until(name: &'static str, limit: f64, mut done: impl FnMut(&mut World, &mut Ctx) -> bool + Send + Sync + 'static) -> Step {
+pub(super) fn until(name: &'static str, limit: f64, mut done: impl FnMut(&mut World, &mut Ctx) -> bool + Send + Sync + 'static) -> Step {
     Box::new(move |w, c| {
         if c.t == 0.0 {
             begin(w, c, name);
@@ -86,22 +86,22 @@ fn until(name: &'static str, limit: f64, mut done: impl FnMut(&mut World, &mut C
 }
 
 /// Where `owner`'s walker is drawn, in the frame the ship is drawn in (what a player sees).
-fn drawn_local(w: &mut World, owner: u32) -> Option<DVec3> {
+pub(super) fn drawn_local(w: &mut World, owner: u32) -> Option<DVec3> {
     let e = ship_e(w);
     let walker = w.query::<(&RemoteWalker, &Transform)>().iter(w).find(|(r, _)| r.owner == owner).map(|(_, t)| *t)?;
     let ship = w.get::<Transform>(e)?;
     Some((ship.rotation.inverse() * (walker.translation - ship.translation)).as_dvec3())
 }
 
-fn world_of(w: &mut World, owner: u32) -> Option<DVec3> {
+pub(super) fn world_of(w: &mut World, owner: u32) -> Option<DVec3> {
     w.query::<(&RemoteWalker, &WorldPose)>().iter(w).find(|(r, _)| r.owner == owner).map(|(_, p)| p.pos)
 }
 
-fn horizontal(a: DVec3, b: DVec3) -> f64 {
+pub(super) fn horizontal(a: DVec3, b: DVec3) -> f64 {
     DVec2::new(a.x - b.x, a.z - b.z).length()
 }
 
-fn ship_agl(w: &mut World) -> f64 {
+pub(super) fn ship_agl(w: &mut World) -> f64 {
     let o = ship_frame_of(w).origin;
     planet(w).above_ground(o)
 }
@@ -358,7 +358,7 @@ fn fly_home() -> Step {
     })
 }
 
-fn ramp_foot_at(w: &World, out: f64) -> DVec3 {
+pub(super) fn ramp_foot_at(w: &World, out: f64) -> DVec3 {
     let h = w.resource::<StarterShip>().geo.anchor("ramp_hinge");
     h.at + h.forward * (h.size.y + out) - DVec3::Y * h.at.y
 }

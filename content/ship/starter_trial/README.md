@@ -100,13 +100,15 @@ that spot, within 2.2 m (the canister mouths too).
 | `interior_colliders.json` | #370 | furniture colliders, same `boxes[]` format |
 | `reactor.glb` | #393 | the reactor, from `art/starter_ship/reactor.py` |
 | `start_stand.glb`, `scram.glb`, `coolant_pump.glb`, `junction_box_1.glb` | #393 | the controls, from `art/starter_ship/controls.py` |
+| `machines.json` | #394 | tuning of the reactor aboard: start-up times, thrust on batteries |
 | `rails.json`, `rail_spot.glb` | #382 | deck rails: restraint spots (`id`, floor point `centre`, footprint `half` x/z), and the model placed on each spot (flush rails, marks, post with the node `latch`), both from `art/starter_ship/rails.py` |
 | `clamp.glb` | #371 | the one-case clamp study; kept, no longer mounted in the trial |
 
 ## Service space (#393, greybox)
 
-**The game does not spawn `reactor.glb` or the control models yet.** Their colliders are in
-`geometry.json`, so until the loading code exists the shaft and the machine spots look empty.
+The game spawns `reactor.glb`, `start_stand.glb` and `scram.glb` (`starter_ship/machines_view.rs`, #394;
+their colliders are in `geometry.json`). `coolant_pump.glb` and `junction_box_1.glb` are not spawned yet
+(#395), so those two spots look empty.
 
 An octagonal opening in the main deck (x ±1.35, z -1.15..1.55) sits over the reactor, railed all round.
 The collider `shaft_catch` is an invisible lid at deck height inside the railing: the game's hull test

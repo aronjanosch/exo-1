@@ -6,6 +6,7 @@ pub mod defs;
 pub mod inventory;
 pub mod supply;
 pub mod cargo_wire;
+pub mod machine_wire;
 pub mod order_wire;
 pub mod ship_wire;
 pub mod wire;

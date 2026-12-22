@@ -303,7 +303,7 @@ pub(super) fn host_steps(s: &mut Vec<Step>) {
 }
 
 /// Puts the player on a deck spot looking at a ship-frame point; the ship flies on by itself.
-fn view(at: impl Fn(&World) -> DVec3 + Send + Sync + 'static, look: impl Fn(&World) -> DVec3 + Send + Sync + 'static) -> Step {
+pub(super) fn view(at: impl Fn(&World) -> DVec3 + Send + Sync + 'static, look: impl Fn(&World) -> DVec3 + Send + Sync + 'static) -> Step {
     Box::new(move |w, _| {
         let e = ship_e(w);
         let (at, to) = (at(w), look(w));

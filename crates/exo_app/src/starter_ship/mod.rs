@@ -12,10 +12,13 @@ pub mod dressing;
 pub mod geometry;
 pub mod handling;
 pub mod helm;
+pub mod hold_fire;
+mod hold_fire_view;
 pub mod hold_spray;
 pub mod hull;
 pub mod hung;
 pub mod junction_box;
+mod junction_box_view;
 pub mod landing_aid;
 pub mod machines;
 mod machines_view;
@@ -90,6 +93,7 @@ impl Plugin for StarterShipPlugin {
         junction_box::plugin(app);
         hold_spray::plugin(app);
         hung::plugin(app);
+        hold_fire::plugin(app);
         app.add_plugins((sound::plugin, shove::plugin));
         if self.delivery {
             delivery::plugin(app);
@@ -111,6 +115,8 @@ pub fn window_plugin(app: &mut App) {
     mechanisms::window_plugin(app);
     dressing::window_plugin(app);
     machines_view::window_plugin(app);
+    hold_fire_view::window_plugin(app);
+    junction_box_view::window_plugin(app);
     delivery::window_plugin(app);
     sound::window_plugin(app);
 }

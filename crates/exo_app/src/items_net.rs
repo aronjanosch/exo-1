@@ -40,6 +40,8 @@ pub struct ShipLink {
     /// The junction box's messages (#395), the same way.
     pub box_asks: Vec<(u32, BoxAsk)>,
     pub box_news: Vec<BoxNews>,
+    /// Client: the fire in the hold, the newest state only.
+    pub hold_news: Option<item_core::hold_wire::HoldNews>,
 }
 
 /// More unread news than this is dropped, oldest first: nobody reads them.
@@ -302,6 +304,7 @@ pub fn items_net_in(mut commands: Commands, time: Res<Time>, mut net: ResMut<Net
                         }
                         ship.box_news.push(n);
                     }
+                    Some(ToClient::Hold(n)) => ship.hold_news = Some(n),
                     Some(ToClient::Ship(n)) => {
                         if ship.news.len() >= SHIP_NEWS_CAP {
                             ship.news.remove(0);

@@ -4,6 +4,7 @@
 //! Ship space: x to starboard, y up, z aft; the grid's floor is x and z.
 use crate::grid::{BurningCell, Grid, GridEvent, GridTuning};
 use crate::{cone_landing, Deck, FireTuning, RoomId, Target, TargetKind};
+use gameplay_core::rng::Rng;
 use glam::{DVec2, DVec3};
 use serde::{Deserialize, Serialize};
 
@@ -19,6 +20,9 @@ const EDGE_M: f64 = 0.4;
 #[serde(deny_unknown_fields)]
 pub struct HoldTuning {
     pub grid: GridTuning,
+    /// Seconds until the fire takes one more square: a steady pace a crew can learn. Only which
+    /// square is chance, so the grid's own dice (`spread_chance`) stay off.
+    pub spread_every_s: f64,
     /// Air (m³) in the hold and in the rest of the ship, and the opening at the stair (m²).
     pub hold_m3: f64,
     pub ship_m3: f64,
@@ -30,6 +34,8 @@ pub struct HoldTuning {
     pub smoke_ramp_s: f64,
     /// Seconds a full flame at the box takes from whole to nothing.
     pub box_burn_s: f64,
+    /// How thick the full smoke is to look through, per metre: 1 / this is where a third is left.
+    pub smoke_density: f64,
     pub spray_reach: f64,
     pub spray_half_angle_deg: f64,
 }
@@ -38,16 +44,16 @@ impl HoldTuning {
     pub fn from_json(text: &str) -> Result<HoldTuning, String> {
         let t: HoldTuning = content_core::parse_strict("hold_fire.json", text)?;
         let g = &t.grid;
-        let above = [t.hold_m3, t.ship_m3, t.smoke_fill_s, t.smoke_clear_s, t.smoke_ramp_s, t.box_burn_s, t.spray_reach, t.spray_half_angle_deg, g.cell_m, g.spread_interval_s];
+        let above = [t.hold_m3, t.ship_m3, t.smoke_fill_s, t.smoke_clear_s, t.smoke_ramp_s, t.box_burn_s, t.spray_reach, t.spray_half_angle_deg, g.cell_m, g.spread_interval_s, t.spread_every_s];
         if !above.into_iter().all(|v| v.is_finite() && v > 0.0) {
             return Err("hold_fire.json: volumes, times, cell and spray must be above 0".into());
         }
-        let least = [t.stair_m2, g.growth, g.oxygen_use, g.stall, g.extinguish, g.spray_radius, g.burn_person];
+        let least = [t.stair_m2, t.smoke_density, g.growth, g.oxygen_use, g.stall, g.extinguish, g.spray_radius, g.burn_person];
         if !least.into_iter().all(|v| v.is_finite() && v >= 0.0) || g.grow_full <= g.stall {
             return Err("hold_fire.json: rates must be at least 0, grow_full above stall".into());
         }
-        if !((0.0..=1.0).contains(&g.spread_chance) && g.start_intensity > g.out_below && g.start_intensity <= 1.0) {
-            return Err("hold_fire.json: spread_chance 0..1, start_intensity above out_below and at most 1".into());
+        if !(g.spread_chance == 0.0 && g.start_intensity > g.out_below && g.start_intensity <= 1.0) {
+            return Err("hold_fire.json: spread_chance must be 0 (spread_every_s sets the pace), start_intensity above out_below and at most 1".into());
         }
         Ok(t)
     }
@@ -82,6 +88,8 @@ pub struct HoldFire {
     air: Deck,
     grid: Grid,
     smoke: f64,
+    rng: Rng,
+    spread_in: f64,
 }
 
 impl HoldFire {
@@ -92,12 +100,50 @@ impl HoldFire {
         air.add_gap(HOLD, REST, DVec3::ZERO, t.stair_m2, 1.0);
         let mut grid = Grid::new(t.grid, seed);
         grid.add_room(HOLD, plan.min, plan.size);
-        HoldFire { t, plan, air, grid, smoke: 0.0 }
+        HoldFire { t, plan, air, grid, smoke: 0.0, rng: Rng::new(seed), spread_in: t.spread_every_s }
+    }
+
+    /// New values while it burns; the squares and the air's volume keep their size.
+    pub fn set_tuning(&mut self, t: HoldTuning) {
+        self.grid.set_tuning(t.grid);
+        self.t = HoldTuning { grid: *self.grid.tuning(), ..t };
+    }
+
+    /// The middle of a square on the deck, x and z.
+    pub fn centre(&self, index: usize) -> Option<DVec2> {
+        self.grid.centre(HOLD, index)
     }
 
     /// The junction box burns: flames at its foot.
     pub fn ignite(&mut self) {
+        if !self.burning() {
+            self.spread_in = self.t.spread_every_s;
+        }
         self.grid.ignite(HOLD, self.plan.junction.extend(0.0), self.t.grid.start_intensity);
+    }
+
+    /// One more square beside a flame that is tall enough, when its time has come.
+    fn spread(&mut self, dt: f64) {
+        self.spread_in -= dt;
+        if self.spread_in > 0.0 {
+            return;
+        }
+        let g = self.t.grid;
+        let near: Vec<DVec2> = self.grid.burning().filter(|c| c.intensity >= g.spread_min).map(|c| c.centre).collect();
+        let (cols, rows) = self.grid.dims(HOLD).unwrap_or((0, 0));
+        let free: Vec<DVec2> = (0..cols * rows)
+            .filter(|&i| self.grid.intensity(HOLD, i) == 0.0)
+            .filter_map(|i| self.grid.centre(HOLD, i))
+            .filter(|p| near.iter().any(|n| n.distance(*p) < g.cell_m * 1.1))
+            .collect();
+        // Nothing tall enough yet: it takes the square as soon as something is.
+        if free.is_empty() {
+            self.spread_in = 0.0;
+            return;
+        }
+        self.spread_in = self.t.spread_every_s;
+        let pick = self.rng.below(free.len());
+        self.grid.ignite(HOLD, free[pick].extend(0.0), g.spread_intensity);
     }
 
     pub fn burning(&self) -> bool {
@@ -145,6 +191,9 @@ impl HoldFire {
         }
         let ramp = if ramp.is_finite() { ramp.clamp(0.0, 1.0) } else { 0.0 };
         let burning = self.burning();
+        if burning {
+            self.spread(dt);
+        }
         self.air.exchange_air(dt);
         let hold = self.air.room_mut(HOLD);
         hold.oxygen += (hold.volume - hold.oxygen) * (ramp * dt / self.t.smoke_ramp_s).min(1.0);
@@ -233,6 +282,8 @@ mod tests {
                 }
             }
             println!("seed {seed}: box gone after {gone:.0?} s, smoke thick after {thick:.0?} s");
+            let most = f.cells().count();
+            assert_eq!(most, 12, "seed {seed}: ignored, the whole patch burns");
             assert!(gone.is_some_and(|t| (15.0..60.0).contains(&t)), "seed {seed}: {gone:?}");
             assert!(thick > gone && thick.is_some_and(|t| t < 120.0), "seed {seed}: the box goes first, then the sight: {gone:?}, {thick:?}");
         }
@@ -267,6 +318,15 @@ mod tests {
         run(&mut open, 20.0, 1.0);
         println!("smoke {was:.2}: after 20 s {:.2} shut, {:.2} open", shut.smoke(), open.smoke());
         assert!(shut.smoke() > 0.6 * was && open.smoke() < 0.1 * was);
+    }
+
+    #[test]
+    fn every_fire_spreads_at_the_same_pace() {
+        for seed in 0..40 {
+            let mut f = lit(seed);
+            run(&mut f, 40.5, 0.0);
+            assert_eq!(f.cells().count(), 1 + (40.0 / tuning().spread_every_s) as usize, "seed {seed}");
+        }
     }
 
     #[test]

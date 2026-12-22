@@ -15,7 +15,7 @@ pub fn plugin(dir: PathBuf) -> impl Plugin {
     }
 }
 
-const FILES: [&str; 18] = [
+const FILES: [&str; 19] = [
     "tuning/ground.json",
     "tuning/walker.json",
     "tuning/suit.json",
@@ -34,6 +34,7 @@ const FILES: [&str; 18] = [
     "tuning/ship_machines.json",
     "tuning/junction_box.json",
     "tuning/junction_box_repair.json",
+    "tuning/hold_fire.json",
 ];
 const POLL: Duration = Duration::from_millis(250);
 
@@ -56,6 +57,7 @@ impl HotReload {
         loaded.push(crate::tuning::SHIP_MACHINES.to_string());
         loaded.push(crate::tuning::JUNCTION_BOX.to_string());
         loaded.push(crate::tuning::JUNCTION_BOX_REPAIR.to_string());
+        loaded.push(crate::tuning::HOLD_FIRE.to_string());
         HotReload { dir, loaded, next: Instant::now(), reloads: 0, last_error: None }
     }
 
@@ -76,6 +78,7 @@ fn parse(texts: &[String]) -> Result<(Tuning, Bindings), String> {
             ship_machines: reactor_core::aboard::AboardTuning::from_json(&texts[15])?,
             junction_box: reactor_core::box_damage::BoxTuning::from_json(&texts[16])?,
             junction_box_repair: crate::starter_ship::junction_box::RepairTuning::from_json(&texts[17])?,
+            hold_fire: fire_core::hold::HoldTuning::from_json(&texts[18])?,
             hud: crate::hud::HudTuning::from_json(&texts[6])?,
             ship_type: flight_core::ship_type::ShipType::from_json(&texts[13], [&texts[7], &texts[8], &texts[9], &texts[10], &texts[11], &texts[12]])?,
         },

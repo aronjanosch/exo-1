@@ -126,12 +126,12 @@ fn rise(
         let age = (now / LIFE_S + n / PUFFS as f32).fract();
         let sway = Vec3::new((now * 1.3 + n * 2.1).sin(), 0.0, (now * 1.1 + n * 1.7).cos()) * 0.010 * age;
         *t = Transform::from_translation(from + Vec3::Y * CLIMB * age + sway)
-            .with_scale(Vec3::splat((0.008 + 0.018 * thick) * age.sqrt() * (1.0 - age.powi(4)) + 1e-4))
+            .with_scale(Vec3::splat((0.014 + 0.013 * thick) * age.sqrt() * (1.0 - age.powi(4)) + 1e-4))
             .with_rotation(Quat::from_rotation_y(n * 1.9 + age));
     }
     for (mut t, mut v) in &mut embers {
         v.set_if_neq(if seen.burning { Visibility::Inherited } else { Visibility::Hidden });
-        let flicker = 0.010 + 0.004 * (now * 17.0).sin() * (now * 7.7).cos();
+        let flicker = 0.019 + 0.006 * (now * 17.0).sin() * (now * 7.7).cos();
         *t = Transform::from_translation(from).with_scale(Vec3::splat(flicker));
     }
 }

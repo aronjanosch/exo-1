@@ -12,7 +12,7 @@ const DEAD_S: f32 = 1.0;
 const CLIMB_S: f32 = 1.4;
 const HOP_S: f32 = 0.18;
 /// The model's engines with the engine group switched off at the junction box: weak but steady.
-const WEAK: f32 = 0.35;
+const WEAK: f32 = 0.12;
 /// The cabin's share of light on batteries, as in `machines_view.rs`.
 const CABIN_ON_BATTERIES: f32 = 0.10;
 

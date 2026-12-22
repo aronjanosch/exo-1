@@ -25,6 +25,12 @@ fn starter_ship_rails_loose_vs_secured_same_flight() {
     let _ = common::run_scenario(&starter("starter_ship_rails", "starter-ship-rails"));
 }
 
+/// #392: every manoeuvre from the same start, cases loose and secured; writes the table.
+#[test]
+fn starter_ship_field_manoeuvres_loose_and_secured_table() {
+    let _ = common::run_scenario(&starter("starter_ship_field", "starter-ship-field"));
+}
+
 #[test]
 fn starter_ship_mech_ramp_and_door_spam_reverse_obstruction_interlock() {
     let o = Options { scenario: Some("starter_ship_mech".into()), trial: Some("starter_ship".into()), headless: true, out_dir: common::out_dir("starter-ship-mech"), ..Default::default() };

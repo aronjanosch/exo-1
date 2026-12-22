@@ -1,7 +1,7 @@
 //! A crate scraping over a deck plate: grainy stick-slip friction, the crate's own resonances, the
 //! deck's body and now and then something loose inside.
 use crate::Slide;
-use crate::dsp::{Band, Bank, Lp, Mode, Rng, SR, Smooth, Strike, decay, samples, sane, soft_limit};
+use crate::dsp::{Stereo, Band, Bank, Lp, Mode, Rng, SR, Smooth, Strike, decay, samples, sane, soft_limit};
 use crate::hear::{Carry, Path};
 
 pub const VOICES: usize = 4;
@@ -121,7 +121,7 @@ impl Voice {
         }
     }
 
-    fn next(&mut self) -> f32 {
+    fn next(&mut self) -> Stereo {
         let speed = self.speed.next();
         let fast = speed / 8.0;
         if self.age.is_multiple_of(32) {
@@ -266,8 +266,8 @@ impl Slides {
         if edges { new } else { [None; 2] }
     }
 
-    pub fn next(&mut self) -> f32 {
-        let mut sum = 0.0;
+    pub fn next(&mut self) -> Stereo {
+        let mut sum = Stereo::default();
         // Forget the cases that have been gone for a while; `set` renews those still listed.
         for k in &mut self.known {
             if let Some((case, left)) = k

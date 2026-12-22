@@ -1,7 +1,7 @@
 //! The loading ramp: a big slow hydraulic groan, a chain clattering over its wheel and a thunk that
 //! shakes the deck when it seats.
 use crate::Motor;
-use crate::dsp::{Bank, Lp, Mode, Rng, SR, Smooth, Strike, decay, samples, soft_limit};
+use crate::dsp::{Stereo, Bank, Lp, Mode, Rng, SR, Smooth, Strike, decay, samples, soft_limit};
 use crate::hear::{Carry, Path};
 use std::f32::consts::{PI, TAU};
 
@@ -92,9 +92,9 @@ impl Ramp {
         self.moving || self.run.y > 0.0 || self.tail > 0
     }
 
-    pub fn next(&mut self) -> f32 {
+    pub fn next(&mut self) -> Stereo {
         if !self.active() {
-            return 0.0;
+            return Stereo::default();
         }
         self.tail = self.tail.saturating_sub(1);
         let run = self.run.next();
@@ -152,7 +152,7 @@ impl Ramp {
         let x = LEVEL * x;
         if !self.moving && self.tail == 0 && self.run.y < 1e-3 {
             *self = Ramp { path: self.path, ..Ramp::new(self.seed) };
-            return 0.0;
+            return Stereo::default();
         }
         self.path.process(soft_limit(x, 0.3, 0.55))
     }

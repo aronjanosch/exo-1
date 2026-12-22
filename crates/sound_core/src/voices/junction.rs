@@ -1,6 +1,6 @@
 //! A damaged junction box: a transformer contact that rasps and sputters, snapping now and then,
 //! and sizzling when hot.
-use crate::dsp::{Band, Bank, Rng, SR, Smooth, Strike, decay, samples, sane, soft_limit};
+use crate::dsp::{Stereo, Band, Bank, Rng, SR, Smooth, Strike, decay, samples, sane, soft_limit};
 use crate::hear::{Carry, Path};
 
 const LEVEL: f32 = 0.19;
@@ -68,14 +68,14 @@ impl Junction {
         [&self.damage, &self.heat].iter().any(|v| v.target > 0.0 || v.y > 0.0)
     }
 
-    pub fn next(&mut self) -> f32 {
+    pub fn next(&mut self) -> Stereo {
         if !self.active() {
-            return 0.0;
+            return Stereo::default();
         }
         let (damage, load, heat) = (self.damage.next(), self.load.next(), self.heat.next());
         if damage < 1e-3 && heat < 1e-3 && self.damage.target == 0.0 && self.heat.target == 0.0 {
             *self = Junction { path: self.path, ..Junction::new(self.seed) };
-            return 0.0;
+            return Stereo::default();
         }
         // Heat makes the contact chatter quicker.
         let frantic = 1.0 + 2.5 * heat;

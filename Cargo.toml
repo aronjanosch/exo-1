@@ -53,6 +53,10 @@ opt-level = 3
 # test binary 2 GB and its link take about 27 s.
 debug = "line-tables-only"
 
+# The mixer synthesises on the audio thread: unoptimised it risks dropouts in `cargo run`.
+[profile.dev.package.sound_core]
+opt-level = 3
+
 [profile.release]
 opt-level = 3
 lto = "thin"

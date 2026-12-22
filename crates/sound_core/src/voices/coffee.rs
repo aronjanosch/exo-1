@@ -1,7 +1,7 @@
 //! The mess's coffee machine, one whole brew: switch, wheezing pump, gurgles climbing, drips, steam,
 //! and then it is terribly pleased with itself: a spring, two struck cups and a contented sigh.
-use crate::Hear;
-use crate::dsp::{Band, Bank, Lp, Mode, Rng, SR, Strike, decay, samples, soft_limit};
+use crate::{Hear, ShotId};
+use crate::dsp::{Stereo, Band, Bank, Lp, Mode, Rng, SR, Strike, decay, samples, soft_limit};
 use crate::hear::{Carry, Path};
 use std::f32::consts::PI;
 
@@ -42,13 +42,26 @@ struct Brew {
 }
 
 #[derive(Default)]
-pub struct Coffee(Option<Brew>);
+pub struct Coffee(Option<Brew>, Option<ShotId>);
 
 impl Coffee {
     /// A machine already brewing does not start over.
-    pub fn brew(&mut self, hear: Hear, seed: u64) {
-        if self.0.is_none() {
-            self.0 = Some(Brew::new(hear, seed));
+    pub fn brew(&mut self, hear: Hear, seed: u64, id: ShotId) -> Option<ShotId> {
+        if self.0.is_some() {
+            return None;
+        }
+        self.0 = Some(Brew::new(hear, seed));
+        self.1 = Some(id);
+        self.1
+    }
+
+    pub fn place(&mut self, id: ShotId, hear: Hear) -> bool {
+        match &mut self.0 {
+            Some(b) if self.1 == Some(id) => {
+                b.path.set(hear);
+                true
+            }
+            _ => false,
         }
     }
 
@@ -56,13 +69,13 @@ impl Coffee {
         self.0.is_some()
     }
 
-    pub fn next(&mut self) -> f32 {
-        let Some(b) = &mut self.0 else { return 0.0 };
+    pub fn next(&mut self) -> Stereo {
+        let Some(b) = &mut self.0 else { return Stereo::default() };
         match b.next() {
             Some(x) => x,
             None => {
                 self.0 = None;
-                0.0
+                Stereo::default()
             }
         }
     }
@@ -100,7 +113,7 @@ impl Brew {
         }
     }
 
-    fn next(&mut self) -> Option<f32> {
+    fn next(&mut self) -> Option<Stereo> {
         if self.n >= samples(LEN_S) {
             return None;
         }

@@ -5,15 +5,27 @@
 pub struct Hear {
     pub distance_m: f32,
     pub barrier: Barrier,
+    /// Direction from the listener's head to the source in head space: x right, y up, z back,
+    /// as a camera. Any length; zero or not finite is centred.
+    pub dir: [f32; 3],
 }
 
 impl Hear {
-    pub const HERE: Hear = Hear { distance_m: 0.0, barrier: Barrier::Clear };
+    pub const HERE: Hear = Hear { distance_m: 0.0, barrier: Barrier::Clear, dir: [0.0; 3] };
 
+    /// Centred, until `toward` says where it is.
     pub fn new(distance_m: f32, barrier: Barrier) -> Hear {
-        Hear { distance_m, barrier }
+        Hear { distance_m, barrier, dir: [0.0; 3] }
+    }
+
+    pub fn toward(self, dir: [f32; 3]) -> Hear {
+        Hear { dir, ..self }
     }
 }
+
+/// A one-shot that is sounding, to move it while it does (`ShipSound::update_shot`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct ShotId(pub(crate) u64);
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub enum Barrier {

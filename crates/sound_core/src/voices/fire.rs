@@ -1,5 +1,5 @@
 //! A fire on board: a turbulent roar, crackle and now and then a pop, all growing with it.
-use crate::dsp::{Band, Bank, Lp, Mode, Rng, Smooth, Strike, samples, sane, soft_limit};
+use crate::dsp::{Stereo, Band, Bank, Lp, Mode, Rng, Smooth, Strike, samples, sane, soft_limit};
 use crate::hear::{Carry, Path};
 
 const LEVEL: f32 = 0.29;
@@ -67,14 +67,14 @@ impl Fire {
         self.intensity.target > 0.0 || self.intensity.y > 0.0
     }
 
-    pub fn next(&mut self) -> f32 {
+    pub fn next(&mut self) -> Stereo {
         if !self.active() {
-            return 0.0;
+            return Stereo::default();
         }
         let i = self.intensity.next();
         if self.intensity.target == 0.0 && i < 1e-3 {
             *self = Fire { path: self.path, ..Fire::new(self.seed) };
-            return 0.0;
+            return Stereo::default();
         }
         if self.n.is_multiple_of(64) {
             for f in &mut self.roar {

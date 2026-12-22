@@ -1,13 +1,15 @@
 //! A case lurching off its spot: a sharp two-part knock that runs through the structure, so the
 //! pilot hears it over the engines. It does not depend on how fast the case is yet.
 use crate::Hear;
-use crate::dsp::{Bank, Rng, Strike, samples, sane, soft_limit};
+use crate::dsp::{Stereo, Bank, Rng, Strike, samples, sane, soft_limit};
 use crate::hear::{Carry, Path};
 
 const LEVEL: f32 = 0.68;
 const LEN_S: f32 = 0.35;
 
 pub struct BreakLoose {
+    /// The case that broke loose: the knock stays with it.
+    pub case: u32,
     rng: Rng,
     path: Path,
     n: u32,
@@ -16,11 +18,12 @@ pub struct BreakLoose {
 }
 
 impl BreakLoose {
-    pub fn new(mass_kg: f32, hear: Hear, delay_s: f32, seed: u64) -> BreakLoose {
+    pub fn new(case: u32, mass_kg: f32, hear: Hear, delay_s: f32, seed: u64) -> BreakLoose {
         let mut rng = Rng::new(seed);
         let mass = sane(mass_kg, 1.0, 2000.0);
         let f = 235.0 * (15.0 / mass).powf(0.18) * rng.range(0.94, 1.06);
         BreakLoose {
+            case,
             path: Path::new(hear, Carry::Knock),
             n: 0,
             strikes: [Strike::new(delay_s, 0.0012, 0.8), Strike::new(delay_s + rng.range(0.035, 0.055), 0.0018, 0.6)],
@@ -33,7 +36,11 @@ impl BreakLoose {
         1.0 - self.n as f32 / samples(LEN_S) as f32
     }
 
-    pub fn next(&mut self) -> Option<f32> {
+    pub fn place(&mut self, hear: Hear) {
+        self.path.set(hear);
+    }
+
+    pub fn next(&mut self) -> Option<Stereo> {
         if self.n >= samples(LEN_S) {
             return None;
         }

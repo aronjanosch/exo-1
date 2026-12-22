@@ -421,7 +421,7 @@ fn update(
     grab: Res<crate::grab::Grab>,
     cargo: Res<crate::cargo::CargoStats>,
     mut wind: Local<f32>,
-    (settings, gp, living_ship): (Res<crate::settings::Settings>, Res<crate::gameplay::Gameplay>, Option<Res<crate::living_ship::LivingShipTrial>>),
+    (settings, gp, living_ship, starter): (Res<crate::settings::Settings>, Res<crate::gameplay::Gameplay>, Option<Res<crate::living_ship::LivingShipTrial>>, Option<Res<crate::starter_ship::StarterShip>>),
 ) {
     // A sound per notice released. TODO(initiator): volumes are start values.
     for l in gp.shown.get(heard.notices..).unwrap_or_default() {
@@ -455,13 +455,14 @@ fn update(
     }
     if layers.boost_starts > heard.boost_starts {
         heard.boost_starts = layers.boost_starts;
-        if near_ship && living_ship.is_none() {
+        if near_ship && living_ship.is_none() && starter.is_none() {
             commands.spawn((AudioPlayer(sounds.boost_start.clone()), PlaybackSettings { mode: PlaybackMode::Despawn, volume: Volume::Linear(0.7), ..default() }));
         }
     }
     if fx.0.bumps > heard.bumps {
         heard.bumps = fx.0.bumps;
-        if near_ship {
+        // The starter-ship trial's own voices (`starter_ship::sound`) replace the thud, the lock and the boost start.
+        if near_ship && starter.is_none() {
             commands.spawn((AudioPlayer(sounds.thud.clone()), PlaybackSettings { mode: PlaybackMode::Despawn, volume: Volume::Linear(0.8), ..default() }));
         }
     }
@@ -480,7 +481,9 @@ fn update(
     }
     if cargo.locks > heard.locks {
         heard.locks = cargo.locks;
-        one_shot(&mut commands, &sounds.lock, 0.6);
+        if starter.is_none() {
+            one_shot(&mut commands, &sounds.lock, 0.6);
+        }
     }
     for _ in 0..std::mem::take(&mut clicks.0).min(3) {
         commands.spawn((AudioPlayer(sounds.click.clone()), PlaybackSettings { mode: PlaybackMode::Despawn, volume: Volume::Linear(0.3), ..default() }));

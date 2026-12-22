@@ -1,7 +1,7 @@
 //! The frame of a tired freighter under hard manoeuvres: creaks and groans, now and then a plate
 //! settling with a tick or a bang.
 use super::groan::Groan;
-use crate::dsp::{Bank, Rng, Smooth, Strike, samples, sane, soft_limit};
+use crate::dsp::{Stereo, Bank, Rng, Smooth, Strike, samples, sane, soft_limit};
 use crate::hear::{Carry, Path};
 
 /// Below this the cabin field takes it all.
@@ -64,7 +64,7 @@ impl Hull {
         }
     }
 
-    pub fn next(&mut self) -> f32 {
+    pub fn next(&mut self) -> Stereo {
         let before = self.stress.y;
         let stress = self.stress.next();
         // 0 at the threshold, 1 at full stress.
@@ -82,7 +82,7 @@ impl Hull {
             self.due = 0.35;
         }
         if self.active() == 0 {
-            return 0.0;
+            return Stereo::default();
         }
         let mut x = 0.0;
         for slot in &mut self.groans {

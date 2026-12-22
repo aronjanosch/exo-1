@@ -5,6 +5,33 @@ use std::f32::consts::{PI, TAU};
 
 pub const SR: f32 = SAMPLE_RATE as f32;
 
+/// One sample for each ear.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Stereo {
+    pub l: f32,
+    pub r: f32,
+}
+
+impl std::ops::Add for Stereo {
+    type Output = Stereo;
+    fn add(self, o: Stereo) -> Stereo {
+        Stereo { l: self.l + o.l, r: self.r + o.r }
+    }
+}
+
+impl std::ops::AddAssign for Stereo {
+    fn add_assign(&mut self, o: Stereo) {
+        *self = *self + o;
+    }
+}
+
+impl std::ops::Mul<f32> for Stereo {
+    type Output = Stereo;
+    fn mul(self, k: f32) -> Stereo {
+        Stereo { l: self.l * k, r: self.r * k }
+    }
+}
+
 /// `clamp` that also maps NaN to the low end.
 pub fn sane(x: f32, lo: f32, hi: f32) -> f32 {
     if x.is_nan() { lo } else { x.clamp(lo, hi) }

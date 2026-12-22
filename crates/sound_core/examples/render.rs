@@ -21,12 +21,17 @@ const FRAME: usize = RATE / 60;
 fn scene(seconds: f32, mut frame: impl FnMut(&mut ShipSound, f32)) -> Vec<f32> {
     let mut s = ShipSound::new(396);
     s.set_state(&ShipState { volume: 1.0, ..Default::default() });
-    let mut out = vec![0.0; (seconds * 60.0) as usize * FRAME];
-    for (i, chunk) in out.chunks_mut(FRAME).enumerate() {
+    let mut out = vec![0.0; (seconds * 60.0) as usize * FRAME * 2];
+    for (i, chunk) in out.chunks_mut(FRAME * 2).enumerate() {
         frame(&mut s, i as f32 / 60.0);
         s.render(chunk);
     }
-    out
+    left(&out)
+}
+
+/// The left ear: every source here is centred, so it is the whole mix.
+fn left(stereo: &[f32]) -> Vec<f32> {
+    stereo.iter().step_by(2).copied().collect()
 }
 
 fn loud(state: impl FnOnce(&mut ShipState)) -> ShipState {
@@ -335,9 +340,9 @@ fn slam_over_knock(md: &mut impl Write) -> std::io::Result<()> {
             } else {
                 s.event(Event::Impact { speed_mps: 6.0, mass_kg: 60.0, hear: bridge });
             }
-            let mut out = vec![0.0; RATE];
+            let mut out = vec![0.0; RATE * 2];
             s.render(&mut out);
-            levels(&out).0
+            levels(&left(&out)).0
         };
         let (k, i) = (one(true), one(false));
         writeln!(md, "| {take} | {k:.1} | {i:.1} | {:+.1} |", i - k)?;
@@ -359,24 +364,26 @@ fn spectra(md: &mut impl Write) -> std::io::Result<()> {
 }
 
 fn write_wav(path: &Path, samples: &[f32]) -> std::io::Result<()> {
-    let data = (samples.len() * 2) as u32;
+    let data = (samples.len() * 4) as u32;
     let mut f = Vec::with_capacity(44 + data as usize);
     f.extend_from_slice(b"RIFF");
     f.extend_from_slice(&(36 + data).to_le_bytes());
     f.extend_from_slice(b"WAVEfmt ");
     f.extend_from_slice(&16u32.to_le_bytes());
-    for v in [1u16, 1] {
+    for v in [1u16, 2] {
         f.extend_from_slice(&v.to_le_bytes());
     }
     f.extend_from_slice(&SAMPLE_RATE.to_le_bytes());
-    f.extend_from_slice(&(SAMPLE_RATE * 2).to_le_bytes());
-    for v in [2u16, 16] {
+    f.extend_from_slice(&(SAMPLE_RATE * 4).to_le_bytes());
+    for v in [4u16, 16] {
         f.extend_from_slice(&v.to_le_bytes());
     }
     f.extend_from_slice(b"data");
     f.extend_from_slice(&data.to_le_bytes());
     for s in samples {
-        f.extend_from_slice(&((s * i16::MAX as f32).round() as i16).to_le_bytes());
+        // The measured signal in both ears.
+        let v = ((s * i16::MAX as f32).round() as i16).to_le_bytes();
+        f.extend_from_slice(&[v[0], v[1], v[0], v[1]]);
     }
     std::fs::write(path, f)
 }
@@ -396,7 +403,7 @@ fn speed() -> f64 {
         st.alarm = Alarm { level: AlarmLevel::Danger, hear: Hear::HERE };
     });
     let mut s = ShipSound::new(1);
-    let mut chunk = [0.0; FRAME];
+    let mut chunk = [0.0; FRAME * 2];
     let start = std::time::Instant::now();
     for i in 0..600 {
         s.set_state(&state);

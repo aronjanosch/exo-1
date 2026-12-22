@@ -2,7 +2,7 @@
 //! squeaking, then the frame's answer. A hard one booms and shakes the fittings.
 use super::groan::Groan;
 use crate::Hear;
-use crate::dsp::{Band, Bank, Lp, Mode, Rng, SR, Strike, decay, samples, sane, soft_limit};
+use crate::dsp::{Stereo, Band, Bank, Lp, Mode, Rng, SR, Strike, decay, samples, sane, soft_limit};
 use crate::hear::{Carry, Path};
 use std::f32::consts::PI;
 
@@ -70,7 +70,11 @@ impl Landing {
         (0.1 + 0.9 * self.hard) * rest * rest
     }
 
-    pub fn next(&mut self) -> Option<f32> {
+    pub fn place(&mut self, hear: Hear) {
+        self.path.set(hear);
+    }
+
+    pub fn next(&mut self) -> Option<Stereo> {
         if self.n >= self.len {
             return None;
         }

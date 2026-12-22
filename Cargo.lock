@@ -2798,6 +2798,7 @@ dependencies = [
  "production_core",
  "reactor_core",
  "serde_json",
+ "sound_core",
  "walker_core",
  "warp_core",
 ]

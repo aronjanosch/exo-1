@@ -1,6 +1,6 @@
 //! A warm, old drive: low rumble, a few resonances that beat against each other, a pump that does
 //! not quite keep time, and breathy chuffs from the jets.
-use crate::dsp::{Band, Bank, Lp, Mode, Rng, SR, Smooth, sane};
+use crate::dsp::{Stereo, Band, Bank, Lp, Mode, Rng, SR, Smooth, sane};
 use crate::hear::{Carry, Path};
 use std::f32::consts::PI;
 
@@ -76,15 +76,15 @@ impl Engines {
         self.run.y > 0.0 || self.run.target > 0.0
     }
 
-    pub fn next(&mut self) -> f32 {
+    pub fn next(&mut self) -> Stereo {
         if !self.active() {
-            return 0.0;
+            return Stereo::default();
         }
         let run = self.run.next();
         if self.run.target == 0.0 && run < 3e-4 {
             // Start the next run from rest.
             *self = Engines::new(self.seed);
-            return 0.0;
+            return Stereo::default();
         }
         let (effort, jets) = (self.effort.next(), self.jets.next());
         if self.n.is_multiple_of(32) {

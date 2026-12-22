@@ -1,6 +1,6 @@
 //! The ship's heart: a big pot that throbs, coolant gurgling through it and a coil that starts to
 //! shimmer under load. It lives above the engines' range.
-use crate::dsp::{Bank, Mode, Rng, SR, Smooth, Strike, samples, sane};
+use crate::dsp::{Stereo, Bank, Mode, Rng, SR, Smooth, Strike, samples, sane};
 use crate::hear::{Carry, Path};
 use std::f32::consts::{PI, TAU};
 
@@ -96,9 +96,9 @@ impl Reactor {
         *self = Reactor { path: self.path, load: self.load, on: self.on, starting: self.starting, ..Reactor::new(self.seed) };
     }
 
-    pub fn next(&mut self) -> f32 {
+    pub fn next(&mut self) -> Stereo {
         if !self.active() {
-            return 0.0;
+            return Stereo::default();
         }
         let load = self.load.next();
         let mut fade = 1.0;
@@ -107,7 +107,7 @@ impl Reactor {
             if self.cut == 0 {
                 self.run = 0.0;
                 self.stand();
-                return 0.0;
+                return Stereo::default();
             }
             fade = self.cut as f32 / samples(CUT_S) as f32;
         } else if self.on {
@@ -118,7 +118,7 @@ impl Reactor {
             if self.run <= 0.0 {
                 self.run = 0.0;
                 self.stand();
-                return 0.0;
+                return Stereo::default();
             }
         }
         let run = self.run;

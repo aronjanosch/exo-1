@@ -1,7 +1,7 @@
 //! About four seconds of an old reactor waking: a relay clunks, the pumps catch, it coughs and
 //! spins up into the hum.
 use crate::Hear;
-use crate::dsp::{Bank, Mode, Rng, Strike, samples, soft_limit};
+use crate::dsp::{Stereo, Bank, Mode, Rng, Strike, samples, soft_limit};
 use crate::hear::{Carry, Path};
 
 const LEVEL: f32 = 0.2;
@@ -55,7 +55,11 @@ impl ReactorStart {
         if self.cut.is_some() { 0.0 } else { 0.5 * (1.0 - self.n as f32 / samples(LEN_S) as f32) }
     }
 
-    pub fn next(&mut self) -> Option<f32> {
+    pub fn place(&mut self, hear: Hear) {
+        self.path.set(hear);
+    }
+
+    pub fn next(&mut self) -> Option<Stereo> {
         if self.n >= samples(LEN_S) || self.cut == Some(0) {
             return None;
         }

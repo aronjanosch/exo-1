@@ -15,6 +15,8 @@ pub mod hull;
 pub mod landing_aid;
 pub mod mechanisms;
 pub mod shared;
+mod shove;
+pub mod sound;
 pub mod support;
 
 use crate::cargo::{crate_bundle, Crates};
@@ -75,6 +77,7 @@ impl Plugin for StarterShipPlugin {
         app.add_plugins(mechanisms::plugin);
         app.add_plugins(support::plugin);
         dressing::plugin(app);
+        app.add_plugins((sound::plugin, shove::plugin));
         if self.delivery {
             delivery::plugin(app);
         }
@@ -95,6 +98,7 @@ pub fn window_plugin(app: &mut App) {
     mechanisms::window_plugin(app);
     dressing::window_plugin(app);
     delivery::window_plugin(app);
+    sound::window_plugin(app);
 }
 
 fn add_model(mut commands: Commands, trial: Res<StarterShip>, assets: Res<AssetServer>) {

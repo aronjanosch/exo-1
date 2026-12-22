@@ -1,7 +1,7 @@
 //! The old ship's alarms. Warn is a motor bell that rattles briefly; danger is a klaxon, a toothed
 //! wheel beating a diaphragm into a horn. Both leave gaps to talk in.
 use crate::AlarmLevel;
-use crate::dsp::{Bank, Lp, Rng, SR, Strike, decay, samples, soft_limit};
+use crate::dsp::{Stereo, Bank, Lp, Rng, SR, Strike, decay, samples, soft_limit};
 use crate::hear::{Carry, Path};
 
 const BELL_LEVEL: f32 = 0.1;
@@ -76,9 +76,9 @@ impl Alarm {
         self.level != AlarmLevel::Off || self.sounding != AlarmLevel::Off || self.tail > 0
     }
 
-    pub fn next(&mut self) -> f32 {
+    pub fn next(&mut self) -> Stereo {
         if !self.active() {
-            return 0.0;
+            return Stereo::default();
         }
         if self.sounding == AlarmLevel::Off && self.level != AlarmLevel::Off {
             self.sounding = self.level;
@@ -111,7 +111,7 @@ impl Alarm {
             self.tail = self.tail.saturating_sub(1);
             if self.tail == 0 {
                 *self = Alarm { path: self.path, ..Alarm::new(self.seed) };
-                return 0.0;
+                return Stereo::default();
             }
         }
 

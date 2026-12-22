@@ -1,4 +1,4 @@
-//! The ship's voices, synthesised: state and events in, mono samples out. No engine types, so the
+//! The ship's voices, synthesised: state and events in, stereo samples out. No engine types, so the
 //! game, the tests and the render tool drive the same mixer.
 
 mod dsp;

@@ -1,5 +1,5 @@
 //! The cargo latch: two metal contacts, and for `Refused` a dull double knock.
-use crate::dsp::{Bank, Lp, Rng, Strike, decay, samples};
+use crate::dsp::{Stereo, Bank, Lp, Rng, Strike, decay, samples};
 use crate::hear::{Carry, Path};
 use crate::{Hear, Latch};
 
@@ -64,7 +64,11 @@ impl LatchShot {
         0.4 * self.amp * rest * rest * rest
     }
 
-    pub fn next(&mut self) -> Option<f32> {
+    pub fn place(&mut self, hear: Hear) {
+        self.path.set(hear);
+    }
+
+    pub fn next(&mut self) -> Option<Stereo> {
         if self.n >= self.len {
             return None;
         }

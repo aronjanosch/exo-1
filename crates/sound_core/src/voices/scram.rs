@@ -1,6 +1,6 @@
 //! The big breaker slams; afterwards the reactor ticks as it cools.
 use crate::Hear;
-use crate::dsp::{Band, Bank, Rng, Strike, decay, samples, soft_limit};
+use crate::dsp::{Stereo, Band, Bank, Rng, Strike, decay, samples, soft_limit};
 use crate::hear::{Carry, Path};
 
 const LEVEL: f32 = 0.3;
@@ -40,7 +40,11 @@ impl Scram {
         if self.n < samples(0.5) { 1.0 } else { 0.01 }
     }
 
-    pub fn next(&mut self) -> Option<f32> {
+    pub fn place(&mut self, hear: Hear) {
+        self.path.set(hear);
+    }
+
+    pub fn next(&mut self) -> Option<Stereo> {
         if self.n >= samples(LEN_S) {
             return None;
         }

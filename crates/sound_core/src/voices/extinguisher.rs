@@ -1,6 +1,6 @@
 //! A pressure bottle: it spits before it flows, boils to steam on a fire, and empty it only clicks
 //! and coughs.
-use crate::dsp::{Band, Bank, Mode, Rng, Smooth, Strike, decay, samples, soft_limit};
+use crate::dsp::{Stereo, Band, Bank, Mode, Rng, Smooth, Strike, decay, samples, soft_limit};
 use crate::hear::{Carry, Path};
 
 const LEVEL: f32 = 0.125;
@@ -121,9 +121,9 @@ impl Extinguisher {
         self.spraying || self.stream.y > 0.0 || self.tail > 0 || self.again_in > 0
     }
 
-    pub fn next(&mut self) -> f32 {
+    pub fn next(&mut self) -> Stereo {
         if !self.active() {
-            return 0.0;
+            return Stereo::default();
         }
         self.tail = self.tail.saturating_sub(1);
         if self.again_in > 0 {
@@ -136,7 +136,7 @@ impl Extinguisher {
         let steam = self.steam.next();
         if !self.spraying && self.tail == 0 && self.again_in == 0 && stream < 1e-3 {
             *self = Extinguisher { path: self.path, dry: self.dry, ..Extinguisher::new(self.seed) };
-            return 0.0;
+            return Stereo::default();
         }
         let white = self.rng.noise();
 

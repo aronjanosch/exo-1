@@ -3,8 +3,9 @@ use std::time::Instant;
 
 const RATE: usize = SAMPLE_RATE as usize;
 
-fn render(s: &mut ShipSound, n: usize) -> Vec<f32> {
-    let mut out = vec![0.0; n];
+/// `frames` stereo frames, interleaved.
+fn render(s: &mut ShipSound, frames: usize) -> Vec<f32> {
+    let mut out = vec![0.0; 2 * frames];
     s.render(&mut out);
     out
 }
@@ -290,9 +291,9 @@ fn chunk_size_does_not_change_the_samples() {
                     s.event(e);
                 }
             }
-            let end = out.len() + 7000;
+            let end = out.len() + 14_000;
             while out.len() < end {
-                let n = (*sizes.next().unwrap()).min(end - out.len());
+                let n = (*sizes.next().unwrap()).min((end - out.len()) / 2);
                 out.extend(render(&mut s, n));
             }
         }
@@ -322,4 +323,52 @@ fn renders_faster_than_real_time() {
 fn can_move_to_the_audio_thread() {
     fn send<T: Send>() {}
     send::<ShipSound>();
+}
+
+/// Energy at the left and the right ear.
+fn ears(x: &[f32]) -> (f32, f32) {
+    x.chunks_exact(2).fold((0.0, 0.0), |(l, r), f| (l + f[0] * f[0], r + f[1] * f[1]))
+}
+
+fn latch_from(dir: [f32; 3]) -> (ShipSound, ShotId) {
+    let mut s = ShipSound::new(8);
+    let id = s.event(Event::Latch { latch: Latch::Secure, hear: Hear::HERE.toward(dir) }).expect("a latch sounds");
+    (s, id)
+}
+
+#[test]
+fn a_source_is_louder_on_its_side_and_turning_around_swaps_it() {
+    let (l, r) = ears(&render(&mut latch_from([-1.0, 0.0, 0.0]).0, RATE / 2));
+    assert!(l > 3.0 * r, "left source: {l} {r}");
+    let (l2, r2) = ears(&render(&mut latch_from([1.0, 0.0, 0.0]).0, RATE / 2));
+    assert!(r2 > 3.0 * l2, "turned around: {l2} {r2}");
+    let centred = render(&mut latch_from([0.0; 3]).0, RATE / 2);
+    assert!(centred.chunks_exact(2).all(|f| f[0] == f[1]) && centred.iter().any(|&x| x != 0.0));
+
+    // The head turns while it sounds.
+    let (mut s, id) = latch_from([0.0; 3]);
+    assert!(s.update_shot(id, Hear::HERE.toward([-1.0, 0.0, 0.0])));
+    render(&mut s, RATE / 20);
+    let (l, r) = ears(&render(&mut s, RATE / 10));
+    assert!(l > r, "moved left: {l} {r}");
+    render(&mut s, 3 * RATE);
+    assert!(!s.update_shot(id, Hear::HERE), "it has ended");
+}
+
+#[test]
+fn hostile_directions_stay_finite() {
+    let values = [f32::NAN, f32::INFINITY, -1e38, 1e38, 0.0, 1e-40, -3.0];
+    let (mut s, state) = busy();
+    for (i, &x) in values.iter().cycle().take(60).enumerate() {
+        let dir = [x, values[(i + 1) % values.len()], values[(i + 3) % values.len()]];
+        let hear = Hear::new(0.0, Barrier::Clear).toward(dir);
+        let mut state = state.clone();
+        state.engines.hear = hear;
+        state.slides.iter_mut().for_each(|c| c.hear = hear);
+        s.set_state(&state);
+        if let Some(id) = s.event(Event::Impact { speed_mps: 8.0, mass_kg: 60.0, hear }) {
+            s.update_shot(id, hear);
+        }
+        bounded(&render(&mut s, 400));
+    }
 }

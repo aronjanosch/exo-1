@@ -1,6 +1,6 @@
-use crate::dsp::{Rng, SR, Smooth, samples, sane, soft_limit};
+use crate::dsp::{Rng, SR, Smooth, Stereo, samples, sane, soft_limit};
 use crate::voices::{alarm::Alarm, break_loose::BreakLoose, coffee::Coffee, door::Door, extinguisher::Extinguisher, fire::Fire, ramp::Ramp, engines::Engines, hull::Hull, impact::Impact, junction::Junction, landing::Landing, latch::LatchShot, pool::{Pool, Shot}, reactor::Reactor, reactor_start::ReactorStart, scram::Scram, slide::Slides, sparks::Sparks};
-use crate::{Event, ShipState};
+use crate::{Event, Hear, ShipState, ShotId};
 
 /// How long a SCRAM holds the drones down, and ignores `reactor.running`.
 const SCRAM_S: f32 = 1.5;
@@ -29,6 +29,8 @@ pub struct ShipSound {
     hull: Hull,
     slides: Slides,
     shots: Pool,
+    /// The last `ShotId` given out.
+    last_shot: u64,
     ramp: Ramp,
     door: Door,
     extinguisher: Extinguisher,
@@ -55,6 +57,7 @@ impl ShipSound {
             hull: Hull::new(seed ^ 0x0048_0117),
             slides: Slides::new(),
             shots: Pool::new(),
+            last_shot: 0,
             ramp: Ramp::new(seed ^ 0x0000_4A3B),
             door: Door::new(seed ^ 0x0000_D002),
             extinguisher: Extinguisher::new(seed ^ 0x00F0_A111),
@@ -81,8 +84,11 @@ impl ShipSound {
         self.hull.set(&s.hull, self.adopted);
         let loose = self.slides.set(&s.slides, self.adopted, &mut self.rng);
         for (i, s) in loose.iter().flatten().enumerate() {
-            self.shots.add(Shot::BreakLoose(BreakLoose::new(s.mass_kg, s.hear, 0.07 * i as f32, self.rng.u32().into())));
+            let knock = BreakLoose::new(s.case, s.mass_kg, s.hear, 0.07 * i as f32, self.rng.u32().into());
+            self.last_shot += 1;
+            self.shots.add(ShotId(self.last_shot), Shot::BreakLoose(knock));
         }
+        self.shots.follow(&s.slides);
         self.ramp.set(&s.ramp, self.adopted);
         self.door.set(&s.door, self.adopted);
         self.extinguisher.set(&s.extinguisher, self.adopted);
@@ -91,42 +97,40 @@ impl ShipSound {
         self.adopted = true;
     }
 
-    pub fn event(&mut self, e: Event) {
-        match e {
-            Event::Impact { speed_mps, mass_kg, hear } => {
-                if let Some(v) = Impact::new(speed_mps, mass_kg, hear, self.rng.u32().into()) {
-                    self.shots.add(Shot::Impact(v));
-                }
-            }
-            Event::Latch { latch, hear } => self.shots.add(Shot::Latch(LatchShot::new(latch, hear, self.rng.u32().into()))),
-            Event::Landing { sink_mps, hear } => {
-                if let Some(v) = Landing::new(sink_mps, hear, self.rng.u32().into()) {
-                    self.shots.add(Shot::Landing(v));
-                }
-            }
+    /// The id moves a one-shot with `update_shot`; `None` when the event makes no sound.
+    pub fn event(&mut self, e: Event) -> Option<ShotId> {
+        self.last_shot += 1;
+        let id = ShotId(self.last_shot);
+        let shot = match e {
+            Event::Impact { speed_mps, mass_kg, hear } => Shot::Impact(Impact::new(speed_mps, mass_kg, hear, self.rng.u32().into())?),
+            Event::Latch { latch, hear } => Shot::Latch(LatchShot::new(latch, hear, self.rng.u32().into())),
+            Event::Landing { sink_mps, hear } => Shot::Landing(Landing::new(sink_mps, hear, self.rng.u32().into())?),
             Event::ReactorStart { hear } => {
                 self.restarted = true;
                 self.reactor.start();
-                self.shots.add(Shot::ReactorStart(ReactorStart::new(hear, self.rng.u32().into())));
+                Shot::ReactorStart(ReactorStart::new(hear, self.rng.u32().into()))
             }
             Event::Scram { hear } => {
                 self.scrammed = samples(SCRAM_S);
                 self.restarted = false;
                 self.reactor.scram();
                 self.shots.cut_starts();
-                self.shots.add(Shot::Scram(Scram::new(hear, self.rng.u32().into())));
+                Shot::Scram(Scram::new(hear, self.rng.u32().into()))
             }
-            Event::Sparks { strength, hear } => {
-                if let Some(v) = Sparks::new(strength, hear, self.rng.u32().into()) {
-                    self.shots.add(Shot::Sparks(v));
-                }
-            }
-            Event::Coffee { hear } => self.coffee.brew(hear, self.rng.u32().into()),
-        }
+            Event::Sparks { strength, hear } => Shot::Sparks(Sparks::new(strength, hear, self.rng.u32().into())?),
+            Event::Coffee { hear } => return self.coffee.brew(hear, self.rng.u32().into(), id),
+        };
+        Some(self.shots.add(id, shot))
     }
 
+    /// Where a sounding one-shot is now, as heard from where the head is now. False once it ended.
+    pub fn update_shot(&mut self, id: ShotId, hear: Hear) -> bool {
+        self.shots.place(id, hear) || self.coffee.place(id, hear)
+    }
+
+    /// Fills interleaved stereo frames, left then right.
     pub fn render(&mut self, out: &mut [f32]) {
-        for x in out {
+        out.chunks_exact_mut(2).for_each(|frame| {
             // Down in 20 ms, back over half a second.
             self.duck = if self.scrammed > 0 {
                 self.scrammed -= 1;
@@ -137,9 +141,12 @@ impl ShipSound {
             let drones = self.engines.next() + self.reactor.next() + self.junction.next();
             let machines = self.ramp.next() + self.door.next() + self.extinguisher.next() + self.coffee.next();
             let happenings = self.hull.next() + self.slides.next() + self.shots.next() + machines + self.fire.next() + self.alarm.next();
+            let mix: Stereo = drones * self.duck + happenings;
             // Volume after the limiter, so it scales the whole mix linearly.
-            *x = soft_limit(drones * self.duck + happenings, 0.7, 0.98) * self.volume.next();
-        }
+            let volume = self.volume.next();
+            frame[0] = soft_limit(mix.l, 0.7, 0.98) * volume;
+            frame[1] = soft_limit(mix.r, 0.7, 0.98) * volume;
+        });
     }
 
     /// Silent until the next `set_state` or `event`. The volume stays: it is the player's setting.

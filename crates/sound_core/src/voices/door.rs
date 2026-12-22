@@ -1,7 +1,7 @@
 //! A sliding cabin door: air let out of its piston, small rollers trundling, a little motor that
 //! rasps, and the soft thump of the seal.
 use crate::Motor;
-use crate::dsp::{Band, Bank, Rng, SR, Smooth, Strike, decay, samples, soft_limit};
+use crate::dsp::{Stereo, Band, Bank, Rng, SR, Smooth, Strike, decay, samples, soft_limit};
 use crate::hear::{Carry, Path};
 
 const LEVEL: f32 = 0.38;
@@ -84,15 +84,15 @@ impl Door {
         self.moving || self.run.y > 0.0 || self.tail > 0
     }
 
-    pub fn next(&mut self) -> f32 {
+    pub fn next(&mut self) -> Stereo {
         if !self.active() {
-            return 0.0;
+            return Stereo::default();
         }
         self.tail = self.tail.saturating_sub(1);
         let run = self.run.next();
         if !self.moving && self.tail == 0 && run < 1e-3 {
             *self = Door { path: self.path, ..Door::new(self.seed) };
-            return 0.0;
+            return Stereo::default();
         }
         let white = self.rng.noise();
 

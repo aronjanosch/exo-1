@@ -91,7 +91,7 @@ const LAMP_AT: Vec3 = Vec3::new(-0.79, 1.03, 0.0);
 pub fn window_plugin(app: &mut App) {
     // The case models and the damaged swap (the Home Run trial registers them for itself).
     crate::home_run::cases::window_plugin(app);
-    app.add_systems(Update, (mount_rails, drive_rail_latches, rail_sounds, scale_case_models).in_set(crate::phases::Frame::Sync));
+    app.add_systems(Update, (mount_rails, drive_rail_latches, rail_sounds.run_if(not(resource_exists::<super::sound::ShipAudio>)), scale_case_models).in_set(crate::phases::Frame::Sync));
 }
 
 fn mount_rails(mut commands: Commands, assets: Res<AssetServer>, ships: Query<(Entity, &ShipRails), Added<ShipRails>>, mut meshes: ResMut<Assets<Mesh>>, mut materials: ResMut<Assets<StandardMaterial>>) {

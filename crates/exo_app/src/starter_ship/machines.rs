@@ -104,9 +104,10 @@ fn step(time: Res<Time>, tuning: Res<crate::tuning::Tuning>, net: Option<Res<Net
     machines.sim.step(time.delta_secs_f64(), power.effort, !support.landed());
     machines.refresh();
     power.fraction = machines.reactor.thrust;
-    if machines.mains != Mains::On {
-        // The boost's capacitor hangs on the mains: no way round the batteries' weak lift.
-        for mut ship in &mut ships {
+    for mut ship in &mut ships {
+        ship.sc.set_lift_first(true);
+        if machines.mains != Mains::On {
+            // The boost's capacitor hangs on the mains: no way round the batteries' weak lift.
             ship.sc.drive.boost.charge = 0.0;
         }
     }

@@ -30,7 +30,7 @@ const CRUISE: f64 = 80.0;
 struct Fall {
     height: f64,
     speed: f64,
-    space: bool,
+    held: &'static [KeyCode],
     /// Seconds from STOP until somebody stands at the start stand; None: nobody goes.
     hands_after: Option<f64>,
 }
@@ -65,7 +65,7 @@ fn fall(f: Fall) -> Step {
     Box::new(move |w, c| {
         if c.t == 0.0 {
             let who = f.hands_after.map_or("nobody at the stand".into(), |s| format!("at the stand after {s:.0} s"));
-            begin(w, c, &format!("{:.0} m, {:.0} m/s, {}, {who}", f.height, f.speed, if f.space { "Space held" } else { "hands off" }));
+            begin(w, c, &format!("{:.0} m, {:.0} m/s, {}, {who}", f.height, f.speed, if f.held.is_empty() { "hands off".into() } else { format!("{:?} held", f.held) }));
             let (pos, rot) = w.resource::<Falls>().ground.unwrap();
             let up = planet(w).up(pos);
             teleport_ship(w, pos + up * f.height, rot);
@@ -78,7 +78,7 @@ fn fall(f: Fall) -> Step {
             m.direct(Want::Stop).unwrap();
             let mut r = w.resource_mut::<Falls>();
             (r.lowest, r.worst_sink, r.back_at) = (f64::MAX, 0.0, None);
-            keys(w, &[KeyCode::Space], f.space);
+            keys(w, f.held, true);
             c.v.insert("press", f.hands_after.unwrap_or(f64::MAX));
         }
         if c.t >= c.v["press"] && mains(w) != Mains::On && let Some(want) = next_press(w) {
@@ -102,7 +102,7 @@ fn fall(f: Fall) -> Step {
         let end_s = if landed { format!("GROUND at {:.1} s", c.t) } else if saved { format!("saved at {:.1} s", c.t) } else { "still up after 90 s".into() };
         let line = format!("{}: {end_s}; mains back {back} s, lowest {lowest:.1} m, fastest sink {worst:.1} m/s", c.phase);
         r.rows.push(line.clone());
-        keys(w, &[KeyCode::Space], false);
+        keys(w, f.held, false);
         c.v.insert(if landed { "hit" } else { "saved" }, worst);
         end(w, c, line);
         true
@@ -119,23 +119,24 @@ pub(super) fn fall_steps(s: &mut Vec<Step>) {
         check(c, mains(w) == Mains::On && full == 1.0, format!("the reactor runs and the flight gets all of its thrust ({full})"));
         true
     }));
-    let row = |height, speed, space, hands_after| Fall { height, speed, space, hands_after };
-    for (h, v) in [(40.0, 0.0), (CRUISE, 0.0), (CRUISE, 60.0), (200.0, 0.0)] {
-        for space in [false, true] {
-            s.push(fall(row(h, v, space, None)));
-        }
+    let row = |height, speed, held, hands_after| Fall { height, speed, held, hands_after };
+    const NOTHING: &[KeyCode] = &[];
+    const UP: &[KeyCode] = &[KeyCode::Space];
+    const ON: &[KeyCode] = &[KeyCode::KeyW];
+    for (h, v, held) in [(40.0, 0.0, NOTHING), (CRUISE, 0.0, NOTHING), (CRUISE, 0.0, UP), (CRUISE, 60.0, NOTHING), (CRUISE, 60.0, UP), (CRUISE, 60.0, ON), (200.0, 0.0, NOTHING)] {
+        s.push(fall(row(h, v, held, None)));
     }
     // The run from the mess to the stand takes about 8 s; an argument costs 6 more.
-    for (space, after, saves) in [(true, 8.0, true), (false, 8.0, true), (true, 14.0, false)] {
+    for (speed, held, after, saves) in [(0.0, UP, 8.0, true), (0.0, NOTHING, 8.0, true), (60.0, NOTHING, 8.0, true), (60.0, UP, 8.0, true), (0.0, UP, 14.0, false)] {
         s.push(Box::new(|_, c| {
             c.v.remove("hit");
             c.v.remove("saved");
             true
         }));
-        s.push(fall(row(CRUISE, 0.0, space, Some(after))));
+        s.push(fall(row(CRUISE, speed, held, Some(after))));
         s.push(Box::new(move |_, c| {
             let (hit, saved) = (c.v.get("hit").copied(), c.v.contains_key("saved"));
-            check(c, saved == saves, format!("at the stand after {after} s from {CRUISE} m: saved {saved} (want {saves}), hit at {hit:?} m/s"));
+            check(c, saved == saves, format!("{speed} m/s, {held:?} held, at the stand after {after} s from {CRUISE} m: saved {saved} (want {saves}), hit at {hit:?} m/s"));
             true
         }));
     }

@@ -4,6 +4,9 @@
 //! holding Space or nothing, somebody reaches the start stand after some seconds (or never) and
 //! works it at `PRESS_S` per control. Direct: the ship's pose between runs, STOP and the stand.
 //!
+//! `starter_ship_reactor_shots`: the STOP and the restart as a player sees them, from the service
+//! space and from the bridge, in flight (window runs; the player is placed, the controls are direct).
+//!
 //! `starter_ship_crew_reactor_host` and `_guest` (two processes, they imply `--cold-start`): the
 //! guest starts the dark ship by hand, the host takes off, the guest presses STOP in flight, the
 //! thrust drops on the host, the guest restarts, the host lands. Run by hand as in
@@ -268,4 +271,69 @@ pub(super) fn host_steps(s: &mut Vec<Step>) {
         true
     }));
     s.push(wait(4.0));
+}
+
+/// Puts the player on a deck spot looking at a ship-frame point; the ship flies on by itself.
+fn view(at: impl Fn(&World) -> DVec3 + Send + Sync + 'static, look: impl Fn(&World) -> DVec3 + Send + Sync + 'static) -> Step {
+    Box::new(move |w, _| {
+        let e = ship_e(w);
+        let (at, to) = (at(w), look(w));
+        with_player(w, |p| {
+            p.seated = false;
+            p.ship = Some(e);
+            p.w.pos = at + DVec3::Y * 0.03;
+            p.w.halt();
+        });
+        let f = ship_frame_of(w);
+        look_at(w, f.to_world(to));
+        true
+    })
+}
+
+fn direct(want: Want) -> Step {
+    Box::new(move |w, c| {
+        let done = w.resource_mut::<ShipMachines>().direct(want);
+        check(c, done.is_ok(), format!("{want:?}: {done:?}"));
+        true
+    })
+}
+
+pub(super) fn shot_steps(s: &mut Vec<Step>, shot_step: &dyn Fn(&'static str) -> Step) {
+    let service = |w: &World| anchor(w, "reactor_service") + DVec3::new(0.2, 0.0, 1.0);
+    let core = |w: &World| anchor(w, "reactor") + DVec3::Y * 1.5;
+    let bridge = |w: &World| anchor(w, "seat_stand") + DVec3::Z * 1.2;
+    let ahead = |w: &World| anchor(w, "window_bridge");
+    let look = |s: &mut Vec<Step>, tag: &'static str, secs: f64| {
+        s.push(wait(secs));
+        s.push(shot_step(tag));
+        // The picture is taken a frame later, and a software-rendered frame is 0.25 s of the game.
+        s.push(wait(0.6));
+    };
+    s.push(wait(3.0));
+    s.push(view(bridge, ahead));
+    look(s, "bridge-running", 1.5);
+    s.push(view(service, core));
+    look(s, "service-running", 1.5);
+    s.push(view(|w| anchor(w, "scram_use"), |w| anchor(w, "scram_button")));
+    s.push(direct(Want::LiftCover));
+    look(s, "stop-cover-open", 0.6);
+    s.push(direct(Want::Stop));
+    s.push(view(service, core));
+    look(s, "service-just-stopped", 0.25);
+    s.push(view(bridge, ahead));
+    look(s, "bridge-on-batteries", 4.5);
+    s.push(view(service, core));
+    look(s, "service-on-batteries", 0.5);
+    for i in 0..3 {
+        s.push(direct(Want::Switch(i, true)));
+    }
+    s.push(wait(0.1));
+    s.push(direct(Want::Lever(1)));
+    s.push(view(|w| anchor(w, "start_stand_use") + DVec3::Z * 0.2, |w| anchor(w, "start_stand") + DVec3::Y * 1.35));
+    look(s, "stand-three-lamps", 3.3);
+    s.push(until("the trap is charged", 10.0, |w, _| w.resource::<ShipMachines>().reactor.trap >= 1.0));
+    s.push(direct(Want::Lever(2)));
+    s.push(until("the mains are on", 10.0, |w, _| mains(w) == Mains::On));
+    s.push(view(service, core));
+    look(s, "service-running-again", 1.0);
 }

@@ -26,11 +26,11 @@ pub struct BoxTuning {
     pub cool_s: f64,
 }
 
-/// What shook the box, as the host saw it. The caller passes on only what met the wall the box hangs
-/// on, and no case that somebody holds.
+/// What shook the box, as the host saw it. The caller passes on only what met the box or its foot,
+/// and no case that somebody holds.
 #[derive(Copy, Clone, Debug, PartialEq)]
 pub enum Blow {
-    /// A loose case: `mass` kg, `speed` m/s into the wall just before the contact.
+    /// A loose case: `mass` kg, `speed` m/s into the box just before the contact.
     Case { mass: f64, speed: f64 },
     /// The ship touched down sinking at `sink` m/s.
     Landing { sink: f64 },
@@ -136,7 +136,7 @@ impl JunctionDamage {
 mod tests {
     use super::*;
 
-    const T: BoxTuning = BoxTuning { hit_from_j: 150.0, hit_full_j: 900.0, jolt_from_mps: 9.0, jolt_full_mps: 14.0, hit_least: 0.35, hit_most: 0.6, hit_again_s: 1.0, pass_least: 0.35, heat_full_s: 25.0, cool_s: 15.0 };
+    const T: BoxTuning = BoxTuning { hit_from_j: 150.0, hit_full_j: 650.0, jolt_from_mps: 9.0, jolt_full_mps: 14.0, hit_least: 0.35, hit_most: 0.6, hit_again_s: 1.0, pass_least: 0.35, heat_full_s: 25.0, cool_s: 15.0 };
 
     /// Seconds to `want` at a steady load, at most `limit`.
     fn time_to(b: &mut JunctionDamage, want: BoxEvent, load: f64, limit: f64) -> Option<f64> {

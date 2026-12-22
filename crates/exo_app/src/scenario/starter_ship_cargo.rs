@@ -134,7 +134,8 @@ fn walk_to(name: &'static str, target: impl Fn(&World) -> DVec3 + Send + Sync + 
         if c.t == 0.0 {
             begin(w, c, name);
         }
-        face_towards(w, f.to_world(tg + DVec3::Y * 1.0));
+        let head = super::starter_ship::round_the_shaft(w, tg);
+        face_towards(w, f.to_world(head + DVec3::Y * 1.0));
         keys(w, &[KeyCode::KeyW], true);
         let p = feet_local(w);
         let d = DVec2::new(p.x - tg.x, p.z - tg.z).length();

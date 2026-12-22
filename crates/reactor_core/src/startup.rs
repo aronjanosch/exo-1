@@ -132,6 +132,10 @@ impl ReactorStart {
         ReactorStart { stage: StartStage::Running, trap: 1.0, ..ReactorStart::cold(tuning) }
     }
 
+    pub fn set_tuning(&mut self, tuning: StartupTuning) {
+        self.tuning = tuning;
+    }
+
     pub fn stage(&self) -> StartStage {
         self.stage
     }

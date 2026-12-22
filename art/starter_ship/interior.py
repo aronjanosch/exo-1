@@ -22,6 +22,7 @@ from mathutils import Vector
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import hull_layout as H  # noqa: E402
+import palette
 import interior_layout as L  # noqa: E402
 
 ROOT = HERE.parents[1]
@@ -59,6 +60,8 @@ MATS = {
     'lamp_warm': ((1.0, 0.70, 0.36), 0.5, 4.0),
     'lamp_cool': ((0.85, 0.92, 1.0), 0.5, 4.0),
     'glow_edge': ((1.0, 0.86, 0.42), 0.5, 2.5),
+    'power_body': ((0.30, 0.14, 0.40), 0.9, None),   # the one colour of power cables, matte
+    'power': ((0.70, 0.32, 0.95), 0.45, 1.4),        # its flow bands; the game lights these
 }
 MAT_ALIAS = {'stripe': 'accent', 'stripe_dark': 'dark'}
 
@@ -235,14 +238,7 @@ def build_objects(mats):
 
 
 def export(obj, out):
-    bpy.ops.object.select_all(action='DESELECT')
-    obj.select_set(True)
-    bpy.context.view_layer.objects.active = obj
-    path = out / 'interior.glb'
-    bpy.ops.export_scene.gltf(filepath=str(path), export_format='GLB', use_selection=True, export_apply=True,
-                              export_yup=True, export_cameras=False, export_lights=False, export_extras=False)
-    print('wrote', path)
-    return path
+    return palette.export([obj], out / 'interior.glb')
 
 
 # ---------------------------------------------------------------- checks
@@ -307,7 +303,8 @@ def check_colliders(man, geo):
         c, s = b['centre'], b['size']
         lo = [c[i] - s[i] / 2 for i in range(3)]
         hi = [c[i] + s[i] / 2 for i in range(3)]
-        for name in ('mess', 'stair_top', 'stair_foot', 'cargo_bay', 'reactor_service', 'seat_stand', 'clamp'):
+        spots = [n for n in geo['anchors'] if n.endswith('_use')]
+        for name in ['mess', 'stair_top', 'stair_foot', 'cargo_bay', 'reactor_service', 'seat_stand', 'clamp'] + spots:
             a = geo['anchors'][name]['at']
             if all(lo[i] - 0.35 < a[i] + (0.9 if i == 1 else 0) < hi[i] + 0.35 for i in range(3)):
                 problem(f'collider {b["name"]} within the walker radius of anchor {name}')
@@ -486,4 +483,5 @@ def main():
     print(f'done: {len(PROBLEMS)} PROBLEM lines')
 
 
-main()
+if __name__ == '__main__':      # controls.py imports the sign lettering
+    main()

@@ -3,6 +3,7 @@ use flight_core::camera::CameraTuning;
 use flight_core::ship_type::ShipType;
 use flight_core::GroundTuning;
 use grab_core::cabin_field::CabinField;
+use reactor_core::aboard::AboardTuning;
 use grab_core::GrabConfig;
 use walker_core::{SuitConfig, WalkerConfig};
 
@@ -12,6 +13,7 @@ pub const SUIT: &str = include_str!("../../../content/tuning/suit.json");
 pub const CAMERA: &str = include_str!("../../../content/tuning/camera.json");
 pub const GRAB: &str = include_str!("../../../content/tuning/grab.json");
 pub const CABIN_FIELD: &str = include_str!("../../../content/tuning/cabin_field.json");
+pub const SHIP_MACHINES: &str = include_str!("../../../content/tuning/ship_machines.json");
 pub const HUD: &str = include_str!("../../../content/tuning/hud.json");
 pub const SHIP_MODEL: &str = include_str!("../../../content/ship/kackfass_1/type.json");
 /// The SC flight model's six files, in the order of `flight_core::sc::tuning::FILES`.
@@ -32,6 +34,8 @@ pub struct Tuning {
     pub camera: CameraTuning,
     pub grab: GrabConfig,
     pub cabin_field: CabinField,
+    /// The reactor aboard the starter ship (#394).
+    pub ship_machines: AboardTuning,
     pub hud: crate::hud::HudTuning,
     /// Starting ship definition; each instance receives its own flight state.
     pub ship_type: ShipType,
@@ -39,7 +43,7 @@ pub struct Tuning {
 
 impl Tuning {
     pub fn load() -> Tuning {
-        Tuning { ground: ok(GroundTuning::from_json(GROUND)), walker: ok(WalkerConfig::from_json(WALKER)), suit: ok(SuitConfig::from_json(SUIT)), camera: ok(CameraTuning::from_json(CAMERA)), grab: ok(GrabConfig::from_json(GRAB)), cabin_field: ok(CabinField::from_json(CABIN_FIELD)), hud: ok(crate::hud::HudTuning::from_json(HUD)), ship_type: ok(ShipType::from_json(SHIP_MODEL, SC)) }
+        Tuning { ground: ok(GroundTuning::from_json(GROUND)), walker: ok(WalkerConfig::from_json(WALKER)), suit: ok(SuitConfig::from_json(SUIT)), camera: ok(CameraTuning::from_json(CAMERA)), grab: ok(GrabConfig::from_json(GRAB)), cabin_field: ok(CabinField::from_json(CABIN_FIELD)), ship_machines: ok(AboardTuning::from_json(SHIP_MACHINES)), hud: ok(crate::hud::HudTuning::from_json(HUD)), ship_type: ok(ShipType::from_json(SHIP_MODEL, SC)) }
     }
 }
 

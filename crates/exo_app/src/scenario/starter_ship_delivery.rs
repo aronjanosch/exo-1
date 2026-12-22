@@ -195,7 +195,9 @@ pub(super) fn walk(name: &'static str, target: impl Fn(&mut World) -> DVec3 + Se
             check(c, d.length() < radius, format!("{name}: reached on foot"));
             return true;
         }
-        face_towards(w, t + up * 1.0);
+        let f = ship_frame_of(w);
+        let head = f.to_world(super::starter_ship::round_the_shaft(w, f.to_local(t)));
+        face_towards(w, head + up * 1.0);
         // Outside, carry high so the case clears the ground's rises; in the cabin low.
         with_player(w, |p| p.pitch = if p.ship.is_some() { -0.3 } else { 0.1 });
         keys(w, &[KeyCode::KeyW], true);

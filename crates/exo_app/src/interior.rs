@@ -3,10 +3,14 @@
 //! camera's ambient and the sun and night lights follow where the view stands: outside the world's values;
 //! inside a room a low interior ambient times that room's lamp level. The lamps are point lights and stay
 //! as they are, so a lit room seen through a doorway stays bright.
+//!
+//! Aboard a ship with rooms (`CabinShape`, #400) a warm fill light replaces the sky's ambient light, the same on the
+//! ground and in space (`content/tuning/cabin_light.json`). The sun stays: it comes in through the windows.
 use crate::dev_area::layout::*;
 use crate::dev_area::{DevArea, Zone};
 use crate::env::PlanetRes;
-use crate::origin::RenderOrigin;
+use crate::origin::{BodyInterp, RenderOrigin};
+use crate::ship::CabinShape;
 use bevy::light::GlobalAmbientLight;
 use bevy::prelude::*;
 
@@ -26,11 +30,13 @@ pub struct Interior {
     pub level: f32,
     /// Each junction box's lamp level now, written by `room_lights`.
     pub levels: [f32; 3],
+    /// 0 outside, 1 with the view aboard a ship with rooms (eased).
+    pub aboard: f32,
 }
 
 impl Default for Interior {
     fn default() -> Self {
-        Interior { amount: 0.0, level: 1.0, levels: [1.0; 3] }
+        Interior { amount: 0.0, level: 1.0, levels: [1.0; 3], aboard: 0.0 }
     }
 }
 
@@ -49,7 +55,17 @@ pub fn window_plugin(app: &mut App) {
     app.add_systems(Update, update_interior.after(crate::view::update_camera).in_set(crate::phases::Frame::Camera));
 }
 
-fn update_interior(time: Res<Time>, origin: Res<RenderOrigin>, planet: Res<PlanetRes>, area: Option<Res<DevArea>>, mut interior: ResMut<Interior>, mut ambient: ResMut<GlobalAmbientLight>) {
+#[allow(clippy::too_many_arguments)]
+fn update_interior(
+    (time, fixed): (Res<Time>, Res<Time<Fixed>>),
+    origin: Res<RenderOrigin>,
+    planet: Res<PlanetRes>,
+    area: Option<Res<DevArea>>,
+    light: Res<crate::tuning::Tuning>,
+    ships: Query<(&CabinShape, &BodyInterp)>,
+    mut interior: ResMut<Interior>,
+    mut ambient: ResMut<GlobalAmbientLight>,
+) {
     let mut inside = false;
     let mut level = interior.level;
     // A trial has no dev area.
@@ -71,4 +87,14 @@ fn update_interior(time: Res<Time>, origin: Res<RenderOrigin>, planet: Res<Plane
         interior.level += (level - interior.level) * k;
     }
     ambient.brightness = blend_ambient(ambient.brightness, &interior);
+    let aboard = ships.iter().any(|(cabin, body)| {
+        let (pos, rot) = body.at(fixed.overstep_fraction_f64());
+        cabin.contains(rot.inverse() * (origin.view - pos), 0.0)
+    });
+    interior.aboard += (if aboard { 1.0 } else { 0.0 } - interior.aboard) * k;
+    let (l, share) = (light.cabin_light, light.cabin_light.share * interior.aboard);
+    let world = LinearRgba::from(ambient.color);
+    let warm = LinearRgba::from(Color::srgb_from_array(l.color));
+    ambient.color = (world * (1.0 - share) + warm * share).into();
+    ambient.brightness += (l.brightness - ambient.brightness) * share;
 }

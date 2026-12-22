@@ -3,6 +3,7 @@
 //!
 //! All numbers are test values (assumptions for testing, not design).
 pub mod audio;
+pub mod cabin_light;
 pub mod camera;
 pub mod exterior;
 pub mod ground;

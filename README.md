@@ -135,6 +135,7 @@ Scenarios (`--scenario=<name>`), reports and screenshots go to `--out=<dir>` (de
 | `starter_ship_map` | #383: the local map on the polar plot and near the relay: default and route views, zoom steps, stale terrain builds rejected, pole and origin-shift continuity; with a window a few pictures. |
 | `flight_compare` | #381: the same scripted manoeuvres (brake, yaw and pitch taps, lateral pulse, seat exit, decoupled coast, hop) at one pose; `--trial=starter_ship [--handling=freighter]` for the trial hull, without it the Kackfass-1. `METRIC` lines in `<out>/flight_compare.txt`. |
 | `starter_ship_delivery_secured`, `_loose`, `_rules`, `_shots` | #384 (`--delivery` is implied): the whole trip with real flight inputs: accept at the shed, carry both cases aboard, secured or loose, fly 4.5 km to Ridge Relay, land on the pad or the freighter apron, hand in, receipt, retry; `_rules` checks one payment, no duplicate case and a recoverable wrong crate. |
+| `starter_ship_light` | #400: mess, bridge and hold with the planet's ambient light and with the cabin's own, by day, and the bridge by night; pictures only. |
 | `starter_ship_look`, `cabin_cost` | Fixed viewpoints of the trial ship with screenshots; the cost of the cabin (entities, colliders) against the old ship. |
 | `site-walk` | The walker walks from outside a ruin into it and stands on its flattened pad. |
 | `daynight` | One day runs in 12 s on every planet: sun against `daynight_core`, brightness order, night light, lit side agrees with the star. |

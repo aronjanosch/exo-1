@@ -1,0 +1,6 @@
+{
+  "_comment": "Light aboard a ship with rooms (flight_core::cabin_light::CabinLight, #400). Every field required. While the view is inside, this fill light replaces the planet's: it reaches the faces no lamp reaches, the same on the ground, at night and in space. color: red, green, blue, 0 to 1. brightness: noon outdoors is 400, night outdoors 100. share: 0 is the old look (the planet's light, near black in space), 1 is only this light. The light is global, so the land outside the windows changes with it. TODO(initiator): every value is a starting point.",
+  "color": [1.0, 0.86, 0.74],
+  "brightness": 250.0,
+  "share": 1.0
+}

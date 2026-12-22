@@ -12,6 +12,7 @@ pub const SUIT: &str = include_str!("../../../content/tuning/suit.json");
 pub const CAMERA: &str = include_str!("../../../content/tuning/camera.json");
 pub const GRAB: &str = include_str!("../../../content/tuning/grab.json");
 pub const CABIN_FIELD: &str = include_str!("../../../content/tuning/cabin_field.json");
+pub const CABIN_LIGHT: &str = include_str!("../../../content/tuning/cabin_light.json");
 pub const HUD: &str = include_str!("../../../content/tuning/hud.json");
 pub const SHIP_MODEL: &str = include_str!("../../../content/ship/kackfass_1/type.json");
 /// The SC flight model's six files, in the order of `flight_core::sc::tuning::FILES`.
@@ -33,13 +34,14 @@ pub struct Tuning {
     pub grab: GrabConfig,
     pub cabin_field: CabinField,
     pub hud: crate::hud::HudTuning,
+    pub cabin_light: flight_core::cabin_light::CabinLight,
     /// Starting ship definition; each instance receives its own flight state.
     pub ship_type: ShipType,
 }
 
 impl Tuning {
     pub fn load() -> Tuning {
-        Tuning { ground: ok(GroundTuning::from_json(GROUND)), walker: ok(WalkerConfig::from_json(WALKER)), suit: ok(SuitConfig::from_json(SUIT)), camera: ok(CameraTuning::from_json(CAMERA)), grab: ok(GrabConfig::from_json(GRAB)), cabin_field: ok(CabinField::from_json(CABIN_FIELD)), hud: ok(crate::hud::HudTuning::from_json(HUD)), ship_type: ok(ShipType::from_json(SHIP_MODEL, SC)) }
+        Tuning { ground: ok(GroundTuning::from_json(GROUND)), walker: ok(WalkerConfig::from_json(WALKER)), suit: ok(SuitConfig::from_json(SUIT)), camera: ok(CameraTuning::from_json(CAMERA)), grab: ok(GrabConfig::from_json(GRAB)), cabin_field: ok(CabinField::from_json(CABIN_FIELD)), hud: ok(crate::hud::HudTuning::from_json(HUD)), cabin_light: ok(flight_core::cabin_light::CabinLight::from_json(CABIN_LIGHT)), ship_type: ok(ShipType::from_json(SHIP_MODEL, SC)) }
     }
 }
 

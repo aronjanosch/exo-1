@@ -136,7 +136,7 @@ IDQ = (0.0, 0.0, 0.0, 1.0)
 
 PARTS = []      # dicts: name, kind (collider kind or None), mat, centre, size, rot | verts, faces, group
 COLOUR = {'hull': 'hull', 'inner': 'inner', 'floor': 'floor', 'rib': 'inner', 'accent': 'accent',
-          'glass': 'glass', 'dark': 'dark', 'repair': 'hull', 'stripe': 'accent', 'stripe_dark': 'dark'}
+          'glass': 'glass', 'dark': 'dark', 'repair': 'hull', 'ochre': 'accent', 'stripe': 'accent', 'stripe_dark': 'dark'}
 
 
 def box(name, lo, hi, mat, kind=None, draw=True, group='main'):
@@ -336,17 +336,17 @@ def build():
         box(f'window_bridge_side_{tag}', (x0 + 0.075, GL_SILL, SZ[0]), (x1 - 0.075, GL_HEAD, SZ[1]), 'glass', 'glass')
         f0, f1 = sorted((s * (W - 0.04), s * (W + T + 0.2)))   # 4 cm proud inside, 20 cm outside
         for z in (SZ[0], (SZ[0] + SZ[1]) / 2, SZ[1]):
-            box(f'bridge_side_{tag}_mullion_{z:+.1f}', (f0, GL_SILL, z - 0.07), (f1, GL_HEAD, z + 0.07), 'accent')
+            box(f'bridge_side_{tag}_mullion_{z:+.1f}', (f0, GL_SILL, z - 0.07), (f1, GL_HEAD, z + 0.07), 'ochre')
         for y in (GL_SILL, GL_HEAD):
-            box(f'bridge_side_{tag}_frame_{y:.2f}', (f0, y - 0.07, SZ[0] - 0.07), (f1, y + 0.07, SZ[1] + 0.07), 'accent')
-    # Front: sill (hull), glass, header. The frame members are accent: the window reads from far away.
+            box(f'bridge_side_{tag}_frame_{y:.2f}', (f0, y - 0.07, SZ[0] - 0.07), (f1, y + 0.07, SZ[1] + 0.07), 'ochre')
+    # Front: sill (hull), glass, header. The frame members are a muted ochre.
     box('bow_sill', (-NOSE_HW, MAIN - SLAB, BOW - 0.25), (NOSE_HW, BOW_SILL, BOW), 'hull', 'wall')
     box('bow_header', (-NOSE_HW, GL_HEAD, BOW - 0.25), (NOSE_HW, CEIL + ROOF, BOW), 'hull', 'wall')
     box('window_bridge', (-NOSE_HW, BOW_SILL, BOW - 0.15), (NOSE_HW, GL_HEAD, BOW - 0.10), 'glass', 'glass')
     for x in (-NOSE_HW, *BOW_POSTS, NOSE_HW):
-        box(f'bow_mullion_{x:+.1f}', (x - 0.07, BOW_SILL, BOW - 0.22), (x + 0.07, GL_HEAD, BOW - 0.03), 'accent')
+        box(f'bow_mullion_{x:+.1f}', (x - 0.07, BOW_SILL, BOW - 0.22), (x + 0.07, GL_HEAD, BOW - 0.03), 'ochre')
     for y in (BOW_SILL, GL_HEAD):
-        box(f'bow_frame_{y:.2f}', (-NOSE_HW - 0.07, y - 0.07, BOW - 0.22), (NOSE_HW + 0.07, y + 0.07, BOW - 0.03), 'accent')
+        box(f'bow_frame_{y:.2f}', (-NOSE_HW - 0.07, y - 0.07, BOW - 0.22), (NOSE_HW + 0.07, y + 0.07, BOW - 0.03), 'ochre')
     # Nose corners: glazed diagonals from the side walls to the front glass.
     for s in (-1, 1):
         a, b = (s * (W + T / 2), CHAMFER_Z), (s * NOSE_HW, BOW - 0.125)
@@ -355,9 +355,9 @@ def build():
         seg(f'nose_header_{tag}', a, b, GL_HEAD, CEIL + ROOF, 0.25, 'hull', 'wall')
         seg(f'window_nose_{tag}', a, b, BOW_SILL, GL_HEAD, 0.05, 'glass', 'glass')
         for y in (BOW_SILL, GL_HEAD):
-            seg(f'nose_frame_{tag}_{y:.2f}', a, b, y - 0.07, y + 0.07, 0.19, 'accent')
+            seg(f'nose_frame_{tag}_{y:.2f}', a, b, y - 0.07, y + 0.07, 0.19, 'ochre')
         for p in (a, b):
-            box(f'nose_post_{tag}_{p[1]:.1f}', (p[0] - 0.09, BOW_SILL, p[1] - 0.09), (p[0] + 0.09, GL_HEAD, p[1] + 0.09), 'accent')
+            box(f'nose_post_{tag}_{p[1]:.1f}', (p[0] - 0.09, BOW_SILL, p[1] - 0.09), (p[0] + 0.09, GL_HEAD, p[1] + 0.09), 'ochre')
     # Helm placeholder (helm.glb draws the console): two low pods beside the nose line, so the pilot
     # sees down over the bow between them (#378).
     for s in (-1, 1):

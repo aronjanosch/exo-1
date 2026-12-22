@@ -223,8 +223,8 @@ point from a spot at (-5.55, 4.10, -4.45).
 | `flap` | hinge line; turns about Z (positive = open), rests 12 deg ajar and never closes (3 deg at least) |
 | `stream` | the spout tip; grows down by scale; hidden at rest |
 | `splash` | on the tray under the spout; hidden at rest |
-| `steam_1..3` | the flap's mouth; hidden at rest; material `starter_coffee_steam` |
-| `steam_4` | over the hopper's mouth; hidden at rest |
+| `steam_1..2` | the flap's mouth; hidden at rest; material `starter_coffee_steam` |
+| `steam_3` | over the hopper's mouth; hidden at rest |
 | `mug_drop` | empty; where the brewed mug stands on the tray, a little crooked |
 
 `coffee_machine.json`: `duration` 6 s; `tracks.<node>.<translation|rotation|scale>` = keys `[t, x, y, z]`,

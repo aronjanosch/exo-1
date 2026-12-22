@@ -47,11 +47,11 @@ def srgb(c):
 MATS = {
     'hull': ((0.95, 0.50, 0.15), 0.55, 0.0),     # console body: the hull's orange
     'rib': ((0.86, 0.85, 0.78), 0.6, 0.0),       # pale instrument deck
-    'dark': ((0.10, 0.11, 0.12), 0.6, 0.0),      # pedestal, bezels, top
+    'dark': ((0.18, 0.19, 0.21), 0.6, 0.0),      # pedestal, bezels, top
     'accent': ((0.98, 0.78, 0.10), 0.5, 0.0),    # grab rail, sight notch, lever knob
     'repair': ((0.35, 0.55, 0.52), 0.6, 0.0),    # mismatched repair panel (faded teal)
     'cushion': ((0.42, 0.36, 0.22), 0.9, 0.0),   # old brown seat cushions, patched
-    'patch': ((0.62, 0.20, 0.16), 0.9, 0.0),     # red tape patch on the cushion
+    'patch': ((0.35, 0.55, 0.52), 0.9, 0.0),     # teal tape patch on the cushion
     'metal': ((0.55, 0.56, 0.58), 0.35, 0.0),    # stick, toggles, bolts
 }
 

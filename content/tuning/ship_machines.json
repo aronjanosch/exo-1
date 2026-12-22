@@ -8,7 +8,7 @@
   },
   "battery_thrust_first": 0.3,
   "battery_thrust_last": 0.22,
-  "battery_sag_s": 26.0,
+  "battery_sag_s": 21.0,
   "battery_recover_s": 20.0,
   "thrust_return_s": 1.5,
   "cover_open_s": 6.0

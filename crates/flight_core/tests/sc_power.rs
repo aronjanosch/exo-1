@@ -2,9 +2,9 @@
 mod sc_common;
 
 use flight_core::sc::{ModeCmds, ScShip, ScTuning};
-use flight_core::{BodyState, FlightInput};
+use flight_core::{BodyState, Field, FlightInput, PlanetEnv};
 use glam::DVec3;
-use sc_common::{body_at, Air, Space, DT};
+use sc_common::{body_at, tuning, Air, Space, DT};
 
 /// A varied piloted sequence: strafe, boost, brake, decoupled and cap-hitting phases.
 fn sequence() -> Vec<(FlightInput, ModeCmds)> {
@@ -299,4 +299,56 @@ fn with_full_power_the_lift_rule_changes_no_bit() {
     let (mut a, mut b) = (ship(), ship());
     b.set_lift_first(true);
     assert_eq!(fold(&mut a, &env, Some(1.0)), fold(&mut b, &env, Some(1.0)));
+}
+
+/// The game's small planet: at speed the ground curves away under the ship.
+struct Round(Field);
+
+impl PlanetEnv for Round {
+    fn to_planet(&self, world: DVec3) -> DVec3 {
+        world
+    }
+    fn radius(&self) -> f64 {
+        5000.0
+    }
+    fn height_at(&self, _dir: DVec3) -> f64 {
+        0.0
+    }
+    fn field(&self) -> &Field {
+        &self.0
+    }
+}
+
+/// Seconds until the ship is 80 m lower on batteries that sag over `sag_s`, with `before` held for
+/// a second of level flight on full power and `held` from the moment the mains fail.
+fn air_time(speed: f64, sag_s: f64, before: DVec3, held: DVec3) -> f64 {
+    let env = Round(Field::default());
+    let (mut s, mut b) = (ScShip::new(tuning()), body_at(DVec3::Y * 5100.0));
+    s.set_lift_first(true);
+    let input = |thrust| FlightInput { thrust, piloted: true, ..FlightInput::default() };
+    for _ in 0..(1.0 / DT) as usize {
+        b.lin_vel = (b.rot * DVec3::NEG_Z).reject_from(b.pos.normalize()).normalize() * speed;
+        tick(&mut s, &mut b, &input(before), &env);
+    }
+    let (from, mut t) = (b.pos.length(), 0.0);
+    while from - b.pos.length() < 80.0 && t < 60.0 {
+        s.set_power(0.30 - 0.08 * (t / sag_s).min(1.0));
+        tick(&mut s, &mut b, &input(held), &env);
+        t += DT;
+    }
+    t
+}
+
+#[test]
+fn on_batteries_holding_up_is_never_worse_than_hands_off() {
+    for speed in [0.0, 15.0, 30.0, 60.0, 90.0, 120.0] {
+        for before in [DVec3::ZERO, DVec3::NEG_Y, DVec3::NEG_Z] {
+            for half in 36..=56 {
+                let sag = half as f64 * 0.5;
+                let (off, up) = (air_time(speed, sag, before, DVec3::ZERO), air_time(speed, sag, before, DVec3::Y));
+                // A tick or two either way is a tie: at high speed both spend the same lift.
+                assert!(up > off - 0.15, "{speed} m/s, sag {sag} s, {before} before: up {up:.1} s, hands off {off:.1} s");
+            }
+        }
+    }
 }

@@ -5,8 +5,8 @@ use bevy::math::{DQuat, DVec3};
 use bevy::prelude::*;
 use exo_app::crate_net::{CrateId, CrateNet};
 use exo_app::health::HealthState;
-use exo_app::interact::UseRequest;
-use exo_app::starter_ship::machines::{Control, MachineControl, Mains, ShipMachines, Want};
+use exo_app::interact::{Usable, UseRequest};
+use exo_app::starter_ship::machines::{Control, MachineControl, Mains, ShipMachines, TableThump, Want};
 use exo_app::starter_ship::mechanisms::{Mechanism, Mechanisms, Which};
 use exo_app::starter_ship::support::ShipSupport;
 use device_core::leaf::Motion;
@@ -586,4 +586,53 @@ fn the_guests_stop_cuts_the_hosts_thrust_and_a_late_joiner_hears_it() {
         let (h, g) = (machines(&c.host).reactor, machines(&c.guest).reactor);
         machines(&c.guest).mains == Mains::Off && g.switches == [true, true, false] && g.lever == h.lever && g.stops == 1 && (g.thrust - h.thrust).abs() < 0.01
     });
+}
+
+/// The thump's target, where the reactor's STOP is: the table brings its own.
+fn thump_spot(app: &mut App) -> Entity {
+    let at = anchor(app, "scram_button");
+    let w = app.world_mut();
+    let ship = w.resource::<StarterShip>().ship;
+    w.spawn((Usable { verb: "Thump".into(), name: "table".into(), at, ship, reach: 2.2, blocked: None }, TableThump)).id()
+}
+
+#[test]
+fn the_table_jams_for_both_and_either_thump_frees_it() {
+    let (h, port) = host(25700);
+    let mut c = crew(h, port);
+    with_state(&mut c);
+    let (host_spot, guest_spot) = (thump_spot(&mut c.host), thump_spot(&mut c.guest));
+    let jam = |c: &mut Crew, corner| c.host.world_mut().resource_mut::<ShipMachines>().jam(corner);
+    let both = |c: &Crew, corner| machines(&c.host).table_jam == corner && machines(&c.guest).table_jam == corner;
+
+    jam(&mut c, 3);
+    c.until(10.0, "the same corner on both", |c| both(c, 3));
+    jam(&mut c, 7);
+    c.guest.world_mut().resource_mut::<ShipMachines>().jam(1);
+    run_for(&mut c, 30);
+    assert!(both(&c, 3), "no such corner, and a guest jams nothing");
+
+    // From the apron the guest does not reach the frame.
+    c.guest.world_mut().write_message(UseRequest(guest_spot));
+    run_for(&mut c, 60);
+    assert!(both(&c, 3), "out of reach");
+    at_stop(&mut c.guest);
+    heard(&mut c);
+    c.guest.world_mut().write_message(UseRequest(guest_spot));
+    c.until(10.0, "the guest's thump frees it for both", |c| both(c, 0));
+
+    jam(&mut c, 2);
+    c.until(10.0, "jammed again", |c| both(c, 2));
+    c.host.world_mut().write_message(UseRequest(host_spot));
+    c.until(10.0, "the host's thump frees it for both", |c| both(c, 0));
+
+    jam(&mut c, 4);
+    c.guest = app();
+    let t0 = Instant::now();
+    while t0.elapsed() < Duration::from_millis(1300) {
+        c.host.update();
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    join(&mut c.guest, c.port);
+    c.until(30.0, "a late guest hears the corner", |c| both(c, 4));
 }

@@ -136,7 +136,8 @@ states (`off`, `starting`, `hot`, `scram`) are offsets and glow colours in `reac
 | `lamp_slot_1`, `lamp_slot_2` | ring round each socket, dark until lit |
 
 The `starting` state is five levels, `starting_1..5` in `reactor.STATES`, one per prime lamp: `core_glow`
-scales 0.5 to 1.0 and brightens, `damper` lifts from y -0.39 to -0.03, the rings tip out of level and
+scales 0.5 to 1.0 and glows from dark blue toward the running blue (never red or orange: those mean
+`hot` and `scram`), `damper` lifts from y -0.39 to -0.03, the rings tip out of level and
 turn, the vent flaps open to -28°.
 
 ### Controls
@@ -161,6 +162,11 @@ Poses: `controls.POSES`. Green that shows up means "on" on all of them.
 Overheated is `controls.OVERHEATED`: the damage, plus `heat_glow`, and `damage_glow` turns red. Damaged pose (`controls.DAMAGED`): `door` y -24°, z -13°; `lamp_fault` red; `lamp_group_1` dark.
 Canister slots (`reactor.glb`): `slot_i` is the seat, `lamp_slot_i` lights when a canister sits in it.
 
+## Lights out
+
+Two marks stay visible without any light, both in `starter_int_glow_edge`: a strip round the STOP
+pedestal (`scram.glb`, static part) and a ring round the extinguisher (in `interior.glb`).
+
 ## Materials
 
 Every opaque, unlit surface of hull, interior, door, ramp, reactor and controls uses one material,
@@ -179,4 +185,4 @@ nice blender -b -t 2 --python-exit-code 1 -P art/starter_ship/service_review.py 
 nice blender -b -t 2 --python-exit-code 1 -P art/starter_ship/service_review.py -- --renders build/starter_ship/controls --controls
 ```
 
-`--no-fill` renders with the ship's own lights and glows only. `interior.py` reads the `geometry.json` that `hull.py` wrote, so keep the order. No `PROBLEM` line may print.
+`--no-fill` renders with the ship's own lights and glows only, `--dark` with self-lit marks only. `interior.py` reads the `geometry.json` that `hull.py` wrote, so keep the order. No `PROBLEM` line may print.

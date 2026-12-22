@@ -162,6 +162,14 @@ def build_start_stand(coll):
 
 # ---------------------------------------------------------------- SCRAM
 
+def edge_glow():
+    """The interior's lit edge strip, same name and parameters, so no new material reaches the game."""
+    name = 'starter_int_glow_edge'
+    if name not in bpy.data.materials:
+        interior.make_materials()
+    return name
+
+
 def build_scram(coll):
     b = Mesh()
     b.box(DARK, (0.48, 0.44, 0.07), (0, 0, 0.035))
@@ -174,6 +182,8 @@ def build_scram(coll):
     m = frame((0.172, 0.0, 0.50), rz=90.0) @ Matrix.Rotation(math.radians(-8), 4, 'Y')
     b.box(TEAL, (0.22, 0.016, 0.20), (0, 0, 0), m=m)
     rivets(b, m, 0.16, 0.14)
+    # Self-lit strip round the pedestal, under the cage: finds the STOP with the lights out.
+    b.box(edge_glow(), (0.356, 0.336, 0.036), (0, 0, 0.885))
     b.box(DARK, (0.46, 0.42, 0.09), (0, 0, 0.955))
     b.box(CREAM, (0.36, 0.02, 0.105), (0, -0.216, 0.953))
     lettering(b, RED, 'STOP', 0.078, frame((0, -0.228, 0.953)))

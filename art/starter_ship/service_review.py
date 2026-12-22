@@ -123,6 +123,15 @@ def node(objs, name):
     return None
 
 
+DARK_VIEWS = {
+    'service_door': VIEWS['service_door'],
+    'door_from_bay': VIEWS['door_from_bay'],          # the door with the extinguisher beside it
+    'stop_3m': dict(eye=(-1.1, L, 3.6), tgt=(1.45, 2.1, 2.2), lens=35),
+    'stop_side': dict(eye=(3.6, L, 2.9), tgt=(1.45, 2.1, 2.2), lens=28),
+    'extinguisher_3m': dict(eye=(-1.6, L, 6.2), tgt=(0.89, 2.4, 4.35), lens=35),
+}
+
+
 def load_scene(content):
     bpy.ops.wm.read_factory_settings(use_empty=True)
     geo = json.loads((content / 'geometry.json').read_text())
@@ -154,7 +163,7 @@ def show(objs, names, visible):
             o.hide_render = not visible
 
 
-def setup(content, fill=True):
+def setup(content, fill=True, ship=True):
     sc = bpy.context.scene
     r = sc.render
     r.engine = 'CYCLES'
@@ -172,7 +181,7 @@ def setup(content, fill=True):
     bg.inputs[0].default_value = (0.30, 0.34, 0.42, 1)
     bg.inputs[1].default_value = 0.5
     sc.world = w
-    for l in json.loads((content / 'interior_colliders.json').read_text())['lights']:
+    for l in json.loads((content / 'interior_colliders.json').read_text())['lights'] if ship else ():
         d = bpy.data.lights.new('game_' + l['name'], 'POINT')
         d.energy = l['lumens'] / 683.0 * 1.6       # same rough match as interior.py's renders
         d.color = (1.0, 0.45, 0.11) if l['colour'] == 'warm' else (0.69, 0.82, 1.0)
@@ -286,6 +295,21 @@ def unpose(objs, rest):
         o.location, o.rotation_quaternion, o.scale = loc, rot, scale
 
 
+def dark(content, parts, rdir, names):
+    """Lights out: no ship lights, no fill, black world, ceiling lamp faces off, reactor off."""
+    import reactor
+    setup(content, fill=False, ship=False)
+    sc = bpy.context.scene
+    sc.world.node_tree.nodes['Background'].inputs[1].default_value = 0.0
+    sc.cycles.samples = 64
+    for m in bpy.data.materials:
+        if m.name.startswith(('starter_int_lamp_warm', 'starter_int_lamp_cool')):
+            m.node_tree.nodes['Principled BSDF'].inputs['Emission Strength'].default_value = 0.0
+    pose(parts['reactor'], reactor.STATES['off'])
+    for name in names:
+        shoot(camera(name, DARK_VIEWS[name]), rdir / f'dark_{name}.png')
+
+
 def main():
     argv = sys.argv[sys.argv.index('--') + 1:] if '--' in sys.argv else []
     ap = argparse.ArgumentParser()
@@ -297,6 +321,7 @@ def main():
     ap.add_argument('--stats', action='store_true')
     ap.add_argument('--controls', action='store_true')
     ap.add_argument('--no-fill', action='store_true', help="only the ship's own lights and glows")
+    ap.add_argument('--dark', action='store_true', help='lights out: only self-lit marks')
     a = ap.parse_args(argv)
     content = Path(a.content)
     if a.stats:
@@ -310,6 +335,9 @@ def main():
         controls_review.run(content, rdir)
         return
     geo, parts = load_scene(content)
+    if a.dark:
+        dark(content, parts, rdir, a.views.split(',') if a.views else list(DARK_VIEWS))
+        return
     setup(content, fill=not a.no_fill)
     if a.no_fill:
         bpy.context.scene.world.node_tree.nodes['Background'].inputs[1].default_value = 0.15

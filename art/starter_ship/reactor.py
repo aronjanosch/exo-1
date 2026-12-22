@@ -95,17 +95,23 @@ _LEVEL = {'ring_1': {'rx': -RINGS[0][4]}, 'ring_2': {'rz': -RINGS[1][4]}}
 PRIME_LEVELS = 5                   # as the start stand's prime column
 
 
+def _mix(a, b, u):
+    return tuple(round(x + (y - x) * u, 3) for x, y in zip(a, b))
+
+
 def _priming(n):
     """Level n of the prime column: the heart grows and glows brighter, the damper lifts off it like a
-    lid, the rings tip out of level and turn, the vents start to puff."""
+    lid, the rings tip out of level and turn, the vents start to puff. Dark blue rising toward the running
+    blue: red and orange mean trouble (hot, SCRAM) and never show here."""
     u = (n - 1) / (PRIME_LEVELS - 1)
     size = 0.5 + 0.5 * u
     lid = HEART_Z + (HEART_LOBE[3][1] - 0.5) * HEART_H * size + DAMPER_H / 2 + 0.03 - DAMPER_Z
     return {'pose': {'core_glow': {'scale': round(size, 3)}, 'damper': {'y': round(min(lid, -0.02), 3)},
                      'ring_1': {'rx': -RINGS[0][4] * (1 - u), 'ry': 18.0 * n},
                      'ring_2': {'rz': -RINGS[1][4] * (1 - u), 'ry': -18.0 * n}, **_flaps(-7.0 * (n - 1))},
-            'glow': _glow(((1.0, 0.45, 0.0), round(0.3 + 0.6 * u, 2)), ((1.0, 0.42, 0.01), round(0.3 + 0.8 * u, 2)),
-                          vent=((1.0, 0.45, 0.05), round(1.5 * u, 2)))}
+            'glow': _glow((_mix((0.02, 0.07, 0.42), (0.20, 0.55, 0.92), u), round(0.5 + 0.9 * u, 2)),
+                          (_mix((0.03, 0.10, 0.50), (0.26, 0.62, 0.95), u), round(0.5 + 1.0 * u, 2)),
+                          vent=(_mix((0.02, 0.08, 0.45), (0.20, 0.55, 0.95), u), round(1.5 * u, 2)))}
 
 
 STATES = {

@@ -352,6 +352,8 @@ def extinguisher():
     box('ext_handle', (x - 0.075, y + 1.41, z - 0.025), (x + 0.04, y + 1.445, z + 0.025), 'dark')
     box('ext_bracket', (face - 0.045, y + 0.75, z - 0.12), (face - 0.005, y + 1.20, z + 0.12), 'dark')
     prism('ext_band', ngon(x, z, 0.0905, 10), 'y', y + 0.92, y + 1.00, 'rib')
+    # A lit ring, visible with the lights out (the same material as the edge strips: no extra draw).
+    prism('ext_glow', ngon(x, z, 0.0925, 10), 'y', y + 1.08, y + 1.135, 'glow_edge')
     box('ext_foot', (x - 0.07, y + 0.64, z - 0.09), (face - 0.005, y + 0.675, z + 0.09), 'dark')
     sign('sign_fire', 'FIRE', (face - 0.012, y + 1.72, z), (-1, 0, 0), h=0.13, plate=(0.42, 0.26), plate_mat='alarm', mat='sign_ink')
 

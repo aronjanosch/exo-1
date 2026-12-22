@@ -77,6 +77,43 @@ fn bridge() -> Vec<f32> {
     })
 }
 
+fn levels(samples: &[f32]) -> (f64, f64) {
+    let m = measure::measure(samples);
+    (m.peak_db, m.loud_db)
+}
+
+fn slam(speed_mps: f32, mass_kg: f32, hear: Hear) -> Vec<f32> {
+    once(2.8, Event::Impact { speed_mps, mass_kg, hear })
+}
+
+/// What the pilot gets, and whether a slam stands out from the scrape of the same crate.
+fn comparisons(md: &mut impl Write) -> std::io::Result<()> {
+    let (near, bridge) = (Hear::new(2.0, Barrier::Clear), Hear::new(20.0, Barrier::Hull));
+    writeln!(md, "\n## Bridge (20 m, hull)\n\n| sound | peak | loud |\n|---|---|---|")?;
+    let rows = [
+        ("engines cruise (3 m, clear, for reference)", engines(0.2, 0.05)),
+        ("latch secure", once(1.2, Event::Latch { latch: Latch::Secure, hear: bridge })),
+        ("latch refused", once(1.2, Event::Latch { latch: Latch::Refused, hear: bridge })),
+        ("slide 4 m/s 60 kg", slide(4.0, 60.0, bridge)),
+        ("impact 6 m/s 60 kg", slam(6.0, 60.0, bridge)),
+    ];
+    for (name, samples) in rows {
+        let (peak, loud) = levels(&samples);
+        writeln!(md, "| {name} | {peak:.1} | {loud:.1} |")?;
+    }
+    writeln!(md, "\n## Slam over scrape (same crate, slide at 4 m/s; dB the impact is above it)\n\n| where | kg | impact m/s | peak | loud | impact peak dBFS |\n|---|---|---|---|---|---|")?;
+    for (place, hear) in [("2 m", near), ("bridge", bridge)] {
+        for mass in [15.0, 60.0, 240.0] {
+            let (slide_peak, slide_loud) = levels(&slide(4.0, mass, hear));
+            for speed in [4.0, 6.0] {
+                let (peak, loud) = levels(&slam(speed, mass, hear));
+                writeln!(md, "| {place} | {mass} | {speed} | {:+.1} | {:+.1} | {peak:.1} |", peak - slide_peak, loud - slide_loud)?;
+            }
+        }
+    }
+    Ok(())
+}
+
 fn write_wav(path: &Path, samples: &[f32]) -> std::io::Result<()> {
     let data = (samples.len() * 2) as u32;
     let mut f = Vec::with_capacity(44 + data as usize);
@@ -166,6 +203,7 @@ fn main() -> std::io::Result<()> {
             m.seconds, m.peak_db, m.rms_db, m.loud_db, m.lufs, m.clipped, m.max_step, m.centroid_hz
         )?;
     }
+    comparisons(&mut md)?;
     overview.save(&dir.join("overview.png"))?;
     writeln!(md, "\nRender speed: 10 s with engines, 4 slides and a full one-shot pool: {:.0}x real time.", 10.0 / speed())?;
     print!("{}", std::fs::read_to_string(dir.join("metrics.md"))?);

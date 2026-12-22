@@ -1,7 +1,7 @@
 //! A crate into a bulkhead: thump, hollow crate body, the ship ringing, loose contents, and for
 //! hard hits a crack, debris and a boom.
 use crate::Hear;
-use crate::dsp::{Band, Bank, Lp, Rng, Strike, decay, samples, sane};
+use crate::dsp::{Band, Bank, Lp, Rng, Strike, decay, samples, sane, soft_limit};
 use crate::hear::{Carry, Path};
 
 const LEVEL: f32 = 0.33;
@@ -18,6 +18,11 @@ pub struct Impact {
     hollow: Bank<4>,
     ring: Bank<4>,
     loose: Bank<3>,
+    /// Deck plate and crate walls shuddering after the hit: most of what one hears, and what gets
+    /// through the hull and out of small speakers.
+    plate: Bank<6>,
+    plate_env: f32,
+    plate_decay: f32,
     rattle: Strike,
     rattle_in: u32,
     rattle_until: u32,
@@ -48,15 +53,19 @@ impl Impact {
         Some(Impact {
             path: Path::new(hear, Carry::Deck),
             n: 0,
-            len: samples(0.8 + 1.4 * hard),
-            amp: (0.4 + 0.34 * hard.powf(0.9)) * (0.6 + 0.4 * heft),
+            len: samples(1.0 + 1.5 * hard),
+            amp: (0.18 + 1.7 * hard).min(1.0) * (0.9 + 0.1 * heft),
             hard,
             // A harder hit is a shorter, brighter contact.
             strike: Strike::new(0.0, 0.007 - 0.005 * hard, 1.0),
             thump: Bank::struck([(f * 0.43, 0.07 * long, 0.4), (f * 0.67, 0.05 * long, 0.25)]),
             hollow: Bank::struck([(f, 0.075 * long, 0.9), (f * 1.58, 0.055 * long, 0.85), (f * 2.37, 0.04 * long, 0.7), (f * 3.41, 0.03, 0.55)]),
-            ring: Bank::struck([(61.0, 0.16 * long, 0.2), (173.0, 0.14 * long, 0.13), (419.0, 0.12 * long, 0.14), (1087.0, 0.07 * long, 0.1)]),
+            ring: Bank::struck([(61.0, 0.16 * long, 0.2), (173.0, 0.24 * long, 0.2), (419.0, 0.2 * long, 0.22), (1087.0, 0.07 * long, 0.1)]),
             loose: Bank::struck([(780.0, 0.022, 0.5), (1330.0, 0.016, 0.4), (2650.0, 0.01, 0.3)]),
+            // Heavily damped and tuned anew for each hit, or the slams would play a chord.
+            plate: Bank::driven([(f * 1.25, 0.012, 0.7), (233.0, 0.01, 0.7), (347.0, 0.008, 0.7), (486.0, 0.007, 0.6), (655.0, 0.006, 0.5), (905.0, 0.005, 0.4)].map(|(f, tau, gain)| (f * rng.range(0.85, 1.18), tau, gain))),
+            plate_env: 1.0,
+            plate_decay: decay(0.19 + 0.17 * hard),
             rattle: Strike::default(),
             rattle_in: samples(rng.range(0.02, 0.05)),
             rattle_until: samples(0.12 + 0.38 * hard),
@@ -97,6 +106,8 @@ impl Impact {
         self.boom_env *= self.boom_decay;
         let low = self.boom[0].process(white);
         let low = self.boom[1].process(low);
+        self.plate_env *= self.plate_decay;
+        let plate = self.plate.process(white * self.plate_env);
         // Splinters: sparse ticks after a hard hit.
         self.debris *= decay(0.0015);
         if self.hard > 0.55 && self.n < samples(0.6) && self.rng.u32().is_multiple_of(900) {
@@ -106,10 +117,11 @@ impl Impact {
         let body = self.thump.process(hit) + self.hollow.process(hit) + self.ring.process(hit);
         let noise = self.contact.process(white) * self.contact_env * 0.9 + low * self.boom_env * 2.0;
         let high = self.crack.process(white) * (self.crack_env * 0.8 + self.debris);
-        let x = body + noise + high + 1.3 * self.loose.process(rattle);
+        let x = body + noise + high + 1.3 * self.loose.process(rattle) + 2.1 * plate;
 
         let left = (self.len - self.n) as f32 / samples(0.15) as f32;
         self.n += 1;
-        Some(self.path.process(LEVEL * self.amp * x * left.min(1.0)))
+        let x = soft_limit(LEVEL * self.amp * x * left.min(1.0), 0.45, 0.78);
+        Some(self.path.process(x))
     }
 }

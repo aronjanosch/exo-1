@@ -3,7 +3,7 @@ use crate::dsp::{Bank, Lp, Rng, Strike, decay, samples};
 use crate::hear::{Carry, Path};
 use crate::{Hear, Latch};
 
-const LEVEL: f32 = 0.33;
+const LEVEL: f32 = 0.29;
 
 pub struct LatchShot {
     rng: Rng,
@@ -25,20 +25,21 @@ impl LatchShot {
         let t = rng.range(0.96, 1.04);
         let bank = |m: [(f32, f32, f32); 5]| Bank::struck(m.map(|(f, tau, g)| (f * t, tau, g)));
         // "tchk": the pawl catches.
-        let catch = bank([(1180.0, 0.012, 0.35), (1930.0, 0.010, 0.4), (3170.0, 0.007, 0.35), (4420.0, 0.005, 0.25), (310.0, 0.015, 0.15)]);
+        let catch = bank([(1180.0, 0.012, 0.35), (1930.0, 0.010, 0.4), (3170.0, 0.007, 0.35), (4420.0, 0.005, 0.25), (310.0, 0.025, 0.45)]);
         // "CLACK": the bolt slams home and its spring rings on.
-        let clack = bank([(132.0, 0.055, 0.6), (347.0, 0.045, 0.45), (911.0, 0.030, 0.55), (1867.0, 0.11, 0.3), (1893.0, 0.12, 0.3)]);
+        let clack = bank([(132.0, 0.055, 0.6), (347.0, 0.11, 0.6), (567.0, 0.12, 0.5), (911.0, 0.030, 0.55), (1880.0, 0.11, 0.45)]);
         let spring = bank([(523.0, 0.02, 0.2), (1451.0, 0.085, 0.22), (1483.0, 0.09, 0.22), (2213.0, 0.06, 0.14), (3050.0, 0.03, 0.08)]);
         // The pawl bouncing off: no bright part at all.
-        let knock = |f: f32| bank([(f, 0.022, 0.6), (f * 1.69, 0.018, 0.4), (f * 2.53, 0.012, 0.25), (f * 0.57, 0.03, 0.3), (f * 3.9, 0.007, 0.1)]);
+        let knock = |f: f32| bank([(f, 0.035, 0.4), (f * 1.69, 0.04, 0.8), (f * 2.53, 0.025, 0.55), (f * 0.57, 0.03, 0.2), (f * 3.9, 0.007, 0.15)]);
         let gap = rng.range(0.095, 0.135);
         let (parts, hits, ticks, tone, amp) = match latch {
             Latch::Secure => ([catch, clack], [(0.0, 0.0007, 0.55), (gap, 0.0016, 1.0)], [(0.004, 0.6), (0.006, 0.8)], 12_000.0, 1.0),
             Latch::Release => ([clack, spring], [(0.0, 0.002, 0.6), (gap, 0.0009, 0.7)], [(0.004, 0.35), (0.012, 0.4)], 9_000.0, 0.95),
-            Latch::Refused => ([knock(148.0), knock(121.0)], [(0.0, 0.004, 0.8), (0.085, 0.005, 0.6)], [(0.006, 0.15), (0.006, 0.1)], 650.0, 0.8),
+            Latch::Refused => ([knock(148.0), knock(121.0)], [(0.0, 0.004, 0.8), (0.085, 0.005, 0.6)], [(0.006, 0.15), (0.006, 0.1)], 650.0, 1.6),
         };
         LatchShot {
-            path: Path::new(hear, Carry::Air),
+            // Bolted to the deck, so it carries like cargo.
+            path: Path::new(hear, Carry::Deck),
             n: 0,
             len: samples(0.75),
             amp,

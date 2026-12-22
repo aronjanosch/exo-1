@@ -63,7 +63,7 @@ impl ShipSound {
             let drones = self.engines.next();
             let happenings = self.slides.next() + self.shots.next();
             // Volume after the limiter, so it scales the whole mix linearly.
-            *x = soft_limit(drones + happenings) * self.volume.next();
+            *x = soft_limit(drones + happenings, 0.7, 0.98) * self.volume.next();
         }
     }
 

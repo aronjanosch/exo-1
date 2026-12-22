@@ -126,6 +126,11 @@ impl Mode {
         m
     }
 
+    /// Takes over the tuning of `to` and keeps ringing. Only for small steps.
+    pub fn retune(&mut self, to: Mode) {
+        (self.b, self.a1, self.a2) = (to.b, to.a1, to.a2);
+    }
+
     pub fn process(&mut self, x: f32) -> f32 {
         let y = self.b * x + self.a1 * self.y1 - self.a2 * self.y2;
         self.y2 = self.y1;
@@ -212,13 +217,11 @@ impl Smooth {
     }
 }
 
-/// Linear up to 0.7, then bends toward 0.98.
-pub fn soft_limit(x: f32) -> f32 {
-    const THRESH: f32 = 0.7;
-    const HEAD: f32 = 0.98 - THRESH;
+/// Linear up to `knee`, then bends toward `ceiling`.
+pub fn soft_limit(x: f32, knee: f32, ceiling: f32) -> f32 {
     if !x.is_finite() {
         return 0.0;
     }
-    let a = x.abs();
-    if a <= THRESH { x } else { (THRESH + HEAD * ((a - THRESH) / HEAD).tanh()).copysign(x) }
+    let (a, head) = (x.abs(), ceiling - knee);
+    if a <= knee { x } else { (knee + head * ((a - knee) / head).tanh()).copysign(x) }
 }

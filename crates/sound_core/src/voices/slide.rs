@@ -1,11 +1,13 @@
 //! A crate scraping over a deck plate: grainy stick-slip friction, the crate's own resonances, the
 //! deck's body and now and then something loose inside.
 use crate::Slide;
-use crate::dsp::{Band, Bank, Lp, Rng, SR, Smooth, Strike, decay, samples, sane};
+use crate::dsp::{Band, Bank, Lp, Mode, Rng, SR, Smooth, Strike, decay, samples, sane, soft_limit};
 use crate::hear::{Carry, Path};
 
 pub const VOICES: usize = 4;
 const LEVEL: f32 = 0.33;
+/// The crate's resonances: ratio to the lowest, decay time in s, gain.
+const CRATE: [(f32, f32, f32); 4] = [(1.0, 0.012, 0.75), (1.73, 0.009, 0.6), (2.61, 0.007, 0.45), (4.17, 0.005, 0.3)];
 /// How long a stopped voice rings on.
 const TAIL_S: f32 = 0.45;
 
@@ -28,7 +30,14 @@ struct Voice {
     /// Takes the hiss off the friction noise.
     soften: Lp,
     body: [Lp; 2],
-    crate_modes: Bank<4>,
+    /// The crate's resonances. They wander as it catches and lets go, or they would sing.
+    crate_modes: [Mode; 4],
+    /// The lowest of them.
+    pitch: f32,
+    /// Frequency and level factors: where they are and where they are heading.
+    tune: [(f32, f32); 4],
+    tune_to: [(f32, f32); 4],
+    grains_left: u32,
     deck: Bank<2>,
     loose: Bank<3>,
     knock: Strike,
@@ -65,7 +74,11 @@ impl Voice {
             friction: Band::default(),
             soften: Lp::new(5000.0),
             body: [Lp::new(75.0); 2],
-            crate_modes: Bank::driven([(f, 0.018, 0.75), (f * 1.73, 0.013, 0.6), (f * 2.61, 0.010, 0.45), (f * 4.17, 0.007, 0.3)]),
+            crate_modes: CRATE.map(|(ratio, tau, gain)| Mode::driven(f * ratio, tau, gain)),
+            pitch: f,
+            tune: [(1.0, 1.0); 4],
+            tune_to: [(1.0, 1.0); 4],
+            grains_left: 0,
             deck: Bank::struck([(f * 0.47, 0.09, 1.0), (f * 1.21, 0.06, 0.5)]),
             loose: Bank::struck([(930.0, 0.018, 0.5), (1570.0, 0.014, 0.35), (2410.0, 0.009, 0.25)]),
             // The break-loose jerk.
@@ -91,10 +104,21 @@ impl Voice {
         }
     }
 
+    /// One small step toward the current tuning; a jump would click.
+    fn wander(&mut self) {
+        for (i, (ratio, tau, gain)) in CRATE.into_iter().enumerate() {
+            let (f, g) = &mut self.tune[i];
+            *f += (self.tune_to[i].0 - *f) * 0.12;
+            *g += (self.tune_to[i].1 - *g) * 0.12;
+            self.crate_modes[i].retune(Mode::driven(self.pitch * ratio * *f, tau, gain * *g));
+        }
+    }
+
     fn next(&mut self) -> f32 {
         let speed = self.speed.next();
         let fast = speed / 8.0;
         if self.age.is_multiple_of(32) {
+            self.wander();
             self.friction.set(220.0 - 120.0 * self.heft, (900.0 + 5200.0 * fast.sqrt()) * (1.0 - 0.35 * self.heft));
         }
         self.age = self.age.wrapping_add(1);
@@ -104,6 +128,11 @@ impl Voice {
             let rate = 11.0 + 17.0 * speed;
             self.grain_in = (SR / rate * self.rng.range(0.5, 1.6)) as u32;
             self.grain = self.rng.range(0.35, 1.0);
+            if self.grains_left == 0 {
+                self.grains_left = 2 + self.rng.u32() % 4;
+                self.tune_to = std::array::from_fn(|_| (self.rng.range(0.8, 1.25), self.rng.range(0.25, 1.4)));
+            }
+            self.grains_left -= 1;
         }
         self.grain_in -= 1;
         self.grain *= self.grain_decay;
@@ -120,11 +149,11 @@ impl Voice {
         }
         self.rattle_in -= 1;
 
-        let drive = self.hold.next() * ((speed / 0.3).min(1.0)) * (0.38 + 0.62 * fast.powf(0.85)) * (0.75 + 0.5 * self.heft);
+        let drive = self.hold.next() * ((speed / 0.3).min(1.0)) * (0.72 + 0.28 * fast) * (0.95 + 0.1 * self.heft);
         let white = self.rng.noise();
         let grit = white * (0.1 + 1.9 * self.grain);
         let scrape = self.soften.process(self.friction.process(grit));
-        let ring = self.crate_modes.process(grit);
+        let ring: f32 = self.crate_modes.iter_mut().map(|m| m.process(grit)).sum();
         let low = self.body[0].process(white);
         let low = self.body[1].process(low);
         let moving = drive * (scrape * (1.2 - 0.3 * self.heft) + ring * 0.65 + low * (1.2 + 2.6 * self.heft));
@@ -134,7 +163,9 @@ impl Voice {
         let loose = if self.tail.is_none() { self.rattle.next(&mut self.rng) } else { 0.0 };
         let loose = self.loose.process(loose + 0.15 * knock);
 
-        self.path.process(LEVEL * (moving + (0.35 + 0.45 * self.heft) * hit + 0.9 * loose))
+        // The ceiling keeps the grain spikes well under any slam.
+        let x = LEVEL * (moving + (0.35 + 0.45 * self.heft) * hit + 0.9 * loose);
+        self.path.process(soft_limit(x, 0.13, 0.25))
     }
 }
 

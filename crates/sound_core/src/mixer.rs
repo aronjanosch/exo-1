@@ -10,9 +10,10 @@ const SCRAM_S: f32 = 1.5;
 /// What is left of the drones meanwhile.
 const DUCKED: f32 = 0.02;
 
-/// A case this fast or faster tells the whole story of a slam (m/s): a drop from the hands, a
-/// shove, a throw and every flight hit. Below it, a thud.
-const SLAM_MPS: f32 = 2.8;
+/// A case this fast or faster tells the whole story of a slam (m/s): a shove, a throw, a hard
+/// flight hit, a fall from well above the hands (1.3 m). Below it, a soft thud: a normal set-down
+/// arrives at about 4.4 to 4.6.
+const SLAM_MPS: f32 = 5.0;
 /// A second hit this soon after a slam is part of it, and only thuds.
 const SLAM_GAP_S: f32 = 0.45;
 /// A slam at least this audible to the listener pushes everything that lasts down.

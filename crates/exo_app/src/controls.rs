@@ -197,7 +197,7 @@ impl Button {
 }
 
 impl Tap {
-    pub const ALL: [Tap; 61] = [
+    pub const ALL: [Tap; 62] = [
         Tap::Help,
         Tap::DevMenu,
         Tap::Dev1,

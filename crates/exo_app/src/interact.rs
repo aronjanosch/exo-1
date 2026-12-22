@@ -377,8 +377,8 @@ pub fn interaction(
             .iter()
             .filter(|(_, _, li)| crate::items::visible(&items, li))
             .filter_map(|(e, c, _)| {
-                let (centre, _) = crate_world(c, &frame_of(c));
-                in_cone(eye, look, centre, half, cfg.hand_range).map(|_| ((centre - eye).angle_between(look), e))
+                let (centre, rot) = crate_world(c, &frame_of(c));
+                in_cone(eye, look, centre, half, cfg.hand_range).filter(|_| !hidden_behind_hull(&spatial, eye, centre, rot, c.body.half)).map(|_| ((centre - eye).angle_between(look), e))
             })
             .min_by(|a, b| a.0.total_cmp(&b.0));
         if let Some((a, e)) = item_pick
@@ -422,6 +422,9 @@ pub fn interaction(
                 in_cone(eye, look, at, half, u.reach).map(|_| ((at - eye).angle_between(look), e))
             })
             .min_by(|a, b| a.0.total_cmp(&b.0));
+        // An item nearer the view's centre than the control is what is meant (the wrench over the
+        // door's manual release). Not at the seat: there F without a control sits down.
+        let use_pick = use_pick.filter(|(a, _)| at_seat || item_target.and(item_angle).is_none_or(|i| *a <= i));
         let door_pick = (pl.ship.is_none() && doors.iter().any(|p| in_cone(eye, look, p.0, half, DOOR_REACH).is_some())).then_some(Target::Door { open: door.is_some_and(|d| d.open) });
         // The bridge door is picked at its doorway (the slab's shut centre): its slab sinks 3.2 m when open, and with BD-01 gone F is the only way to shut it.
         let bridge_pick = (pl.ship.is_none() && bridge_doors.iter().any(|s| in_cone(eye, look, s.shut, half, DOOR_REACH).is_some())).then_some(Target::BridgeDoor { open: bridge_door.is_some_and(|d| d.open) });

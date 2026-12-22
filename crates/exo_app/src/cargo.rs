@@ -124,6 +124,11 @@ impl Crate {
     }
 }
 
+/// An item on its hook: part of the ship. No body, so it neither moves, hits nor blocks, until it is
+/// taken; `crate_step` and `avian_pre` leave it alone.
+#[derive(Component)]
+pub struct Hung;
+
 pub fn crate_bundle(table: &CrateTable, size: &str, ship: Option<Entity>, pos: DVec3, forward: DVec3) -> impl Bundle {
     let i = table.sizes.iter().position(|s| s.name == size).unwrap_or_else(|| panic!("no crate size {size}"));
     let s = &table.sizes[i];
@@ -332,7 +337,7 @@ pub fn crate_step(
     mut prev_vel: Local<Option<(DVec3, DVec3)>>,
     (mut last_grounded, mut touchdown): (Local<Option<f64>>, Local<Touchdown>),
     grab: Res<crate::grab::Grab>,
-    mut crates: Query<(Entity, &mut Crate, Option<&mut Fragile>, Has<Sturdy>, Has<Secured>), (Without<crate::avian_crates::AvianCrate>, Without<crate::items_net::LooseView>)>,
+    mut crates: Query<(Entity, &mut Crate, Option<&mut Fragile>, Has<Sturdy>, Has<Secured>), (Without<crate::avian_crates::AvianCrate>, Without<crate::items_net::LooseView>, Without<Hung>)>,
     mut impacts: Impacts,
     ships: Query<(Entity, &Ship, &Position, &Rotation, &LinearVelocity, &AngularVelocity, &CenterOfMass, Option<&CabinShape>, Option<&CargoHull>, Has<RemoteShip>)>,
     (mut stress, mut motion, mut touchdowns): (ResMut<HullStress>, ResMut<ShipMotion>, MessageWriter<ShipTouchdown>),

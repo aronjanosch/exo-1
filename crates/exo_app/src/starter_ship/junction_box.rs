@@ -27,7 +27,6 @@ use display_core::hud::{PromptKind, PromptView};
 pub use item_core::box_wire::BoxEventKind;
 use item_core::box_wire::{BoxAsk, BoxNews, BoxState};
 use item_core::wire::{self, RepairTool, ToClient, ToHost};
-use item_core::{FrameRef, Placement};
 use reactor_core::box_damage::{BoxEvent, JunctionDamage};
 use walker_core::Frame;
 
@@ -40,12 +39,6 @@ const SWITCH_REACH: f64 = 2.2;
 const SWITCH_AIM_M: f64 = 0.2;
 /// While heat or repair moves the guests hear of it this often (s).
 const NEWS_EVERY_S: f64 = 0.1;
-/// The wrench's place without an anchor `wrench_hook` (ship frame, on the lower deck): against the
-/// bulkhead beside the box, far enough from the switch that F on one is not F on the other.
-/// TODO(initiator): Art's hook.
-const WRENCH_AT: DVec3 = DVec3::new(-1.7, 1.2, 4.3);
-const WRENCH: &str = "wrench";
-
 /// Our own values (`content/tuning/junction_box_repair.json`); the rule's are `BoxTuning`.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct RepairTuning {
@@ -205,19 +198,13 @@ pub fn plugin(app: &mut App) {
     app.add_systems(FixedUpdate, (use_switch, show_switch, prompt, tell).chain().after(crate::interact::interaction).before(crate::walker::walker_step).in_set(Fx::Walker));
 }
 
-/// The switch, and the wrench beside the box (a guest's is dropped when it joins: the host's
-/// items are the world's).
-fn spawn(mut commands: Commands, time: Res<Time>, trial: Res<StarterShip>, mut items: ResMut<Items>) {
+fn spawn(mut commands: Commands, trial: Res<StarterShip>) {
     let Some(ship) = trial.ship else { return };
     let at = trial.geo.anchor(SWITCH_ANCHOR).at;
     let usable = Usable { verb: "Switch off".into(), name: "Engines".into(), at, ship: Some(ship), reach: SWITCH_REACH, blocked: None };
     commands.entity(ship).with_children(|c| {
         c.spawn((Transform::from_translation(at.as_vec3()), Visibility::default(), usable, BoxSwitch, Name::new("junction_box:switch")));
     });
-    let Some(def) = items.defs.get(WRENCH) else { return };
-    let (stack, half) = (def.stack_of(1), def.shape.extents[1] * 0.5);
-    let at = trial.geo.anchors.get("wrench_hook").map_or(WRENCH_AT, |a| a.at) + DVec3::Y * (half + 0.006);
-    items.spawn(time.elapsed_secs_f64(), stack, Placement { frame: FrameRef::Ship(crate::items::LOCAL), pos: at.to_array(), vel: [0.0; 3], forward: DVec3::X.to_array() });
 }
 
 /// Guest: the host's state replaces its own.

@@ -78,7 +78,7 @@ pub fn avian_pre(
     net: Option<Res<crate::net_live::Net>>,
     ships: Query<(Entity, &Position, &Rotation, Option<&CargoHull>), With<Ship>>,
     floors: Query<(&ChildOf, &Position, &Rotation, &ColliderTransform), With<CabinFloor>>,
-    mut crates: Query<(Entity, &mut Crate, Option<&mut AvianCrate>, Option<Forces>), Without<crate::items_net::LooseView>>,
+    mut crates: Query<(Entity, &mut Crate, Option<&mut AvianCrate>, Option<Forces>), (Without<crate::items_net::LooseView>, Without<crate::cargo::Hung>)>,
 ) {
     let Ok(pl) = players.single() else { return };
     let Some((ship_e, sp, sr, hull)) = ships.iter().next() else { return };

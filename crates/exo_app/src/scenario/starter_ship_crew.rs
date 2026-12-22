@@ -190,7 +190,11 @@ fn recorded(host: bool, mut step: Step) -> Step {
             }
             let raw = w.resource::<Net>().cabin_pose_of(GUEST);
             *c.v.entry("ticks").or_insert(0.0) += 1.0;
-            if raw.is_none_or(|r| r.age_s > 0.5) {
+            // In ticks, not in `age_s`: a stalled test machine makes the last pose old, not missing.
+            let same = raw.is_some_and(|r| c.v.insert("raw_t", r.t) == Some(r.t));
+            let stale = if same { c.v.get("stale").copied().unwrap_or(0.0) + 1.0 } else { 0.0 };
+            c.v.insert("stale", stale);
+            if raw.is_none() || stale > 30.0 {
                 *c.v.entry("absent").or_insert(0.0) += 1.0;
             }
             if let (Some(r), Some(d)) = (raw, drawn_local(w, GUEST)) {

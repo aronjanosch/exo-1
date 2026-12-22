@@ -1,4 +1,5 @@
 //! Live network: plain UDP (std::net, no dependency), host relay, client authority.
+use crate::cargo_motion::HullStress;
 use crate::env::PlanetRes;
 use crate::origin::{BodyInterp, RenderOrigin, WorldPose};
 use crate::ship::{add_hull, RemoteShip, Ship};
@@ -712,6 +713,7 @@ pub fn net_pre(
     mut proxies: Query<(&mut Position, &mut Rotation, &mut LinearVelocity, &mut AngularVelocity, &mut RemoteShip), With<RemoteShip>>,
     mut walkers: Query<&mut WorldPose, With<RemoteWalker>>,
     hull: Option<Res<SessionHull>>,
+    mut stress: ResMut<HullStress>,
 ) {
     let net = &mut *net;
     if let Some(h) = hull {
@@ -756,6 +758,7 @@ pub fn net_pre(
                 w.0 = DVec3::ZERO;
                 rs.bits.thrust = DVec3::ZERO;
                 rs.bits.boost = false;
+                stress.0 = 0.0;
             }
         } else if let Some(e) = net.proxies.remove(&o) {
             if let Ok(mut pl) = players.single_mut() {
@@ -802,6 +805,8 @@ pub fn net_pre(
                     rs.bits = ShipBits::from_flags(s.flags);
                     if net.adopted.contains(&owner) {
                         net.posed.insert(owner);
+                        // The ship this crew is aboard, at the same time as its pose.
+                        stress.0 = s.stress as f32;
                     }
                 }
             }
@@ -857,6 +862,7 @@ pub fn net_post(
     adopted: Query<(&Position, &Rotation, &LinearVelocity, &Ship), With<RemoteShip>>,
     remote_ships: Query<&RemoteShip>,
     players: Query<&Player>,
+    stress: Res<HullStress>,
 ) {
     let net = &mut *net;
     let now = net.now();
@@ -893,6 +899,7 @@ pub fn net_post(
         let frame_owner = pl.ship.and_then(|e| remote_ships.get(e).ok()).map(|r| r.owner).unwrap_or(net.cfg.slot);
         let mut s = crate::net::build_snapshot(net.cfg.slot, frame_owner, planet.id.wire(), net.clock.server_now(now), net.seq, &planet, (p, r, v), pl);
         s.lag = ship.lag.level;
+        s.stress = if absent { 0.0 } else { f64::from(stress.0) };
         s.flags = if absent {
             ShipBits { absent: true, ..Default::default() }
         } else {

@@ -122,6 +122,8 @@ pub struct CrateNet {
     /// Client: hits to emit once the picture is there: (id, speed, frame, pos, host time, condition).
     /// Host: hits to tell.
     pub(crate) impacts: Vec<(CrateNetId, f64, FrameRef, [f64; 3], f64, f64)>,
+    /// Client: touchdowns of the host's ship not yet shown: (sink m/s, host time).
+    pub(crate) touchdowns: Vec<(f64, f64)>,
     /// Host: what was last told about the rail spots and the conditions.
     told_spots: Vec<SpotWire>,
     told_condition: HashMap<CrateNetId, f64>,
@@ -484,6 +486,11 @@ pub fn crate_net_in(
                     CrateNews::Condition { id, condition } => {
                         cn.conditions.insert(id, condition);
                     }
+                    CrateNews::Touchdown { sink, t } => {
+                        if sink.is_finite() && t.is_finite() {
+                            cn.touchdowns.push((sink, t));
+                        }
+                    }
                 }
             }
             // The handback is over once the host's word is past the playout time (or it never came).
@@ -842,7 +849,7 @@ pub fn crate_net_out(
                 for (id, c, ..) in &crates {
                     let at = pose_of(c, frame_of(c, own, &planet, &remotes));
                     if !c.body.asleep {
-                        states.push(BodyState { id: key(id.0), frame: body_frame(at.frame), pos: c.body.pos, vel: c.body.vel, rot: c.body.rot() });
+                        states.push(BodyState { id: key(id.0), frame: body_frame(at.frame), pos: c.body.pos, vel: c.body.moving_vel(), rot: c.body.rot() });
                         cn.moving.insert(id.0);
                     } else if cn.moving.remove(&id.0) {
                         send(&mut net, None, CrateNews::Rest { id: id.0, at: CratePose { vel: [0.0; 3], ..at }, t });

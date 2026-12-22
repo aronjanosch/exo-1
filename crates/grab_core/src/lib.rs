@@ -9,6 +9,7 @@ pub mod holders;
 pub mod fragility;
 pub mod rails;
 pub mod restraint;
+pub mod slide;
 
 use glam::{DMat3, DQuat, DVec3};
 use serde::Deserialize;
@@ -344,6 +345,17 @@ impl CrateBody {
         }
         let f = f.normalize();
         DQuat::from_mat3(&DMat3::from_cols(f.cross(up), up, -f))
+    }
+
+    /// The velocity it moves with. On a floor, `vel` keeps gathering speed into it while the
+    /// crate slides (it does not move that way), so that part is left out.
+    pub fn moving_vel(&self) -> DVec3 {
+        let into = -self.vel.dot(self.floor_normal);
+        if self.grounded && into > 0.0 {
+            self.vel + self.floor_normal * into
+        } else {
+            self.vel
+        }
     }
 
     pub fn wake(&mut self) {

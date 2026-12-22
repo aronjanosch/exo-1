@@ -70,7 +70,9 @@ fn hover_input(w: &mut World, target: f64) {
     let agl = support_agl(w);
     let up = planet(w).up(ship_frame_of(w).origin);
     let vu = ship_vel(w).dot(up);
-    let y = if agl < target - 0.05 && vu < 0.3 {
+    // Up without a pause until the feet are clear: on them the sideways trace of thrust that keeps
+    // the ground rules out is held back (#397), and they would settle the ship again.
+    let y = if agl < target - 0.05 && (vu < 0.3 || agl < 0.1) {
         0.15
     } else if agl > target + 0.05 && vu > -0.3 {
         -0.15

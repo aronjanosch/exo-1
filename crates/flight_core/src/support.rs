@@ -13,6 +13,8 @@
 //! The thresholds are behaviour limits, not feel: they say what counts as "still" and "off the
 //! ground".
 
+use glam::DVec3;
+
 /// One landing foot this sample.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Foot {
@@ -181,6 +183,37 @@ impl Support {
         }
         self.still_s = if still { self.still_s + s.dt } else { 0.0 };
         if self.still_s >= SETTLE_S { (true, Reason::Feet) } else { (false, Reason::Settling) }
+    }
+}
+
+/// While a foot carries weight the pilot's sideways and forward thrust is held back (#397): the
+/// feet hold the ship while the thruster spools up, and at full thrust it broke loose at up to
+/// 15 m/s. Off the feet a held key starts as a fresh request, with its normal spool.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct FeetHold {
+    left_s: f64,
+}
+
+/// A foot that carried weight this recently (s) still does: contacts of a resting ship drop out
+/// for a tick, and side thrust has no spool to hide that.
+pub const FEET_HOLD_S: f64 = 0.25;
+
+impl FeetHold {
+    /// One tick: whether a foot is in carrying contact, and the pilot's thrust (ship axes, +y up).
+    /// Returns the thrust that passes. Upward thrust lets go with the last contact, at once.
+    pub fn step(&mut self, contact: bool, thrust: DVec3, dt: f64) -> DVec3 {
+        self.left_s = if contact {
+            FEET_HOLD_S
+        } else if thrust.y > 0.0 {
+            0.0
+        } else {
+            (self.left_s - dt).max(0.0)
+        };
+        if self.left_s > 0.0 {
+            DVec3::new(0.0, thrust.y, 0.0)
+        } else {
+            thrust
+        }
     }
 }
 
@@ -362,5 +395,23 @@ mod tests {
         let mut s = Support::new(true);
         let c = s.step(&on_ground(), &Sample { v_up: f64::NAN, ..still() });
         assert_eq!(c, Some(Change { landed: false, reason: Reason::Invalid }));
+    }
+
+    #[test]
+    fn feet_on_the_ground_hold_back_side_and_forward_thrust() {
+        let dt = 1.0 / 60.0;
+        let (w, up) = (DVec3::new(0.3, 0.0, -1.0), DVec3::new(0.3, 1.0, -1.0));
+        let mut h = FeetHold::default();
+        assert_eq!(h.step(false, w, dt), w, "in the air");
+        assert_eq!(h.step(true, w, dt), DVec3::ZERO);
+        for i in 0..600 {
+            assert_eq!(h.step(i % 10 == 0, w, dt), DVec3::ZERO, "a contact that drops out for ticks");
+        }
+        assert_eq!(h.step(true, up, dt), DVec3::Y, "still on the feet");
+        assert_eq!(h.step(false, up, dt), up, "free with the last contact");
+        assert_eq!(h.step(false, w, dt), w);
+        h.step(true, -DVec3::Y, dt);
+        let held = (0..60).take_while(|_| h.step(false, w, dt) == DVec3::ZERO).count() as f64 * dt;
+        assert!((held - FEET_HOLD_S).abs() < 2.0 * dt, "{held}");
     }
 }

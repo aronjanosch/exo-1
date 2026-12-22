@@ -106,6 +106,7 @@ pub fn between(a: &Snapshot, b: &Snapshot, t: f64) -> Sample {
         s.v = a.v.lerp(b.v, u);
         s.q = a.q.slerp(b.q, u);
         s.lag = a.lag + (b.lag - a.lag) * u;
+        s.stress = a.stress + (b.stress - a.stress) * u;
     } else if u >= 1.0 {
         s = *b;
         mode = Mode::Transition;

@@ -6,11 +6,13 @@ use bevy::ecs::message::{MessageCursor, Messages};
 use bevy::math::DVec3;
 use bevy::prelude::*;
 use exo_app::cargo::{Crate, Crates};
+use exo_app::cargo_motion::{CaseSlide, HullStress, ShipTouchdown, SlidePhase, SlidingCases};
 use exo_app::controls::Controls;
 use exo_app::crate_net::{CrateId, CrateNet, RemoteHeld};
 use exo_app::grab::Grab;
 use exo_app::items_net::LooseView;
 use exo_app::net_live::Net;
+use exo_app::ship::Ship;
 use exo_app::restraint::{CaseImpact, SecureRequest, Secured, SecuredAt, ShipRails};
 use exo_app::walker::{Player, EYE_HEIGHT};
 use device_core::leaf::Motion;
@@ -745,4 +747,217 @@ fn a_secure_right_after_setting_down_waits_for_the_case_to_rest() {
     println!("never at rest: refused after {refused_after:?}");
     c.until(10.0, "undone on the guest", |c| !case(&mut c.guest, id).secured);
     assert!(!case(&mut c.host, id).secured);
+}
+
+// ---- What loose cargo and the hull are doing, told alike on both sides (#392). ----
+
+/// The messages and values of one side, tick by tick.
+#[derive(Default)]
+struct Told {
+    slides: MessageCursor<CaseSlide>,
+    landings: MessageCursor<ShipTouchdown>,
+    events: Vec<CaseSlide>,
+    sinks: Vec<f64>,
+    stress_max: f32,
+    /// (host time this side shows, speed of the sliding case).
+    speeds: Vec<(f64, f64)>,
+}
+
+impl Told {
+    fn read(&mut self, app: &App, at: f64, id: u32) {
+        let w = app.world();
+        self.events.extend(self.slides.read(w.resource::<Messages<CaseSlide>>()).copied());
+        self.sinks.extend(self.landings.read(w.resource::<Messages<ShipTouchdown>>()).map(|l| l.sink));
+        self.stress_max = self.stress_max.max(w.resource::<HullStress>().0);
+        let speed = w.resource::<SlidingCases>().0.iter().find(|c| c.id == Some(id)).map_or(0.0, |c| c.speed);
+        self.speeds.push((at, speed));
+    }
+
+    fn count(&self, id: u32, phase: SlidePhase) -> usize {
+        self.events.iter().filter(|e| e.id == Some(id) && e.phase == phase).count()
+    }
+}
+
+/// Steps both at the game's tick rate: the guest plays the stream out by wall time.
+fn paced(c: &mut Crew, ticks: usize, id: u32, host: &mut Told, guest: &mut Told) {
+    let mut next = std::time::Instant::now();
+    for _ in 0..ticks {
+        next = (next + std::time::Duration::from_secs_f64(1.0 / 60.0)).max(std::time::Instant::now());
+        c.step();
+        std::thread::sleep(next.saturating_duration_since(std::time::Instant::now()));
+        let now = c.host.world().resource::<Net>().server_now();
+        host.read(&c.host, now, id);
+        let then = c.guest.world().resource::<Net>().playout_time();
+        guest.read(&c.guest, then, id);
+    }
+}
+
+/// The host walks up to the helm and takes it with F.
+fn take_the_helm(c: &mut Crew) {
+    let (stand_at, seat) = (anchor(&c.host, "seat_stand"), anchor(&c.host, "seat"));
+    stand(&mut c.host, stand_at + DVec3::Y * 0.02, true);
+    let ship = trial_ship(&c.host);
+    let rot = c.host.world().get::<Rotation>(ship).unwrap().0;
+    player(&mut c.host, |p| {
+        let eye = p.w.pos + DVec3::Y * EYE_HEIGHT;
+        let (fwd, pitch) = walker_core::split_look(rot * (seat + DVec3::Y * 0.6 - eye), rot * DVec3::Y, rot * p.w.forward);
+        p.w.forward = rot.inverse() * fwd;
+        p.pitch = pitch;
+    });
+    run_for(c, 20);
+    c.host.world_mut().resource_mut::<Controls>().taps.push(KeyCode::KeyF);
+    c.until(10.0, "the host sits at the helm", |c| player(&mut c.host, |p| p.seated));
+}
+
+/// D held for a second, then `after` ticks without input.
+fn sideways_burst(c: &mut Crew, after: usize, id: u32, host: &mut Told, guest: &mut Told) {
+    c.host.world_mut().resource_mut::<Controls>().held.insert(KeyCode::KeyD);
+    paced(c, 60, id, host, guest);
+    c.host.world_mut().resource_mut::<Controls>().held.remove(&KeyCode::KeyD);
+    paced(c, after, id, host, guest);
+}
+
+/// Largest difference of the guest's sliding speed from the host's at the same host time.
+fn speed_gap(host: &Told, guest: &Told) -> (f64, usize) {
+    let mut worst = 0.0_f64;
+    let mut n = 0;
+    for &(t, v) in &guest.speeds {
+        let Some(i) = host.speeds.iter().position(|h| h.0 >= t).filter(|i| *i > 0) else { continue };
+        let (a, b) = (host.speeds[i - 1], host.speeds[i]);
+        let at = a.1 + (b.1 - a.1) * ((t - a.0) / (b.0 - a.0).max(1e-9)).clamp(0.0, 1.0);
+        if v > 0.0 || at > 0.0 {
+            worst = worst.max((v - at).abs());
+            n += 1;
+        }
+    }
+    (worst, n)
+}
+
+#[test]
+fn a_hard_burst_from_the_helm_tells_slide_and_stress_alike_on_both() {
+    let (h, port) = host(34400);
+    let mut c = crew(h, port);
+    with_cases(&mut c);
+    let id = id_of(&mut c.host, "small");
+    let bay = anchor(&c.guest, "cargo_bay");
+    let mess = anchor(&c.guest, "mess");
+    put_aboard(&mut c.host, id, DVec3::new(0.0, bay.y, bay.z));
+    stand(&mut c.guest, mess + DVec3::Y * 0.02, true);
+    c.until(20.0, "the case lies in the bay", |c| agreed(c, id).is_some());
+    fly_host(&mut c.host, 200.0, DVec3::ZERO);
+    take_the_helm(&mut c);
+    let (mut host, mut guest) = (Told::default(), Told::default());
+    paced(&mut c, 120, id, &mut host, &mut guest);
+    // Messages from before the flight do not count.
+    (host.events, guest.events) = (Vec::new(), Vec::new());
+    (host.stress_max, guest.stress_max) = (0.0, 0.0);
+    assert!(c.host.world().resource::<SlidingCases>().0.is_empty() && c.guest.world().resource::<SlidingCases>().0.is_empty());
+    let from = case(&mut c.host, id).pos;
+
+    sideways_burst(&mut c, 300, id, &mut host, &mut guest);
+    let (hc, gc) = (case(&mut c.host, id), case(&mut c.guest, id));
+    let slid = hc.pos.distance(from);
+    let (gap, samples) = speed_gap(&host, &guest);
+    let apart = hc.pos.distance(gc.pos);
+    let at_end = [&c.host, &c.guest].map(|a| a.world().resource::<HullStress>().0);
+    let told = |t: &Told| t.events.iter().map(|e| (e.phase, (e.speed * 100.0).round() / 100.0)).collect::<Vec<_>>();
+    println!("burst: slid {slid:.2} m; host {:?} guest {:?}", told(&host), told(&guest));
+    println!("burst: largest slide speed difference {gap:.3} m/s over {samples} samples; top speed host {:.2} guest {:.2} m/s", host.speeds.iter().map(|s| s.1).fold(0.0, f64::max), guest.speeds.iter().map(|s| s.1).fold(0.0, f64::max));
+    println!("burst: rest positions {:.3} mm apart; stress max host {:.2} guest {:.2}, at end {at_end:?}", apart * 1e3, host.stress_max, guest.stress_max);
+    assert!(slid > 0.1, "it slid: {slid}");
+    for (side, t) in [("host", &host), ("guest", &guest)] {
+        assert_eq!(t.count(id, SlidePhase::Start), 1, "{side} {:?}", t.events);
+        assert_eq!(t.count(id, SlidePhase::End), 1, "{side} {:?}", t.events);
+        assert_eq!(t.events.len(), 2, "{side}: only this case {:?}", t.events);
+        assert!(t.stress_max > 0.5, "{side}: stress {}", t.stress_max);
+        assert!(t.events.iter().all(|e| e.mass > 0.0 && e.frame == item_core::FrameRef::Ship(1) && e.pos.is_finite()), "{side} {:?}", t.events);
+    }
+    assert_eq!(at_end, [0.0, 0.0]);
+    assert!(c.host.world().resource::<SlidingCases>().0.is_empty() && c.guest.world().resource::<SlidingCases>().0.is_empty());
+    assert!(apart < 0.01, "{hc:?} {gc:?}");
+
+    // Secured, the same burst moves nothing and tells nothing.
+    let fore = spot_floor(&mut c.host, 0);
+    put_aboard(&mut c.host, id, fore);
+    stand(&mut c.guest, DVec3::new(fore.x + 1.3, bay.y + 0.02, fore.z), true);
+    c.until(20.0, "the case stands on the fore spot", |c| agreed(c, id).is_some());
+    heard(&mut c);
+    secure(&mut c.guest, id);
+    c.until(10.0, "secured", |c| case(&mut c.host, id).secured && case(&mut c.guest, id).secured);
+    stand(&mut c.guest, mess + DVec3::Y * 0.02, true);
+    paced(&mut c, 60, id, &mut host, &mut guest);
+    (host.events, guest.events) = (Vec::new(), Vec::new());
+    (host.stress_max, guest.stress_max) = (0.0, 0.0);
+    sideways_burst(&mut c, 120, id, &mut host, &mut guest);
+    println!("secured burst: stress max host {:.2} guest {:.2}", host.stress_max, guest.stress_max);
+    assert!(host.stress_max > 0.5 && guest.stress_max > 0.5, "the burst happened");
+    assert!(host.events.is_empty() && guest.events.is_empty(), "host {:?} guest {:?}", host.events, guest.events);
+}
+
+#[test]
+fn a_landing_is_told_once_on_both_with_the_same_sink() {
+    let (h, port) = host(34800);
+    let mut c = crew(h, port);
+    with_cases(&mut c);
+    let id = id_of(&mut c.host, "small");
+    // Direct: the ship is lifted and, once clear of the ground long enough, thrown down.
+    let ship = trial_ship(&c.host);
+    fly_host(&mut c.host, 8.0, DVec3::ZERO);
+    let (mut host, mut guest) = (Told::default(), Told::default());
+    paced(&mut c, 90, id, &mut host, &mut guest);
+    assert!(host.sinks.is_empty() && guest.sinks.is_empty(), "not landed yet: {:?} {:?}", host.sinks, guest.sinks);
+    // The assists brake before the ground: off, the ship drops.
+    let mut s = c.host.world_mut().get_mut::<Ship>(ship).unwrap();
+    s.sc.modes.grav_comp = false;
+    s.sc.modes.proximity = false;
+    paced(&mut c, 600, id, &mut host, &mut guest);
+    println!("landing: sink host {:?} guest {:?} m/s", host.sinks, guest.sinks);
+    assert_eq!((host.sinks.len(), guest.sinks.len()), (1, 1));
+    assert!(host.sinks[0] > 1.5, "a real sink: {:?}", host.sinks);
+    assert!((host.sinks[0] - guest.sinks[0]).abs() < 0.1);
+    assert_eq!([&c.host, &c.guest].map(|a| a.world().resource::<HullStress>().0), [0.0, 0.0], "at rest");
+}
+
+#[test]
+fn a_slide_ends_when_the_case_is_gone_or_the_host_falls_silent() {
+    let (h, port) = host(35200);
+    let mut c = crew(h, port);
+    with_cases(&mut c);
+    let (small, medium) = (id_of(&mut c.host, "small"), id_of(&mut c.host, "medium"));
+    let bay = anchor(&c.guest, "cargo_bay");
+    let mess = anchor(&c.guest, "mess");
+    stand(&mut c.guest, mess + DVec3::Y * 0.02, true);
+    let kick = |c: &mut Crew, id: u32| {
+        put_aboard(&mut c.host, id, DVec3::new(0.0, bay.y, bay.z));
+        c.until(20.0, "the case lies in the bay", |c| agreed(c, id).is_some());
+        let mut told = (Told::default(), Told::default());
+        paced(c, 30, id, &mut told.0, &mut told.1);
+        (told.0.events, told.1.events) = (Vec::new(), Vec::new());
+        let e = case(&mut c.host, id).e;
+        let mut k = c.host.world_mut().get_mut::<Crate>(e).unwrap();
+        k.body.vel = DVec3::new(6.0, 0.0, 0.0);
+        k.body.wake();
+        told
+    };
+    let (mut host, mut guest) = kick(&mut c, small);
+    paced(&mut c, 15, small, &mut host, &mut guest);
+    assert_eq!((host.count(small, SlidePhase::Start), guest.count(small, SlidePhase::Start)), (1, 1));
+    let e = case(&mut c.host, small).e;
+    c.host.world_mut().despawn(e);
+    paced(&mut c, 60, small, &mut host, &mut guest);
+    for t in [&host, &guest] {
+        assert_eq!((t.count(small, SlidePhase::Start), t.count(small, SlidePhase::End), t.events.len()), (1, 1, 2), "despawned: {:?}", t.events);
+    }
+
+    let (mut host, mut guest) = kick(&mut c, medium);
+    paced(&mut c, 15, medium, &mut host, &mut guest);
+    assert_eq!(guest.count(medium, SlidePhase::Start), 1);
+    // The host stops: nothing more reaches the guest.
+    for _ in 0..90 {
+        c.guest.update();
+        guest.read(&c.guest, 0.0, medium);
+        std::thread::sleep(std::time::Duration::from_secs_f64(1.0 / 60.0));
+    }
+    assert_eq!((guest.count(medium, SlidePhase::Start), guest.count(medium, SlidePhase::End)), (1, 1), "{:?}", guest.events);
+    assert!(c.guest.world().resource::<SlidingCases>().0.is_empty());
 }

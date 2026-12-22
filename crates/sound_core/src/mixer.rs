@@ -1,16 +1,11 @@
 use crate::dsp::{Rng, SR, Smooth, Stereo, samples, sane, soft_limit};
-use crate::voices::{alarm::Alarm, break_loose::BreakLoose, coffee::Coffee, door::Door, extinguisher::Extinguisher, fire::Fire, ramp::Ramp, engines::Engines, hull::Hull, impact::Impact, junction::Junction, landing::Landing, latch::LatchShot, pool::{Pool, Shot}, reactor::Reactor, reactor_start::ReactorStart, scram::Scram, slide::Slides, sparks::Sparks};
+use crate::voices::{alarm::Alarm, break_loose::BreakLoose, coffee::Coffee, door::Door, extinguisher::Extinguisher, fire::Fire, ramp::Ramp, engines::Engines, hull::Hull, impact::Impact, junction::Junction, landing::Landing, latch::LatchShot, pool::{Pool, Shot}, reactor::Reactor, reactor_start::ReactorStart, scram::Scram, dark::Dark, slide::Slides, sparks::Sparks};
 use crate::hear::{Carry, audible};
 use crate::reverb::{ROOMS, Reverb};
 use crate::voices::set_down::SetDown;
 use crate::voices::catch::Catch;
 use crate::voices::slam::Slam;
 use crate::{Event, Hear, Latch, Mix, Part, ShipState, ShotId, Take};
-
-/// How long a SCRAM holds the drones down, and ignores `reactor.running`.
-const SCRAM_S: f32 = 1.5;
-/// What is left of the drones meanwhile.
-const DUCKED: f32 = 0.02;
 
 /// The range `Mix` is held to: its levels (dB) and the speed where a slam starts (m/s).
 const MIX_DB: (f32, f32) = (-30.0, 12.0);
@@ -31,22 +26,17 @@ fn gain(db: f32) -> f32 {
 }
 
 /// Voices are of two kinds with a bus each: "drones" hum while a machine runs, "happenings" are
-/// things that move, hit or give way. A SCRAM silences the first without touching the second.
+/// things that move, hit or give way.
 pub struct ShipSound {
     seed: u64,
     rng: Rng,
     volume: Smooth,
     /// False until the first `set_state`, which adopts the state without edge sounds.
     adopted: bool,
-    /// Level of the drone bus.
-    duck: f32,
-    /// Samples left of a SCRAM.
-    scrammed: u32,
-    /// A `ReactorStart` during a SCRAM: the game means it, so `running` counts again.
-    restarted: bool,
     // Drones.
     engines: Engines,
     reactor: Reactor,
+    dark: Dark,
     junction: Junction,
     // Happenings.
     hull: Hull,
@@ -66,6 +56,8 @@ pub struct ShipSound {
     mix: Mix,
     /// Level of engines, creaks and slides as `mix` asks.
     lasting_gain: Smooth,
+    hum_gain: Smooth,
+    quiet_gain: Smooth,
     /// Samples rendered.
     now: u64,
     last_slam: Option<u64>,
@@ -84,11 +76,9 @@ impl ShipSound {
             // Full until the game says otherwise, so an event before the first state is heard.
             volume: Smooth::new(1.0, 0.03, 0.03),
             adopted: false,
-            duck: 1.0,
-            scrammed: 0,
-            restarted: false,
             engines: Engines::new(rng.u32().into()),
             reactor: Reactor::new(seed ^ 0x52EA_C708),
+            dark: Dark::new(seed ^ 0x00DA_4C00),
             junction: Junction::new(seed ^ 0x001B_0C51),
             hull: Hull::new(seed ^ 0x0048_0117),
             slides: Slides::new(),
@@ -104,6 +94,8 @@ impl ShipSound {
             takes: Default::default(),
             mix: Mix::default(),
             lasting_gain: Smooth::new(1.0, 0.03, 0.03),
+            hum_gain: Smooth::new(1.0, 0.03, 0.03),
+            quiet_gain: Smooth::new(1.0, 0.03, 0.03),
             now: 0,
             last_slam: None,
             slam_duck: 1.0,
@@ -124,14 +116,19 @@ impl ShipSound {
             latch_db: held(mix.latch_db, MIX_DB, d.latch_db),
             catch_db: held(mix.catch_db, MIX_DB, d.catch_db),
             slam_db: held(mix.slam_db, MIX_DB, d.slam_db),
+            hum_db: held(mix.hum_db, MIX_DB, d.hum_db),
+            quiet_db: held(mix.quiet_db, MIX_DB, d.quiet_db),
+            stop_db: held(mix.stop_db, MIX_DB, d.stop_db),
             lasting_db: held(mix.lasting_db, MIX_DB, d.lasting_db),
             slam_mps: held(mix.slam_mps, SLAM_MPS_RANGE, d.slam_mps),
         };
-        let lasting = gain(self.mix.lasting_db);
-        if self.now == 0 {
-            self.lasting_gain.snap(lasting);
-        } else {
-            self.lasting_gain.target = lasting;
+        let now = self.now == 0;
+        for (smooth, db) in [(&mut self.lasting_gain, self.mix.lasting_db), (&mut self.hum_gain, self.mix.hum_db), (&mut self.quiet_gain, self.mix.quiet_db)] {
+            if now {
+                smooth.snap(gain(db));
+            } else {
+                smooth.target = gain(db);
+            }
         }
     }
 
@@ -143,10 +140,8 @@ impl ShipSound {
             self.volume.snap(volume);
         }
         self.engines.set(&s.engines);
-        // A game that lags behind its own SCRAM must not bring the hum back.
-        let mut reactor = s.reactor;
-        reactor.running &= self.scrammed == 0 || self.restarted;
-        self.reactor.set(&reactor, self.adopted);
+        self.reactor.set(&s.reactor, self.adopted);
+        self.dark.set(s.reactor.dark, s.reactor.hull, self.adopted);
         self.junction.set(&s.junction, self.adopted);
         self.hull.set(&s.hull, self.adopted);
         let loose = self.slides.set(&s.slides, self.adopted, &mut self.rng);
@@ -174,15 +169,8 @@ impl ShipSound {
             Event::Catch { speed_mps, mass_kg, hear } => Shot::Catch(Catch::new(speed_mps, mass_kg, hear, self.rng.u32().into())),
             Event::Latch { latch, hear } => self.latch(latch, hear),
             Event::Landing { sink_mps, hear } => Shot::Landing(Landing::new(sink_mps, hear, self.rng.u32().into())?),
-            Event::ReactorStart { hear } => {
-                self.restarted = true;
-                self.reactor.start();
-                Shot::ReactorStart(ReactorStart::new(hear, self.rng.u32().into()))
-            }
+            Event::ReactorStart { hear } => Shot::ReactorStart(ReactorStart::new(hear, self.rng.u32().into())),
             Event::Scram { hear } => {
-                self.scrammed = samples(SCRAM_S);
-                self.restarted = false;
-                self.reactor.scram();
                 self.shots.cut_starts();
                 Shot::Scram(Scram::new(hear, self.rng.u32().into()))
             }
@@ -194,6 +182,7 @@ impl ShipSound {
             Shot::Latch(_) => self.mix.latch_db,
             Shot::Catch(_) => self.mix.catch_db,
             Shot::Slam(_) => self.mix.slam_db,
+            Shot::Scram(_) => self.mix.stop_db,
             _ => 0.0,
         };
         Some(self.shots.add_at(id, shot, gain(db)))
@@ -242,13 +231,6 @@ impl ShipSound {
     /// Fills interleaved stereo frames, left then right.
     pub fn render(&mut self, out: &mut [f32]) {
         out.chunks_exact_mut(2).for_each(|frame| {
-            // Down in 20 ms, back over half a second.
-            self.duck = if self.scrammed > 0 {
-                self.scrammed -= 1;
-                (self.duck - 1.0 / (0.02 * SR)).max(DUCKED)
-            } else {
-                (self.duck + 1.0 / (0.5 * SR)).min(1.0)
-            };
             // A slam: down in 3 ms, a breath, then back.
             self.slam_duck = if self.slam_hold > 0 {
                 self.slam_hold -= 1;
@@ -258,10 +240,11 @@ impl ShipSound {
             };
             self.now += 1;
             let level = self.lasting_gain.next();
-            let drones = self.engines.next() * level + self.reactor.next() + self.junction.next();
+            let reactor = self.reactor.next(self.hum_gain.next()) + self.dark.next() * self.quiet_gain.next();
+            let drones = self.engines.next() * level + reactor + self.junction.next();
             let machines = self.ramp.next() + self.door.next() + self.extinguisher.next() + self.coffee.next();
             let lasting = (self.hull.next() + self.slides.next()) * level + machines + self.fire.next();
-            let mut mix: Stereo = (drones * self.duck + lasting) * self.slam_duck + self.shots.next() + self.alarm.next();
+            let mut mix: Stereo = (drones + lasting) * self.slam_duck + self.shots.next() + self.alarm.next();
             for (room, send) in self.rooms.iter_mut().zip(mix.send) {
                 let (l, r) = room.process(send);
                 mix.l += l;
@@ -286,7 +269,7 @@ impl ShipSound {
     }
 
     pub fn active_voices(&self) -> usize {
-        self.engines.active() as usize + self.reactor.active() as usize + self.junction.active() as usize + self.hull.active() + self.slides.active() + self.shots.active()
+        self.engines.active() as usize + self.reactor.active() as usize + self.dark.active() as usize + self.junction.active() as usize + self.hull.active() + self.slides.active() + self.shots.active()
             + [self.ramp.active(), self.door.active(), self.extinguisher.active(), self.fire.active(), self.alarm.active(), self.coffee.active()].iter().filter(|&&a| a).count()
     }
 }

@@ -94,7 +94,7 @@ fn impact<const SPEED_DMS: u32, const KG: u32>(hear: Hear) -> Event {
 }
 
 fn engines<const EFFORT: u32>(hear: Hear, s: &mut ShipState) {
-    s.engines = Engines { on: true, effort: EFFORT as f32 / 100.0, jets: 0.05, hear };
+    s.engines = Engines { on: true, effort: EFFORT as f32 / 100.0, jets: 0.05, hear, ..Default::default() };
 }
 
 pub fn render(dir: &Path) -> std::io::Result<()> {
@@ -131,9 +131,9 @@ pub fn render(dir: &Path) -> std::io::Result<()> {
         ("ramp", Ramp, Lasting(|hear, s| s.ramp = Motor { moving: true, hear }, 1.0), false),
         ("service door", Door, Lasting(|hear, s| s.door = Motor { moving: true, hear }, 0.0), false),
         ("coffee brew", Mess, Once(|hear| Event::Coffee { hear }), false),
-        ("reactor, load 0.3", Hold, Lasting(|hear, s| s.reactor = Reactor { running: true, load: 0.3, hear }, 3.0), false),
-        ("reactor start", Hold, Once(|hear| Event::ReactorStart { hear }), false),
-        ("scram", Hold, Once(|hear| Event::Scram { hear }), false),
+        ("reactor hum and pot, load 0.3", Hold, Lasting(|hear, s| s.reactor = Reactor { running: true, load: 0.3, hear, hull: Hear::new(3.5, Barrier::Clear), ..Default::default() }, 3.0), false),
+        ("dark ship: wind, ticks, creaks", Plating, Lasting(|hear, s| s.reactor = Reactor { dark: true, hull: hear, ..Default::default() }, 4.0), false),
+        ("STOP", Hold, Once(|hear| Event::Scram { hear }), false),
         ("junction failing", Hold, Lasting(|hear, s| s.junction = Junction { damage: 0.8, load: 0.7, heat: 0.5, hear }, 0.0), false),
         ("sparks, hard", Hold, Once(|hear| Event::Sparks { strength: 1.0, hear }), false),
         ("fire, half", Hold, Lasting(|hear, s| s.fire = Fire { intensity: 0.5, hear }, 1.0), false),
@@ -170,7 +170,7 @@ pub fn render(dir: &Path) -> std::io::Result<()> {
     let mut set_down = vec![0.0; RATE];
     s.render(&mut set_down);
     let mut s = ShipSound::new(1);
-    s.set_state(&ShipState { volume: 1.0, engines: Engines { on: true, effort: 0.2, jets: 0.05, hear: near }, ..Default::default() });
+    s.set_state(&ShipState { volume: 1.0, engines: Engines { on: true, effort: 0.2, jets: 0.05, hear: near, ..Default::default() }, ..Default::default() });
     let mut cruise = vec![0.0; 2 * RATE * 4];
     s.render(&mut cruise);
     writeln!(md, "\nSet-down (60 kg) against cruise engines, loudest 46 ms per band (dBFS):\n\n| band Hz | set-down | engines |\n|---|---|---|")?;

@@ -12,6 +12,11 @@ pub struct Mix {
     pub slam_db: f32,
     /// Engines, hull creaks and sliding cargo.
     pub lasting_db: f32,
+    /// The running reactor: hum, fans and pot.
+    pub hum_db: f32,
+    /// The dark ship: wind and cooling ticks.
+    pub quiet_db: f32,
+    pub stop_db: f32,
     /// A case this fast or faster slams (m/s).
     pub slam_mps: f32,
 }
@@ -20,7 +25,7 @@ impl Default for Mix {
     fn default() -> Mix {
         // Set-downs are told apart by the game, so whatever hits faster than this is an
         // accident: flight hits are about 2 to 5.7, a shove 10.
-        Mix { set_down_db: 0.0, latch_db: 0.0, catch_db: 0.0, slam_db: 0.0, lasting_db: 0.0, slam_mps: 2.8 }
+        Mix { set_down_db: 0.0, latch_db: 0.0, catch_db: 0.0, slam_db: 0.0, lasting_db: 0.0, hum_db: 0.0, quiet_db: 0.0, stop_db: 0.0, slam_mps: 2.8 }
     }
 }
 
@@ -146,6 +151,8 @@ pub struct Engines {
     pub effort: f32,
     /// Turning and side thrust share, 0..1.
     pub jets: f32,
+    /// Share of the power the drive is missing, 0..1: on batteries it labours.
+    pub starve: f32,
     pub hear: Hear,
 }
 
@@ -160,7 +167,12 @@ pub struct Hull {
 pub struct Reactor {
     pub running: bool,
     pub load: f32,
+    /// A ship whose reactor is out: wind and cooling ticks.
+    pub dark: bool,
+    /// The reactor itself.
     pub hear: Hear,
+    /// The plating beside the listener, which carries the hum, the fans and the wind.
+    pub hull: Hear,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -225,7 +237,9 @@ pub enum Event {
     Catch { speed_mps: f32, mass_kg: f32, hear: Hear },
     Latch { latch: Latch, hear: Hear },
     Landing { sink_mps: f32, hear: Hear },
+    /// The reactor catches.
     ReactorStart { hear: Hear },
+    /// STOP.
     Scram { hear: Hear },
     /// The hit on JB-1.
     Sparks { strength: f32, hear: Hear },

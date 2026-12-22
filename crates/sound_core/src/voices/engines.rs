@@ -15,6 +15,11 @@ pub struct Engines {
     run: Smooth,
     effort: Smooth,
     jets: Smooth,
+    starve: Smooth,
+    /// Starved, it catches and drops: the level it is heading for, and where it is.
+    sag_to: f32,
+    sag: f32,
+    sag_in: u32,
     n: u32,
     rumble: [Lp; 2],
     floor: Lp,
@@ -43,6 +48,10 @@ impl Engines {
             run: Smooth::new(0.0, 0.6, 0.45),
             effort: Smooth::new(0.0, 0.4, 0.7),
             jets: Smooth::new(0.0, 0.08, 0.25),
+            starve: Smooth::new(0.0, 0.15, 0.6),
+            sag_to: 1.0,
+            sag: 1.0,
+            sag_in: 0,
             n: 0,
             rumble: Default::default(),
             floor: Lp::new(28.0),
@@ -70,6 +79,10 @@ impl Engines {
         self.run.target = if s.on { 1.0 } else { 0.0 };
         self.effort.target = sane(s.effort, 0.0, 1.0);
         self.jets.target = sane(s.jets, 0.0, 1.0);
+        self.starve.target = sane(s.starve, 0.0, 1.0);
+        if self.run.y == 0.0 {
+            self.starve.snap(self.starve.target);
+        }
     }
 
     pub fn active(&self) -> bool {
@@ -97,7 +110,8 @@ impl Engines {
         self.pump += self.pump_hz / SR;
         if self.pump >= 1.0 {
             self.pump -= 1.0;
-            self.pump_hz = self.rng.range(2.0, 2.6);
+            // Starved, the pump loses its time.
+            self.pump_hz = self.rng.range(2.0 - 1.2 * self.starve.y, 2.6);
             self.pump_amp = self.rng.range(0.5, 1.0);
         }
         let stroke = (PI * self.pump).sin().powi(4) * self.pump_amp;
@@ -128,6 +142,15 @@ impl Engines {
         let puff = 0.25 + 0.75 * (PI * self.chuff).sin().powi(2) * self.chuff_amp;
         let breath = self.breath.process(white) * jets * puff;
 
-        self.path.process(LEVEL * run * ((0.75 + 1.1 * effort) * engine + 0.9 * breath))
+        let starve = self.starve.next();
+        if self.sag_in == 0 {
+            self.sag_in = (SR * self.rng.range(0.12, 0.6)) as u32;
+            self.sag_to = self.rng.range(0.35, 1.45);
+        }
+        self.sag_in -= 1;
+        self.sag += (self.sag_to - self.sag) * 0.001;
+        let power = (1.0 - starve).max(0.08).powf(1.3) * (1.0 + starve * (self.sag - 1.0));
+
+        self.path.process(power * LEVEL * run * ((0.75 + 1.1 * effort) * engine + 0.9 * breath))
     }
 }

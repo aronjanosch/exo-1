@@ -10,6 +10,7 @@ mod takes;
 pub use mix::mix_from_json;
 
 use super::helm::HelmView;
+use super::machines::ShipMachines;
 use super::mechanisms::{Mechanism, Which};
 use super::support::ShipSupport;
 use super::StarterShip;
@@ -144,12 +145,15 @@ enum Noise {
     Catch { speed: f32, mass: f32 },
     Landing { sink: f32 },
     Coffee,
+    Stop,
 }
 
 /// What sounds now: written by `watch`, sent to the mixer by `speak`.
 #[derive(Resource, Default)]
 struct Heard {
     engines: Engines,
+    /// The reactor runs, its load, and the ship is dark without it.
+    reactor: (bool, f32, bool),
     slides: Vec<(u32, f32, f32, Spot)>,
     ramp: bool,
     door: bool,
@@ -235,6 +239,8 @@ struct Memory {
     ramp: Steady,
     door: Steady,
     joined: Option<u64>,
+    /// STOPs seen; a rise is the moment one worked.
+    stops: Option<u32>,
     hull: HullLoad,
     /// Since which tick the hull creaks, and its worst stress.
     creaking: Option<(u64, f64)>,
@@ -251,6 +257,7 @@ struct Game<'w, 's> {
     grab: Res<'w, Grab>,
     items: Res<'w, Items>,
     net: Option<Res<'w, Net>>,
+    machines: Option<Res<'w, ShipMachines>>,
     cargo_net: Option<Res<'w, CrateNet>>,
     buttons: Query<'w, 's, (), With<coffee::CoffeeButton>>,
 }
@@ -302,7 +309,25 @@ fn watch(
     };
     glide(&mut m.effort, effort, 0.1, 0.15);
     glide(&mut m.jets, jets, 0.08, 0.3);
-    heard.engines = Engines { on: m.engines.on, effort: m.effort, jets: m.jets, hear: Hear::HERE };
+    let starve = w.machines.as_deref().map_or(0.0, |s| (1.0 - s.reactor.thrust) as f32);
+    heard.engines = Engines { on: m.engines.on, effort: m.effort, jets: m.jets, starve, hear: Hear::HERE };
+
+    // The reactor. A guest that has only just joined is hearing how it is, not what happens.
+    if guest && w.net.as_deref().is_some_and(Net::connected) {
+        m.joined.get_or_insert(tick);
+    }
+    let joining = |t: u64| tick - t < JOIN_QUIET;
+    if let Some(s) = w.machines.as_deref() {
+        let v = s.reactor;
+        // `glow` is gone at once with STOP and rises as it catches.
+        let running = v.glow > 0.0;
+        heard.reactor = (running, 0.3 + 0.5 * m.effort, !running);
+        if m.stops.is_some_and(|seen| v.stops > seen) && !(guest && m.joined.is_none_or(joining)) {
+            let from = inside(trial.geo.anchor("scram_button").at, true);
+            say(heard, "reactor STOP".into(), Some(from), Some(Noise::Stop));
+        }
+        m.stops = Some(v.stops);
+    }
 
     for told in set_downs.read() {
         m.cases.entry(told.case).or_default().put_down = Some(PutDown::new(tick));
@@ -378,10 +403,7 @@ fn watch(
     }
 
     // Latches.
-    if guest && w.net.as_deref().is_some_and(Net::connected) {
-        m.joined.get_or_insert(tick);
-    }
-    let quiet = guest && m.joined.is_some_and(|t| tick - t < JOIN_QUIET);
+    let quiet = guest && m.joined.is_some_and(joining);
     for r in latches.read() {
         let (e, latch) = match *r {
             SecureResult::Secured(e) => (e, Latch::Secure),
@@ -566,6 +588,12 @@ fn speak(
         hull: Hull { stress: heard.stress, hear: ears.hear(Spot { at: flank, place: ears.zone }) },
         engines: Engines { hear: ears.hear(Spot { at: DRIVE_AT, place: Place::Drive }), ..heard.engines },
         slides: heard.slides.iter().map(|&(case, speed_mps, mass_kg, from)| Slide { case, speed_mps, mass_kg, hear: ears.hear(from) }).collect(),
+        reactor: {
+            let (running, load, dark) = heard.reactor;
+            let at = trial.geo.anchor("reactor").at;
+            let place = if at.y < (trial.geo.lower_deck + trial.geo.main_deck) * 0.5 { Place::Hold } else { Place::Upper };
+            sound_core::Reactor { running, load, dark, hear: ears.hear(Spot { at, place }), hull: ears.hear(Spot { at: flank, place: ears.zone }) }
+        },
         ramp: motor(Which::Ramp, heard.ramp),
         door: motor(Which::Door, heard.door),
         ..Default::default()
@@ -581,6 +609,7 @@ fn speak(
             let hear = ears.hear(from);
             let id = mixer.event(match *noise {
                 Noise::Coffee => Event::Coffee { hear },
+                Noise::Stop => Event::Scram { hear },
                 Noise::Impact { speed, mass } => Event::Impact { speed_mps: speed, mass_kg: mass, hear },
                 Noise::Latch(latch) => Event::Latch { latch, hear },
                 Noise::SetDown { mass } => Event::SetDown { mass_kg: mass, hear },

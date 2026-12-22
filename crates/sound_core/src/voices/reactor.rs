@@ -1,60 +1,80 @@
-//! The ship's heart: a big pot that throbs, coolant gurgling through it and a coil that starts to
-//! shimmer under load. It lives above the engines' range.
-use crate::dsp::{Stereo, Bank, Mode, Rng, SR, Smooth, Strike, samples, sane};
+//! The ship's heart. While it runs the whole frame hums, warm and low, with its fans: heard in
+//! every room. Beside the reactor the pot throbs and gurgles. A STOP takes the hum at once and
+//! leaves the fans to run down.
+use crate::dsp::{Stereo, Band, Bank, Mode, Rng, SR, Smooth, Strike, samples, sane};
 use crate::hear::{Carry, Path};
 use std::f32::consts::{PI, TAU};
 
-const LEVEL: f32 = 0.03;
+const HUM: f32 = 0.011;
+const FANS: f32 = 0.0275;
+const POT_LEVEL: f32 = 0.015;
+/// The hum's partials: Hz and share. The upper ones are what small speakers give back.
+const PARTIALS: [(f32, f32); 5] = [(55.0, 0.9), (82.6, 0.6), (110.4, 1.0), (165.3, 0.55), (220.9, 0.3)];
 /// Resonances of the vessel: Hz, decay time in s, gain.
 const POT: [(f32, f32, f32); 5] = [(127.0, 0.03, 0.45), (188.0, 0.028, 0.55), (273.0, 0.024, 0.5), (401.0, 0.018, 0.4), (622.0, 0.012, 0.25)];
-/// How fast it comes up by itself, after `ReactorStart`, and runs down, in s.
-const RISE_S: f32 = 1.5;
-const START_S: f32 = 3.8;
-const FALL_S: f32 = 4.0;
-const CUT_S: f32 = 0.02;
+/// Up and down, in s.
+const HUM_RISE_S: f32 = 1.5;
+const HUM_FALL_S: f32 = 0.25;
+const FANS_RISE_S: f32 = 1.6;
+const FANS_FALL_S: f32 = 4.5;
 
 pub struct Reactor {
     seed: u64,
     rng: Rng,
-    path: Path,
+    /// The plating beside the listener: the hum and the fans.
+    frame: Path,
+    /// The reactor itself.
+    pot_path: Path,
     on: bool,
-    /// 0 = standing, 1 = running.
-    run: f32,
-    starting: bool,
-    /// Samples left of the SCRAM cut.
-    cut: u32,
+    /// Hum and fan speed, 0 = standing, 1 = running.
+    hum: f32,
+    fan: f32,
     load: Smooth,
+    phase: [f32; 5],
+    drift: [f32; 5],
+    drift_to: [f32; 5],
+    air: Band,
+    blade: f32,
+    motor: f32,
     n: u32,
     throb: f32,
-    tune: [f32; 5],
     pot: [Mode; 5],
     bubble: Mode,
     plop: Strike,
     bubble_in: u32,
     coil: Bank<3>,
-    shimmer: f32,
+}
+
+fn paths(s: &crate::Reactor) -> (Path, Path) {
+    (Path::new(s.hull, Carry::Deck).with_wet(0.15), Path::new(s.hear, Carry::Air).with_wet(0.2))
 }
 
 impl Reactor {
     pub fn new(seed: u64) -> Reactor {
+        let mut rng = Rng::new(seed);
+        let (frame, pot_path) = paths(&Default::default());
         Reactor {
             seed,
-            rng: Rng::new(seed),
-            path: Path::new(Default::default(), Carry::Air).with_wet(0.2),
+            frame,
+            pot_path,
             on: false,
-            run: 0.0,
-            starting: false,
-            cut: 0,
+            hum: 0.0,
+            fan: 0.0,
             load: Smooth::new(0.0, 0.5, 0.8),
+            phase: std::array::from_fn(|_| rng.range(0.0, 1.0)),
+            drift: [1.0; 5],
+            drift_to: [1.0; 5],
+            air: Band::new(160.0, 900.0),
+            blade: 0.0,
+            motor: 0.0,
             n: 0,
             throb: 0.0,
-            tune: [1.0; 5],
             pot: POT.map(|(f, tau, g)| Mode::driven(f, tau, g)),
             bubble: Mode::struck(400.0, 0.018, 1.0),
             plop: Strike::default(),
             bubble_in: 0,
             coil: Bank::driven([(2130.0, 0.0012, 0.5), (2770.0, 0.001, 0.4), (3410.0, 0.0008, 0.3)]),
-            shimmer: 0.0,
+            rng,
         }
     }
 
@@ -63,95 +83,75 @@ impl Reactor {
         self.on = s.running;
         self.load.target = sane(s.load, 0.0, 1.0);
         if edges {
-            self.path.set(s.hear);
+            self.frame.set(s.hull);
+            self.pot_path.set(s.hear);
         } else {
-            self.path = Path::new(s.hear, Carry::Air).with_wet(0.2);
+            (self.frame, self.pot_path) = paths(s);
             self.load.snap(self.load.target);
-            // A start heard before the first state still fades in.
-            self.run = if s.running && !self.starting { 1.0 } else { 0.0 };
-        }
-    }
-
-    /// Come up slowly, along the start sound.
-    pub fn start(&mut self) {
-        self.run = 0.0;
-        self.cut = 0;
-        self.starting = true;
-    }
-
-    pub fn scram(&mut self) {
-        self.on = false;
-        self.starting = false;
-        if self.run > 0.0 && self.cut == 0 {
-            self.cut = samples(CUT_S);
+            (self.hum, self.fan) = if s.running { (1.0, 1.0) } else { (0.0, 0.0) };
         }
     }
 
     pub fn active(&self) -> bool {
-        self.run > 0.0 || self.on
+        self.on || self.hum > 0.0 || self.fan > 0.0
     }
 
-    /// Cold again, keeping what the last state said about where and how hard.
-    fn stand(&mut self) {
-        *self = Reactor { path: self.path, load: self.load, on: self.on, starting: self.starting, ..Reactor::new(self.seed) };
-    }
-
-    pub fn next(&mut self) -> Stereo {
+    pub fn next(&mut self, hum_gain: f32) -> Stereo {
         if !self.active() {
             return Stereo::default();
         }
+        let step = |x: f32, on: bool, up: f32, down: f32| if on { (x + 1.0 / (SR * up)).min(1.0) } else { (x - 1.0 / (SR * down)).max(0.0) };
+        self.hum = step(self.hum, self.on, HUM_RISE_S, HUM_FALL_S);
+        self.fan = step(self.fan, self.on, FANS_RISE_S, FANS_FALL_S);
+        let (hum, fan) = (self.hum, self.fan);
         let load = self.load.next();
-        let mut fade = 1.0;
-        if self.cut > 0 {
-            self.cut -= 1;
-            if self.cut == 0 {
-                self.run = 0.0;
-                self.stand();
-                return Stereo::default();
-            }
-            fade = self.cut as f32 / samples(CUT_S) as f32;
-        } else if self.on {
-            self.run = (self.run + 1.0 / (SR * if self.starting { START_S } else { RISE_S })).min(1.0);
-            self.starting &= self.run < 1.0;
-        } else {
-            self.run -= 1.0 / (SR * FALL_S);
-            if self.run <= 0.0 {
-                self.run = 0.0;
-                self.stand();
-                return Stereo::default();
-            }
+        if self.n.is_multiple_of(4096) {
+            // No two seconds quite alike.
+            self.drift_to = std::array::from_fn(|_| self.rng.range(0.994, 1.006));
         }
-        let run = self.run;
-        // Running down, it beats slower and sags.
-        let pace = 0.3 + 0.7 * run;
         if self.n.is_multiple_of(64) {
-            for (i, (f, tau, g)) in POT.into_iter().enumerate() {
-                self.tune[i] = (self.tune[i] + self.rng.range(-0.004, 0.004) - 0.01 * (self.tune[i] - 1.0)).clamp(0.95, 1.05);
-                self.pot[i].retune(Mode::driven(f * self.tune[i] * (0.75 + 0.25 * run), tau, g));
+            for (d, to) in self.drift.iter_mut().zip(self.drift_to) {
+                *d += (to - *d) * 0.02;
             }
+            self.air.set(60.0 + 100.0 * fan, 200.0 + 800.0 * fan);
         }
         self.n = self.n.wrapping_add(1);
 
-        self.throb += (0.8 + 1.1 * load) * pace / SR;
-        self.throb -= self.throb.floor();
-        let beat = (PI * self.throb).sin().powi(4);
+        let mut tone = 0.0;
+        for (i, (f, share)) in PARTIALS.into_iter().enumerate() {
+            self.phase[i] = (self.phase[i] + f * self.drift[i] * (0.6 + 0.4 * hum) / SR).fract();
+            tone += share * (TAU * self.phase[i]).sin();
+        }
+        // The fans: their air, and a motor note that sinks as they run down.
+        self.blade = (self.blade + 17.0 * fan / SR).fract();
+        self.motor = (self.motor + 310.0 * fan * self.drift[0] / SR).fract();
+        let flutter = 1.0 + 0.35 * (1.0 - hum) * (TAU * self.blade).sin() + 0.08 * (TAU * self.blade).sin();
+        let white = self.rng.noise();
+        let note = (TAU * self.motor).sin() + 0.4 * (2.0 * TAU * self.motor).sin();
+        let fans = (self.air.process(white) * flutter + 0.09 * note) * fan.sqrt() * fan.min(0.2) * 5.0;
+        let frame = self.frame.process((HUM * (0.85 + 0.3 * load) * hum * hum * tone + FANS * fans) * hum_gain);
 
+        // The pot, near by.
+        let pace = 0.3 + 0.7 * hum;
+        self.throb = (self.throb + (0.8 + 1.1 * load) * pace / SR).fract();
+        let beat = (PI * self.throb).sin().powi(4);
         if self.bubble_in == 0 {
             self.bubble_in = samples(self.rng.range(0.4, 1.6) / ((3.0 + 8.0 * load) * pace));
             self.bubble.retune(Mode::struck(self.rng.range(240.0, 690.0), 0.018, 1.0));
             self.plop = Strike::new(0.0, 0.0012, self.rng.range(0.3, 1.0));
         }
         self.bubble_in -= 1;
-
-        let white = self.rng.noise();
         let pot: f32 = self.pot.iter_mut().map(|m| m.process(white)).sum();
         let plop = self.plop.next(&mut self.rng);
         let gurgle = self.bubble.process(plop);
-        self.shimmer += 7.3 / SR;
-        self.shimmer -= self.shimmer.floor();
-        let coil = self.coil.process(white) * load * load * (0.6 + 0.4 * (TAU * self.shimmer).sin());
+        let coil = self.coil.process(white) * load * load;
+        let near = pot * (0.45 + 1.6 * beat) + 0.9 * gurgle + 0.2 * coil;
+        let near = self.pot_path.process(POT_LEVEL * (0.75 + 0.9 * load) * hum * hum.sqrt() * near * hum_gain);
 
-        let x = pot * (0.45 + 1.1 * beat) + 0.9 * gurgle + 0.28 * coil;
-        self.path.process(LEVEL * (0.75 + 0.9 * load) * run * run.sqrt() * fade * x)
+        if !self.on && hum == 0.0 && fan == 0.0 {
+            // Start the next run from rest.
+            *self = Reactor { frame: self.frame, pot_path: self.pot_path, load: self.load, ..Reactor::new(self.seed) };
+        }
+        frame + near
     }
 }

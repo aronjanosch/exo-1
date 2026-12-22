@@ -50,8 +50,16 @@ pub(crate) fn round_the_shaft(w: &mut World, to: DVec3) -> DVec3 {
         return to;
     }
     let corners = [(-1.95, -1.75), (1.95, -1.75), (-1.95, 2.15), (1.95, 2.15)].map(|(x, z)| DVec2::new(x, z));
-    let way = |c: &DVec2| a.distance(*c) + c.distance(b);
-    corners.into_iter().filter(|c| a.distance(*c) > 0.2 && !hits(a, *c)).min_by(|c, d| way(c).total_cmp(&way(d))).map_or(to, |c| DVec3::new(c.x, to.y, c.y))
+    // The rest of the way goes round too: measured straight through the shaft, a walker past a
+    // corner is sent back to it.
+    let rest = |c: DVec2| {
+        if !hits(c, b) {
+            return c.distance(b);
+        }
+        corners.into_iter().filter(|d| !hits(c, *d) && !hits(*d, b)).map(|d| c.distance(d) + d.distance(b)).fold(f64::MAX, f64::min)
+    };
+    let way = |c: &DVec2| a.distance(*c) + rest(*c);
+    corners.into_iter().filter(|c| a.distance(*c) > 0.05 && !hits(a, *c)).min_by(|c, d| way(c).total_cmp(&way(d))).map_or(to, |c| DVec3::new(c.x, to.y, c.y))
 }
 
 fn in_ship(w: &mut World) -> bool {

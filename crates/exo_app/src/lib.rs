@@ -285,7 +285,7 @@ impl Options {
         if o.delivery && o.trial.as_deref() != Some(starter_ship::TRIAL) {
             panic!("--delivery: only with --trial={}", starter_ship::TRIAL);
         }
-        o.airborne |= o.scenario.as_deref() == Some("starter_ship_reactor_fall");
+        o.airborne |= matches!(o.scenario.as_deref(), Some("starter_ship_reactor_fall" | "starter_ship_reactor_shots"));
         o.cold_start |= o.scenario.as_deref().is_some_and(|n| n.starts_with("starter_ship_crew_reactor"));
         if o.cold_start && o.trial.as_deref() != Some(starter_ship::TRIAL) {
             panic!("--cold-start: only with --trial={}", starter_ship::TRIAL);

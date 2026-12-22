@@ -5,6 +5,7 @@ use glam::{DVec2, DVec3};
 use serde::{Deserialize, Serialize};
 
 pub mod grid;
+pub mod hold;
 pub mod oxygen;
 pub mod tuning;
 

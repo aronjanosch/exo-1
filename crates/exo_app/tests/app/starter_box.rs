@@ -158,7 +158,14 @@ fn the_switch_takes_the_load_off_and_the_guest_works_it_from_within_reach() {
 
     at_box(&mut c.guest);
     heard(&mut c);
-    flip(&mut c.guest);
+    // F with the look on the middle of the box is not the switch's, F with the look on it is.
+    c.guest.world_mut().resource_mut::<Controls>().taps.push(KeyCode::KeyF);
+    run_for(&mut c, 30);
+    assert!(seen(&c.host).3 && seen(&c.guest).3, "the engines stay on");
+    let switch = anchor(&c.guest, "junction_box_1_toggle_1");
+    look(&mut c.guest, switch);
+    run_for(&mut c, 5);
+    c.guest.world_mut().resource_mut::<Controls>().taps.push(KeyCode::KeyF);
     c.until(10.0, "both have the engines off", |c| !seen(&c.host).3 && !seen(&c.guest).3);
     run_for(&mut c, 10);
     let (h, g) = (seen(&c.host), seen(&c.guest));

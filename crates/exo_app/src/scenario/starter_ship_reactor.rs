@@ -4,6 +4,9 @@
 //! holding Space or nothing, somebody reaches the start stand after some seconds (or never) and
 //! works it at `PRESS_S` per control. Direct: the ship's pose between runs, STOP and the stand.
 //!
+//! `starter_ship_reactor_shots`: the STOP and the restart as a player sees them, from the service
+//! space and from the bridge, in flight (window runs; the player is placed, the controls are direct).
+//!
 //! `starter_ship_crew_reactor_host` and `_guest` (two processes, they imply `--cold-start`): the
 //! guest starts the dark ship by hand, the host takes off, the guest presses STOP in flight, the
 //! thrust drops on the host, the guest restarts, the host lands. Run by hand as in
@@ -25,6 +28,9 @@ use reactor_core::StartStage;
 const PRESS_S: f64 = 0.6;
 /// Ordinary flying height: the delivery's cruise (m over the ground).
 const CRUISE: f64 = 80.0;
+/// Level flight before the STOP (s), so the engines carry the ship when the mains fail. Started cold
+/// with Space held they give nothing for their spool time, and the batteries never win that back.
+const LEVEL_S: f64 = 1.5;
 
 #[derive(Clone, Copy)]
 struct Fall {
@@ -41,6 +47,10 @@ struct Falls {
     lowest: f64,
     worst_sink: f64,
     back_at: Option<f64>,
+    /// Distance from the planet's centre at the STOP, and when the ship was `height` below it: the
+    /// fall without the hills.
+    from_r: f64,
+    fallen_at: Option<f64>,
     rows: Vec<String>,
 }
 
@@ -69,38 +79,54 @@ fn fall(f: Fall) -> Step {
             let (pos, rot) = w.resource::<Falls>().ground.unwrap();
             let up = planet(w).up(pos);
             teleport_ship(w, pos + up * f.height, rot);
-            let e = ship_e(w);
-            w.get_mut::<LinearVelocity>(e).unwrap().0 = rot * DVec3::NEG_Z * f.speed;
             with_ship(w, |s| s.sc.reset_state());
+            w.resource_mut::<ShipMachines>().renew(false);
+            c.v.insert("stopped", 0.0);
+        }
+        if c.t < LEVEL_S {
+            let frame = ship_frame_of(w);
+            let up = planet(w).up(frame.origin);
+            let ahead = (frame.rot * DVec3::NEG_Z).reject_from(up).normalize_or_zero();
+            let e = ship_e(w);
+            w.get_mut::<LinearVelocity>(e).unwrap().0 = ahead * f.speed;
+            return false;
+        }
+        let t = c.t - LEVEL_S;
+        let radius = ship_frame_of(w).origin.distance(planet(w).centre);
+        if c.v["stopped"] == 0.0 {
+            c.v.insert("stopped", 1.0);
             let mut m = w.resource_mut::<ShipMachines>();
-            m.renew(false);
             m.direct(Want::LiftCover).unwrap();
             m.direct(Want::Stop).unwrap();
             let mut r = w.resource_mut::<Falls>();
             (r.lowest, r.worst_sink, r.back_at) = (f64::MAX, 0.0, None);
+            (r.from_r, r.fallen_at) = (radius, None);
             keys(w, f.held, true);
             c.v.insert("press", f.hands_after.unwrap_or(f64::MAX));
         }
-        if c.t >= c.v["press"] && mains(w) != Mains::On && let Some(want) = next_press(w) {
+        if t >= c.v["press"] && mains(w) != Mains::On && let Some(want) = next_press(w) {
             w.resource_mut::<ShipMachines>().direct(want).unwrap();
-            c.v.insert("press", c.t + PRESS_S);
+            c.v.insert("press", t + PRESS_S);
         }
         let (agl, down, on) = (ship_agl(w), sink(w), mains(w) == Mains::On);
-        // The contact of the run before is still noted in the first ticks.
-        let landed = c.t > 0.3 && (with_ship(w, |s| s.grounded) || agl < 0.05);
+        let landed = with_ship(w, |s| s.grounded) || agl < 0.05;
         let mut r = w.resource_mut::<Falls>();
         r.lowest = r.lowest.min(agl);
         r.worst_sink = r.worst_sink.max(down);
         if on && r.back_at.is_none() {
-            r.back_at = Some(c.t);
+            r.back_at = Some(t);
+        }
+        if r.fallen_at.is_none() && r.from_r - radius >= f.height {
+            r.fallen_at = Some(t);
         }
         let saved = on && down < 0.5;
-        if !landed && !saved && c.t < 90.0 {
+        if !landed && !saved && t < 90.0 {
             return false;
         }
         let (lowest, worst, back) = (r.lowest, r.worst_sink, r.back_at.map_or("-".into(), |b| format!("{b:.1}")));
-        let end_s = if landed { format!("GROUND at {:.1} s", c.t) } else if saved { format!("saved at {:.1} s", c.t) } else { "still up after 90 s".into() };
-        let line = format!("{}: {end_s}; mains back {back} s, lowest {lowest:.1} m, fastest sink {worst:.1} m/s", c.phase);
+        let fallen = r.fallen_at.map_or("-".into(), |b| format!("{b:.1}"));
+        let end_s = if landed { format!("GROUND at {t:.1} s") } else if saved { format!("saved at {t:.1} s") } else { "still up after 90 s".into() };
+        let line = format!("{}: {end_s}; mains back {back} s, {:.0} m down at {fallen} s, lowest {lowest:.1} m, fastest sink {worst:.1} m/s", c.phase, f.height);
         r.rows.push(line.clone());
         keys(w, f.held, false);
         c.v.insert(if landed { "hit" } else { "saved" }, worst);
@@ -123,7 +149,7 @@ pub(super) fn fall_steps(s: &mut Vec<Step>) {
     const NOTHING: &[KeyCode] = &[];
     const UP: &[KeyCode] = &[KeyCode::Space];
     const ON: &[KeyCode] = &[KeyCode::KeyW];
-    for (h, v, held) in [(40.0, 0.0, NOTHING), (CRUISE, 0.0, NOTHING), (CRUISE, 0.0, UP), (CRUISE, 60.0, NOTHING), (CRUISE, 60.0, UP), (CRUISE, 60.0, ON), (200.0, 0.0, NOTHING)] {
+    for (h, v, held) in [(40.0, 0.0, NOTHING), (CRUISE, 0.0, NOTHING), (CRUISE, 0.0, UP), (CRUISE, 30.0, NOTHING), (CRUISE, 30.0, UP), (CRUISE, 60.0, NOTHING), (CRUISE, 60.0, UP), (CRUISE, 60.0, ON), (CRUISE, 90.0, NOTHING), (CRUISE, 90.0, UP), (200.0, 0.0, NOTHING)] {
         s.push(fall(row(h, v, held, None)));
     }
     // The run from the mess to the stand takes about 8 s; an argument costs 6 more.
@@ -268,4 +294,69 @@ pub(super) fn host_steps(s: &mut Vec<Step>) {
         true
     }));
     s.push(wait(4.0));
+}
+
+/// Puts the player on a deck spot looking at a ship-frame point; the ship flies on by itself.
+fn view(at: impl Fn(&World) -> DVec3 + Send + Sync + 'static, look: impl Fn(&World) -> DVec3 + Send + Sync + 'static) -> Step {
+    Box::new(move |w, _| {
+        let e = ship_e(w);
+        let (at, to) = (at(w), look(w));
+        with_player(w, |p| {
+            p.seated = false;
+            p.ship = Some(e);
+            p.w.pos = at + DVec3::Y * 0.03;
+            p.w.halt();
+        });
+        let f = ship_frame_of(w);
+        look_at(w, f.to_world(to));
+        true
+    })
+}
+
+fn direct(want: Want) -> Step {
+    Box::new(move |w, c| {
+        let done = w.resource_mut::<ShipMachines>().direct(want);
+        check(c, done.is_ok(), format!("{want:?}: {done:?}"));
+        true
+    })
+}
+
+pub(super) fn shot_steps(s: &mut Vec<Step>, shot_step: &dyn Fn(&'static str) -> Step) {
+    let service = |w: &World| anchor(w, "reactor_service") + DVec3::new(0.2, 0.0, 1.0);
+    let core = |w: &World| anchor(w, "reactor") + DVec3::Y * 1.5;
+    let bridge = |w: &World| anchor(w, "seat_stand") + DVec3::Z * 1.2;
+    let ahead = |w: &World| anchor(w, "window_bridge");
+    let look = |s: &mut Vec<Step>, tag: &'static str, secs: f64| {
+        s.push(wait(secs));
+        s.push(shot_step(tag));
+        // The picture is taken a frame later, and a software-rendered frame is 0.25 s of the game.
+        s.push(wait(0.6));
+    };
+    s.push(wait(3.0));
+    s.push(view(bridge, ahead));
+    look(s, "bridge-running", 1.5);
+    s.push(view(service, core));
+    look(s, "service-running", 1.5);
+    s.push(view(|w| anchor(w, "scram_use"), |w| anchor(w, "scram_button")));
+    s.push(direct(Want::LiftCover));
+    look(s, "stop-cover-open", 0.6);
+    s.push(direct(Want::Stop));
+    s.push(view(service, core));
+    look(s, "service-just-stopped", 0.25);
+    s.push(view(bridge, ahead));
+    look(s, "bridge-on-batteries", 4.5);
+    s.push(view(service, core));
+    look(s, "service-on-batteries", 0.5);
+    for i in 0..3 {
+        s.push(direct(Want::Switch(i, true)));
+    }
+    s.push(wait(0.1));
+    s.push(direct(Want::Lever(1)));
+    s.push(view(|w| anchor(w, "start_stand_use") + DVec3::Z * 0.2, |w| anchor(w, "start_stand") + DVec3::Y * 1.35));
+    look(s, "stand-three-lamps", 3.3);
+    s.push(until("the trap is charged", 10.0, |w, _| w.resource::<ShipMachines>().reactor.trap >= 1.0));
+    s.push(direct(Want::Lever(2)));
+    s.push(until("the mains are on", 10.0, |w, _| mains(w) == Mains::On));
+    s.push(view(service, core));
+    look(s, "service-running-again", 1.0);
 }

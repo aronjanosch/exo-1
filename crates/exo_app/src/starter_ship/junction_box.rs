@@ -35,6 +35,9 @@ const BOX: &str = "junction_box_1";
 const SWITCH_ANCHOR: &str = "junction_box_1_toggle_1";
 /// Reach of the switch from the eye (m), as the reactor's controls.
 const SWITCH_REACH: f64 = 2.2;
+/// F is the switch's only with the look this close to it (m, half edge): whoever looks at the box
+/// to repair it must not take the engines' power in flight.
+const SWITCH_AIM_M: f64 = 0.2;
 /// While heat or repair moves the guests hear of it this often (s).
 const NEWS_EVERY_S: f64 = 0.1;
 /// The wrench's place without an anchor `wrench_hook` (ship frame, on the lower deck): against the
@@ -158,12 +161,20 @@ impl BoxAim<'_, '_> {
 
     /// The own look rests on the box within `reach`: its centre in the world.
     fn aimed(&self, reach: f64) -> Option<DVec3> {
+        let (centre, size) = self.part()?;
+        self.rests_on(centre, size, reach)
+    }
+
+    fn on_switch(&self) -> bool {
+        self.rests_on(self.trial.geo.anchor(SWITCH_ANCHOR).at, DVec3::splat(SWITCH_AIM_M * 2.0), SWITCH_REACH).is_some()
+    }
+
+    fn rests_on(&self, centre: DVec3, size: DVec3, reach: f64) -> Option<DVec3> {
         let (ship, frame) = self.frame()?;
         let pl = self.players.single().ok()?;
         if pl.seated || pl.fly || pl.ship.is_some_and(|e| e != ship) {
             return None;
         }
-        let (centre, size) = self.part()?;
         let (eye, look) = eye_and_look(pl, frame);
         let a = aim_in_frame(eye, look, frame, centre, &AimBox { offset: DVec3::ZERO, half: (size * 0.5).to_array() }, reach);
         (a.aimed && self.in_front(a.eye)).then(|| frame.to_world(centre))
@@ -390,10 +401,10 @@ fn use_switch(mut uses: MessageReader<UseRequest>, switches: Query<(), With<BoxS
     }
 }
 
-/// The switch's verb, and no prompt for it through the wall. The host's own ask is decided in
+/// The switch's verb, and F on it only with the look on it, never through the wall. The host's own ask is decided in
 /// `host_asks` of the next tick.
 fn show_switch(state: Res<JunctionBox>, aim: BoxAim, mut switches: Query<&mut Usable, With<BoxSwitch>>) {
-    let reach = if aim.eye().is_some_and(|e| aim.in_front(e)) { SWITCH_REACH } else { 0.0 };
+    let reach = if aim.on_switch() { SWITCH_REACH } else { 0.0 };
     let verb = if state.engines_on { "Switch off" } else { "Switch on" };
     for mut u in &mut switches {
         if u.verb != verb || u.reach != reach {

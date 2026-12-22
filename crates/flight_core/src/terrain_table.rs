@@ -35,12 +35,14 @@ pub struct TableTuning {
     /// travel the last metres get.
     pub rise_m: f64,
     pub squeeze_m: f64,
+    /// m/s: a landing that sinks faster jams a corner of the table.
+    pub jam_sink: f64,
 }
 
 impl TableTuning {
     pub fn from_json(s: &str) -> Result<TableTuning, String> {
         let t: TableTuning = content_core::parse_strict("terrain_table.json", s)?;
-        let ok = t.wake_m > 0.0 && t.sleep_m > t.wake_m && t.sleep_m <= 2000.0 && (0.0..=30.0).contains(&t.lead_s) && t.rise_m > 0.0 && t.rise_m <= 0.2 && t.squeeze_m >= 0.1 && t.squeeze_m <= 1000.0;
+        let ok = t.wake_m > 0.0 && t.sleep_m > t.wake_m && t.sleep_m <= 2000.0 && (0.0..=30.0).contains(&t.lead_s) && t.rise_m > 0.0 && t.rise_m <= 0.2 && t.squeeze_m >= 0.1 && t.squeeze_m <= 1000.0 && t.jam_sink > 0.0 && t.jam_sink <= 100.0;
         if !ok {
             return Err(format!("terrain_table.json: out of range (sleep_m above wake_m, rise_m up to 0.2, squeeze_m from 0.1): {t:?}"));
         }
@@ -137,6 +139,34 @@ pub fn marks(t: &TableTuning, p: DVec2, r: &Readout) -> Marks {
     m
 }
 
+/// The corner a hard landing jams: 1 bow port, 2 bow starboard, 3 stern port, 4 stern starboard. It is the
+/// foot that hit first; a ship that came down flat jams the corner it drifted towards.
+pub fn hit_corner(r: &Readout) -> u8 {
+    let known = || r.feet.iter().filter_map(|f| f.clearance.map(|c| (c, f.at)));
+    let low = known().fold(f64::INFINITY, |m, (c, _)| m.min(c));
+    let high = known().fold(f64::NEG_INFINITY, |m, (c, _)| m.max(c));
+    let first = known().min_by(|a, b| a.0.total_cmp(&b.0)).filter(|_| high - low > 0.05);
+    let to = first.map_or(r.drift, |(_, at)| at);
+    1 + (to.x > 0.0) as u8 + 2 * (to.y < 0.0) as u8
+}
+
+/// How far from its corner a jam reaches (m on the table): clear of the pad's ring and the model's feet when
+/// the ship is over the pad, so it never decides a landing.
+const JAM_REACH: f64 = 0.19;
+
+/// Pin `i` in a jam at `corner` (0: none): how firmly it is stuck, 0..1, and how far off its rest (m).
+pub fn jam(corner: u8, i: usize) -> (f64, f64) {
+    if !(1..=4).contains(&corner) {
+        return (0.0, 0.0);
+    }
+    let side = |plus: bool| if plus { FIELD * 0.5 } else { -FIELD * 0.5 };
+    let at = DVec2::new(side((corner - 1) & 1 == 1), side(corner <= 2));
+    let stuck = ((JAM_REACH - pin_at(i).distance(at)) / PITCH).clamp(0.0, 1.0);
+    // Any fixed scatter will do: the same crooked pins on every screen.
+    let scatter = ((i as u32).wrapping_mul(2_654_435_761) >> 16) as f64 / 65_535.0;
+    (stuck, scatter * 0.095 - 0.045)
+}
+
 /// The height dial's hand (deg clockwise from 12 o'clock) at `h` metres: 0 at -130, 200 at +130.
 pub fn dial_deg(h: f64) -> f64 {
     let h = if h.is_finite() { h.clamp(0.0, 200.0) } else { 200.0 };
@@ -201,5 +231,32 @@ mod tests {
             }
             assert!(t().rise(f64::NAN).is_finite() && dial_deg(f64::NAN).is_finite());
         }
+    }
+
+    fn landing(clearances: [f64; 4], drift: DVec2) -> Readout {
+        let at = [DVec2::new(-4.0, 6.0), DVec2::new(4.0, 6.0), DVec2::new(-4.0, -6.0), DVec2::new(4.0, -6.0)];
+        let feet = at.into_iter().zip(clearances).map(|(at, c)| crate::landing_aid::Foot { at, clearance: Some(c), state: crate::landing_aid::FootState::Clear }).collect();
+        Readout { feet, height: Some(0.0), descent: 4.0, drift, heading_deg: None, slope_deg: None, downhill: None, pad: None }
+    }
+
+    #[test]
+    fn the_foot_that_hits_first_jams_its_corner_and_a_flat_landing_the_corner_ahead() {
+        for hit in 0..4 {
+            let mut c = [0.4; 4];
+            c[hit] = 0.0;
+            assert_eq!(hit_corner(&landing(c, DVec2::ZERO)), hit as u8 + 1);
+        }
+        assert_eq!(hit_corner(&landing([0.0; 4], DVec2::new(2.0, -1.0))), 4);
+    }
+
+    #[test]
+    fn a_jam_leaves_the_middle_of_the_table_alone() {
+        for corner in 1..=4 {
+            let stuck: Vec<usize> = (0..PINS * PINS).filter(|&i| jam(corner, i).0 > 0.0).collect();
+            assert!(stuck.len() > 20, "corner {corner}: {} pins", stuck.len());
+            // The pad's ring for a centred ship: 10 m.
+            assert!(stuck.iter().all(|&i| pin_at(i).length() > 10.0 * SCALE + PITCH), "corner {corner} reaches the pad");
+        }
+        assert!((0..PINS * PINS).all(|i| jam(0, i) == (0.0, 0.0)));
     }
 }

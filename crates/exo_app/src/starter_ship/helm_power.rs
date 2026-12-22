@@ -26,6 +26,8 @@ pub struct HelmPower {
     pub engines: f32,
     /// How far the pins have dropped, 0..1.
     pub drop: f32,
+    /// The jammed corner of the table, 0 for none (`flight_core::terrain_table::hit_corner`).
+    pub jam: u8,
     /// STOPs seen so far; None before the first look, so a cold start is not taken for one.
     stops: Option<u32>,
     since_stop: f32,
@@ -33,7 +35,7 @@ pub struct HelmPower {
 
 impl Default for HelmPower {
     fn default() -> Self {
-        HelmPower { mains: 1.0, engines: 1.0, drop: 0.0, stops: None, since_stop: f32::INFINITY }
+        HelmPower { mains: 1.0, engines: 1.0, drop: 0.0, jam: 0, stops: None, since_stop: f32::INFINITY }
     }
 }
 

@@ -1,8 +1,9 @@
 {
-  "_comment": "Terrain table at the helm (flight_core::terrain_table::TableTuning, #399). Every field required. wake_m and sleep_m: the pins rise below the first height over the ground (m) and lie down above the second. lead_s: the white cross and the orange hand show the ship this many seconds ahead; more warns earlier, but the cross moves more. rise_m and squeeze_m: how high the ship model hangs, rise_m x ln(1 + height / squeeze_m). Larger rise_m: more movement everywhere, also of the hills. Smaller squeeze_m: more of the movement in the last metres. TODO(initiator): every value is a starting point.",
+  "_comment": "Terrain table at the helm (flight_core::terrain_table::TableTuning, #399). Every field required. wake_m and sleep_m: the pins rise below the first height over the ground (m) and lie down above the second. lead_s: the white cross and the orange hand show the ship this many seconds ahead; more warns earlier, but the cross moves more. rise_m and squeeze_m: how high the ship model hangs, rise_m x ln(1 + height / squeeze_m). Larger rise_m: more movement everywhere, also of the hills. Smaller squeeze_m: more of the movement in the last metres. jam_sink: a landing that sinks faster than this (m/s) jams the pins in the corner that hit, until somebody thumps the frame; loose cargo jumps from 1.5. TODO(initiator): every value is a starting point.",
   "wake_m": 90.0,
   "sleep_m": 110.0,
   "lead_s": 3.0,
   "rise_m": 0.11,
-  "squeeze_m": 2.5
+  "squeeze_m": 2.5,
+  "jam_sink": 3.0
 }

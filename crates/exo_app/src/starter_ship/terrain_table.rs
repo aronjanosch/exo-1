@@ -205,6 +205,7 @@ pub(super) struct PinField {
     since: f32,
     /// Something still moved at the last upload.
     restless: bool,
+    jam: u8,
 }
 
 /// The table's plane in seat space.
@@ -294,7 +295,7 @@ fn spawn_parts(mut commands: Commands, trial: Res<StarterShip>, assets: Res<Asse
     commands.entity(ship).with_children(|c| {
         c.spawn((Instruments, Transform::from_translation(seat), Visibility::default(), Name::new("cockpit instruments"))).with_children(|c| {
             c.spawn((
-                PinField { mesh: mesh.clone(), shown: vec![PIN_LEVEL; n], uv: vec![[0.5 / SHADES as f32, 0.5 / ROWS as f32]; n], wake: 0.0, since: 0.0, restless: false },
+                PinField { mesh: mesh.clone(), shown: vec![PIN_LEVEL; n], uv: vec![[0.5 / SHADES as f32, 0.5 / ROWS as f32]; n], wake: 0.0, since: 0.0, restless: false, jam: 0 },
                 Mesh3d(mesh),
                 MeshMaterial3d(pins),
                 NotShadowCaster,
@@ -336,7 +337,7 @@ pub(super) fn draw_pins(time: Res<Time>, trial: Res<StarterShip>, (tuning, power
     let dt = time.delta_secs();
     f.since += dt;
     let to = if t.awake { 1.0 } else { 0.0 };
-    if f.wake == 0.0 && to == 0.0 && power.drop == 0.0 && !f.restless || f.since < MESH_SECS {
+    if f.wake == 0.0 && to == 0.0 && power.drop == 0.0 && power.jam == f.jam && !f.restless || f.since < MESH_SECS {
         return;
     }
     let step = f.since;
@@ -345,8 +346,11 @@ pub(super) fn draw_pins(time: Res<Time>, trial: Res<StarterShip>, (tuning, power
     let ease = 1.0 - (-step / 0.08).exp();
     let mut moved = false;
     let f = &mut *f;
+    f.jam = power.jam;
     for i in 0..PINS * PINS {
         let h = (PIN_LEVEL + t.ground.get(i).map_or(0.0, |g| tuning.terrain_table.rise(g - t.base)) as f32 * f.wake).max(PIN_LOW);
+        let (stuck, off) = table::jam(power.jam, i);
+        let h = h + (PIN_LEVEL + off as f32 - h) * stuck as f32;
         // A STOP drops them all; the model hangs over the pins, so its gap to them stays true.
         let h = h + (PIN_LOW - h) * power.drop;
         // The last hair is taken at once: a table at rest uploads nothing.

@@ -97,6 +97,9 @@ pub struct ReceiptView {
     pub credited_balance: i64,
     /// Where the crew goes next (the home station's name).
     pub return_to: String,
+    /// One line per delivered case that somebody caught in flight (#398).
+    #[serde(default)]
+    pub saved: Vec<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -241,13 +244,17 @@ fn damaged(r: &ReceiptView) -> bool {
 
 fn receipt_body(r: &ReceiptView) -> Vec<Item> {
     let mut v = receipt_lines(r);
-    if let Some(c) = r.fragile_condition {
+    // The lines for caught cases take the bar's room; the bonus line still says the condition.
+    if let Some(c) = r.fragile_condition.filter(|_| r.saved.is_empty()) {
         // Hazard only for real damage; a clean delivery stays quiet.
         let mut b = crate::bar(c.clamp(0.0, 1.0), "Fragile condition").fixed(ctl::BAR);
         if damaged(r) {
             b = b.thresholds(Some(0.6), Some(0.3));
         }
         v.push(b);
+    }
+    if !r.saved.is_empty() {
+        v.push(column(0.0, r.saved.iter().take(2).map(|s| label(fit(s, 48)).tone(Tone::Title).fixed(22.0)).collect()));
     }
     v.push(micro(format!("BALANCE {}", credits(r.credited_balance))).fixed(20.0));
     v

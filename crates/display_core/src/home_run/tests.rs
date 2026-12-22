@@ -29,6 +29,13 @@ fn every_fixture_panel_fits_its_tier() {
 }
 
 #[test]
+fn a_receipt_with_both_cases_saved_fits() {
+    let r = fixtures::saved_receipt();
+    assert_fits(&dispatch_panel(&DispatchView::Paid { receipt: r.clone() }));
+    assert_fits(&receiver_panel(&ReceiverView::Receipt(r)));
+}
+
+#[test]
 fn long_labels_are_cut_not_overflowing() {
     let long = "A very long case name that would run out of its box ".repeat(3);
     let mut v = fixtures::offer();

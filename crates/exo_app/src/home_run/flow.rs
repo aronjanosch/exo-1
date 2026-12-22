@@ -20,7 +20,7 @@ use bevy::prelude::*;
 use display_core::home_run as view;
 pub use display_core::home_run::{Bay, DeskAction};
 use display_core::home_run::{CaseRow, CaseState, DispatchView, ReceiptView, ReceiverView, RejectReason};
-use gameplay_core::{CommodityId, CrateId, LocationId, WorldEvent};
+use gameplay_core::{CommodityId, CrateId, LocationId, TextKey, WorldEvent};
 use grab_core::restraint::RestraintState;
 use grab_core::{CrateTable, GrabConfig};
 use jobs_core::{CrateMark, DeliveryRefusal, JobEvent, JobId, JobState};
@@ -55,6 +55,8 @@ pub struct CrewAsks {
 pub struct Flow {
     /// A finished job whose receipt the desk still shows, until NEXT.
     pub paid: Option<JobId>,
+    /// Who last caught each case of the order while the ship flew (#398), by player number.
+    pub saved: HashMap<CrateId, u32>,
     /// Why the last F refused a case.
     pub refused: HashMap<CrateId, RejectReason>,
     pub desk: DeskAction,
@@ -240,7 +242,10 @@ pub(crate) fn flow_requests(
             continue;
         }
         match ask {
-            OrderAsk::Accept { job } => gp.push_job(HOST, JobEvent::OfferAccepted { job: JobId(job) }),
+            OrderAsk::Accept { job } => {
+                flow.saved.clear();
+                gp.push_job(HOST, JobEvent::OfferAccepted { job: JobId(job) });
+            }
             OrderAsk::Next { .. } => flow.paid = None,
             OrderAsk::HandIn { .. } => {
                 let Some(rw) = relay.as_deref() else { continue };
@@ -297,6 +302,9 @@ pub(crate) fn flow_events(
             }
         }
         flow.refused.clear();
+        if state != JobState::Completed {
+            flow.saved.clear();
+        }
         if matches!(state, JobState::Completed | JobState::Failed) && gp.jobs.receipt(job).is_some() {
             flow.paid = Some(job);
         }
@@ -311,6 +319,7 @@ pub(crate) fn flow_events(
         .map(|(id, _)| *id)
         .collect();
     for crate_id in lost {
+        flow.saved.remove(&crate_id);
         gp.push_world(HOST, WorldEvent::CrateLost { crate_id });
     }
 }
@@ -318,7 +327,18 @@ pub(crate) fn flow_events(
 fn receipt_view(gp: &Gameplay, flow: &Flow, job: JobId) -> Option<ReceiptView> {
     let r = gp.jobs.receipt(job)?;
     let home = flow.home_name.clone().unwrap_or_else(|| gp.jobs.get(job).and_then(|j| j.legs.first()).map(|l| loc_name(gp, &l.from)).unwrap_or_default()).to_uppercase();
-    Some(ReceiptView { base: r.base, bonus: r.bonus, total: r.total, fragile_condition: (r.delivered > 0).then_some(r.fragile_condition), credited_balance: gp.progress.wallet(), return_to: home })
+    let saved = gp.jobs.get(job).map_or_else(Vec::new, |j| {
+        j.legs
+            .iter()
+            .flat_map(|l| l.crates.iter().filter_map(|(id, mark)| {
+                let by = flow.saved.get(id).filter(|_| matches!(mark, CrateMark::Delivered { .. }))?;
+                let fragile = gp.trial_pay(job).is_some_and(|tp| tp.is_fragile(&l.commodity));
+                let case = label_of(if fragile { CaseKind::Instrument } else { CaseKind::Hardware });
+                Some(gp.text(&TextKey::new("delivery.receipt.saved")).replace("{case}", case).replace("{who}", &crate::view::crew_name(*by).to_uppercase()))
+            }))
+            .collect()
+    });
+    Some(ReceiptView { saved, base: r.base, bonus: r.bonus, total: r.total, fragile_condition: (r.delivered > 0).then_some(r.fragile_condition), credited_balance: gp.progress.wallet(), return_to: home })
 }
 
 #[allow(clippy::too_many_arguments, clippy::type_complexity)]

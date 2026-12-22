@@ -4,6 +4,7 @@
 //! All values are starting points for the playtest (`TODO(initiator)` in the data).
 pub mod budget;
 pub mod cabin_field;
+pub mod catch;
 pub mod crew;
 pub mod holders;
 pub mod fragility;
@@ -140,6 +141,8 @@ pub struct GrabConfig {
     pub impact_loss_per_speed: f64,
     /// Loose fragile cases: impact meter on the speed relative to the contact surface.
     pub fragile: fragility::FragileProfile,
+    /// The catch of a sliding case (#398).
+    pub catch: catch::CatchConfig,
     /// From which condition a fragile case looks damaged.
     pub look: CaseLookBands,
     /// The same for the bolts case.
@@ -160,6 +163,7 @@ impl GrabConfig {
             return Err("grab.json: impact_safe_speed and impact_loss_per_speed must not be negative".into());
         }
         c.fragile.validate().map_err(|e| format!("grab.json: fragile: {e}"))?;
+        c.catch.validate().map_err(|e| format!("grab.json: catch: {e}"))?;
         for (name, l) in [("look", c.look), ("look_bolts", c.look_bolts)] {
             if !(0.0 < l.wrecked_below && l.wrecked_below < l.battered_below && l.battered_below <= 1.0) {
                 return Err(format!("grab.json: {name}: 0 < wrecked_below < battered_below <= 1"));

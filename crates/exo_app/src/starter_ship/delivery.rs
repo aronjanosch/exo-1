@@ -11,6 +11,7 @@ use super::cargo::TrialCase as ApronCase;
 use super::delivery_site::{relay_blocks, Site, SITES};
 use super::order_net;
 use super::{on_ground, StarterShip};
+use crate::cargo_motion::{CaseCaught, ShipMotion};
 use crate::cargo::{crate_bundle, Crates};
 use crate::displays::{DisplayPanel, Panels};
 use crate::env::PlanetRes;
@@ -71,13 +72,22 @@ pub fn plugin(app: &mut App) {
     app.add_systems(Startup, (build.after(super::spawn), enter.after(super::enter_trial)));
     // A crewmate runs none of the order's rules: the host owns it (`order_net`).
     app.add_systems(FixedUpdate, flow::flow_requests.run_if(not(order_net::crewmate)).before(gameplay_step).in_set(crate::phases::Fx::Cargo));
-    app.add_systems(FixedUpdate, (bind_cases, flow::flow_events, flow::flow_views, route).chain().run_if(not(order_net::crewmate)).after(gameplay_step).in_set(crate::phases::Fx::Cargo));
+    app.add_systems(FixedUpdate, (bind_cases, note_catches, flow::flow_events, flow::flow_views, route).chain().run_if(not(order_net::crewmate)).after(gameplay_step).in_set(crate::phases::Fx::Cargo));
     order_net::plugin(app);
 }
 
 /// Window runs: the counter, the relay, the apron ring and the work lights.
 pub fn window_plugin(app: &mut App) {
     app.add_systems(Startup, build_window.after(build).run_if(resource_exists::<Delivery>));
+}
+
+/// Catches of the order's cases while the ship flies go onto the receipt (#398).
+fn note_catches(mut catches: MessageReader<CaseCaught>, motion: Res<ShipMotion>, goods: Query<&Goods>, mut flow: ResMut<Flow>) {
+    for c in catches.read() {
+        if let Some(g) = goods.get(c.case).ok().filter(|_| !motion.resting) {
+            flow.saved.insert(g.id, c.by);
+        }
+    }
 }
 
 fn enter(mut gp: ResMut<Gameplay>, mut flow: ResMut<Flow>) {

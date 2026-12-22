@@ -15,7 +15,7 @@ pub fn plugin(dir: PathBuf) -> impl Plugin {
     }
 }
 
-const FILES: [&str; 15] = [
+const FILES: [&str; 16] = [
     "tuning/ground.json",
     "tuning/walker.json",
     "tuning/suit.json",
@@ -31,6 +31,7 @@ const FILES: [&str; 15] = [
     "ship/kackfass_1/sc_air.json",
     "ship/kackfass_1/type.json",
     "tuning/cabin_field.json",
+    "tuning/cabin_light.json",
 ];
 const POLL: Duration = Duration::from_millis(250);
 
@@ -50,6 +51,7 @@ impl HotReload {
         loaded.extend(crate::tuning::SC.map(String::from));
         loaded.push(crate::tuning::SHIP_MODEL.to_string());
         loaded.push(crate::tuning::CABIN_FIELD.to_string());
+        loaded.push(crate::tuning::CABIN_LIGHT.to_string());
         HotReload { dir, loaded, next: Instant::now(), reloads: 0, last_error: None }
     }
 
@@ -68,6 +70,7 @@ fn parse(texts: &[String]) -> Result<(Tuning, Bindings), String> {
             grab: grab_core::GrabConfig::from_json(&texts[5])?,
             cabin_field: grab_core::cabin_field::CabinField::from_json(&texts[14])?,
             hud: crate::hud::HudTuning::from_json(&texts[6])?,
+            cabin_light: flight_core::cabin_light::CabinLight::from_json(&texts[15])?,
             ship_type: flight_core::ship_type::ShipType::from_json(&texts[13], [&texts[7], &texts[8], &texts[9], &texts[10], &texts[11], &texts[12]])?,
         },
         Bindings::from_json(&texts[4])?,

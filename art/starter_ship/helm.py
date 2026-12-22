@@ -43,7 +43,7 @@ def srgb(c):
     return tuple(v / 12.92 if v <= 0.04045 else ((v + 0.055) / 1.055) ** 2.4 for v in c)
 
 
-# Flat colours (sRGB), the hull's family plus instrument faces and lamps.
+# Flat colours (sRGB), the hull's family.
 MATS = {
     'hull': ((0.95, 0.50, 0.15), 0.55, 0.0),     # console body: the hull's orange
     'rib': ((0.86, 0.85, 0.78), 0.6, 0.0),       # pale instrument deck
@@ -52,10 +52,7 @@ MATS = {
     'repair': ((0.35, 0.55, 0.52), 0.6, 0.0),    # mismatched repair panel (faded teal)
     'cushion': ((0.42, 0.36, 0.22), 0.9, 0.0),   # old brown seat cushions, patched
     'patch': ((0.62, 0.20, 0.16), 0.9, 0.0),     # red tape patch on the cushion
-    'face': ((0.95, 0.94, 0.88), 0.5, 0.0),      # gauge faces
-    'needle': ((0.85, 0.08, 0.06), 0.4, 0.0),
-    'lamp_green': ((0.25, 0.95, 0.35), 0.3, 4.0),
-    'lamp_amber': ((1.0, 0.62, 0.10), 0.3, 4.0),
+    'needle': ((0.85, 0.08, 0.06), 0.4, 0.0),    # the stick's button
     'metal': ((0.55, 0.56, 0.58), 0.35, 0.0),    # stick, toggles, bolts
 }
 
@@ -193,25 +190,14 @@ def build(mats):
         b.cyl(f'toggle_base_{i}', base, 0.018, 0.02, 'dark')
         tip = base + Vector((0.02 if i % 2 else -0.02, 0, 0.05))
         b.rod(f'toggle_{i}', base, tip, 0.006, 'metal', segs=8)
-        b.ball(f'lamp_{i}', base + Vector((0.12, 0, 0.004)), 0.018, 'lamp_green' if i != 2 else 'lamp_amber')
+        b.ball(f'lamp_{i}', base + Vector((0.12, 0, 0.004)), 0.018, 'dark')   # unlit
     for i, (dx, dy) in enumerate(((-0.14, -0.22), (0.14, -0.22), (-0.14, 0.22), (0.14, 0.22))):
         b.ball(f'bolt_{i}', rp + Vector((dx, dy, 0.004)), 0.012, 'metal')
-    # Three gauge pods on the pods' pilot edge (kept under the eye-to-front-edge line): tilted 30 deg
-    # toward the pilot, big readable faces, red needles. The big one on the starboard pod.
-    tilt = rot_y(-30)
-    for i, (dy, r, needle_deg) in enumerate(((-0.62, 0.09, 35), (0.6, 0.08, -50), (0.86, 0.07, 80))):
-        c = Vector((1.42, dy, top + 0.03))
-        b.box(f'gauge_pod_{i}', c - (tilt @ Vector((0, 0, 0.03, 0))).to_3d(), (2 * r + 0.04, 2 * r + 0.04, 0.05), "dark", rot=tilt)
-        n = (tilt @ Vector((0, 0, 1, 0))).to_3d()      # face normal: up and toward the pilot
-        b.cyl(f'gauge_face_{i}', c + n * 0.002, r, 0.006, 'face', rot=tilt)
-        nr = tilt @ Matrix.Rotation(math.radians(needle_deg), 4, 'Z')
-        b.box(f'gauge_needle_{i}', c + n * 0.007 + (nr @ Vector((r * 0.4, 0, 0, 0))).to_3d(), (r * 0.85, 0.012, 0.004), 'needle', rot=nr)
-        b.ball(f'gauge_hub_{i}', c + n * 0.008, 0.012, 'dark')
-    # The big lever on the starboard pod: landing hover, red knob in a slot.
+    # The big lever on the starboard pod: landing hover, yellow knob in a slot.
     lb = Vector((1.78, -0.8, top + 0.015))
     b.box('lever_slot', lb, (0.3, 0.08, 0.03), 'dark')
     b.rod('lever', lb, lb + Vector((-0.12, 0.0, 0.3)), 0.022, 'metal')
-    b.ball('lever_knob', lb + Vector((-0.13, 0.0, 0.33)), 0.05, 'needle')
+    b.ball('lever_knob', lb + Vector((-0.13, 0.0, 0.33)), 0.05, 'accent')   # red means danger only
     # Chunky grab rails along each pod's pilot side, on stand-offs (none across the gap: it would
     # cut the look down over the bow), plus two side handles.
     rz, rx = top - 0.06, x0 - 0.12
@@ -235,7 +221,7 @@ def checks(b, o):
         if name.startswith(('chair', 'pan', 'head', 'arm', 'stick', 'throttle')):
             if any(lo[i] < CHAIR_MIN[i] - 0.06 or hi[i] > CHAIR_MAX[i] + 0.06 for i in range(3)):
                 problem(f'{name} outside the chair collider: {tuple(round(v, 2) for v in lo)} .. {tuple(round(v, 2) for v in hi)}')
-        elif not name.startswith(('grab_rail', 'rail_standoff', 'side_handle', 'lever', 'sight', 'gauge', 'toggle', 'lamp', 'bolt')):
+        elif not name.startswith(('grab_rail', 'rail_standoff', 'side_handle', 'lever', 'sight', 'toggle', 'lamp', 'bolt')):
             if any(lo[i] < CONSOLE_MIN[i] - 0.02 or hi[i] > CONSOLE_MAX[i] + 0.02 for i in range(3)):
                 problem(f'{name} outside the console box: {tuple(round(v, 2) for v in lo)} .. {tuple(round(v, 2) for v in hi)}')
         if not name.startswith(('chair', 'pan', 'head', 'arm', 'stick', 'throttle', 'sight')) and lo.y < CONSOLE_GAP_HW - 0.02 and hi.y > -CONSOLE_GAP_HW + 0.02:
@@ -243,7 +229,7 @@ def checks(b, o):
     # Nothing on the deck may rise into the view over the front edge (the bow view's lower limit).
     edge = math.atan2(EYE.z - CONSOLE_MAX.z, CONSOLE_MAX.x - EYE.x)
     for name, lo, hi in b.parts:
-        if name.startswith(('gauge', 'toggle', 'lamp')) and hi.z > EYE.z - (hi.x - EYE.x) * math.tan(edge) + 0.005:
+        if name.startswith(('toggle', 'lamp')) and hi.z > EYE.z - (hi.x - EYE.x) * math.tan(edge) + 0.005:
             problem(f'{name} rises into the view over the console edge (top {hi.z:.3f} at x {hi.x:.2f})')
     me = o.data
     dims = [max(v.co[i] for v in me.vertices) - min(v.co[i] for v in me.vertices) for i in range(3)]

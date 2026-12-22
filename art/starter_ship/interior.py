@@ -238,12 +238,12 @@ def build_objects(mats):
 
 
 def wrench_hook():
-    """An empty where wrench.glb hangs: its model +Y out of the bulkhead, its head (-Z) up."""
+    """An empty where wrench.glb hangs: its model +Y out of the board (ship -x), its head (-Z) up."""
     e = bpy.data.objects.new('wrench_hook', None)
     bpy.context.scene.collection.objects.link(e)
     x, y, z = H.WRENCH_AT
-    e.matrix_world = Matrix(((0, 0, -1, 0), (-1, 0, 0, 0), (0, 1, 0, 0), (0, 0, 0, 1)))
-    e.location = H.g2b((x, y, z - 0.02))          # the model's origin: the item box's bottom, toward the wall
+    e.matrix_world = Matrix(((-1, 0, 0, 0), (0, 0, 1, 0), (0, 1, 0, 0), (0, 0, 0, 1)))
+    e.location = H.g2b((x + 0.02, y, z))          # the model's origin: the item box's bottom, toward the wall
     return e
 
 

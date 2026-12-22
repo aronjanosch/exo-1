@@ -25,6 +25,7 @@ from mathutils import Matrix, Vector
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import hull_layout as H  # noqa: E402
+import palette  # noqa: E402
 
 ROOT = HERE.parents[1]
 
@@ -44,10 +45,14 @@ GLASS_Z = (1.26, 4.14)
 # the corridor the deck edge hides all below y 3.77, so a lower point leaves two ovals; a higher heart
 # is lost to the service door under the lower ceiling.
 HEART_Z = 2.975
-HEART_W, HEART_H, HEART_D = 1.34, 1.45, 0.24
-# Right half from the notch to the point, (x of the half width, z of the height).
-HEART_HALF = ((0.0, 0.72), (0.10, 0.86), (0.26, 0.97), (0.47, 1.0), (0.70, 0.96), (0.87, 0.86), (0.97, 0.74),
-              (1.0, 0.62), (0.93, 0.50), (0.73, 0.37), (0.48, 0.23), (0.23, 0.10), (0.0, 0.0))   # straight sides: the taper still reads with the point cut off
+HEART_W, HEART_H = 1.34, 1.45
+# A full body, a heart from all four sides of the ship: it has four lobes, on the diagonals. Profiles
+# run from the top centre to the point, (radius of the half width, z of the height); LOBE is the
+# section through a diagonal, VALLEY the one facing bow, stern, port or starboard, which is the notch.
+HEART_LOBE = ((0.0, 0.62), (0.30, 0.90), (0.50, 0.99), (0.66, 1.0), (0.81, 0.95), (0.92, 0.85), (0.98, 0.74), (1.0, 0.62))
+HEART_VALLEY = (0.62, 0.62, 0.64, 0.66, 0.68, 0.68, 0.66, 0.62)     # z at LOBE's radii
+HEART_TAIL = ((0.93, 0.50), (0.73, 0.37), (0.48, 0.23), (0.23, 0.10), (0.0, 0.0))
+HEART_SHARP = 0.8                  # how fast the lobes rise off the valleys
 DAMPER_Z = 3.95                   # running: drawn up over the heart; off and scram drop it across the notch
 DAMPER_R, DAMPER_H = 0.87, 0.38
 RINGS = ((1.58, 0.76, 0.89, 'x', 11.0), (4.00, 0.93, 1.00, 'z', -10.0))   # height, radii, rest tilt
@@ -87,10 +92,25 @@ def _flaps(deg):
 
 _LEVEL = {'ring_1': {'rx': -RINGS[0][4]}, 'ring_2': {'rz': -RINGS[1][4]}}
 # Offsets from the exported (running) pose; glow = (sRGB colour, emission strength) per node.
+PRIME_LEVELS = 5                   # as the start stand's prime column
+
+
+def _priming(n):
+    """Level n of the prime column: the heart grows and glows brighter, the damper lifts off it like a
+    lid, the rings tip out of level and turn, the vents start to puff."""
+    u = (n - 1) / (PRIME_LEVELS - 1)
+    size = 0.5 + 0.5 * u
+    lid = HEART_Z + (HEART_LOBE[3][1] - 0.5) * HEART_H * size + DAMPER_H / 2 + 0.03 - DAMPER_Z
+    return {'pose': {'core_glow': {'scale': round(size, 3)}, 'damper': {'y': round(min(lid, -0.02), 3)},
+                     'ring_1': {'rx': -RINGS[0][4] * (1 - u), 'ry': 18.0 * n},
+                     'ring_2': {'rz': -RINGS[1][4] * (1 - u), 'ry': -18.0 * n}, **_flaps(-7.0 * (n - 1))},
+            'glow': _glow(((1.0, 0.45, 0.0), round(0.3 + 0.6 * u, 2)), ((1.0, 0.42, 0.01), round(0.3 + 0.8 * u, 2)),
+                          vent=((1.0, 0.45, 0.05), round(1.5 * u, 2)))}
+
+
 STATES = {
     'off': {'pose': {'damper': {'y': -0.85}, **_LEVEL}, 'glow': _glow(((0.10, 0.12, 0.17), 0.0), ((0.2, 0.22, 0.25), 0.0))},
-    'starting': {'pose': {'damper': {'y': -0.42}, 'ring_1': {'rx': 4.0, 'ry': 40.0}, 'ring_2': {'rz': -3.0, 'rx': 10.0}},
-                 'glow': _glow(((1.0, 0.58, 0.0), 0.55), ((1.0, 0.66, 0.16), 1.5))},
+    **{f'starting_{n}': _priming(n) for n in range(1, PRIME_LEVELS + 1)},
     'running': {'pose': {}, 'glow': _glow(((0.36, 0.78, 1.0), 2.4), ((0.44, 0.82, 1.0), 2.5))},
     'hot': {'pose': {'damper': {'y': 0.02}, 'ring_1': {'ry': 70.0, 'rz': 9.0}, 'ring_2': {'rx': -11.0}, **_flaps(-70.0)},
             'glow': _glow(((1.0, 0.22, 0.0), 1.7), ((1.0, 0.45, 0.08), 3.0), ((1.0, 0.62, 0.02), 9.0), ((1.0, 0.36, 0.05), 6.0))},
@@ -151,10 +171,28 @@ def heart_outline(w, h, n=20):
     return [((x - cx) * w / (max(xs) - min(xs)), (z - cz) * h / (max(zs) - min(zs))) for x, z in pts]
 
 
-def big_heart(w, h):
-    """HEART_HALF mirrored, in (x, z), centred on its box; the same winding as heart_outline."""
-    pts = list(HEART_HALF) + [(-x, z) for x, z in reversed(HEART_HALF[1:-1])]
-    return [(x * w / 2, (z - 0.5) * h) for x, z in pts]
+def heart_body(mesh, mat, w, h, seg=32):
+    """The four-lobed heart, centred on its box."""
+    rings = []
+    for i in range(1, len(HEART_LOBE) + len(HEART_TAIL) - 1):
+        ring = []
+        for k in range(seg):
+            a = 2 * math.pi * k / seg
+            if i < len(HEART_LOBE):
+                r, z = HEART_LOBE[i]
+                z = HEART_VALLEY[i] + (z - HEART_VALLEY[i]) * abs(math.sin(2 * a)) ** HEART_SHARP
+            else:
+                r, z = HEART_TAIL[i - len(HEART_LOBE)]
+            ring.append((r * w / 2 * math.sin(a), -r * w / 2 * math.cos(a), (z - 0.5) * h))
+        rings.append(ring)
+    n = len(rings)
+    verts = [v for ring in rings for v in ring] + [(0, 0, (HEART_LOBE[0][1] - 0.5) * h), (0, 0, -h / 2)]
+    top, tip = len(verts) - 2, len(verts) - 1
+    faces = [(i * seg + k, (i + 1) * seg + k, (i + 1) * seg + (k + 1) % seg, i * seg + (k + 1) % seg)
+             for i in range(n - 1) for k in range(seg)]
+    faces += [(top, k, (k + 1) % seg) for k in range(seg)]
+    faces += [(tip, (n - 1) * seg + (k + 1) % seg, (n - 1) * seg + k) for k in range(seg)]
+    return solid(mesh, mat, verts, faces)
 
 
 def puffy(mesh, mat, outline, layers, m=None):
@@ -257,14 +295,22 @@ def build_bay(b, coll):
         out = pol(1.0, deg) * s + Vector((0, 0, c))
         seat = pol(H.SLOT_R, deg, H.SLOT_Y)
         m = Matrix.Translation(seat) @ out.to_track_quat('Z', 'Y').to_matrix().to_4x4()
-        b.ring(DARK, 0.122, 0.084, 0.30, (0, 0, 0.11), seg=12, m=m)
-        b.ring(STEEL, 0.132, 0.088, 0.035, (0, 0, 0.262), seg=12, m=m)
+        b.ring(DARK, 0.122, 0.090, 0.30, (0, 0, 0.11), seg=12, m=m)
+        # A fat yellow mouth with two latch jaws and the slot's number as dots (local +y is uphill).
+        b.ring(YELLOW, 0.142, 0.090, 0.045, (0, 0, 0.262), seg=12, m=m)
+        for x in (-0.128, 0.128):
+            b.box(STEEL, (0.045, 0.07, 0.075), (x, 0, 0.29), m=m)
+        for k in range(i):
+            b.cyl(DARK, 0.017, 0.012, ((k - (i - 1) / 2) * 0.044, -0.117, 0.288), seg=8, m=m)
         plate = Mesh()
-        plate.cyl(STEEL, 0.078, 0.012, (0, 0, -0.008), seg=12)
+        plate.cyl(DARK, 0.080, 0.012, (0, 0, -0.008), seg=12)
         plate.finish(f'slot_{i}', coll, m)
+        # A collar and a fat pilot lamp on top: seen lit past a seated canister.
         material(f'lamp_slot_{i}', 'lamp_off')
         lamp = Mesh()
-        lamp.ring(f'lamp_slot_{i}', 0.146, 0.123, 0.03, seg=12)
+        lamp.ring(f'lamp_slot_{i}', 0.158, 0.122, 0.036, (0, 0, -0.014), seg=12)
+        lamp.revolve(f'lamp_slot_{i}', [(0.044, 0.0), (0.040, 0.030), (0.020, 0.052), (0.0, 0.058)], seg=10, centre=(0, 0.166, 0.030))
+        lamp.box(f'lamp_slot_{i}', (0.05, 0.05, 0.05), (0, 0.150, 0.003))
         lamp.finish(f'lamp_slot_{i}', coll, m @ Matrix.Translation((0, 0, 0.232)))
 
 
@@ -282,8 +328,7 @@ def build_column(b, coll):
     g.finish('core_glass', coll, Matrix.Translation((0, 0, sum(GLASS_Z) / 2)))
 
     core = Mesh()
-    d = HEART_D
-    puffy(core, 'starter_reactor_core', big_heart(HEART_W, HEART_H), ((-d, 0.42), (-d * 0.72, 0.82), (0.0, 1.0), (d * 0.72, 0.82), (d, 0.42)))
+    heart_body(core, 'starter_reactor_core', HEART_W, HEART_H)
     core.finish('core_glow', coll, Matrix.Translation((0, 0, HEART_Z)))
 
     # The damper: a fat hazard collar, the reactor's state you can read from the far end of the corridor.
@@ -425,7 +470,7 @@ def main():
     os.makedirs(a.out, exist_ok=True)
     coll = build()
     report(coll)
-    R.export(coll, os.path.join(a.out, 'reactor.glb'))
+    palette.export(list(coll.objects), os.path.join(a.out, 'reactor.glb'))
 
 
 if __name__ == '__main__':

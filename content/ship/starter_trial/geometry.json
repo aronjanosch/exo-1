@@ -1553,64 +1553,16 @@
    "draw": false
   },
   {
-   "name": "junction_box_1_post_-1",
-   "centre": [
-    -3.1,
-    2.105,
-    4.285
-   ],
-   "size": [
-    0.07,
-    1.09,
-    0.37
-   ],
-   "kind": "furniture",
-   "colour": "dark",
-   "draw": false
-  },
-  {
-   "name": "junction_box_1_post_+1",
-   "centre": [
-    -2.1,
-    2.105,
-    4.285
-   ],
-   "size": [
-    0.07,
-    1.09,
-    0.37
-   ],
-   "kind": "furniture",
-   "colour": "dark",
-   "draw": false
-  },
-  {
-   "name": "junction_box_1_bar_low",
+   "name": "junction_box_1_foot",
    "centre": [
     -2.6,
-    1.6,
-    4.44
+    1.385,
+    4.245
    ],
    "size": [
-    0.93,
-    0.07,
-    0.1
-   ],
-   "kind": "furniture",
-   "colour": "dark",
-   "draw": false
-  },
-  {
-   "name": "junction_box_1_bar_top",
-   "centre": [
-    -2.6,
-    2.6,
-    4.425
-   ],
-   "size": [
-    0.93,
-    0.06,
-    0.07
+    0.66,
+    0.37,
+    0.29
    ],
    "kind": "furniture",
    "colour": "dark",

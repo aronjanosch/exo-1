@@ -22,6 +22,7 @@ from mathutils import Vector
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import hull_layout as H  # noqa: E402
+import palette
 import interior_layout as L  # noqa: E402
 
 ROOT = HERE.parents[1]
@@ -237,14 +238,7 @@ def build_objects(mats):
 
 
 def export(obj, out):
-    bpy.ops.object.select_all(action='DESELECT')
-    obj.select_set(True)
-    bpy.context.view_layer.objects.active = obj
-    path = out / 'interior.glb'
-    bpy.ops.export_scene.gltf(filepath=str(path), export_format='GLB', use_selection=True, export_apply=True,
-                              export_yup=True, export_cameras=False, export_lights=False, export_extras=False)
-    print('wrote', path)
-    return path
+    return palette.export([obj], out / 'interior.glb')
 
 
 # ---------------------------------------------------------------- checks

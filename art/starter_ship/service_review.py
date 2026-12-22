@@ -43,6 +43,8 @@ VIEWS = {
     # Two more: from the stair foot the balustrade hides the door's starboard side, and the cable ends.
     'door_from_bay': dict(eye=(-0.4, L, 7.6), tgt=(0.2, 2.3, 4.1), lens=22),
     'stern_power': dict(eye=(0.6, L, 9.0), tgt=(-0.6, 3.6, 14.0), lens=18),
+    'side_port': dict(eye=(-3.1, M, 0.2), tgt=(0.0, 4.55, 0.2), lens=26),
+    'side_stbd': dict(eye=(3.1, M, 0.2), tgt=(0.0, 4.55, 0.2), lens=26),
     'plan_main': dict(eye=(0.0, 40.0, -0.5), tgt=(0.0, 0.0, -0.5), ortho=22.0, cut='main'),
     'plan_lower': dict(eye=(0.0, 40.0, 2.5), tgt=(0.0, 0.0, 2.5), ortho=20.0, cut='lower'),
     'section_side': dict(eye=(-30.0, 4.0, 1.0), tgt=(0.0, 4.0, 1.0), ortho=12.0, cut='side'),
@@ -141,14 +143,18 @@ def load_scene(content):
         for o in objs:
             if o.parent is None:
                 o.matrix_world = slot.matrix_world.copy()
-    # The junction box's damage parts are hidden while it is whole.
-    for o in parts.get('junction_box_1', []):
-        if o.name.split('.')[0] == 'dent':
-            o.hide_render = True
+    import controls
+    show(parts.get('junction_box_1', []), controls.DAMAGE_NODES + controls.HEAT_NODES, False)
     return geo, parts
 
 
-def setup(content):
+def show(objs, names, visible):
+    for o in objs:
+        if o.name.split('.')[0] in names:
+            o.hide_render = not visible
+
+
+def setup(content, fill=True):
     sc = bpy.context.scene
     r = sc.render
     r.engine = 'CYCLES'
@@ -178,6 +184,8 @@ def setup(content):
         o.location = H.g2b(l['at'])
     # Shadowless fill from two sides and below: the game has ambient light, Cycles has none indoors.
     for name, strength, rot in (('fill_a', 0.35, (35, 20, 30)), ('fill_b', 0.25, (60, -30, 210)), ('fill_c', 0.12, (160, 0, 0))):
+        if not fill:
+            break
         d = bpy.data.lights.new(name, 'SUN')
         d.energy = strength
         d.use_shadow = False
@@ -259,7 +267,9 @@ def pose(objs, state):
     for name, move in state['pose'].items():
         o = node(objs, name)
         o.rotation_mode = 'QUATERNION'
-        rest[name] = (o.location.copy(), o.rotation_quaternion.copy())
+        rest[name] = (o.location.copy(), o.rotation_quaternion.copy(), o.scale.copy())
+        if 'scale' in move:
+            o.scale = o.scale * move['scale']
         if 'y' in move:                                   # glTF +Y = Blender +Z
             o.location = o.location + Vector((0, 0, move['y']))
         for axis, key in (((1, 0, 0), 'rx'), ((0, 0, 1), 'ry'), ((0, -1, 0), 'rz')):
@@ -271,9 +281,9 @@ def pose(objs, state):
 
 
 def unpose(objs, rest):
-    for name, (loc, rot) in rest.items():
+    for name, (loc, rot, scale) in rest.items():
         o = node(objs, name)
-        o.location, o.rotation_quaternion = loc, rot
+        o.location, o.rotation_quaternion, o.scale = loc, rot, scale
 
 
 def main():
@@ -285,6 +295,8 @@ def main():
     ap.add_argument('--states', action='store_true')
     ap.add_argument('--damaged', action='store_true')
     ap.add_argument('--stats', action='store_true')
+    ap.add_argument('--controls', action='store_true')
+    ap.add_argument('--no-fill', action='store_true', help="only the ship's own lights and glows")
     a = ap.parse_args(argv)
     content = Path(a.content)
     if a.stats:
@@ -293,8 +305,14 @@ def main():
         return
     rdir = Path(a.renders)
     rdir.mkdir(parents=True, exist_ok=True)
+    if a.controls:
+        import controls_review
+        controls_review.run(content, rdir)
+        return
     geo, parts = load_scene(content)
-    setup(content)
+    setup(content, fill=not a.no_fill)
+    if a.no_fill:
+        bpy.context.scene.world.node_tree.nodes['Background'].inputs[1].default_value = 0.15
     names = a.views.split(',') if a.views else ([] if (a.states or a.damaged) else list(VIEWS))
     for name in names:
         v = VIEWS[name]
@@ -314,9 +332,17 @@ def main():
     if a.damaged and 'junction_box_1' in parts:
         import controls
         jb = parts['junction_box_1']
-        node(jb, 'dent').hide_render = False
+        cams = {v: camera(f'jb_{v}', VIEWS[v]) for v in ('junction_box', 'door_from_stair_foot')}
+        shoot(cams['door_from_stair_foot'], rdir / 'door_from_stair_foot_healthy.png')
+        show(jb, controls.DAMAGE_NODES, True)
         pose(jb, controls.DAMAGED)
-        shoot(camera('jb_damaged', VIEWS['junction_box']), rdir / 'junction_box_damaged.png')
+        for v, cam in cams.items():
+            shoot(cam, rdir / f'{v}_damaged.png')
+        show(jb, controls.HEAT_NODES, True)
+        for part, (colour, strength) in controls.OVERHEATED['glow'].items():
+            set_glow(jb, part, colour, strength)
+        for v, cam in cams.items():
+            shoot(cam, rdir / f'{v}_overheated.png')
 
 
 if __name__ == '__main__':

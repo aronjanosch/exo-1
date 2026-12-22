@@ -23,7 +23,8 @@ from mathutils.bvhtree import BVHTree
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
-import hull_layout as L  # noqa: E402
+import hull_layout as L
+import palette  # noqa: E402
 import interior_layout  # noqa: E402  (furniture colliders, for the machines' standing spots)
 
 ROOT = HERE.parents[1]
@@ -147,15 +148,7 @@ def build_objects(mats):
 
 
 def export(objs, out):
-    bpy.ops.object.select_all(action='DESELECT')
-    for o in objs.values():
-        o.select_set(True)
-    bpy.context.view_layer.objects.active = objs['main']
-    path = out / 'hull.glb'
-    bpy.ops.export_scene.gltf(filepath=str(path), export_format='GLB', use_selection=True, export_apply=True,
-                              export_yup=True, export_cameras=False, export_lights=False, export_extras=False)
-    print('wrote', path)
-    return path
+    return palette.export(list(objs.values()), out / 'hull.glb')
 
 
 # ---------------------------------------------------------------- collider ray casts (pure python)

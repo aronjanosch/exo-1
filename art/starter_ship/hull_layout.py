@@ -281,12 +281,9 @@ def machine_colliders():
     x, y, z = PUMP_AT
     solid('coolant_pump', (x - 0.42, y, z - 0.3), (x + 0.42, y + 1.2, z + 0.3))
     x, y, z = JB_AT
-    # The box itself, then the bumper frame bar by bar: the toggles sit inside the frame.
+    # The box and, down to the deck, its cable foot: what a sliding case touches.
     solid('junction_box_1', (x - 0.45, y + 0.35, z), (x + 0.45, y + 1.35, z + 0.24))
-    for s in (-1, 1):
-        solid(f'junction_box_1_post_{s:+d}', (x + s * 0.5 - 0.035, y + 0.36, z), (x + s * 0.5 + 0.035, y + 1.45, z + 0.37))
-    solid('junction_box_1_bar_low', (x - 0.465, y + 0.365, z + 0.29), (x + 0.465, y + 0.435, z + 0.39))
-    solid('junction_box_1_bar_top', (x - 0.465, y + 1.37, z + 0.29), (x + 0.465, y + 1.43, z + 0.36))
+    solid('junction_box_1_foot', (x - 0.33, y, z), (x + 0.33, y + 0.37, z + 0.29))
 
 
 def build():

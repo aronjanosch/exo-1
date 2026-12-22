@@ -12,6 +12,7 @@ use crate::restraint::Secured;
 use crate::ship::{RemoteShip, Ship};
 use bevy::math::DVec3;
 use bevy::prelude::*;
+use grab_core::cabin_field::felt;
 use grab_core::slide::Slide;
 pub use grab_core::slide::SlidePhase;
 use item_core::cargo_wire::CrateNews;
@@ -65,6 +66,31 @@ pub struct ShipTouchdown {
 #[derive(Resource, Default, Clone, Copy, Debug, PartialEq)]
 pub struct HullStress(pub f32);
 
+/// The motion of the ship of this crew this tick, ship frame: what the cabin field works from.
+/// Anything aboard asks it what is felt at its place, so it reacts to the same thing as the
+/// cargo. On a guest it comes from the streamed poses of the ship.
+#[derive(Resource, Default, Clone, Copy, Debug, PartialEq)]
+pub struct ShipMotion {
+    /// Acceleration of the centre of mass (m/s²).
+    pub accel: DVec3,
+    pub omega: DVec3,
+    pub alpha: DVec3,
+    pub com: DVec3,
+    /// Standing on the ground or held by the warp drive: `accel` is contact noise then.
+    pub resting: bool,
+}
+
+impl ShipMotion {
+    /// What something at `at` (ship frame) feels from the ship's motion (m/s²), without gravity
+    /// and before the cabin field. Zero while the ship rests.
+    pub fn felt_at(&self, at: DVec3) -> DVec3 {
+        if self.resting {
+            return DVec3::ZERO;
+        }
+        felt(self.accel, self.omega, self.alpha, at - self.com)
+    }
+}
+
 struct Track {
     rule: Slide,
     /// Place along the deck at the last tick.
@@ -77,7 +103,7 @@ struct Tracks(HashMap<Entity, Track>);
 
 pub fn plugin(app: &mut App) {
     app.add_message::<CaseSlide>().add_message::<ShipTouchdown>();
-    app.init_resource::<SlidingCases>().init_resource::<HullStress>().init_resource::<Tracks>();
+    app.init_resource::<SlidingCases>().init_resource::<HullStress>().init_resource::<ShipMotion>().init_resource::<Tracks>();
     // After every system that moves or poses a case in this tick.
     app.add_systems(FixedLast, slides.after(crate::avian_crates::avian_post));
     app.add_systems(FixedLast, (tell_touchdowns.before(crate::net_live::net_channels), hear_touchdowns).run_if(resource_exists::<Net>));

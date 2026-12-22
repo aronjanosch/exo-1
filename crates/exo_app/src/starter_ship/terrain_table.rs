@@ -223,7 +223,7 @@ const SHADES: usize = 32;
 const ROWS: usize = 8;
 
 /// The pins' colours: per row a base (ground, pad) blending to a mark (ring, cross) from left to
-/// right, then the same four rows in the model's shadow; and the same picture as light, so the
+/// right, then the same four rows in the model's shadow, which darkens the ground and not the marks; and the same picture as light, so the
 /// marks show at night.
 fn palette() -> [Image; 2] {
     let c = |r: f32, g: f32, b: f32| Vec3::new(r, g, b);
@@ -235,8 +235,8 @@ fn palette() -> [Image; 2] {
         for k in 0..SHADES {
             let w = k as f32 / (SHADES - 1) as f32;
             let put = |to: &mut Vec<u8>, v: Vec3| to.extend([v.x, v.y, v.z, 1.0].map(|x| (x * 255.0).round() as u8));
-            put(&mut colour, base.lerp(mark, w) * dim);
-            put(&mut light, base.lerp(mark, w) * dim * (0.12 + (glow - 0.12) * w));
+            put(&mut colour, (base * dim).lerp(mark, w));
+            put(&mut light, (base * dim).lerp(mark, w) * (0.12 + (glow - 0.12) * w));
         }
     }
     [colour, light].map(|data| {

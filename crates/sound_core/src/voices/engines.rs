@@ -4,7 +4,7 @@ use crate::dsp::{Band, Bank, Lp, Mode, Rng, SR, Smooth, sane};
 use crate::hear::{Carry, Path};
 use std::f32::consts::PI;
 
-const LEVEL: f32 = 0.092;
+const LEVEL: f32 = 0.062;
 
 pub struct Engines {
     seed: u64,
@@ -19,6 +19,11 @@ pub struct Engines {
     floor: Lp,
     drums: Bank<5>,
     pipes: Mode,
+    /// Loose, worn parts: uneven knocks through heavily damped housings, too quick to count.
+    gears: Bank<3>,
+    tooth_in: u32,
+    tooth: f32,
+    ceiling: [Lp; 2],
     pump: f32,
     pump_hz: f32,
     pump_amp: f32,
@@ -42,6 +47,10 @@ impl Engines {
             floor: Lp::new(28.0),
             drums: Bank::driven([(41.0, 0.20, 0.22), (43.3, 0.22, 0.22), (67.0, 0.14, 0.18), (70.9, 0.15, 0.16), (109.0, 0.09, 0.10)]),
             pipes: Mode::driven(187.0, 0.04, 0.05),
+            gears: Bank::driven([(176.0, 0.006, 0.6), (263.0, 0.005, 0.6), (391.0, 0.004, 0.45)]),
+            tooth_in: 0,
+            tooth: 0.0,
+            ceiling: [Lp::new(520.0); 2],
             pump: 0.0,
             pump_hz: 2.3,
             pump_amp: 1.0,
@@ -98,7 +107,16 @@ impl Engines {
         let drums = self.drums.process(white);
         let engine = low - self.floor.process(low);
         let engine = engine * (7.0 - 2.5 * effort) + drums * (0.8 + 0.3 * effort) + self.pipes.process(white) * (0.4 + stroke);
-        let engine = engine * (0.85 + 0.3 * stroke);
+        if self.tooth_in == 0 {
+            self.tooth_in = (SR * self.rng.range(0.018, 0.055)) as u32;
+            self.tooth = self.rng.range(0.25, 1.0);
+        }
+        self.tooth_in -= 1;
+        self.tooth *= crate::dsp::decay(0.014);
+        let grumble = self.gears.process(white * (0.25 + 1.5 * self.tooth));
+        let grumble = self.ceiling[0].process(grumble);
+        let grumble = self.ceiling[1].process(grumble);
+        let engine = (engine + 0.8 * grumble) * (0.85 + 0.3 * stroke);
 
         self.chuff += self.chuff_hz / SR;
         if self.chuff >= 1.0 {

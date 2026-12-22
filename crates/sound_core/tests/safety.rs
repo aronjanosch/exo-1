@@ -19,6 +19,9 @@ fn busy() -> (ShipSound, ShipState) {
         volume: 1.0,
         engines: Engines { on: true, effort: 1.0, jets: 1.0, hear: Hear::HERE },
         slides: (0..9).map(|case| Slide { case, speed_mps: 8.0, mass_kg: 240.0, hear: Hear::HERE }).collect(),
+        hull: Hull { stress: 1.0, hear: Hear::HERE },
+        reactor: Reactor { running: true, load: 1.0, hear: Hear::HERE },
+        junction: Junction { damage: 1.0, load: 1.0, heat: 1.0, hear: Hear::HERE },
         ..Default::default()
     };
     let mut s = ShipSound::new(7);
@@ -26,6 +29,9 @@ fn busy() -> (ShipSound, ShipState) {
     for i in 0..40 {
         s.event(Event::Impact { speed_mps: 12.0, mass_kg: 240.0, hear: Hear::HERE });
         s.event(Event::Latch { latch: [Latch::Secure, Latch::Release, Latch::Refused][i % 3], hear: Hear::HERE });
+        s.event(Event::Landing { sink_mps: 8.0, hear: Hear::HERE });
+        s.event(Event::Sparks { strength: 1.0, hear: Hear::HERE });
+        s.event(Event::ReactorStart { hear: Hear::HERE });
     }
     (s, state)
 }
@@ -57,6 +63,8 @@ fn hostile_input_stays_finite_and_bounded() {
                 engines: Engines { on: i % 5 != 0, effort: x, jets: y, hear },
                 slides: (0..i as u32 % 7).map(|c| Slide { case: c % 5, speed_mps: x, mass_kg: y, hear }).collect(),
                 hull: Hull { stress: x, hear },
+                reactor: Reactor { running: i % 4 != 0, load: y, hear },
+                junction: Junction { damage: x, load: y, heat: x, hear },
                 fire: Fire { intensity: y, hear },
                 ..Default::default()
             });
@@ -72,14 +80,18 @@ fn hostile_input_stays_finite_and_bounded() {
 #[test]
 fn voices_are_bounded_and_end() {
     let (mut s, mut state) = busy();
-    // Engines, four slides, the one-shot pool.
-    assert_eq!(s.active_voices(), 1 + 4 + 16);
+    // Engines, reactor, junction, four slides, the one-shot pool; the hull creaks when it will.
+    assert_eq!(s.active_voices(), 3 + 4 + 16);
+    // Plus three groans and a plate.
+    const MOST: usize = 3 + 4 + 16 + 4;
     for i in 0..200 {
         state.slides = (i..i + 9).map(|case| Slide { case, speed_mps: 3.0, mass_kg: 60.0, hear: Hear::HERE }).collect();
         s.set_state(&state);
         s.event(Event::Impact { speed_mps: 6.0, mass_kg: 60.0, hear: Hear::HERE });
         bounded(&render(&mut s, 735));
-        assert!(s.active_voices() <= 21);
+        s.event(Event::Sparks { strength: 1.0, hear: Hear::HERE });
+        s.event(Event::Scram { hear: Hear::HERE });
+        assert!(s.active_voices() <= MOST);
     }
     s.set_state(&ShipState::default());
     render(&mut s, 10 * RATE);
@@ -104,6 +116,98 @@ fn default_and_reset_are_exactly_silent() {
     assert!(render(&mut s, RATE).iter().any(|&x| x != 0.0));
 }
 
+/// The reactor humming, against the same ship with it standing: they differ only in the hum.
+fn hum_pair() -> [(ShipSound, ShipState); 2] {
+    [true, false].map(|running| {
+        let state = ShipState { volume: 1.0, reactor: Reactor { running, load: 0.8, hear: Hear::HERE }, ..Default::default() };
+        let mut s = ShipSound::new(5);
+        s.set_state(&state);
+        (s, state)
+    })
+}
+
+#[test]
+fn scram_cuts_the_hum_and_a_lagging_state_does_not_bring_it_back() {
+    let [(mut on, on_state), (mut off, off_state)] = hum_pair();
+    assert!(render(&mut on, RATE) != render(&mut off, RATE));
+    on.event(Event::Scram { hear: Hear::HERE });
+    off.event(Event::Scram { hear: Hear::HERE });
+    render(&mut on, RATE / 20);
+    render(&mut off, RATE / 20);
+    // The game has not caught up: `running` stays true for nearly the whole SCRAM.
+    for _ in 0..80 {
+        on.set_state(&on_state);
+        off.set_state(&off_state);
+        assert!(render(&mut on, 735) == render(&mut off, 735));
+    }
+    // A state that says so after the SCRAM brings the reactor back.
+    render(&mut on, RATE);
+    render(&mut off, RATE);
+    assert!(render(&mut on, RATE) == render(&mut off, RATE));
+    on.set_state(&on_state);
+    assert!(render(&mut on, 2 * RATE) != render(&mut off, 2 * RATE));
+}
+
+#[test]
+fn a_reactor_start_ends_the_wait_after_a_scram() {
+    let [(mut s, state), _] = hum_pair();
+    s.event(Event::Scram { hear: Hear::HERE });
+    render(&mut s, RATE / 10);
+    s.event(Event::ReactorStart { hear: Hear::HERE });
+    s.set_state(&state);
+    // The reactor, the start and the breaker with its ticks.
+    assert_eq!(s.active_voices(), 3);
+}
+
+#[test]
+fn scram_ducks_the_engines_and_lets_them_back() {
+    let state = ShipState { volume: 1.0, engines: Engines { on: true, effort: 1.0, jets: 0.0, hear: Hear::HERE }, ..Default::default() };
+    let mut pair = [ShipSound::new(5), ShipSound::new(5)];
+    for s in &mut pair {
+        s.set_state(&state);
+        render(s, 3 * RATE);
+    }
+    let [mut hit, mut calm] = pair;
+    // Outside, the breaker itself is as good as silent.
+    hit.event(Event::Scram { hear: Hear::new(10_000.0, Barrier::Outside) });
+    let loud = |x: &[f32]| x.iter().fold(0.0f32, |m, v| m.max(v.abs()));
+    render(&mut hit, RATE / 20);
+    render(&mut calm, RATE / 20);
+    assert!(loud(&render(&mut hit, RATE)) < 0.1 * loud(&render(&mut calm, RATE)));
+    render(&mut hit, RATE);
+    render(&mut calm, RATE);
+    let apart = render(&mut hit, RATE).iter().zip(render(&mut calm, RATE)).fold(0.0f32, |m, (a, b)| m.max((a - b).abs()));
+    assert!(apart < 1e-3, "{apart}");
+}
+
+#[test]
+fn only_a_case_that_newly_breaks_loose_knocks() {
+    let slides = |cases: &[u32]| ShipState { volume: 1.0, slides: cases.iter().map(|&case| Slide { case, mass_kg: 60.0, ..Default::default() }).collect(), ..Default::default() };
+    let mut s = ShipSound::new(2);
+    // Already sliding when the listener joins: the scrape, no knock.
+    s.set_state(&slides(&[1]));
+    assert_eq!(s.active_voices(), 1);
+    s.set_state(&slides(&[1, 2]));
+    assert_eq!(s.active_voices(), 3);
+    render(&mut s, RATE);
+    assert_eq!(s.active_voices(), 2);
+    // Flickering out of the list and back.
+    for _ in 0..20 {
+        s.set_state(&slides(&[1]));
+        render(&mut s, 2000);
+        s.set_state(&slides(&[1, 2]));
+        render(&mut s, 2000);
+        assert_eq!(s.active_voices(), 2);
+    }
+    // Gone for good, with a state every frame as the game sends it, then loose again.
+    for _ in 0..60 {
+        s.set_state(&slides(&[1]));
+        render(&mut s, RATE / 60);
+    }
+    s.set_state(&slides(&[1, 2]));
+    assert_eq!(s.active_voices(), 3);
+}
+
 #[test]
 fn chunk_size_does_not_change_the_samples() {
     let run = |chunks: &[usize]| {
@@ -116,9 +220,15 @@ fn chunk_size_does_not_change_the_samples() {
             let mut state = ShipState { volume: 1.0 - step as f32 * 0.1, ..Default::default() };
             state.engines = Engines { on: step != 3, effort: step as f32 / 5.0, jets: 0.5, hear: Hear::HERE };
             state.slides = if step % 3 == 2 { vec![] } else { vec![slide(1.0 + step as f32)] };
+            state.hull = Hull { stress: step as f32 / 4.0, hear: Hear::HERE };
+            state.reactor = Reactor { running: step != 2, load: step as f32 / 5.0, hear: Hear::HERE };
+            state.junction = Junction { damage: (step % 4) as f32 / 3.0, load: 0.5, heat: step as f32 / 6.0, hear: Hear::HERE };
             s.set_state(&state);
             for e in every_event(5.0, Hear::HERE) {
-                s.event(e);
+                // One SCRAM in the middle, so the drones are also heard.
+                if step == 4 || !matches!(e, Event::Scram { .. }) {
+                    s.event(e);
+                }
             }
             let end = out.len() + 7000;
             while out.len() < end {

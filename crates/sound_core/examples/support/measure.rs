@@ -60,6 +60,16 @@ fn lufs(samples: &[f32]) -> f64 {
     loud(mean(&kept))
 }
 
+/// Loudest 46 ms within a frequency band, in dBFS.
+pub fn band_db(x: &[f32], lo_hz: f64, hi_hz: f64) -> f64 {
+    const N: usize = 2048;
+    let window = hann(N);
+    let bin = |f: f64| (f * N as f64 / SAMPLE_RATE as f64) as usize;
+    let most = (0..x.len()).step_by(N / 8).map(|i| power_spectrum(x, i as isize - N as isize / 2, &window)[bin(lo_hz)..bin(hi_hz)].iter().sum::<f64>()).fold(0.0, f64::max);
+    // The Hann window spreads a tone over 1.5 bins; half the amplitude squared is the mean square.
+    db((most / 3.0).sqrt())
+}
+
 pub fn measure(x: &[f32]) -> Stats {
     const N: usize = 4096;
     let window = hann(N);

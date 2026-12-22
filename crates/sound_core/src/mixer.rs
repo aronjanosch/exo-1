@@ -1,18 +1,32 @@
-use crate::dsp::{Rng, Smooth, sane, soft_limit};
-use crate::voices::{engines::Engines, impact::Impact, latch::LatchShot, pool::{Pool, Shot}, slide::Slides};
+use crate::dsp::{Rng, SR, Smooth, samples, sane, soft_limit};
+use crate::voices::{break_loose::BreakLoose, engines::Engines, hull::Hull, impact::Impact, junction::Junction, landing::Landing, latch::LatchShot, pool::{Pool, Shot}, reactor::Reactor, reactor_start::ReactorStart, scram::Scram, slide::Slides, sparks::Sparks};
 use crate::{Event, ShipState};
 
+/// How long a SCRAM holds the drones down, and ignores `reactor.running`.
+const SCRAM_S: f32 = 1.5;
+/// What is left of the drones meanwhile.
+const DUCKED: f32 = 0.02;
+
 /// Voices are of two kinds with a bus each: "drones" hum while a machine runs, "happenings" are
-/// things that move or hit. A SCRAM has to silence the first without touching the second.
+/// things that move, hit or give way. A SCRAM silences the first without touching the second.
 pub struct ShipSound {
     seed: u64,
     rng: Rng,
     volume: Smooth,
     /// False until the first `set_state`, which adopts the state without edge sounds.
     adopted: bool,
+    /// Level of the drone bus.
+    duck: f32,
+    /// Samples left of a SCRAM.
+    scrammed: u32,
+    /// A `ReactorStart` during a SCRAM: the game means it, so `running` counts again.
+    restarted: bool,
     // Drones.
     engines: Engines,
+    reactor: Reactor,
+    junction: Junction,
     // Happenings.
+    hull: Hull,
     slides: Slides,
     shots: Pool,
 }
@@ -25,7 +39,13 @@ impl ShipSound {
             // Full until the game says otherwise, so an event before the first state is heard.
             volume: Smooth::new(1.0, 0.03, 0.03),
             adopted: false,
+            duck: 1.0,
+            scrammed: 0,
+            restarted: false,
             engines: Engines::new(rng.u32().into()),
+            reactor: Reactor::new(seed ^ 0x52EA_C708),
+            junction: Junction::new(seed ^ 0x001B_0C51),
+            hull: Hull::new(seed ^ 0x0048_0117),
             slides: Slides::new(),
             shots: Pool::new(),
             rng,
@@ -40,8 +60,17 @@ impl ShipSound {
             self.volume.snap(volume);
         }
         self.engines.set(&s.engines);
-        self.slides.set(&s.slides, self.adopted, &mut self.rng);
-        // Next voices plug in here: hull, reactor, junction, ramp, door, extinguisher, fire, alarm.
+        // A game that lags behind its own SCRAM must not bring the hum back.
+        let mut reactor = s.reactor;
+        reactor.running &= self.scrammed == 0 || self.restarted;
+        self.reactor.set(&reactor, self.adopted);
+        self.junction.set(&s.junction, self.adopted);
+        self.hull.set(&s.hull, self.adopted);
+        let loose = self.slides.set(&s.slides, self.adopted, &mut self.rng);
+        for (i, s) in loose.iter().flatten().enumerate() {
+            self.shots.add(Shot::BreakLoose(BreakLoose::new(s.mass_kg, s.hear, 0.07 * i as f32, self.rng.u32().into())));
+        }
+        // Next voices plug in here: ramp, door, extinguisher, fire, alarm.
         self.adopted = true;
     }
 
@@ -53,17 +82,46 @@ impl ShipSound {
                 }
             }
             Event::Latch { latch, hear } => self.shots.add(Shot::Latch(LatchShot::new(latch, hear, self.rng.u32().into()))),
-            // Next voices plug in here. `Scram` also cuts the reactor hum and ducks the drone bus.
-            Event::Landing { .. } | Event::ReactorStart { .. } | Event::Scram { .. } | Event::Sparks { .. } | Event::Coffee { .. } => {}
+            Event::Landing { sink_mps, hear } => {
+                if let Some(v) = Landing::new(sink_mps, hear, self.rng.u32().into()) {
+                    self.shots.add(Shot::Landing(v));
+                }
+            }
+            Event::ReactorStart { hear } => {
+                self.restarted = true;
+                self.reactor.start();
+                self.shots.add(Shot::ReactorStart(ReactorStart::new(hear, self.rng.u32().into())));
+            }
+            Event::Scram { hear } => {
+                self.scrammed = samples(SCRAM_S);
+                self.restarted = false;
+                self.reactor.scram();
+                self.shots.cut_starts();
+                self.shots.add(Shot::Scram(Scram::new(hear, self.rng.u32().into())));
+            }
+            Event::Sparks { strength, hear } => {
+                if let Some(v) = Sparks::new(strength, hear, self.rng.u32().into()) {
+                    self.shots.add(Shot::Sparks(v));
+                }
+            }
+            // Next voice plugs in here.
+            Event::Coffee { .. } => {}
         }
     }
 
     pub fn render(&mut self, out: &mut [f32]) {
         for x in out {
-            let drones = self.engines.next();
-            let happenings = self.slides.next() + self.shots.next();
+            // Down in 20 ms, back over half a second.
+            self.duck = if self.scrammed > 0 {
+                self.scrammed -= 1;
+                (self.duck - 1.0 / (0.02 * SR)).max(DUCKED)
+            } else {
+                (self.duck + 1.0 / (0.5 * SR)).min(1.0)
+            };
+            let drones = self.engines.next() + self.reactor.next() + self.junction.next();
+            let happenings = self.hull.next() + self.slides.next() + self.shots.next();
             // Volume after the limiter, so it scales the whole mix linearly.
-            *x = soft_limit(drones + happenings, 0.7, 0.98) * self.volume.next();
+            *x = soft_limit(drones * self.duck + happenings, 0.7, 0.98) * self.volume.next();
         }
     }
 
@@ -75,6 +133,6 @@ impl ShipSound {
     }
 
     pub fn active_voices(&self) -> usize {
-        self.engines.active() as usize + self.slides.active() + self.shots.active()
+        self.engines.active() as usize + self.reactor.active() as usize + self.junction.active() as usize + self.hull.active() + self.slides.active() + self.shots.active()
     }
 }

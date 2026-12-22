@@ -8,6 +8,10 @@ pub enum Carry {
     Air,
     /// Cargo shakes the deck it lies on, so it carries far and through walls.
     Deck,
+    /// Electrics and pipes: conducted along the ship, so a fault is noticed a deck away.
+    Conduit,
+    /// A hard knock on the deck plates rings through the whole frame, hardly dulled.
+    Knock,
 }
 
 /// Gain and low-pass cut-off.
@@ -15,6 +19,8 @@ fn route(hear: Hear, carry: Carry) -> (f32, f32) {
     let (half_at_m, hull, hull_hz) = match carry {
         Carry::Air => (8.0, 0.22, 320.0),
         Carry::Deck => (40.0, 0.75, 550.0),
+        Carry::Conduit => (20.0, 0.45, 850.0),
+        Carry::Knock => (80.0, 0.9, 1800.0),
     };
     let far = 1.0 / (1.0 + (sane(hear.distance_m, 0.0, 10_000.0) - 1.5).max(0.0) / half_at_m);
     let (gain, cutoff) = match hear.barrier {

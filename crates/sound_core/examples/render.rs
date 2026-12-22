@@ -86,6 +86,61 @@ fn slam(speed_mps: f32, mass_kg: f32, hear: Hear) -> Vec<f32> {
     once(2.8, Event::Impact { speed_mps, mass_kg, hear })
 }
 
+fn engines_full(hear: Hear) -> impl FnMut(&mut ShipState) {
+    move |st| st.engines = Engines { on: true, effort: 1.0, jets: 0.5, hear }
+}
+
+/// Full power, a case breaks loose slowly, gathers speed and hits.
+fn bridge_break_loose() -> Vec<f32> {
+    let hear = Hear::new(20.0, Barrier::Hull);
+    let mut hit = false;
+    scene(6.0, |s, t| {
+        s.set_state(&loud(|st| {
+            engines_full(hear)(st);
+            if (2.0..4.2).contains(&t) {
+                st.slides.push(Slide { case: 1, speed_mps: 0.05 + 4.0 * ((t - 2.0) / 1.5).min(1.0), mass_kg: 60.0, hear });
+            }
+        }));
+        if t >= 4.2 && !hit {
+            s.event(Event::Impact { speed_mps: 6.0, mass_kg: 60.0, hear });
+            hit = true;
+        }
+    })
+}
+
+/// Short sounds against the engines, band by band.
+fn over_engines(md: &mut impl Write) -> std::io::Result<()> {
+    let bridge = Hear::new(20.0, Barrier::Hull);
+    // A case that breaks loose and does not move yet: the knock alone.
+    let knock = scene(1.5, |s, t| s.set_state(&loud(|st| {
+        if t >= 0.3 {
+            st.slides.push(Slide { case: 1, speed_mps: 0.0, mass_kg: 60.0, hear: bridge });
+        }
+    })));
+    let engines = |hear| scene(8.0, |s, _| s.set_state(&loud(engines_full(hear))));
+    let worst = engines(Hear::new(3.0, Barrier::Clear));
+    let through = engines(bridge);
+    writeln!(md, "\n## Over full engines (loudest 46 ms per band, dBFS)\n\nEngines through the hull is what a game would send to the bridge (20 m, Hull). Engines at 3 m clear is the worst case. All other rows are heard on the bridge.\n\n| sound | peak | 150-600 | 600-2500 |\n|---|---|---|---|")?;
+    let rows = [
+        ("break-loose knock", knock),
+        ("latch secure", once(1.2, Event::Latch { latch: Latch::Secure, hear: bridge })),
+        ("latch refused", once(1.2, Event::Latch { latch: Latch::Refused, hear: bridge })),
+        ("junction bad (0.8 / 0.7 / 0.5)", junction(0.8, 0.7, 0.5, bridge)),
+        ("full engines, through the hull", through),
+        ("full engines, 3 m clear", worst),
+    ];
+    for (name, x) in rows {
+        writeln!(md, "| {name} | {:.1} | {:.1} | {:.1} |", levels(&x).0, measure::band_db(&x, 150.0, 600.0), measure::band_db(&x, 600.0, 2500.0))?;
+    }
+    writeln!(md, "\n## Scrape alone (2 m, from 0.6 s on, so without the knock)\n\n| file | peak | loud |\n|---|---|---|")?;
+    let near = Hear::new(2.0, Barrier::Clear);
+    for (name, speed, mass) in [("slow light", 0.6, 15.0), ("medium", 2.5, 60.0), ("fast heavy", 6.5, 240.0)] {
+        let (peak, loud) = levels(&slide(speed, mass, near)[RATE * 3 / 5..]);
+        writeln!(md, "| {name} | {peak:.1} | {loud:.1} |")?;
+    }
+    Ok(())
+}
+
 /// What the pilot gets, and whether a slam stands out from the scrape of the same crate.
 fn comparisons(md: &mut impl Write) -> std::io::Result<()> {
     let (near, bridge) = (Hear::new(2.0, Barrier::Clear), Hear::new(20.0, Barrier::Hull));
@@ -94,8 +149,12 @@ fn comparisons(md: &mut impl Write) -> std::io::Result<()> {
         ("engines cruise (3 m, clear, for reference)", engines(0.2, 0.05)),
         ("latch secure", once(1.2, Event::Latch { latch: Latch::Secure, hear: bridge })),
         ("latch refused", once(1.2, Event::Latch { latch: Latch::Refused, hear: bridge })),
-        ("slide 4 m/s 60 kg", slide(4.0, 60.0, bridge)),
+        ("slide 4 m/s 60 kg, breaking loose included", slide(4.0, 60.0, bridge)),
         ("impact 6 m/s 60 kg", slam(6.0, 60.0, bridge)),
+        ("reactor load 0.3", reactor(0.3, bridge)),
+        ("junction bad (damage 0.8, load 0.7, heat 0.5)", junction(0.8, 0.7, 0.5, bridge)),
+        ("sparks 1.0", once(1.8, Event::Sparks { strength: 1.0, hear: bridge })),
+        ("landing 3 m/s", once(3.5, Event::Landing { sink_mps: 3.0, hear: bridge })),
     ];
     for (name, samples) in rows {
         let (peak, loud) = levels(&samples);
@@ -104,12 +163,69 @@ fn comparisons(md: &mut impl Write) -> std::io::Result<()> {
     writeln!(md, "\n## Slam over scrape (same crate, slide at 4 m/s; dB the impact is above it)\n\n| where | kg | impact m/s | peak | loud | impact peak dBFS |\n|---|---|---|---|---|---|")?;
     for (place, hear) in [("2 m", near), ("bridge", bridge)] {
         for mass in [15.0, 60.0, 240.0] {
-            let (slide_peak, slide_loud) = levels(&slide(4.0, mass, hear));
+            let (slide_peak, slide_loud) = levels(&slide(4.0, mass, hear)[RATE * 3 / 5..]);
             for speed in [4.0, 6.0] {
                 let (peak, loud) = levels(&slam(speed, mass, hear));
                 writeln!(md, "| {place} | {mass} | {speed} | {:+.1} | {:+.1} | {peak:.1} |", peak - slide_peak, loud - slide_loud)?;
             }
         }
+    }
+    Ok(())
+}
+
+fn hull(stress: f32) -> Vec<f32> {
+    let hear = Hear::new(3.0, Barrier::Clear);
+    scene(10.0, |s, t| s.set_state(&loud(|st| st.hull = Hull { stress: if (0.3..8.0).contains(&t) { stress } else { 0.0 }, hear })))
+}
+
+fn reactor(load: f32, hear: Hear) -> Vec<f32> {
+    scene(10.0, |s, t| s.set_state(&loud(|st| st.reactor = Reactor { running: (0.3..5.5).contains(&t), load, hear })))
+}
+
+fn junction(damage: f32, load: f32, heat: f32, hear: Hear) -> Vec<f32> {
+    let on = |x: f32, t: f32| if (0.3..4.3).contains(&t) { x } else { 0.0 };
+    scene(5.0, |s, t| s.set_state(&loud(|st| st.junction = Junction { damage: on(damage, t), load, heat: on(heat, t), hear })))
+}
+
+fn reactor_start() -> Vec<f32> {
+    let hear = Hear::new(3.0, Barrier::Clear);
+    let mut sent = false;
+    scene(6.5, |s, t| {
+        if t >= 0.3 {
+            if !sent {
+                s.event(Event::ReactorStart { hear });
+                sent = true;
+            }
+            s.set_state(&loud(|st| st.reactor = Reactor { running: true, load: 0.3, hear }));
+        }
+    })
+}
+
+/// Engines and reactor running, then the breaker.
+fn reactor_scram() -> Vec<f32> {
+    let hear = Hear::new(3.0, Barrier::Clear);
+    let mut sent = false;
+    scene(9.0, |s, t| {
+        if t >= 3.0 && !sent {
+            s.event(Event::Scram { hear });
+            sent = true;
+        }
+        s.set_state(&loud(|st| {
+            st.engines = Engines { on: true, effort: 0.5, jets: 0.0, hear };
+            st.reactor = Reactor { running: t < 3.0, load: 0.6, hear };
+        }))
+    })
+}
+
+/// The issue asks that these can be told apart.
+fn spectra(md: &mut impl Write) -> std::io::Result<()> {
+    let near = Hear::new(3.0, Barrier::Clear);
+    writeln!(md, "\n## Slide, engines, reactor\n\n| sound | <150 | 150-600 | 600-2500 | >2500 | centroid Hz |\n|---|---|---|---|---|---|")?;
+    let rows = [("slide 2.5 m/s 60 kg", slide(2.5, 60.0, near)), ("engines cruise", engines(0.2, 0.05)), ("reactor load 0.3", reactor(0.3, near))];
+    for (name, samples) in rows {
+        let m = measure::measure(&samples);
+        let [a, b, c, d] = m.bands.map(|x| x * 100.0);
+        writeln!(md, "| {name} | {a:.0}% | {b:.0}% | {c:.0}% | {d:.0}% | {:.0} |", m.centroid_hz)?;
     }
     Ok(())
 }
@@ -142,6 +258,9 @@ fn speed() -> f64 {
     let state = loud(|st| {
         st.engines = Engines { on: true, effort: 1.0, jets: 1.0, hear: Hear::HERE };
         st.slides = (0..4).map(|case| Slide { case, speed_mps: 8.0, mass_kg: 240.0, hear: Hear::HERE }).collect();
+        st.hull = Hull { stress: 1.0, hear: Hear::HERE };
+        st.reactor = Reactor { running: true, load: 1.0, hear: Hear::HERE };
+        st.junction = Junction { damage: 1.0, load: 1.0, heat: 1.0, hear: Hear::HERE };
     });
     let mut s = ShipSound::new(1);
     let mut chunk = [0.0; FRAME];
@@ -151,6 +270,7 @@ fn speed() -> f64 {
         // Keeps the one-shot pool full.
         s.event(Event::Impact { speed_mps: 12.0, mass_kg: 240.0, hear: Hear::HERE });
         s.event(Event::Latch { latch: [Latch::Secure, Latch::Release, Latch::Refused][i % 3], hear: Hear::HERE });
+        s.event([Event::Landing { sink_mps: 8.0, hear: Hear::HERE }, Event::Sparks { strength: 1.0, hear: Hear::HERE }, Event::ReactorStart { hear: Hear::HERE }][i % 3]);
         s.render(&mut chunk);
         std::hint::black_box(&chunk);
     }
@@ -166,6 +286,7 @@ fn main() -> std::io::Result<()> {
     let near = Hear::new(2.0, Barrier::Clear);
     let impact = |speed_mps, mass_kg| once(2.6, Event::Impact { speed_mps, mass_kg, hear: near });
     let latch = |latch, hear| once(1.2, Event::Latch { latch, hear });
+    let room = Hear::new(3.0, Barrier::Clear);
     let files: Vec<(&str, Vec<f32>)> = vec![
         ("slide_slow_light", slide(0.6, 15.0, near)),
         ("slide_medium", slide(2.5, 60.0, near)),
@@ -181,6 +302,24 @@ fn main() -> std::io::Result<()> {
         ("engines_half", engines(0.5, 0.25)),
         ("engines_full", engines(1.0, 0.7)),
         ("bridge_slide_impact", bridge()),
+        ("bridge_break_loose", bridge_break_loose()),
+        ("hull_low", hull(0.3)),
+        ("hull_mid", hull(0.6)),
+        ("hull_high", hull(1.0)),
+        ("landing_soft", once(3.5, Event::Landing { sink_mps: 0.8, hear: room })),
+        ("landing_medium", once(3.5, Event::Landing { sink_mps: 3.0, hear: room })),
+        ("landing_hard", once(3.5, Event::Landing { sink_mps: 7.0, hear: room })),
+        ("reactor_idle", reactor(0.0, room)),
+        ("reactor_cruise", reactor(0.3, room)),
+        ("reactor_full", reactor(1.0, room)),
+        ("junction_light", junction(0.25, 0.5, 0.0, room)),
+        ("junction_bad", junction(0.6, 0.7, 0.3, room)),
+        ("junction_burning", junction(1.0, 1.0, 1.0, room)),
+        ("reactor_start", reactor_start()),
+        ("reactor_scram", reactor_scram()),
+        ("sparks_weak", once(1.8, Event::Sparks { strength: 0.2, hear: room })),
+        ("sparks_medium", once(1.8, Event::Sparks { strength: 0.5, hear: room })),
+        ("sparks_hard", once(1.8, Event::Sparks { strength: 1.0, hear: room })),
     ];
 
     let mut md = std::fs::File::create(dir.join("metrics.md"))?;
@@ -188,12 +327,17 @@ fn main() -> std::io::Result<()> {
     writeln!(md, "| file | s | peak | RMS | loud | LUFS | n>=0.99 | max step | <150 | 150-600 | 600-2500 | >2500 | centroid Hz |")?;
     writeln!(md, "|---|---|---|---|---|---|---|---|---|---|---|---|---|")?;
     let mut overview = image::Image::new(3 * 520, 4 * 248);
+    let mut overview2 = image::Image::new(3 * 520, 6 * 248);
     for (name, samples) in &files {
         write_wav(&dir.join(format!("{name}.wav")), samples)?;
         spectrogram::spectrogram(&format!("{name}.wav"), samples, 800, 360).save(&dir.join(format!("{name}.png")))?;
         let grid = ["slide_slow_light", "slide_medium", "slide_fast_heavy", "impact_soft", "impact_medium", "impact_hard", "latch_secure", "latch_release", "latch_refused", "engines_cruise", "engines_half", "engines_full"];
         if let Some(i) = grid.iter().position(|g| g == name) {
             overview.paste(&spectrogram::spectrogram(name, samples, 420, 200), i % 3 * 520, i / 3 * 248);
+        }
+        let grid2 = ["hull_low", "hull_mid", "hull_high", "landing_soft", "landing_medium", "landing_hard", "reactor_idle", "reactor_cruise", "reactor_full", "junction_light", "junction_bad", "junction_burning", "sparks_weak", "sparks_medium", "sparks_hard", "reactor_start", "reactor_scram"];
+        if let Some(i) = grid2.iter().position(|g| g == name) {
+            overview2.paste(&spectrogram::spectrogram(name, samples, 420, 200), i % 3 * 520, i / 3 * 248);
         }
         let m = measure::measure(samples);
         let [a, b, c, d] = m.bands.map(|x| x * 100.0);
@@ -204,8 +348,11 @@ fn main() -> std::io::Result<()> {
         )?;
     }
     comparisons(&mut md)?;
+    spectra(&mut md)?;
+    over_engines(&mut md)?;
+    overview2.save(&dir.join("overview2.png"))?;
     overview.save(&dir.join("overview.png"))?;
-    writeln!(md, "\nRender speed: 10 s with engines, 4 slides and a full one-shot pool: {:.0}x real time.", 10.0 / speed())?;
+    writeln!(md, "\nRender speed: 10 s with every lasting voice, 4 slides and a full one-shot pool: {:.0}x real time.", 10.0 / speed())?;
     print!("{}", std::fs::read_to_string(dir.join("metrics.md"))?);
     Ok(())
 }

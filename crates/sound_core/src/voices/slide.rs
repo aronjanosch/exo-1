@@ -51,7 +51,7 @@ fn heft(mass: f32) -> f32 {
 }
 
 impl Voice {
-    fn new(s: &Slide, jerk: bool, mut rng: Rng) -> Voice {
+    fn new(s: &Slide, mut rng: Rng) -> Voice {
         let mass = sane(s.mass_kg, 1.0, 2000.0);
         // Heavier crates ring lower.
         let f = 270.0 * (15.0 / mass).powf(0.36) * rng.range(0.96, 1.04);
@@ -81,8 +81,7 @@ impl Voice {
             grains_left: 0,
             deck: Bank::struck([(f * 0.47, 0.09, 1.0), (f * 1.21, 0.06, 0.5)]),
             loose: Bank::struck([(930.0, 0.018, 0.5), (1570.0, 0.014, 0.35), (2410.0, 0.009, 0.25)]),
-            // The break-loose jerk.
-            knock: if jerk { Strike::new(0.0, 0.006, 0.8) } else { Strike::default() },
+            knock: Strike::default(),
             rattle: Strike::default(),
             rattle_in: samples(rng.range(0.1, 0.5)),
             rattles_left: 0,
@@ -95,12 +94,20 @@ impl Voice {
         self.path.set(s.hear);
     }
 
+    /// Back before it rang out: it never stopped.
+    fn resume(&mut self) {
+        self.hold.target = 1.0;
+        self.tail = None;
+        self.knock = Strike::default();
+    }
+
     /// The friction ends; `settle` when the case came to rest.
     fn stop(&mut self, settle: bool) {
         self.hold.target = 0.0;
         self.tail = Some(samples(TAIL_S));
         if settle {
-            self.knock = Strike::new(0.025, 0.009, 0.6);
+            // Late enough that a case which only flickers out of the list never lands.
+            self.knock = Strike::new(0.15, 0.009, 0.6);
         }
     }
 
@@ -169,7 +176,16 @@ impl Voice {
     }
 }
 
-pub struct Slides([Option<Voice>; VOICES]);
+/// Cases remembered, to tell a new one from one that was just there.
+const KNOWN: usize = 64;
+/// A case gone for less than this did not come to rest.
+const BACK_S: f32 = 0.6;
+
+pub struct Slides {
+    voices: [Option<Voice>; VOICES],
+    /// Case ids, and the samples each is remembered for once it has left the list.
+    known: [Option<(u32, u32)>; KNOWN],
+}
 
 /// Which cases get a voice when there are more than voices.
 fn weight(s: &Slide, voiced: bool) -> f32 {
@@ -181,14 +197,38 @@ fn weight(s: &Slide, voiced: bool) -> f32 {
 
 impl Slides {
     pub fn new() -> Slides {
-        Slides(std::array::from_fn(|_| None))
+        Slides { voices: std::array::from_fn(|_| None), known: [None; KNOWN] }
     }
 
     fn voiced(&self, case: u32) -> bool {
-        self.0.iter().flatten().any(|v| v.case == case && v.tail.is_none())
+        self.voices.iter().flatten().any(|v| v.case == case && v.tail.is_none())
     }
 
-    pub fn set(&mut self, list: &[Slide], edges: bool, rng: &mut Rng) {
+    /// Notes what is in the list and returns those that have just broken loose.
+    fn newcomers(&mut self, list: &[Slide]) -> [Option<Slide>; 2] {
+        let mut new = [None; 2];
+        for k in self.known.iter_mut().flatten() {
+            if list.iter().any(|s| s.case == k.0) {
+                k.1 = samples(BACK_S);
+            }
+        }
+        for s in list.iter().take(KNOWN) {
+            if self.known.iter().flatten().any(|k| k.0 == s.case) {
+                continue;
+            }
+            if let Some(slot) = self.known.iter_mut().find(|k| k.is_none()) {
+                *slot = Some((s.case, samples(BACK_S)));
+                // Two are a clatter; more would only be louder.
+                if let Some(n) = new.iter_mut().find(|n| n.is_none()) {
+                    *n = Some(*s);
+                }
+            }
+        }
+        new
+    }
+
+    pub fn set(&mut self, list: &[Slide], edges: bool, rng: &mut Rng) -> [Option<Slide>; 2] {
+        let new = self.newcomers(list);
         let mut chosen: [Option<(f32, Slide)>; VOICES] = [None; VOICES];
         for s in list {
             if chosen.iter().flatten().any(|(_, c)| c.case == s.case) {
@@ -202,7 +242,7 @@ impl Slides {
                 *slot = Some((w, *s));
             }
         }
-        for v in self.0.iter_mut().flatten().filter(|v| v.tail.is_none()) {
+        for v in self.voices.iter_mut().flatten().filter(|v| v.tail.is_none()) {
             match chosen.iter().flatten().find(|(_, s)| s.case == v.case) {
                 // A changed mass is another crate under a reused id.
                 Some((_, s)) if sane(s.mass_kg, 1.0, 2000.0) == v.mass => v.follow(s),
@@ -214,15 +254,32 @@ impl Slides {
                 continue;
             }
             // With every slot still ringing out, the case waits for a later frame.
-            if let Some(slot) = self.0.iter_mut().find(|v| v.is_none()) {
-                *slot = Some(Voice::new(s, edges, Rng::new(rng.u32().into())));
+            let back = self.voices.iter_mut().flatten().find(|v| v.case == s.case && v.mass == sane(s.mass_kg, 1.0, 2000.0));
+            if let Some(v) = back {
+                v.resume();
+                v.follow(s);
+            } else if let Some(slot) = self.voices.iter_mut().find(|v| v.is_none()) {
+                *slot = Some(Voice::new(s, Rng::new(rng.u32().into())));
             }
         }
+        // Cases found already sliding made their noise before the listener came.
+        if edges { new } else { [None; 2] }
     }
 
     pub fn next(&mut self) -> f32 {
         let mut sum = 0.0;
-        for slot in &mut self.0 {
+        // Forget the cases that have been gone for a while; `set` renews those still listed.
+        for k in &mut self.known {
+            if let Some((case, left)) = k
+                && !self.voices.iter().flatten().any(|v| v.case == *case && v.tail.is_none())
+            {
+                *left -= 1;
+                if *left == 0 {
+                    *k = None;
+                }
+            }
+        }
+        for slot in &mut self.voices {
             let Some(v) = slot else { continue };
             sum += v.next();
             if let Some(tail) = &mut v.tail {
@@ -236,6 +293,6 @@ impl Slides {
     }
 
     pub fn active(&self) -> usize {
-        self.0.iter().flatten().count()
+        self.voices.iter().flatten().count()
     }
 }

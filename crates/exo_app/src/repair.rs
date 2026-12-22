@@ -247,7 +247,7 @@ impl TrialRes<'_> {
 }
 
 /// The tool in the hand of `player` as the host has it (the client's view is only a prediction).
-fn host_tool(items: &Items, player: PlayerId) -> Option<RepairTool> {
+pub(crate) fn host_tool(items: &Items, player: PlayerId) -> Option<RepairTool> {
     let inv = items.host.inventory(player);
     inv.slot(inv.selected).and_then(|s| items.defs.of(s)).and_then(|d| d.use_effect.as_deref()).and_then(tool_of_effect)
 }

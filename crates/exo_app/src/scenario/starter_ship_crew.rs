@@ -33,8 +33,8 @@ use crate::starter_ship::StarterShip;
 use crate::walker::EYE_HEIGHT;
 use device_core::leaf::Motion;
 
-const HOST: u32 = 1;
-const GUEST: u32 = 2;
+pub(super) const HOST: u32 = 1;
+pub(super) const GUEST: u32 = 2;
 /// Where the pilot stands to meet the guest in the mess: 2.4 m from the `mess` anchor (ship frame).
 const HOST_SPOT: DVec3 = DVec3::new(-2.6, 4.1, -5.5);
 /// Where the guest walks to in flight: in view of the helm through the bridge portal.
@@ -53,7 +53,7 @@ struct PoseLog {
 }
 
 /// Poll until this side's copy of the leaf is in `want`, and print where it is.
-fn sees(name: &'static str, limit: f64, which: Which, want: Motion) -> Step {
+pub(super) fn sees(name: &'static str, limit: f64, which: Which, want: Motion) -> Step {
     until(name, limit, move |w, _| {
         let m = *w.resource::<Mechanisms>();
         let e = match which {
@@ -70,7 +70,7 @@ fn sees(name: &'static str, limit: f64, which: Which, want: Motion) -> Step {
 }
 
 /// Wait until `done`, at most `limit` s of game time, and check that it happened.
-fn until(name: &'static str, limit: f64, mut done: impl FnMut(&mut World, &mut Ctx) -> bool + Send + Sync + 'static) -> Step {
+pub(super) fn until(name: &'static str, limit: f64, mut done: impl FnMut(&mut World, &mut Ctx) -> bool + Send + Sync + 'static) -> Step {
     Box::new(move |w, c| {
         if c.t == 0.0 {
             begin(w, c, name);
@@ -86,22 +86,22 @@ fn until(name: &'static str, limit: f64, mut done: impl FnMut(&mut World, &mut C
 }
 
 /// Where `owner`'s walker is drawn, in the frame the ship is drawn in (what a player sees).
-fn drawn_local(w: &mut World, owner: u32) -> Option<DVec3> {
+pub(super) fn drawn_local(w: &mut World, owner: u32) -> Option<DVec3> {
     let e = ship_e(w);
     let walker = w.query::<(&RemoteWalker, &Transform)>().iter(w).find(|(r, _)| r.owner == owner).map(|(_, t)| *t)?;
     let ship = w.get::<Transform>(e)?;
     Some((ship.rotation.inverse() * (walker.translation - ship.translation)).as_dvec3())
 }
 
-fn world_of(w: &mut World, owner: u32) -> Option<DVec3> {
+pub(super) fn world_of(w: &mut World, owner: u32) -> Option<DVec3> {
     w.query::<(&RemoteWalker, &WorldPose)>().iter(w).find(|(r, _)| r.owner == owner).map(|(_, p)| p.pos)
 }
 
-fn horizontal(a: DVec3, b: DVec3) -> f64 {
+pub(super) fn horizontal(a: DVec3, b: DVec3) -> f64 {
     DVec2::new(a.x - b.x, a.z - b.z).length()
 }
 
-fn ship_agl(w: &mut World) -> f64 {
+pub(super) fn ship_agl(w: &mut World) -> f64 {
     let o = ship_frame_of(w).origin;
     planet(w).above_ground(o)
 }
@@ -112,7 +112,7 @@ fn ship_rate(w: &mut World) -> f64 {
 }
 
 /// Turn the view onto a ship-frame point.
-fn look_at_local(w: &mut World, at: DVec3) {
+pub(super) fn look_at_local(w: &mut World, at: DVec3) {
     let f = ship_frame_of(w);
     let target = f.to_world(at);
     face_towards(w, target);
@@ -358,7 +358,7 @@ fn fly_home() -> Step {
     })
 }
 
-fn ramp_foot_at(w: &World, out: f64) -> DVec3 {
+pub(super) fn ramp_foot_at(w: &World, out: f64) -> DVec3 {
     let h = w.resource::<StarterShip>().geo.anchor("ramp_hinge");
     h.at + h.forward * (h.size.y + out) - DVec3::Y * h.at.y
 }
@@ -544,7 +544,7 @@ pub(super) fn guest_steps(s: &mut Vec<Step>, out_dir: &std::path::Path, windowed
 }
 
 /// The apron case `name` as this process has it, and its network id.
-fn apron_case(w: &mut World, name: &str) -> Option<(Entity, u32)> {
+pub(super) fn apron_case(w: &mut World, name: &str) -> Option<(Entity, u32)> {
     w.query::<(Entity, &ApronCase, &CrateId)>().iter(w).find(|(_, t, _)| t.0 == name).map(|(e, _, id)| (e, id.0))
 }
 
@@ -554,7 +554,7 @@ fn holder(w: &mut World, name: &str) -> Option<u32> {
     w.query::<&CrateId>().iter(w).find(|i| i.0 == id).and_then(|i| w.resource::<CrateNet>().book.holder(i.0))
 }
 
-fn secured(w: &mut World, name: &str) -> bool {
+pub(super) fn secured(w: &mut World, name: &str) -> bool {
     apron_case(w, name).is_some_and(|(e, _)| w.get::<Secured>(e).is_some())
 }
 
@@ -664,6 +664,11 @@ pub(super) fn delivery_host_steps(s: &mut Vec<Step>) {
 fn guest_load(s: &mut Vec<Step>, name: &'static str, spot: &'static str) {
     s.push(delivery::walk_ship("carry: to the ramp foot", delivery::ramp_foot, 0.6, 25.0));
     s.push(delivery::walk_ship("carry: up the ramp into the bay", |w| anchor(w, "cargo_bay") + DVec3::Z * 3.0, 0.6, 25.0));
+    guest_secure(s, name, spot);
+}
+
+/// The second half of `guest_load`: from in the bay, to the spot, set down and secure.
+pub(super) fn guest_secure(s: &mut Vec<Step>, name: &'static str, spot: &'static str) {
     s.push(delivery::walk_ship("carry: to the spot", move |w| delivery::approach(w, spot), 0.3, 20.0));
     s.push(Box::new(move |w, _| {
         let r = delivery::rails(w);

@@ -1482,6 +1482,11 @@ impl EngineRoom {
         &self.start
     }
 
+    /// New start-up values; the stage and the trap's charge stay.
+    pub fn set_startup(&mut self, t: crate::startup::StartupTuning) {
+        self.start.set_tuning(t);
+    }
+
     pub fn stand(&self) -> &Stand {
         &self.stand
     }

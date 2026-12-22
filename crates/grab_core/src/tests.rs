@@ -799,28 +799,43 @@ mod cabin {
     }
 
     #[test]
+    fn stress_runs_from_zero_to_one_at_the_cap_and_stays_finite() {
+        let f = field();
+        assert_eq!(f.stress(DVec3::new(f.sideways.threshold, 0.0, 0.0)), 0.0);
+        assert_eq!(f.stress(DVec3::new(0.0, -1e6, 0.0)), 1.0);
+        let half = f.sideways.threshold + 0.5 * f.sideways.cap / f.sideways.slope;
+        assert!((f.stress(DVec3::new(0.0, 0.0, half)) - 0.5).abs() < 1e-9);
+        for bad in [f64::NAN, f64::INFINITY] {
+            assert_eq!(f.stress(DVec3::new(bad, 0.0, 0.0)), 0.0);
+        }
+    }
+
+    #[test]
     fn one_bounded_jolt_per_touchdown() {
         let f = field();
         let fly = |t: &mut Touchdown, secs: f64, sink: f64| {
             for _ in 0..(secs / DT) as usize {
-                assert_eq!(t.step(&f, false, sink, DT), 0.0);
+                assert_eq!(t.step(&f, false, sink, DT), None);
             }
         };
         let mut t = Touchdown::default();
         // Starts on the ground: no landing.
-        assert_eq!(t.step(&f, true, 20.0, DT), 0.0);
+        assert_eq!(t.step(&f, true, 20.0, DT), None);
         fly(&mut t, 2.0, 100.0);
         // The hit slowed the ship before the contact flag came.
-        assert_eq!(t.step(&f, false, 100.0, DT), 0.0);
-        assert_eq!(t.step(&f, true, 0.0, DT), f.jolt.max_speed);
+        assert_eq!(t.step(&f, false, 100.0, DT), None);
+        let sink = t.step(&f, true, 0.0, DT).expect("a touchdown");
+        assert_eq!((sink, f.jolt_speed(sink)), (100.0, f.jolt.max_speed));
         // Flicker on the feet.
         for i in 0..600 {
-            assert_eq!(t.step(&f, i % 7 != 0, 50.0, DT), 0.0, "tick {i}");
+            assert_eq!(t.step(&f, i % 7 != 0, 50.0, DT), None, "tick {i}");
         }
         fly(&mut t, 2.0, 0.3);
-        assert_eq!(t.step(&f, true, 0.3, DT), 0.0, "soft landing");
+        assert_eq!(t.step(&f, true, 0.3, DT), Some(0.3), "a soft landing is one too");
+        assert_eq!(f.jolt_speed(0.3), 0.0);
         fly(&mut t, 2.0, f.jolt.free_sink + 1.0);
-        assert!((t.step(&f, true, 0.0, DT) - f.jolt.gain).abs() < 1e-9);
+        let sink = t.step(&f, true, 0.0, DT).expect("a touchdown");
+        assert!((f.jolt_speed(sink) - f.jolt.gain).abs() < 1e-9);
     }
 
     #[test]
@@ -835,6 +850,17 @@ mod cabin {
             step(&mut b, &room, field().through(noise));
             assert!(b.vel == DVec3::ZERO && b.pos == start, "tick {i}: {} {}", b.pos, b.vel);
         }
+    }
+
+    #[test]
+    fn a_sliding_case_moves_along_the_deck_only() {
+        let room = Room { walls: None };
+        let mut b = resting(&room);
+        for i in 0..120 {
+            step(&mut b, &room, DVec3::X * 10.0);
+            assert!(b.moving_vel().y.abs() < 0.5, "tick {i}: {}", b.moving_vel());
+        }
+        assert!(b.pos.x > 1.0, "it slid: {}", b.pos);
     }
 
     #[test]
@@ -893,4 +919,13 @@ mod cabin {
         assert_eq!(hits.len(), 1, "{hits:?}");
         assert!(hits[0].1 > 1.5 && hits[0].2 > 1.5, "{hits:?}");
     }
+}
+
+#[test]
+fn case_look_follows_the_condition() {
+    let look = cfg().look;
+    assert_eq!([1.0, look.battered_below, look.wrecked_below].map(|c| look.state(c)), [CaseState::Intact, CaseState::Intact, CaseState::Battered]);
+    assert_eq!([look.battered_below - 1e-9, look.wrecked_below - 1e-9, 0.0].map(|c| look.state(c)), [CaseState::Battered, CaseState::Wrecked, CaseState::Wrecked]);
+    // The hardest single hit on a new fragile case shows.
+    assert_ne!(look.state(1.0 - cfg().fragile.max_loss_per_hit), CaseState::Intact);
 }

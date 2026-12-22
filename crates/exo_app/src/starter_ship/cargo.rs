@@ -44,7 +44,7 @@ pub fn cargo_hull(geo: &Geometry) -> CargoHull {
     let (w, len) = (h.size.x, h.size.y);
     // The stern ramp runs aft (+z, README); the box starts 1 m inside the bay as the Kackfass-1's did.
     let foot_z = h.at.z + len * drop.cos();
-    CargoHull { ramp_min: DVec3::new(h.at.x - w * 0.5, -1.5, h.at.z - 1.0), ramp_max: DVec3::new(h.at.x + w * 0.5, h.at.y + 2.3, foot_z), stern_z: h.at.z }
+    CargoHull { ramp_min: DVec3::new(h.at.x - w * 0.5, -1.5, h.at.z - 1.0), ramp_max: DVec3::new(h.at.x + w * 0.5, h.at.y + 2.3, foot_z), stern_z: h.at.z, hold: geo.anchor("cargo_bay").at }
 }
 
 fn setup(mut commands: Commands, trial: Res<StarterShip>, table: Res<Crates>, tuning: Res<crate::tuning::Tuning>, crates: Query<(Entity, &Crate)>) {
@@ -91,7 +91,7 @@ const LAMP_AT: Vec3 = Vec3::new(-0.79, 1.03, 0.0);
 pub fn window_plugin(app: &mut App) {
     // The case models and the damaged swap (the Home Run trial registers them for itself).
     crate::home_run::cases::window_plugin(app);
-    app.add_systems(Update, (mount_rails, drive_rail_latches, rail_sounds, scale_case_models).in_set(crate::phases::Frame::Sync));
+    app.add_systems(Update, (mount_rails, drive_rail_latches, rail_sounds.run_if(not(resource_exists::<super::sound::ShipAudio>)), scale_case_models).in_set(crate::phases::Frame::Sync));
 }
 
 fn mount_rails(mut commands: Commands, assets: Res<AssetServer>, ships: Query<(Entity, &ShipRails), Added<ShipRails>>, mut meshes: ResMut<Assets<Mesh>>, mut materials: ResMut<Assets<StandardMaterial>>) {

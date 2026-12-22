@@ -228,6 +228,7 @@ fn touch_down(name: &'static str, piloted: bool) -> Step {
             c.v.insert("touch_v", f64::NAN);
             c.v.remove("touch_t");
             c.v.remove("contact_t");
+            c.p.remove("still_from");
             if piloted {
                 keys(w, &[KeyCode::ControlLeft], true);
             } else {
@@ -252,15 +253,22 @@ fn touch_down(name: &'static str, piloted: bool) -> Step {
         if contact && !c.v.contains_key("touch_t") {
             c.v.insert("touch_t", c.t);
         }
-        // Settled: 3 s after the first touch (the ground rules' settle takes 0.3 s; the resting hold
-        // may jitter the velocity by a few cm/s, so the end is timed, the rest checked after).
-        let settled = c.v.get("touch_t").is_some_and(|t| c.t - t > 3.0);
+        // Settled: 3 s after the first touch (the ground rules' settle takes 0.3 s). Still is how far
+        // it moves over the last half second: a single tick's velocity carries contact noise, up to
+        // 0.13 m/s on a ship that stands still (#397).
+        let since = c.v.get("touch_t").map_or(0.0, |t| c.t - t);
+        let here = ship_frame_of(w).origin;
+        if since > 2.5 && !c.p.contains_key("still_from") {
+            c.p.insert("still_from", here);
+        }
+        let settled = since > 3.0;
         if settled || c.t > 40.0 {
             keys(w, &[KeyCode::ControlLeft], false);
             with_ship(w, |s| s.test_input.thrust = DVec3::ZERO);
+            let moved = c.p.get("still_from").map_or(f64::NAN, |p| p.distance(here));
             let (agl, tilt, tv) = (support_agl(w), tilt_deg(w), c.v["touch_v"]);
             end(w, c, format!("{:.1} s, now {v:.3} m/s, touchdown at {tv:.2} m/s, support {agl:.3} m above ground, tilt {tilt:.2} deg, grounded {grounded}", c.t));
-            check(c, grounded && v < 0.1 && agl.abs() < 0.08 && tilt < 2.0 && tv.is_finite() && tv < 6.0, format!("{name}: rests on its feet (grounded {grounded}, support {agl:.3} m, tilt {tilt:.2} deg, touchdown {tv:.2} m/s)"));
+            check(c, grounded && moved < 0.02 && agl.abs() < 0.08 && tilt < 2.0 && tv.is_finite() && tv < 6.0, format!("{name}: rests on its feet (grounded {grounded}, moved {:.1} mm in 0.5 s, support {agl:.3} m, tilt {tilt:.2} deg, touchdown {tv:.2} m/s)", moved * 1e3));
             return true;
         }
         false

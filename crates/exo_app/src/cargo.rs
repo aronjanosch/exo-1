@@ -5,15 +5,16 @@
 //! too (the drive sets the ship pose at up to 1e6 m/s).
 use crate::env::PlanetRes;
 use crate::ring::Ring;
-use crate::ship::{in_cabin, CabinShape, Ship};
+use crate::ship::{in_cabin, CabinShape, RemoteShip, Ship};
 use crate::walker::{cabin_frame, cabin_gravity, up_from, CabinFloor};
 use crate::Layer;
 use avian3d::character_controller::move_and_slide::DepenetrationConfig;
 use avian3d::prelude::*;
 use bevy::math::{DQuat, DVec3};
 use bevy::prelude::*;
+use crate::cargo_motion::{HullStress, ShipMotion, ShipTouchdown};
 use crate::restraint::{CaseLook, Fragile, Impacts, Secured, Sturdy};
-use grab_core::cabin_field::{felt, Touchdown};
+use grab_core::cabin_field::Touchdown;
 use grab_core::{BoxWorld, CrateBody, CrateSize, CrateTable};
 use walker_core::{Frame, Hit};
 
@@ -30,6 +31,7 @@ pub fn plugin(app: &mut App) {
     app.add_systems(FixedUpdate, crate_watch.run_if(resource_exists::<CrateWatch>).after(budget_step).in_set(crate::phases::Fx::Cargo));
     app.add_systems(FixedLast, record_crate_interp);
     crate::restraint::plugin(app);
+    crate::cargo_motion::plugin(app);
 }
 
 pub const CRATES: &str = include_str!("../../../content/cargo/crates.json");
@@ -158,6 +160,8 @@ pub struct CargoHull {
     pub ramp_max: DVec3,
     /// In flight a loose crate does not slide aft past this z (the hinge line).
     pub stern_z: f64,
+    /// The middle of the hold: where `HullStress` is felt.
+    pub hold: DVec3,
 }
 
 pub fn cabin_floor_pos(table: &CrateTable, size: &str, x: f64, z: f64) -> DVec3 {
@@ -330,12 +334,17 @@ pub fn crate_step(
     grab: Res<crate::grab::Grab>,
     mut crates: Query<(Entity, &mut Crate, Option<&mut Fragile>, Has<Sturdy>, Has<Secured>), (Without<crate::avian_crates::AvianCrate>, Without<crate::items_net::LooseView>)>,
     mut impacts: Impacts,
-    ships: Query<(Entity, &Ship, &Position, &Rotation, &LinearVelocity, &AngularVelocity, &CenterOfMass, Option<&CabinShape>, Option<&CargoHull>)>,
+    ships: Query<(Entity, &Ship, &Position, &Rotation, &LinearVelocity, &AngularVelocity, &CenterOfMass, Option<&CabinShape>, Option<&CargoHull>, Has<RemoteShip>)>,
+    (mut stress, mut motion, mut touchdowns): (ResMut<HullStress>, ResMut<ShipMotion>, MessageWriter<ShipTouchdown>),
     floors: Query<(&ChildOf, &Position, &Rotation, &ColliderTransform), With<CabinFloor>>,
 ) {
     let dt = time.delta_secs_f64();
     let cfg = &tuning.grab;
-    let Some((ship_e, ship, sp, sr, sv, sw, com, shape, hull)) = ships.iter().next() else { return };
+    let Some((ship_e, ship, sp, sr, sv, sw, com, shape, hull, remote)) = ships.iter().next() else {
+        stress.0 = 0.0;
+        *motion = ShipMotion::default();
+        return;
+    };
     // The box clamp and the plates assume the Kackfass-1 cabin; another hull's colliders hold its crates.
     let old_cabin = shape.is_none() && hull.is_none();
     let stern_z = hull.map_or(4.0, |h| h.stern_z);
@@ -358,16 +367,26 @@ pub fn crate_step(
     let (accel, omega, alpha, com) = (to_ship * accel, to_ship * sw.0, to_ship * alpha, com.0.as_dvec3());
     // The trial ship stays a dynamic body on its landing feet after touchdown (#367): its velocity
     // jitters by contact noise, and that noise as an "acceleration" shoved held
-    // cases out of the hands and loose ones across the deck. A grounded trial ship is at rest.
+    // cases out of the hands and loose ones across the deck. A grounded ship is at rest.
     // `grounded` flickers on the feet, so the last contact counts for half a second.
     let now = time.elapsed_secs_f64();
     if ship.grounded {
         *last_grounded = Some(now);
     }
-    let resting = hull.is_some() && last_grounded.is_some_and(|t| now - t < 0.5);
+    let resting = held || ship.parked || last_grounded.is_some_and(|t| now - t < 0.5);
     // The touchdown itself reaches loose cargo as one bounded jolt, not through the noisy
     // accelerations. A parked ship is static and reports no contact, yet stands on the ground.
-    let jolt = if held { 0.0 } else { touchdown.step(&tuning.cabin_field, ship.grounded || ship.parked, -sv.0.dot(planet.up(sp.0)), dt) };
+    let landing = if held { None } else { touchdown.step(&tuning.cabin_field, ship.grounded || ship.parked, -sv.0.dot(planet.up(sp.0)), dt) };
+    let jolt = landing.map_or(0.0, |sink| tuning.cabin_field.jolt_speed(sink));
+    *motion = ShipMotion { accel, omega, alpha, com, resting };
+    // Another process's ship: its stress and touchdowns come from that process.
+    if !remote {
+        let middle = hull.map_or(DVec3::new(0.0, 0.8, 0.5 * (CABIN_FRONT + 4.0)), |h| h.hold);
+        stress.0 = tuning.cabin_field.stress(motion.felt_at(middle)) as f32;
+        if let Some(sink) = landing {
+            touchdowns.write(ShipTouchdown { ship: ship_e, sink });
+        }
+    }
     let filter = SpatialQueryFilter::from_mask([Layer::World, Layer::Ship, Layer::Ramp]);
     grid.plates.iter_mut().for_each(|p| *p = Plate::Idle);
     let mut on_plates: Vec<(CrateBody, Plate)> = Vec::new();
@@ -396,11 +415,7 @@ pub fn crate_step(
             }
         }
         let cargo = c.ship.is_some() && !c.item;
-        let field = if cargo && !resting {
-            tuning.cabin_field.through(felt(accel, omega, alpha, c.body.pos - com))
-        } else {
-            DVec3::ZERO
-        };
+        let field = if cargo { tuning.cabin_field.through(motion.felt_at(c.body.pos)) } else { DVec3::ZERO };
         // Hands take the jolt for a case they hold.
         if cargo && jolt > 0.0 && push == DVec3::ZERO && grab.held.is_none_or(|h| h.crate_e != e) {
             c.body.vel += c.body.up * jolt;

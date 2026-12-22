@@ -9,11 +9,11 @@ use exo_app::{build_app, Options};
 use std::path::Path;
 use std::time::{Duration, Instant};
 
-fn app(name: &str, args: &[(&str, String)], out: &Path) -> bevy::app::App {
+pub(crate) fn app(name: &str, args: &[(&str, String)], out: &Path) -> bevy::app::App {
     let args: Vec<(String, String)> = args.iter().map(|(k, v)| (k.to_string(), v.clone())).collect();
     let mut net = NetConfig::parse(&args).expect("net");
     net.headless = true;
-    let o = Options { scenario: Some(name.into()), trial: Some("starter_ship".into()), delivery: name.starts_with("starter_ship_crew_delivery"), headless: true, net: Some(net), out_dir: out.to_path_buf(), ..Default::default() };
+    let o = Options { scenario: Some(name.into()), trial: Some("starter_ship".into()), delivery: name.starts_with("starter_ship_crew_delivery"), cold_start: name.starts_with("starter_ship_crew_reactor"), headless: true, net: Some(net), out_dir: out.to_path_buf(), ..Default::default() };
     let mut app = build_app(&o);
     app.finish();
     app.cleanup();
@@ -45,7 +45,7 @@ fn stats(mut v: Vec<f64>) -> (f64, f64, f64, usize) {
 
 /// Both scripts to their end, paced to real tick time: the network runs on the wall clock and each
 /// update is 1/60 s of game time, so speeds and playout match. A slower step just goes on.
-fn run(host: &mut bevy::app::App, guest: &mut bevy::app::App, limit_s: u64) {
+pub(crate) fn run(host: &mut bevy::app::App, guest: &mut bevy::app::App, limit_s: u64) {
     let t0 = Instant::now();
     let done = |a: &bevy::app::App| a.world().resource::<Script>().done;
     let mut next = Instant::now();
@@ -77,6 +77,16 @@ fn starter_ship_crew_two_instances_deliver_the_order_once() {
     assert_eq!(line(&host), line(&guest));
     let (h, g) = (host.world().resource::<Flow>(), guest.world().resource::<Flow>());
     assert_eq!((h.receiver(), h.dispatch(), &h.desk), (g.receiver(), g.dispatch(), &g.desk));
+}
+
+/// #394: the guest starts the dark ship by hand, STOPs it in flight and brings it back.
+#[test]
+fn starter_ship_crew_two_instances_start_stop_and_restart_the_reactor() {
+    let port = (22000 + std::process::id() % 400).to_string();
+    let (h_dir, g_dir) = (common::out_dir("starter-crew-reactor-host"), common::out_dir("starter-crew-reactor-guest"));
+    let mut host = app("starter_ship_crew_reactor_host", &[("--net-host", String::new()), ("--port", port.clone())], &h_dir);
+    let mut guest = app("starter_ship_crew_reactor_guest", &[("--net-connect", format!("127.0.0.1:{port}")), ("--slot", "2".into())], &g_dir);
+    run(&mut host, &mut guest, 600);
 }
 
 #[test]

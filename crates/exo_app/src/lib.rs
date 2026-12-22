@@ -3,6 +3,7 @@ pub mod audio;
 pub mod audio_slice;
 pub mod avian_crates;
 pub mod cargo;
+pub mod cargo_motion;
 pub mod controls;
 pub mod controls_kit;
 pub mod crew_hud;
@@ -148,6 +149,8 @@ pub struct Options {
     pub handling: starter_ship::handling::Handling,
     /// `--delivery`: the starter-ship trial's opt-in delivery variant (#384).
     pub delivery: bool,
+    /// `--cold-start`: the starter-ship trial's reactor is off at the start (#394).
+    pub cold_start: bool,
 }
 
 impl Default for Options {
@@ -190,6 +193,7 @@ impl Default for Options {
             airborne: false,
             handling: Default::default(),
             delivery: false,
+            cold_start: false,
         }
     }
 }
@@ -249,6 +253,7 @@ impl Options {
                 "--airborne" => o.airborne = true,
                 "--handling" => o.handling = starter_ship::handling::Handling::parse(v).unwrap_or_else(|| panic!("--handling: stock or freighter, not '{v}'")),
                 "--delivery" => o.delivery = true,
+                "--cold-start" => o.cold_start = true,
                 "--perf-baseline" => o.perf.get_or_insert_default().baseline = PathBuf::from(v),
                 "--perf-save-baseline" => o.perf.get_or_insert_default().save_baseline = true,
                 "--perf-tolerance" => o.perf.get_or_insert_default().tolerance = v.parse().expect("perf-tolerance"),
@@ -279,6 +284,11 @@ impl Options {
         o.delivery |= o.scenario.as_deref().is_some_and(|n| n.starts_with("starter_ship_delivery") || n.starts_with("starter_ship_crew_delivery"));
         if o.delivery && o.trial.as_deref() != Some(starter_ship::TRIAL) {
             panic!("--delivery: only with --trial={}", starter_ship::TRIAL);
+        }
+        o.airborne |= o.scenario.as_deref() == Some("starter_ship_reactor_fall");
+        o.cold_start |= o.scenario.as_deref().is_some_and(|n| n.starts_with("starter_ship_crew_reactor"));
+        if o.cold_start && o.trial.as_deref() != Some(starter_ship::TRIAL) {
+            panic!("--cold-start: only with --trial={}", starter_ship::TRIAL);
         }
         if o.airborne && o.trial.as_deref() != Some(starter_ship::TRIAL) {
             panic!("--airborne: only with --trial={}", starter_ship::TRIAL);
@@ -540,7 +550,7 @@ pub fn build_app(o: &Options) -> App {
     let starter = o.trial.as_deref() == Some(starter_ship::TRIAL);
     if starter {
         app.insert_resource(o.handling);
-        app.add_plugins(starter_ship::StarterShipPlugin { airborne: o.airborne, heading_deg: starter_ship::scenario_heading(o.scenario.as_deref()), delivery: o.delivery });
+        app.add_plugins(starter_ship::StarterShipPlugin { airborne: o.airborne, heading_deg: starter_ship::scenario_heading(o.scenario.as_deref()), delivery: o.delivery, cold_start: o.cold_start });
     }
     if let Some(ls_mode) = o.living_ship_active() {
         let src = if o.scenario.is_some() {

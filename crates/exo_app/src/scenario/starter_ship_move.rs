@@ -214,7 +214,8 @@ fn walk(name: &'static str, wps: Vec<(&'static str, Wp, f64)>, log: &Log) -> Ste
             if i < wps.len() {
                 let f = ship_frame_of(w);
                 let t = (wps[i].1)(w);
-                face_towards(w, f.to_world(t + DVec3::Y * 1.0));
+                let head = super::starter_ship::round_the_shaft(w, t);
+                face_towards(w, f.to_world(head + DVec3::Y * 1.0));
             } else {
                 released = c.t;
             }

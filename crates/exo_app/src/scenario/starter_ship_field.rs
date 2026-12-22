@@ -15,11 +15,13 @@
 //! ground and `hard_landing` touches down at about 1 m/s.
 //!
 //! Each manoeuvre is measured over a fixed number of ticks, so its rows do not depend on when a
-//! case comes to rest.
+//! case comes to rest. The last columns count the case's slide starts and ends (`CaseSlide`).
 use super::starter_ship_rails::{cases, deck_pose, f_at, floor_y, reset, spawn, spot_of, to_seat, MEDIUM_AT, SMALL_AT};
 use super::warp::teleport_ship;
 use super::*;
+use bevy::ecs::message::{MessageCursor, Messages};
 use crate::cargo::{CargoStats, Crate, Crates};
+use crate::cargo_motion::{CaseSlide, SlidePhase, SlidingCases};
 use crate::restraint::{CaseKind, Fragile, Secured};
 use flight_core::GroundRules;
 use grab_core::fragility::ImpactMeter;
@@ -137,6 +139,8 @@ struct CaseRow {
     felt: f64,
     felt_side: f64,
     felt_vert: f64,
+    slide_starts: u32,
+    slide_ends: u32,
 }
 
 #[derive(Clone, Copy, Default)]
@@ -179,6 +183,7 @@ struct Cur {
     stops0: u64,
     agl_top: f64,
     done_thrust: bool,
+    slides: MessageCursor<CaseSlide>,
 }
 
 #[derive(Resource, Default)]
@@ -203,7 +208,7 @@ fn place_ship(w: &mut World, height: Option<f64>) {
 }
 
 /// Direct: a loose case back to its start pose; every case with full condition and a new meter.
-fn fresh_cases(w: &mut World, c: &Ctx, at: Option<[(f64, f64, f64); 2]>) {
+pub(super) fn fresh_cases(w: &mut World, c: &Ctx, at: Option<[(f64, f64, f64); 2]>) {
     let ship = ship_e(w);
     let profile = w.resource::<crate::tuning::Tuning>().grab.fragile;
     for (k, e) in cases(c).into_iter().enumerate() {
@@ -344,6 +349,15 @@ fn sample(w: &mut World, c: &Ctx, man: Man, cur: &mut Cur) {
     cur.grounded0 = grounded;
     cur.agl_top = cur.agl_top.max(planet(w).above_ground(f.origin));
     let com_w = f.to_world(com);
+    let slides: Vec<CaseSlide> = cur.slides.read(w.resource::<Messages<CaseSlide>>()).copied().collect();
+    // What is buffered at the first tick is from before the manoeuvre.
+    if k > 0 {
+        for (i, ent) in cases(c).into_iter().enumerate() {
+            let count = |p: SlidePhase| slides.iter().filter(|s| s.case == ent && s.phase == p).count() as u32;
+            cur.cases[i].slide_starts += count(SlidePhase::Start);
+            cur.cases[i].slide_ends += count(SlidePhase::End);
+        }
+    }
     for (i, ent) in cases(c).into_iter().enumerate() {
         let b = body(w, ent);
         let r = &mut cur.cases[i];
@@ -408,6 +422,7 @@ fn measure(run: &'static str, man: Man, places: [&'static str; 2]) -> Step {
                 stops0,
                 agl_top: 0.0,
                 done_thrust: false,
+                slides: MessageCursor::default(),
             });
         }
         let mut cur = w.resource_mut::<Field>().cur.take().unwrap();
@@ -457,6 +472,12 @@ fn finish(w: &mut World, c: &mut Ctx, run: &'static str, man: Man, places: [&'st
         Man::Hardest => (s.boosted && s.acc_side > 10.0 && s.angvel > 1.0, format!("boost {}, sideways {:.1} m/s2, roll {:.2} rad/s", s.boosted, s.acc_side, s.angvel)),
     };
     check(c, ok, format!("{n}: the manoeuvre happened ({what})"));
+    let events = cur.cases.map(|r| (r.slide_starts, r.slide_ends));
+    if matches!(man, Man::Takeoff | Man::Cruise | Man::WideTurn | Man::SoftLanding) {
+        check(c, events.iter().all(|e| e.0 == 0), format!("{n}: no slide starts (starts, ends per case {events:?})"));
+    }
+    let still_sliding = w.resource::<SlidingCases>().0.len();
+    check(c, still_sliding == 0, format!("{n}: no case left sliding ({still_sliding}; starts, ends {events:?})"));
     let mut f = w.resource_mut::<Field>();
     for (i, case) in SIZES.into_iter().enumerate() {
         f.rows.push(Row { run, man, case, place: places[i], c: cur.cases[i], s });
@@ -513,13 +534,13 @@ fn opt(x: Option<f64>) -> String {
 }
 
 fn csv(rows: &[Row]) -> String {
-    let mut out = String::from("run,manoeuvre,case,place,moved_max_mm,moved_end_mm,impact_max_mps,hits,condition_lost,t_move_s,t_impact_s,t_loss_s,left_hull,nonfinite,asleep_end,felt_mps2,felt_side_mps2,felt_vert_mps2,ship_speed_start_mps,ship_speed_max_mps,ship_acc_side_mps2,ship_acc_vert_mps2,ship_angvel_radps,ship_angacc_radps2,ship_sink_mps,ship_jolt_mps2,field_stops\n");
+    let mut out = String::from("run,manoeuvre,case,place,moved_max_mm,moved_end_mm,impact_max_mps,hits,condition_lost,t_move_s,t_impact_s,t_loss_s,left_hull,nonfinite,asleep_end,felt_mps2,felt_side_mps2,felt_vert_mps2,ship_speed_start_mps,ship_speed_max_mps,ship_acc_side_mps2,ship_acc_vert_mps2,ship_angvel_radps,ship_angacc_radps2,ship_sink_mps,ship_jolt_mps2,field_stops,slide_starts,slide_ends\n");
     for r in rows {
         let (c, s) = (&r.c, &r.s);
         let _ = writeln!(
             out,
-            "{},{},{},{},{:.1},{:.1},{:.3},{},{:.4},{},{},{},{},{},{},{:.2},{:.2},{:.2},{:.2},{:.2},{:.2},{:.2},{:.3},{:.2},{},{},{}",
-            r.run, r.man.name(), r.case, r.place, c.moved_max * 1e3, c.moved_end * 1e3, c.impact, c.hits, c.lost, opt(c.t_move), opt(c.t_impact), opt(c.t_loss), c.left as u8, c.nonfinite as u8, c.asleep_end as u8, c.felt, c.felt_side, c.felt_vert, s.speed_start, s.speed_max, s.acc_side, s.acc_vert, s.angvel, s.angacc, opt(s.sink), opt(s.jolt), s.field_stops
+            "{},{},{},{},{:.1},{:.1},{:.3},{},{:.4},{},{},{},{},{},{},{:.2},{:.2},{:.2},{:.2},{:.2},{:.2},{:.2},{:.3},{:.2},{},{},{},{},{}",
+            r.run, r.man.name(), r.case, r.place, c.moved_max * 1e3, c.moved_end * 1e3, c.impact, c.hits, c.lost, opt(c.t_move), opt(c.t_impact), opt(c.t_loss), c.left as u8, c.nonfinite as u8, c.asleep_end as u8, c.felt, c.felt_side, c.felt_vert, s.speed_start, s.speed_max, s.acc_side, s.acc_vert, s.angvel, s.angacc, opt(s.sink), opt(s.jolt), s.field_stops, c.slide_starts, c.slide_ends
         );
     }
     out

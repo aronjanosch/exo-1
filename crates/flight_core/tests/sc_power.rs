@@ -262,3 +262,41 @@ fn non_finite_and_out_of_range_fractions() {
     let (dv, u) = tick(&mut s, &mut coasting(DVec3::new(0.0, 0.0, -50.0)), &brake(), &Space::default());
     assert!(dv.is_finite() && u.is_finite());
 }
+
+/// Height lost in `secs` at `f` of the power, from level flight at `speed` with `thrust` held.
+fn drop_at(f: f64, lift_first: bool, speed: f64, thrust: DVec3, secs: f64) -> f64 {
+    let env = Air { density: 0.0, ..Air::default() };
+    let (mut s, mut b) = (ship(), body_at(DVec3::ZERO));
+    b.lin_vel = DVec3::new(0.0, 0.0, -speed);
+    s.set_power(f);
+    s.set_lift_first(lift_first);
+    for _ in 0..(secs / DT).round() as usize {
+        tick(&mut s, &mut b, &FlightInput { thrust, piloted: true, ..FlightInput::default() }, &env);
+    }
+    -b.pos.y
+}
+
+#[test]
+fn on_batteries_the_lift_comes_first_whatever_the_pilot_holds() {
+    // Enough to carry the weight and a little more.
+    let g = 9.81;
+    let f = 1.05 * g / ship().thrust_box(1.0, 0.0).up;
+    for speed in [0.0, 60.0] {
+        for thrust in [DVec3::ZERO, DVec3::Y, DVec3::NEG_Z, DVec3::X] {
+            let (first, plain) = (drop_at(f, true, speed, thrust, 6.0), drop_at(f, false, speed, thrust, 6.0));
+            println!("{speed} m/s, {thrust}: {first:.1} m lost, {plain:.1} m without");
+            // The spool from rest costs a few metres; a free fall would be 176 m.
+            assert!(first < 8.0 && first < plain, "{speed} m/s, {thrust}: lost {first:.1} m, {plain:.1} m without");
+        }
+    }
+    // Too little to carry it: it falls, however hard the pilot pulls.
+    assert!(drop_at(0.8 * f, true, 0.0, DVec3::Y, 6.0) > 20.0);
+}
+
+#[test]
+fn with_full_power_the_lift_rule_changes_no_bit() {
+    let env = Air::default();
+    let (mut a, mut b) = (ship(), ship());
+    b.set_lift_first(true);
+    assert_eq!(fold(&mut a, &env, Some(1.0)), fold(&mut b, &env, Some(1.0)));
+}

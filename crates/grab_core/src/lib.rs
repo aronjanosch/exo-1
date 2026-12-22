@@ -9,6 +9,7 @@ pub mod holders;
 pub mod fragility;
 pub mod rails;
 pub mod restraint;
+pub mod slide;
 
 use glam::{DMat3, DQuat, DVec3};
 use serde::Deserialize;
@@ -139,6 +140,8 @@ pub struct GrabConfig {
     pub impact_loss_per_speed: f64,
     /// Loose fragile cases: impact meter on the speed relative to the contact surface.
     pub fragile: fragility::FragileProfile,
+    /// From which condition a case looks damaged.
+    pub look: CaseLookBands,
 }
 
 fn tool_on() -> bool {
@@ -155,7 +158,37 @@ impl GrabConfig {
             return Err("grab.json: impact_safe_speed and impact_loss_per_speed must not be negative".into());
         }
         c.fragile.validate().map_err(|e| format!("grab.json: fragile: {e}"))?;
+        if !(0.0 < c.look.wrecked_below && c.look.wrecked_below < c.look.battered_below && c.look.battered_below <= 1.0) {
+            return Err("grab.json: look: 0 < wrecked_below < battered_below <= 1".into());
+        }
         Ok(c)
+    }
+}
+
+#[derive(Deserialize, Copy, Clone, Debug, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct CaseLookBands {
+    pub battered_below: f64,
+    pub wrecked_below: f64,
+}
+
+/// How a case looks by its condition (#392).
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub enum CaseState {
+    Intact,
+    Battered,
+    Wrecked,
+}
+
+impl CaseLookBands {
+    pub fn state(&self, condition: f64) -> CaseState {
+        if condition < self.wrecked_below {
+            CaseState::Wrecked
+        } else if condition < self.battered_below {
+            CaseState::Battered
+        } else {
+            CaseState::Intact
+        }
     }
 }
 
@@ -344,6 +377,17 @@ impl CrateBody {
         }
         let f = f.normalize();
         DQuat::from_mat3(&DMat3::from_cols(f.cross(up), up, -f))
+    }
+
+    /// The velocity it moves with. On a floor, `vel` keeps gathering speed into it while the
+    /// crate slides (it does not move that way), so that part is left out.
+    pub fn moving_vel(&self) -> DVec3 {
+        let into = -self.vel.dot(self.floor_normal);
+        if self.grounded && into > 0.0 {
+            self.vel + self.floor_normal * into
+        } else {
+            self.vel
+        }
     }
 
     pub fn wake(&mut self) {

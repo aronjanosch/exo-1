@@ -16,6 +16,7 @@ pub mod landing_aid;
 pub mod mechanisms;
 pub mod shared;
 pub mod support;
+pub mod terrain_table;
 
 use crate::cargo::{crate_bundle, Crates};
 use crate::env::PlanetRes;
@@ -71,6 +72,7 @@ impl Plugin for StarterShipPlugin {
         app.add_systems(Startup, (spawn, enter_trial));
         app.add_plugins(helm::plugin);
         app.add_plugins(landing_aid::plugin);
+        app.add_plugins(terrain_table::plugin);
         cargo::plugin(app);
         app.add_plugins(mechanisms::plugin);
         app.add_plugins(support::plugin);
@@ -91,6 +93,7 @@ pub fn window_plugin(app: &mut App) {
     app.add_systems(PostStartup, add_model);
     helm::window(app);
     landing_aid::window_plugin(app);
+    terrain_table::window_plugin(app);
     cargo::window_plugin(app);
     mechanisms::window_plugin(app);
     dressing::window_plugin(app);

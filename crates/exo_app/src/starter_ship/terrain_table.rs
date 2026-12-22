@@ -220,21 +220,23 @@ fn dial_pose(eye: Vec3) -> Transform {
 }
 
 const SHADES: usize = 32;
-const ROWS: usize = 4;
+const ROWS: usize = 8;
 
 /// The pins' colours: per row a base (ground, pad) blending to a mark (ring, cross) from left to
-/// right; and the same picture as light, so the marks show at night.
+/// right, then the same four rows in the model's shadow; and the same picture as light, so the
+/// marks show at night.
 fn palette() -> [Image; 2] {
     let c = |r: f32, g: f32, b: f32| Vec3::new(r, g, b);
     let (ground, pad, ring, cross) = (c(0.36, 0.42, 0.41), c(0.15, 0.18, 0.20), c(0.98, 0.76, 0.08), c(1.0, 1.0, 0.97));
     let mut colour = Vec::with_capacity(SHADES * 16);
     let mut light = Vec::with_capacity(SHADES * 16);
-    for (base, mark, glow) in [(ground, ring, 0.55), (pad, ring, 0.55), (ground, cross, 0.75), (pad, cross, 0.75)] {
+    let rows = [(ground, ring, 0.55), (pad, ring, 0.55), (ground, cross, 0.75), (pad, cross, 0.75)];
+    for (dim, (base, mark, glow)) in [1.0, 0.3].into_iter().flat_map(|d| rows.map(|r| (d, r))) {
         for k in 0..SHADES {
             let w = k as f32 / (SHADES - 1) as f32;
             let put = |to: &mut Vec<u8>, v: Vec3| to.extend([v.x, v.y, v.z, 1.0].map(|x| (x * 255.0).round() as u8));
-            put(&mut colour, base.lerp(mark, w));
-            put(&mut light, base.lerp(mark, w) * (0.12 + (glow - 0.12) * w));
+            put(&mut colour, base.lerp(mark, w) * dim);
+            put(&mut light, base.lerp(mark, w) * dim * (0.12 + (glow - 0.12) * w));
         }
     }
     [colour, light].map(|data| {
@@ -348,7 +350,7 @@ fn draw_pins(time: Res<Time>, trial: Res<StarterShip>, tables: Query<&TerrainTab
         let next = if (h - f.shown[i]).abs() < 2e-4 { h } else { f.shown[i] + (h - f.shown[i]) * ease };
         let m = t.readout.as_ref().map_or_else(Default::default, |r| table::marks(table::pin_at(i), r));
         let (row, w) = if m.cross > m.ring { (2.0, m.cross) } else { (0.0, m.ring) };
-        let row = row + if m.pad > 0.5 { 1.0 } else { 0.0 };
+        let row = row + if m.pad > 0.5 { 1.0 } else { 0.0 } + if m.shadow && t.awake { 4.0 } else { 0.0 };
         let shade = (w as f32 * f.wake * (SHADES - 1) as f32).round();
         let uv = [(shade + 0.5) / SHADES as f32, (row + 0.5) / ROWS as f32];
         if (next - f.shown[i]).abs() > 1e-5 || uv != f.uv[i] {

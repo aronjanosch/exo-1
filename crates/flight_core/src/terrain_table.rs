@@ -83,13 +83,18 @@ pub struct Marks {
     pub ring: f64,
     /// The cross over the point the ship drifts to within `LEAD_S`.
     pub cross: f64,
+    /// Straight below the model, as if lit from above: the gap between the two is the height.
+    pub shadow: bool,
 }
+
+/// The shadow's half width and its ends ahead and behind (m on the table).
+const SHADOW: (f64, f64, f64) = (0.105, 0.095, -0.115);
 
 /// The marks of the pin at `p` (table, m).
 pub fn marks(p: DVec2, r: &Readout) -> Marks {
     let near = |d: f64, half: f64| ((half - d.abs()) / PITCH + 0.5).clamp(0.0, 1.0);
     let rim = FIELD * 0.5 - PITCH * 0.5;
-    let mut m = Marks::default();
+    let mut m = Marks { shadow: p.x.abs() < SHADOW.0 && p.y < SHADOW.1 && p.y > SHADOW.2, ..Default::default() };
     if let Some(pad) = r.pad {
         let (at, radius) = (pad.at * SCALE, pad.radius * SCALE);
         let d = p.distance(at);

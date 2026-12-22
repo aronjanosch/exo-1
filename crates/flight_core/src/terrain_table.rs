@@ -154,7 +154,7 @@ mod tests {
     use std::f64::consts::PI;
 
     fn t() -> TableTuning {
-        TableTuning { wake_m: 90.0, sleep_m: 110.0, lead_s: 3.0, rise_m: 0.065, squeeze_m: 2.5 }
+        TableTuning::from_json(include_str!("../../../content/tuning/terrain_table.json")).unwrap()
     }
 
     #[test]

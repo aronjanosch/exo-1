@@ -3,6 +3,6 @@
   "wake_m": 90.0,
   "sleep_m": 110.0,
   "lead_s": 3.0,
-  "rise_m": 0.065,
+  "rise_m": 0.11,
   "squeeze_m": 2.5
 }

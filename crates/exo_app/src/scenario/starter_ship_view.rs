@@ -485,37 +485,6 @@ fn both_looks(s: &mut Vec<Step>, shot: &dyn Fn(&'static str) -> Step, model: &'s
     s.push(wait(0.3));
 }
 
-/// #399: how far the ship model travels over the pins. One landing, the same moments with two stronger
-/// settings than `content/tuning/terrain_table.json`; pictures only.
-pub(super) fn table_rise_steps(s: &mut Vec<Step>, out_dir: &std::path::Path, windowed: bool) {
-    let dir = out_dir.to_path_buf();
-    let both = |s: &mut Vec<Step>, tags: [&'static str; 2]| {
-        for ((rise, squeeze), tag) in [(0.09, 1.8), (0.11, 2.5)].into_iter().zip(tags) {
-            s.push(Box::new(move |w, _| {
-                let mut t = w.resource_mut::<crate::tuning::Tuning>();
-                (t.terrain_table.rise_m, t.terrain_table.squeeze_m) = (rise, squeeze);
-                true
-            }));
-            s.push(wait(0.6));
-            s.push(shot_step(dir.clone(), windowed, tag));
-            s.push(wait(0.3));
-        }
-    };
-    s.push(settle());
-    s.extend(sit_at_helm());
-    s.push(switch("K: landing mode on", KeyCode::KeyK, false));
-    s.push(hold_until("lift off (Space)", &[KeyCode::Space], 20.0, |w| above_ground(w) > 38.0));
-    s.push(approach("approach the pad at 40 m", 40.0, 40.0, 90.0, None));
-    both(s, ["40m-b", "40m-c"]);
-    s.push(approach("down to 10 m", 10.0, 10.0, 60.0, None));
-    both(s, ["10m-b", "10m-c"]);
-    s.push(approach("down to 3 m", 3.0, 3.0, 60.0, None));
-    both(s, ["3m-b", "3m-c"]);
-    s.push(touch_down("touch down on the pad", 60.0));
-    both(s, ["ground-b", "ground-c"]);
-    s.push(wait(0.5));
-}
-
 /// #399: one landing on the pad seen in both looks at 40, 10 and 3 m and on the ground, in landing
 /// mode. The scripted pilot does not look at either, so the touchdown numbers are the same flight.
 pub(super) fn table_steps(s: &mut Vec<Step>, out_dir: &std::path::Path, windowed: bool, night: bool) {

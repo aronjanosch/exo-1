@@ -614,7 +614,7 @@ def speed_body(font):
     dial_case(n)
     for v in SPEED_MARKS:
         tick(n, v, speed_angle(v))
-        c = polar(speed_angle(v), 0.100 if v >= 100 else 0.110)
+        c = polar(speed_angle(v), {50: 0.120}.get(v, 0.100 if v >= 100 else 0.110))
         raised_text(n, font, str(v), 0.038, (c.x, c.y), squeeze=0.85 if v >= 100 else 1.0)
     raised_text(n, font, 'SPEED', 0.024, (0, -0.112))
     raised_text(n, font, 'M/S', 0.018, (0, -0.146))
@@ -721,9 +721,10 @@ def build(repo):
             hand('hand_sink', 'glow', 0.115, 0.042, 0.028, 0.8, 0.028, 0.006, 0.013, 'glow')]
     check_print()
     PRINTS.clear()
+    # The orange hand rests on 150 most of the time: short enough to leave the number readable.
     objs += [speed_body(font), speed_lamps(), speed_foot(),
              shrink(hand('hand_speed', 'ink', 0.160, 0.024, 0.034, 1.0, 0.019, 0.016, 0.024, 'ink')),
-             shrink(hand('hand_cap', 'glow', 0.115, 0.042, 0.028, 0.8, 0.028, 0.006, 0.013, 'glow'))]
+             shrink(hand('hand_cap', 'glow', 0.080, 0.042, 0.028, 0.8, 0.028, 0.006, 0.013, 'glow'))]
     check_print()
     return {o.name: o for o in objs}
 

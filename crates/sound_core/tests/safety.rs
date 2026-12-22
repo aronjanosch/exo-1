@@ -42,8 +42,9 @@ fn busy() -> (ShipSound, ShipState) {
     (s, state)
 }
 
-fn every_event(x: f32, hear: Hear) -> [Event; 9] {
+fn every_event(x: f32, hear: Hear) -> [Event; 10] {
     [
+        Event::SetDown { mass_kg: x, hear },
         Event::Impact { speed_mps: x, mass_kg: x, hear },
         Event::Latch { latch: Latch::Secure, hear },
         Event::Latch { latch: Latch::Release, hear },
@@ -448,17 +449,18 @@ fn loudness(x: &[f32]) -> (f32, f32) {
 #[test]
 fn a_set_down_stays_far_below_a_slam_and_below_the_engines() {
     let hear = Hear::new(2.0, Barrier::Clear).in_room(Room::Hold);
-    let hit = |speed_mps: f32| {
+    let heard = |event: Event| {
         // Mean over seeds: every hit is drawn anew.
         let (mut peak, mut loud) = (0.0, 0.0);
         for seed in 0..6 {
             let mut s = ShipSound::new(seed);
-            s.event(Event::Impact { speed_mps, mass_kg: 60.0, hear });
+            s.event(event);
             let (p, l) = loudness(&render(&mut s, RATE));
             (peak, loud) = (peak + p / 6.0, loud + l / 6.0);
         }
         (peak, loud)
     };
+    let hit = |speed_mps: f32| heard(Event::Impact { speed_mps, mass_kg: 60.0, hear });
     let mut s = ShipSound::new(1);
     s.set_state(&ShipState { volume: 1.0, engines: Engines { on: true, effort: 0.2, jets: 0.05, hear }, ..Default::default() });
     render(&mut s, 3 * RATE);
@@ -469,7 +471,14 @@ fn a_set_down_stays_far_below_a_slam_and_below_the_engines() {
         let (p, l) = hit(speed);
         println!("hit {speed} m/s: {:.1} / {:.1}", db(p), db(l));
     }
-    let (set_down, slam) = (hit(4.6), hit(6.0));
-    assert!(db(set_down.1) < db(slam.1) - 18.0 && db(set_down.0) < db(slam.0) - 14.0, "{set_down:?} {slam:?}");
-    assert!(db(set_down.1) < db(cruise.1) - 3.0, "{set_down:?} {cruise:?}");
+    // Both ways a set-down reaches the mixer: marked, or as the hit it physically is.
+    let slam = hit(6.0);
+    for mass_kg in [15.0, 60.0, 240.0] {
+        let marked = heard(Event::SetDown { mass_kg, hear });
+        println!("set-down event {mass_kg} kg: {:.1} / {:.1}", db(marked.0), db(marked.1));
+        for set_down in [marked, hit(4.6)] {
+            assert!(db(set_down.1) < db(slam.1) - 18.0 && db(set_down.0) < db(slam.0) - 14.0, "{set_down:?} {slam:?}");
+            assert!(db(set_down.1) < db(cruise.1) - 3.0, "{set_down:?} {cruise:?}");
+        }
+    }
 }

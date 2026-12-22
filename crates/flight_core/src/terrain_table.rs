@@ -23,8 +23,6 @@ const RISE_A: f64 = 0.065;
 const RISE_B: f64 = 2.5;
 /// Heights beyond this (m) look the same: the model hangs at the top of its travel.
 pub const TOP_M: f64 = 120.0;
-/// Pins cannot sink deeper into the tray than this (m on the table).
-pub const PIN_DOWN: f64 = 0.07;
 /// The white cross and the dial's orange hand both show the ship this far ahead (s).
 pub const LEAD_S: f64 = 3.0;
 

@@ -995,6 +995,7 @@ pub(crate) fn spawn_bar(commands: &mut Commands, theme: &display_core::Theme, fo
             .spawn((
                 HudPart,
                 BarPart::Slot(i),
+                crate::hud::SeatOverlayPart,
                 Node { border: UiRect::all(Val::Px(cl.border as f32)), ..abs() },
                 BorderColor::all(soft(b.filled_border)),
                 BackgroundColor(col_a(k.bg_0, b.filled_bg)),

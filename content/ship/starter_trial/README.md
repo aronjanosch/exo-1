@@ -65,6 +65,7 @@ spawns them from their anchors.
 | `ramp.glb`, `door.glb` | #368 | moving leaves, origin on their hinge |
 | `ramp_control.glb` | #376 | outside ramp panel on the stern plating, origin on the panel face centre, face aft |
 | `helm.glb` | #369 | pilot chair, console, grab rail |
+| `cockpit_ui.glb` | #399 | the helm's moving parts, each node placed by `starter_ship/terrain_table.rs`: ship model, frame of the terrain table (the game draws the pins), height dial with its hands; from `art/starter_ship/cockpit_ui.py` |
 | `interior.glb` | #370 | dressing, lamps, signs |
 | `interior_colliders.json` | #370 | furniture colliders, same `boxes[]` format |
 | `rails.json`, `rail_spot.glb` | #382 | deck rails: restraint spots (`id`, floor point `centre`, footprint `half` x/z), and the model placed on each spot (flush rails, marks, post with the node `latch`), both from `art/starter_ship/rails.py` |

@@ -151,7 +151,7 @@ pub fn setup_view(mut commands: Commands, sys: Option<Res<crate::warp::SystemRes
         });
     // TODO(initiator): the position, size and colours are placeholders.
     commands
-        .spawn(Node { position_type: PositionType::Absolute, top: px(36), left: px(8), column_gap: px(6), ..default() })
+        .spawn((crate::hud::SeatOverlayPart, Node { position_type: PositionType::Absolute, top: px(36), left: px(8), column_gap: px(6), ..default() }))
         .with_children(|c| {
             for i in 0..BADGE_SLOTS {
                 c.spawn((
@@ -179,6 +179,7 @@ pub fn setup_view(mut commands: Commands, sys: Option<Res<crate::warp::SystemRes
     ));
     commands.spawn((
         QuantumLine,
+        crate::hud::SeatOverlayPart,
         Text::new(""),
         TextFont { font_size: FontSize::Px(16.0), ..default() },
         TextColor(Color::srgb(0.55, 0.95, 1.0)),

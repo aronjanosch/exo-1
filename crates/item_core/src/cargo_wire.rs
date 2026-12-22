@@ -132,6 +132,8 @@ pub enum CrateNews {
     Impact { id: CrateNetId, speed: f64, frame: FrameRef, pos: [f64; 3], t: f64, condition: f64 },
     /// The condition changed without a hit to tell (a second sample of the same hit).
     Condition { id: CrateNetId, condition: f64 },
+    /// The host's ship touched down at host time `t`, sinking at `sink` (m/s).
+    Touchdown { sink: f64, t: f64 },
 }
 
 #[cfg(test)]
@@ -165,6 +167,7 @@ mod tests {
             CrateNews::RailRefused { id: 2, why: RailNo::Occupied },
             CrateNews::Impact { id: 2, speed: 3.5, frame: FrameRef::Ship(1), pos: [0.0, 1.0, 2.0], t: 17.0, condition: 0.75 },
             CrateNews::Condition { id: 2, condition: 0.7 },
+            CrateNews::Touchdown { sink: 3.25, t: 18.0 },
         ];
         for n in news {
             assert_eq!(decode::<ToClient>(&encode(&ToClient::Crate(n.clone()))), Some(ToClient::Crate(n)));

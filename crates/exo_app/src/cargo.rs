@@ -5,13 +5,14 @@
 //! too (the drive sets the ship pose at up to 1e6 m/s).
 use crate::env::PlanetRes;
 use crate::ring::Ring;
-use crate::ship::{in_cabin, CabinShape, Ship};
+use crate::ship::{in_cabin, CabinShape, RemoteShip, Ship};
 use crate::walker::{cabin_frame, cabin_gravity, up_from, CabinFloor};
 use crate::Layer;
 use avian3d::character_controller::move_and_slide::DepenetrationConfig;
 use avian3d::prelude::*;
 use bevy::math::{DQuat, DVec3};
 use bevy::prelude::*;
+use crate::cargo_motion::{HullStress, ShipTouchdown};
 use crate::restraint::{CaseLook, Fragile, Impacts, Secured, Sturdy};
 use grab_core::cabin_field::{felt, Touchdown};
 use grab_core::{BoxWorld, CrateBody, CrateSize, CrateTable};
@@ -30,6 +31,7 @@ pub fn plugin(app: &mut App) {
     app.add_systems(FixedUpdate, crate_watch.run_if(resource_exists::<CrateWatch>).after(budget_step).in_set(crate::phases::Fx::Cargo));
     app.add_systems(FixedLast, record_crate_interp);
     crate::restraint::plugin(app);
+    crate::cargo_motion::plugin(app);
 }
 
 pub const CRATES: &str = include_str!("../../../content/cargo/crates.json");
@@ -158,6 +160,8 @@ pub struct CargoHull {
     pub ramp_max: DVec3,
     /// In flight a loose crate does not slide aft past this z (the hinge line).
     pub stern_z: f64,
+    /// The middle of the hold: where `HullStress` is felt.
+    pub hold: DVec3,
 }
 
 pub fn cabin_floor_pos(table: &CrateTable, size: &str, x: f64, z: f64) -> DVec3 {
@@ -330,12 +334,16 @@ pub fn crate_step(
     grab: Res<crate::grab::Grab>,
     mut crates: Query<(Entity, &mut Crate, Option<&mut Fragile>, Has<Sturdy>, Has<Secured>), (Without<crate::avian_crates::AvianCrate>, Without<crate::items_net::LooseView>)>,
     mut impacts: Impacts,
-    ships: Query<(Entity, &Ship, &Position, &Rotation, &LinearVelocity, &AngularVelocity, &CenterOfMass, Option<&CabinShape>, Option<&CargoHull>)>,
+    ships: Query<(Entity, &Ship, &Position, &Rotation, &LinearVelocity, &AngularVelocity, &CenterOfMass, Option<&CabinShape>, Option<&CargoHull>, Has<RemoteShip>)>,
+    (mut stress, mut touchdowns): (ResMut<HullStress>, MessageWriter<ShipTouchdown>),
     floors: Query<(&ChildOf, &Position, &Rotation, &ColliderTransform), With<CabinFloor>>,
 ) {
     let dt = time.delta_secs_f64();
     let cfg = &tuning.grab;
-    let Some((ship_e, ship, sp, sr, sv, sw, com, shape, hull)) = ships.iter().next() else { return };
+    let Some((ship_e, ship, sp, sr, sv, sw, com, shape, hull, remote)) = ships.iter().next() else {
+        stress.0 = 0.0;
+        return;
+    };
     // The box clamp and the plates assume the Kackfass-1 cabin; another hull's colliders hold its crates.
     let old_cabin = shape.is_none() && hull.is_none();
     let stern_z = hull.map_or(4.0, |h| h.stern_z);
@@ -367,7 +375,17 @@ pub fn crate_step(
     let resting = hull.is_some() && last_grounded.is_some_and(|t| now - t < 0.5);
     // The touchdown itself reaches loose cargo as one bounded jolt, not through the noisy
     // accelerations. A parked ship is static and reports no contact, yet stands on the ground.
-    let jolt = if held { 0.0 } else { touchdown.step(&tuning.cabin_field, ship.grounded || ship.parked, -sv.0.dot(planet.up(sp.0)), dt) };
+    let landing = if held { None } else { touchdown.step(&tuning.cabin_field, ship.grounded || ship.parked, -sv.0.dot(planet.up(sp.0)), dt) };
+    let jolt = landing.map_or(0.0, |sink| tuning.cabin_field.jolt_speed(sink));
+    // Another process's ship: its stress and touchdowns come from that process.
+    if !remote {
+        let at_rest = held || ship.parked || last_grounded.is_some_and(|t| now - t < 0.5);
+        let middle = hull.map_or(DVec3::new(0.0, 0.8, 0.5 * (CABIN_FRONT + 4.0)), |h| h.hold);
+        stress.0 = if at_rest { 0.0 } else { tuning.cabin_field.stress(felt(accel, omega, alpha, middle - com)) as f32 };
+        if let Some(sink) = landing {
+            touchdowns.write(ShipTouchdown { ship: ship_e, sink });
+        }
+    }
     let filter = SpatialQueryFilter::from_mask([Layer::World, Layer::Ship, Layer::Ramp]);
     grid.plates.iter_mut().for_each(|p| *p = Plate::Idle);
     let mut on_plates: Vec<(CrateBody, Plate)> = Vec::new();

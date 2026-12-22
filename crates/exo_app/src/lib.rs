@@ -3,6 +3,7 @@ pub mod audio;
 pub mod audio_slice;
 pub mod avian_crates;
 pub mod cargo;
+pub mod cargo_motion;
 pub mod controls;
 pub mod controls_kit;
 pub mod crew_hud;

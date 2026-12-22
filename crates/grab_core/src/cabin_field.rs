@@ -81,6 +81,16 @@ impl CabinField {
         side + DVec3::Y * self.vertical.through(felt.y) * felt.y.signum()
     }
 
+    /// How much of the field's cap the manoeuvre `felt` uses: 0 the field swallows it, 1 the cap
+    /// is reached. The larger of the sideways and the vertical share.
+    pub fn stress(&self, felt: DVec3) -> f64 {
+        if !felt.is_finite() {
+            return 0.0;
+        }
+        let share = |c: &Curve, v: f64| if c.cap > 0.0 { c.through(v) / c.cap } else { 0.0 };
+        share(&self.sideways, felt.x.hypot(felt.z)).max(share(&self.vertical, felt.y))
+    }
+
     /// Upward speed (m/s) a touchdown at `sink` (m/s) gives loose cargo.
     pub fn jolt_speed(&self, sink: f64) -> f64 {
         if !sink.is_finite() {
@@ -100,20 +110,20 @@ pub struct Touchdown {
 }
 
 impl Touchdown {
-    /// One tick: ground contact and sink speed (m/s, downward positive). Returns the jolt speed
-    /// on the tick of a touchdown, else 0.
-    pub fn step(&mut self, cfg: &CabinField, grounded: bool, sink: f64, dt: f64) -> f64 {
+    /// One tick: ground contact and sink speed (m/s, downward positive). On the tick of a
+    /// touchdown returns the sink speed before the contact, else None.
+    pub fn step(&mut self, cfg: &CabinField, grounded: bool, sink: f64, dt: f64) -> Option<f64> {
         self.sinks[self.next] = if sink.is_finite() { sink.max(0.0) } else { 0.0 };
         self.next = (self.next + 1) % SINK_TICKS;
         if !grounded {
             self.clear_s += dt;
             self.armed |= self.clear_s >= cfg.jolt.rearm_s;
-            return 0.0;
+            return None;
         }
         self.clear_s = 0.0;
         if !std::mem::take(&mut self.armed) {
-            return 0.0;
+            return None;
         }
-        cfg.jolt_speed(self.sinks.into_iter().fold(0.0, f64::max))
+        Some(self.sinks.into_iter().fold(0.0, f64::max))
     }
 }

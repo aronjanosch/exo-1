@@ -352,3 +352,85 @@ fn on_batteries_holding_up_is_never_worse_than_hands_off() {
         }
     }
 }
+
+/// Down stick from `height`, flying at `start` when the power goes, until the ground: (seconds, sink, slide).
+fn land(power: f64, height: f64, landing: bool, start: DVec3) -> (f64, f64, f64) {
+    let env = Round(Field::default());
+    let (mut s, mut b) = (ScShip::new(tuning()), body_at(DVec3::Y * (5000.0 + height)));
+    s.set_lift_first(true);
+    s.modes.landing = landing;
+    let input = |thrust| FlightInput { thrust, piloted: true, ..FlightInput::default() };
+    for _ in 0..(1.0 / DT) as usize {
+        tick(&mut s, &mut b, &input(DVec3::ZERO), &env);
+    }
+    s.set_power(power);
+    b.lin_vel += b.rot * start;
+    let mut t = 0.0;
+    while b.pos.length() > 5000.0 && t < 600.0 {
+        tick(&mut s, &mut b, &input(DVec3::NEG_Y), &env);
+        t += DT;
+    }
+    let sink = -b.lin_vel.dot(b.pos.normalize());
+    (t, sink, (b.lin_vel.length_squared() - sink * sink).max(0.0).sqrt())
+}
+
+#[test]
+fn a_ship_with_little_power_still_lands_softly_with_down_held() {
+    for power in [1.0, 0.6, 0.35, 0.32, 0.30] {
+        for height in [80.0, 500.0, 2000.0] {
+            for (landing, start) in [(false, DVec3::ZERO), (true, DVec3::ZERO), (true, DVec3::new(0.0, 0.0, -60.0)), (true, DVec3::new(0.0, 10.0, -30.0))] {
+                let (t, sink, slide) = land(power, height, landing, start);
+                println!("power {power:.2} from {height:.0} m at {start}, landing mode {landing}: ground after {t:.0} s, sinking {sink:.1} m/s, sliding {slide:.1} m/s");
+                // The ship brakes itself to 3 m/s; from 9 m/s on the junction box takes damage.
+                // The slide only counts from lower down: nobody levels this ship, and over the two
+                // minutes from 2000 m the round planet tilts it by 17 degrees.
+                assert!(t < 180.0 && sink < 5.0 && (slide < 8.0 || height > 500.0), "power {power} from {height} m at {start}, landing mode {landing}: {t:.0} s, {sink:.1} m/s, {slide:.1} m/s");
+            }
+        }
+    }
+}
+
+/// Climbs with "up" for `secs`, lets go (or brakes): (seconds until the climb is over, the largest
+/// effort from 3 s after that, height gained or lost in the 30 s after that).
+fn let_go(power: f64, secs: f64, brake: bool) -> (f64, f64, f64) {
+    let env = Round(Field::default());
+    let (mut s, mut b) = (ScShip::new(tuning()), body_at(DVec3::Y * 5500.0));
+    s.set_lift_first(true);
+    s.set_power(power);
+    let up = FlightInput { thrust: DVec3::Y, piloted: true, ..FlightInput::default() };
+    let off = FlightInput { brake, piloted: true, ..FlightInput::default() };
+    for _ in 0..(secs / DT) as usize {
+        tick(&mut s, &mut b, &up, &env);
+    }
+    let climb = |b: &BodyState| b.lin_vel.dot(b.pos.normalize());
+    let mut t = 0.0;
+    while climb(&b) > 0.2 && t < 60.0 {
+        tick(&mut s, &mut b, &off, &env);
+        t += DT;
+    }
+    let mut most: f64 = 0.0;
+    let mut h = b.pos.length();
+    for i in 0..(33.0 / DT) as usize {
+        let u = tick(&mut s, &mut b, &off, &env).1;
+        if i == (3.0 / DT) as usize {
+            h = b.pos.length();
+        }
+        if i > (3.0 / DT) as usize {
+            most = most.max(u);
+        }
+    }
+    (t, most, b.pos.length() - h)
+}
+
+#[test]
+fn letting_go_ends_the_climb_with_little_power_too() {
+    for power in [1.0, 0.61, 0.6, 0.35, 0.30] {
+        for secs in [2.0, 6.0, 15.0] {
+            for brake in [false, true] {
+                let (t, effort, drift) = let_go(power, secs, brake);
+                println!("power {power:.2}, up for {secs:.0} s, brake {brake}: climb over after {t:.1} s, then effort at most {effort:.2}, {drift:+.1} m in 30 s");
+                assert!(t < 20.0 && effort < 0.45 && drift.abs() < 5.0, "power {power}, {secs} s, brake {brake}: {t:.1} s, effort {effort:.2}, {drift:+.1} m");
+            }
+        }
+    }
+}

@@ -2798,6 +2798,7 @@ dependencies = [
  "production_core",
  "reactor_core",
  "serde_json",
+ "sound_core",
  "walker_core",
  "warp_core",
 ]
@@ -5485,6 +5486,10 @@ checksum = "dd538fb6910ac1099850255cf94a94df6551fbdd602454387d0adb2d1ca6dead"
 dependencies = [
  "serde",
 ]
+
+[[package]]
+name = "sound_core"
+version = "0.1.0"
 
 [[package]]
 name = "spade"

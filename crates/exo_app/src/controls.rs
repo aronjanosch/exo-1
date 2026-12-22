@@ -124,6 +124,8 @@ pub enum Tap {
     /// The 14th and 15th dev commands (`]` and `\`, #328).
     DevBracketRight,
     DevBackslash,
+    /// The 16th dev command (`'`, #396).
+    DevQuote,
     /// SC model: master mode SCM or NAV. TODO(initiator): the key (B for now).
     MasterMode,
     /// SC model: comstab on or off. TODO(initiator): the key (U for now).
@@ -193,7 +195,7 @@ impl Button {
 }
 
 impl Tap {
-    pub const ALL: [Tap; 60] = [
+    pub const ALL: [Tap; 61] = [
         Tap::Help,
         Tap::DevMenu,
         Tap::Dev1,
@@ -211,6 +213,7 @@ impl Tap {
         Tap::DevBracket,
         Tap::DevBracketRight,
         Tap::DevBackslash,
+        Tap::DevQuote,
         Tap::Interact,
         Tap::Throw,
         Tap::HoverAssist,
@@ -292,6 +295,7 @@ impl Tap {
             Tap::DevBracket => "dev_bracket",
             Tap::DevBracketRight => "dev_bracket_right",
             Tap::DevBackslash => "dev_backslash",
+            Tap::DevQuote => "dev_quote",
             Tap::CameraFx => "camera_fx",
             Tap::MasterMode => "master_mode",
             Tap::Comstab => "comstab",
@@ -530,6 +534,7 @@ impl Bindings {
                 (Tap::DevBracket, None) => Ok(vec![Input::Key(KeyCode::BracketLeft)]),
                 (Tap::DevBracketRight, None) => Ok(vec![Input::Key(KeyCode::BracketRight)]),
                 (Tap::DevBackslash, None) => Ok(vec![Input::Key(KeyCode::Backslash)]),
+                (Tap::DevQuote, None) => Ok(vec![Input::Key(KeyCode::Quote)]),
                 (Tap::CameraFx, None) => Ok(vec![Input::Key(KeyCode::F9)]),
                 (Tap::MasterMode, None) => Ok(vec![Input::Key(KeyCode::KeyB)]),
                 (Tap::Comstab, None) => Ok(vec![Input::Key(KeyCode::KeyU)]),

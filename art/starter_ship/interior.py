@@ -17,7 +17,7 @@ from pathlib import Path
 
 import bpy
 import bmesh
-from mathutils import Vector
+from mathutils import Matrix, Vector
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
@@ -237,8 +237,18 @@ def build_objects(mats):
     return o, tris, len(slots)
 
 
+def wrench_hook():
+    """An empty where wrench.glb hangs: its model +Y out of the bulkhead, its head (-Z) up."""
+    e = bpy.data.objects.new('wrench_hook', None)
+    bpy.context.scene.collection.objects.link(e)
+    x, y, z = H.WRENCH_AT
+    e.matrix_world = Matrix(((0, 0, -1, 0), (-1, 0, 0, 0), (0, 1, 0, 0), (0, 0, 0, 1)))
+    e.location = H.g2b((x, y, z - 0.02))          # the model's origin: the item box's bottom, toward the wall
+    return e
+
+
 def export(obj, out):
-    return palette.export([obj], out / 'interior.glb')
+    return palette.export([obj, wrench_hook()], out / 'interior.glb')
 
 
 # ---------------------------------------------------------------- checks

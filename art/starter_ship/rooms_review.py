@@ -1,7 +1,10 @@
 """Four rooms of the starter ship lit roughly as the game lights them (#390), from the exported .glb files.
 
   nice blender -b -t 2 --python-exit-code 1 -P art/starter_ship/rooms_review.py -- \
-      --renders <dir outside git> [--views mess,bridge] [--preview] [--content <dir>]
+      --renders <dir outside git> [--views mess,bridge] [--preview] [--content <dir>] [--states]
+
+--states renders only JB-1 in the hold (#395): whole with the wrench on its board, damaged, and burnt
+after repair.
 
 Direct light only, like the game: the lamps of interior_colliders.json (lumens, range, the one shadowed
 light) at Bevy's default exposure, no bounce light, and the daytime ambient of daynight.json added to
@@ -9,6 +12,7 @@ every opaque surface. No sun. The camera is the game's: 75 deg vertical, eye at 
 """
 import argparse
 import json
+import math
 import sys
 from pathlib import Path
 
@@ -18,6 +22,7 @@ from mathutils import Matrix, Vector
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import coffee_review as V  # noqa: E402  (load, under, camera, shoot)
+import controls  # noqa: E402  (the junction box's states)
 import hull_layout as H  # noqa: E402
 import service_review as S  # noqa: E402  (the ship with its machines)
 
@@ -107,22 +112,42 @@ def sky():
     bpy.context.scene.world = w
 
 
+def states(parts, out):
+    """JB-1 from a few metres in the hold, as whole, damaged and burnt-then-repaired."""
+    jb = {o.name.split('.')[0]: o for o in parts['junction_box_1']}
+    door = jb['door']
+    door.rotation_mode = 'QUATERNION'
+    rest = door.rotation_quaternion.copy()
+    ry, rz = (math.radians(controls.DAMAGED['pose']['door'][k]) for k in ('ry', 'rz'))
+    cam = V.camera(Vector(H.g2b((-0.5, DOWN, 8.2))), target=Vector(H.g2b((-1.8, H.LOWER + 1.05, 4.1))))
+    for name, damaged, burnt in (('jb_whole', False, False), ('jb_damaged', True, False), ('jb_repaired_burnt', False, True)):
+        for nodes, on in ((controls.DAMAGE_NODES, damaged), (controls.SCORCH_NODES, burnt), (controls.HEAT_NODES, False)):
+            for n in nodes:
+                jb[n].hide_render = not on
+        door.rotation_quaternion = rest @ (Matrix.Rotation(ry, 4, 'Z') @ Matrix.Rotation(rz, 4, (0, -1, 0))).to_quaternion() if damaged else rest
+        V.shoot(out / f'{name}.png', cam, (640, 360))
+
+
 def main():
     argv = sys.argv[sys.argv.index('--') + 1:]
     ap = argparse.ArgumentParser()
     ap.add_argument('--renders', required=True)
     ap.add_argument('--views')
     ap.add_argument('--preview', action='store_true')
+    ap.add_argument('--states', action='store_true')
     ap.add_argument('--content', default=str(V.CONTENT))
     a = ap.parse_args(argv)
     content, out = Path(a.content), Path(a.renders)
     out.mkdir(parents=True, exist_ok=True)
-    geo, _ = S.load_scene(content)
+    geo, parts = S.load_scene(content)
     V.CONTENT = content
     V.under(V.load('helm'), Matrix.Translation(Vector(H.g2b(geo['anchors']['seat']['at']))), 'at_helm')
     tl = json.loads((content / 'coffee_machine.json').read_text())
     for name, o in V.load('coffee_machine').items():
         o.hide_render = name in tl['hidden_at_rest']
+    hook = bpy.data.objects.get('wrench_hook')
+    if hook and (content / 'wrench.glb').exists():
+        V.under(V.load('wrench'), hook.matrix_world.copy(), 'at_wrench')
     add_ambient()
     for l in json.loads((content / 'interior_colliders.json').read_text())['lights']:
         lamp(l)
@@ -137,6 +162,9 @@ def main():
     c.max_bounces = 0
     c.transparent_max_bounces = 16
     sc.view_settings.view_transform = 'AgX'
+    if a.states:
+        states(parts, out)
+        return
     for name, (eye, target) in VIEWS.items():
         if a.views and name not in a.views.split(','):
             continue

@@ -17,6 +17,7 @@ mod hold_fire_view;
 pub mod hold_spray;
 pub mod hull;
 pub mod junction_box;
+mod junction_box_view;
 pub mod landing_aid;
 pub mod machines;
 mod machines_view;
@@ -113,6 +114,7 @@ pub fn window_plugin(app: &mut App) {
     dressing::window_plugin(app);
     machines_view::window_plugin(app);
     hold_fire_view::window_plugin(app);
+    junction_box_view::window_plugin(app);
     delivery::window_plugin(app);
     sound::window_plugin(app);
 }

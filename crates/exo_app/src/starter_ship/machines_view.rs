@@ -30,11 +30,11 @@ const BATTERY_LIGHT: f32 = 0.10;
 const ALARM_S: f32 = 4.0;
 
 #[derive(Component)]
-struct MachineModel;
+pub(super) struct MachineModel;
 
 /// The model's named nodes with their rest pose, once the scene is in.
 #[derive(Component, Default)]
-struct Nodes(HashMap<String, (Entity, Transform)>);
+pub(super) struct Nodes(pub(super) HashMap<String, (Entity, Transform)>);
 
 /// Eased copies of the state: parts move, they do not jump.
 #[derive(Default)]
@@ -85,7 +85,7 @@ fn find_nodes(ready: On<WorldInstanceReady>, mut commands: Commands, models: Que
     commands.entity(root).insert(Nodes(nodes));
 }
 
-fn ease(v: &mut f32, to: f32, dt: f32, s: f32) {
+pub(super) fn ease(v: &mut f32, to: f32, dt: f32, s: f32) {
     *v += (to - *v) * (1.0 - (-dt / s).exp());
 }
 

@@ -12,7 +12,7 @@ use bevy::prelude::*;
 const TONGUES: usize = 4;
 /// Height of a full flame (m).
 const FLAME_H: f32 = 1.7;
-const PUFFS: usize = 28;
+const PUFFS: usize = 36;
 /// A puff rises this far (m) in this time (s).
 const PUFF_RISE: f32 = 4.2;
 const PUFF_S: f32 = 4.5;
@@ -50,21 +50,32 @@ pub fn window_plugin(app: &mut App) {
 
 fn setup(mut commands: Commands, trial: Res<StarterShip>, mut meshes: ResMut<Assets<Mesh>>, mut materials: ResMut<Assets<StandardMaterial>>) {
     let Some(ship) = trial.ship else { return };
-    let mut flame = |c: Color, glow: LinearRgba| materials.add(StandardMaterial { base_color: c, emissive: glow, alpha_mode: AlphaMode::Blend, unlit: true, ..default() });
+    // Brighter than white paper, and no smoke dims them: they are what one steers by.
+    let mut flame = |c: LinearRgba| materials.add(StandardMaterial { base_color: c.into(), alpha_mode: AlphaMode::Blend, unlit: true, fog_enabled: false, ..default() });
     let look = Look {
         cone: meshes.add(Cone::new(0.5, 1.0)),
-        ball: meshes.add(Sphere::new(0.5)),
-        outer: flame(Color::srgba(1.0, 0.36, 0.06, 0.65), LinearRgba::rgb(3.0, 0.8, 0.12)),
-        inner: flame(Color::srgba(1.0, 0.82, 0.30, 0.9), LinearRgba::rgb(5.0, 3.0, 0.7)),
+        ball: meshes.add(puff_mesh()),
+        outer: flame(LinearRgba::new(2.2, 0.36, 0.03, 0.72)),
+        inner: flame(LinearRgba::new(3.2, 1.7, 0.25, 0.95)),
     };
     commands.entity(ship).with_children(|c| {
         c.spawn((FireLight, PointLight { color: Color::srgb(1.0, 0.62, 0.28), intensity: 0.0, range: 9.0, shadow_maps_enabled: false, ..default() }, Transform::default()));
+        let mat = materials.add(StandardMaterial { base_color: Color::srgb(0.17, 0.16, 0.155), perceptual_roughness: 1.0, ..default() });
         for i in 0..PUFFS {
-            let mat = materials.add(StandardMaterial { base_color: Color::srgba(0.16, 0.15, 0.145, 0.0), alpha_mode: AlphaMode::Blend, perceptual_roughness: 1.0, ..default() });
-            c.spawn((Puff(i), Mesh3d(look.ball.clone()), MeshMaterial3d(mat), Transform::default(), Visibility::Hidden));
+            c.spawn((Puff(i), Mesh3d(look.ball.clone()), MeshMaterial3d(mat.clone()), Transform::default(), Visibility::Hidden));
         }
     });
     commands.insert_resource(look);
+}
+
+/// A solid lump with flat faces, as everything aboard: see-through balls look like soap bubbles.
+pub(super) fn puff_mesh() -> Mesh {
+    Sphere::new(0.5).mesh().ico(1).expect("20 faces, once divided").with_duplicated_vertices().with_computed_flat_normals()
+}
+
+/// Grows out of the flame and shrinks away, 0..1 over its life `f`.
+pub(super) fn puff_size(f: f32) -> f32 {
+    (f * 5.0).min(1.0) * ((1.0 - f) * 1.8).min(1.0)
 }
 
 /// 0..1, always the same for `i`.
@@ -122,11 +133,11 @@ fn flames(
     }
 }
 
-fn puffs(time: Res<Time>, fire: Res<HoldBlaze>, mut materials: ResMut<Assets<StandardMaterial>>, mut puffs: Query<(&Puff, &MeshMaterial3d<StandardMaterial>, &mut Transform, &mut Visibility)>) {
+fn puffs(time: Res<Time>, fire: Res<HoldBlaze>, mut puffs: Query<(&Puff, &mut Transform, &mut Visibility)>) {
     let n = fire.flames.len();
     // A small flame smokes a little, not at once with all puffs.
     let shown = ((fire.total() * 7.0).ceil() as usize).min(PUFFS);
-    for (p, mat, mut tr, mut vis) in &mut puffs {
+    for (p, mut tr, mut vis) in &mut puffs {
         if n == 0 || p.0 >= shown {
             vis.set_if_neq(Visibility::Hidden);
             continue;
@@ -136,10 +147,8 @@ fn puffs(time: Res<Time>, fire: Res<HoldBlaze>, mut materials: ResMut<Assets<Sta
         let (a, b) = (spot(p.0 + 900) - 0.5, spot(p.0 + 1300) - 0.5);
         let foot = fire.flames[p.0 % n].0.as_vec3();
         tr.translation = foot + Vec3::new(a * (0.5 + 1.2 * f), 0.8 + PUFF_RISE * f, b * (0.5 + 1.2 * f));
-        tr.scale = Vec3::splat(0.35 + 1.1 * f);
-        if let Some(mut m) = materials.get_mut(&mat.0) {
-            m.base_color.set_alpha(0.5 * (f * 6.0).min(1.0) * (1.0 - f));
-        }
+        tr.rotation = Quat::from_rotation_y(6.0 * a + f) * Quat::from_rotation_x(6.0 * b);
+        tr.scale = Vec3::splat((0.18 + 0.30 * spot(p.0 + 1700)) * puff_size(f)) * Vec3::new(1.0, 0.8, 1.0);
     }
 }
 

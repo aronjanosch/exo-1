@@ -69,6 +69,8 @@ pub struct ShipSupport {
     pub clearance: f64,
     /// The pre-#376 rule on the same tick (parked, or clearance < 0.6 and slow), for comparison only.
     pub legacy: bool,
+    /// Guest (#391): the host's answer. A posed copy of the ship touches nothing itself.
+    pub host: Option<bool>,
     /// Decision flips and old-rule flips since start.
     pub flips: u32,
     pub legacy_flips: u32,
@@ -89,6 +91,7 @@ impl Default for ShipSupport {
             sample: Sample { v_up: 0.0, v_lat: 0.0, w: 0.0, parked: true, dt: 0.0 },
             clearance: 0.0,
             legacy: true,
+            host: None,
             flips: 0,
             legacy_flips: 0,
             rows: VecDeque::with_capacity(TRACE_SAMPLES),
@@ -104,7 +107,7 @@ impl Default for ShipSupport {
 impl ShipSupport {
     /// The ship stands on its feet: the ramp may lower. The one answer for operation, prompt, lamp.
     pub fn landed(&self) -> bool {
-        self.support.landed()
+        self.host.unwrap_or_else(|| self.support.landed())
     }
 
     /// Record a transition (also ramp events from the mechanisms), bounded.

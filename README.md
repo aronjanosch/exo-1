@@ -118,7 +118,7 @@ Scenarios (`--scenario=<name>`), reports and screenshots go to `--out=<dir>` (de
 | `home_run` | The whole home-run trial through the controls: accept at the desk (F), carry two cases aboard, secure one, set the parked ship down at the relay (travel shortcut, the flight is not flown), hand both in at the receiver, receipt and wallet, replay, a stray crate, a far trip, abandon, a second payout. Run with `--trial=home_run`. |
 | `home_run_look` | Fixed camera views over the home-run port (`content/home_run/views.json`, with dusk variants), shots `shot-NN-<id>.png` in `--out`; run with `--trial=home_run`. Headless: checks the views convert. |
 | `starter_ship` | The starter-ship trial route: lower the ramp, board, both decks, sit, stand, back out; board again, fly to 40 m, walk around the cabin in flight, reseat, land, walk out. Its name selects `--trial=starter_ship`. `starter_ship_turned`: the same with the ship parked at 135°. |
-| `starter_ship_crew_host`, `starter_ship_crew_guest` | #390, two processes: the guest boards over the ramp and walks both decks, the host meets them, flies two half turns with rolls and lands, the guest walks out; each writes the guest's position per tick (compare: `scripts/crew_pose_error.py <host>/pose_host.csv <guest>/pose_guest.csv`). `cargo ts scenario_starter_ship_crew` runs both in one process. Ramp and door are set directly on each side until they are shared. |
+| `starter_ship_crew_host`, `starter_ship_crew_guest` | #390, two processes: the guest boards over the ramp and walks both decks, the host meets them, flies two half turns with rolls and lands, the guest walks out; each writes the guest's position per tick (compare: `scripts/crew_pose_error.py <host>/pose_host.csv <guest>/pose_guest.csv`). `cargo ts scenario_starter_ship_crew` runs both in one process. The guest lowers the ramp and works the service door at the panels, the host raises the ramp before flying, the guest lowers it after landing. |
 | `starter_ship_physics` | The trial hull's colliders and cabin volumes probed with rays, rolls to 93° with the walker aboard, four landings in a row, stepping off the ramp. |
 | `starter_ship_mech` | Ramp and service door: spam, reversal, obstruction, the interlock (no lowering in flight, no lift-off with the ramp open), boarding over the ramp foot after a landing. `_shots` adds screenshots, `_refusal` the refused cases. |
 | `starter_ship_helm` | Sit, fly, stand up in flight and reseat; the safe stand-up spot (refused when cargo blocks every spot); no thrust left after standing up. |
@@ -183,7 +183,7 @@ cargo run -p exo_app -- --net-connect=127.0.0.1:17441 --slot=2 --sim-delay=150 -
 
 (The table stands in both worlds, but its items are the host's: they reach the client as events. Walk to the table and press F on an item in both windows, G drops, R throws, Tab opens the inventory.) `cargo ts items_net` plays the same with two app instances in one process on loopback.
 
-Two players on one starter ship (#390): the host flies it, the guest has no ship of its own and starts beside the host on the apron (ramp and door state are not shared yet).
+Two players on one starter ship (#390): the host flies it, the guest has no ship of its own and starts beside the host on the apron (#391: both work the same ramp and service door, the host owns their state).
 
 ```sh
 cargo dev --trial=starter_ship --net-host

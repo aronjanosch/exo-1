@@ -13,6 +13,7 @@ pub mod helm;
 pub mod hull;
 pub mod landing_aid;
 pub mod mechanisms;
+pub mod shared;
 pub mod support;
 
 use crate::cargo::{crate_bundle, Crates};

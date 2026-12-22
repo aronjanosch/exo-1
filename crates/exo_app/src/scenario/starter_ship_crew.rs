@@ -4,17 +4,20 @@
 //! the deck; the guest walks out. Each process checks what it can see and writes the guest's
 //! ship-local position per tick (`pose_host.csv`, `pose_guest.csv`, compared by
 //! `scripts/crew_pose_error.py`). The two only coordinate through what each sees of the other.
+//! Ramp and door are shared (#391): the guest lowers the ramp outside and works the service
+//! door, the host raises the ramp inside before flying, the guest lowers it after landing.
 //! Run by hand (two processes):
 //!   cargo dev --headless --trial=starter_ship --net-host --scenario=starter_ship_crew_host --out=<dir>/host
 //!   cargo dev --headless --trial=starter_ship --net-connect=127.0.0.1:17441 --slot=2 --scenario=starter_ship_crew_guest --out=<dir>/guest
 use super::starter_ship::{anchor, feet_local, go_to, tap_f};
+use super::starter_ship_mech::{close_from_inside, lower_from_inside, lower_from_outside, press, wait_leaf};
 use super::*;
 use crate::net_live::{Net, RemoteWalker};
 use crate::origin::WorldPose;
-use crate::starter_ship::mechanisms::{Mechanism, Mechanisms, Which};
+use crate::starter_ship::mechanisms::{Mechanism, Mechanisms, Which, DOOR_TRAVEL_S};
 use crate::starter_ship::StarterShip;
 use crate::walker::EYE_HEIGHT;
-use device_core::leaf::Leaf;
+use device_core::leaf::Motion;
 
 const HOST: u32 = 1;
 const GUEST: u32 = 2;
@@ -35,29 +38,20 @@ struct PoseLog {
     lag: Vec<f64>,
 }
 
-/// TEMPORARY (#390): ramp and door state are not shared yet, so each script sets its own leaf.
-/// Replace with real use of the panels once #391 shares it.
-fn temp_set_leaf(which: Which, open: bool) -> Step {
-    Box::new(move |w, _| {
+/// Poll until this side's copy of the leaf is in `want`, and print where it is.
+fn sees(name: &'static str, limit: f64, which: Which, want: Motion) -> Step {
+    until(name, limit, move |w, _| {
         let m = *w.resource::<Mechanisms>();
         let e = match which {
             Which::Ramp => m.ramp,
             Which::Door => m.door,
-        }
-        .expect("mechanism spawned");
-        let pose = {
-            let mut m = w.get_mut::<Mechanism>(e).unwrap();
-            let travel = match which {
-                Which::Ramp => crate::starter_ship::mechanisms::RAMP_TRAVEL_S,
-                Which::Door => crate::starter_ship::mechanisms::DOOR_TRAVEL_S,
-            };
-            m.leaf = Leaf::new(open, travel);
-            m.geom.pose(m.leaf.pos())
         };
-        let mut t = w.get_mut::<Transform>(e).unwrap();
-        t.translation = pose.0.as_vec3();
-        t.rotation = pose.1.as_quat();
-        true
+        let m = w.get::<Mechanism>(e.expect("mechanism spawned")).unwrap();
+        let there = m.leaf.motion() == want && m.ease == 0.0;
+        if there {
+            println!("{name}: {which:?} {want:?} at position {:.3}", m.leaf.pos());
+        }
+        there
     })
 }
 
@@ -369,7 +363,9 @@ fn expect_aboard(name: &'static str, main: bool) -> Step {
 
 pub(super) fn host_steps(s: &mut Vec<Step>, out_dir: &std::path::Path, windowed: bool) {
     s.push(until("host: a guest joins", 240.0, |w, _| world_of(w, GUEST).is_some()));
-    s.push(temp_set_leaf(Which::Ramp, true));
+    s.push(sees("host: the guest lowers the ramp", 240.0, Which::Ramp, Motion::Open));
+    s.push(sees("host: the guest opens the service door", 240.0, Which::Door, Motion::Open));
+    s.push(sees("host: the guest closes the service door", 240.0, Which::Door, Motion::Closed));
     s.push(until("host: sees the guest standing in the mess", 240.0, |w, c| {
         let mess = anchor(w, "mess");
         let there = w.resource::<Net>().cabin_pose_of(GUEST).is_some_and(|p| horizontal(p.pos, mess) < 0.8 && (p.pos.y - mess.y).abs() < 0.1);
@@ -387,7 +383,12 @@ pub(super) fn host_steps(s: &mut Vec<Step>, out_dir: &std::path::Path, windowed:
     s.push(go_to("host: to the guest in the mess", |_| HOST_SPOT, 0.3));
     s.push(shot_of(GUEST, "host-sees-guest-mess", out_dir, windowed));
     s.push(wait(1.5));
-    s.push(temp_set_leaf(Which::Ramp, false));
+    s.push(go_to("host: back to the gallery", |w| anchor(w, "stair_top") - DVec3::Z * 1.0, 0.5));
+    s.push(go_to("host: down the stair", |w| anchor(w, "stair_foot") + DVec3::Z * 0.6, 0.5));
+    close_from_inside(s, "host: to the stern panel");
+    s.push(sees("host: the ramp is closed", 5.0, Which::Ramp, Motion::Closed));
+    s.push(go_to("host: back to the stair", |w| anchor(w, "stair_foot"), 0.5));
+    s.push(go_to("host: up the stair again", |w| anchor(w, "stair_top"), 0.5));
     s.push(go_to("host: to the helm", |w| anchor(w, "seat_stand"), 0.4));
     s.extend(tap_f("host: sit", true));
     s.push(begin_flight());
@@ -417,7 +418,7 @@ pub(super) fn host_steps(s: &mut Vec<Step>, out_dir: &std::path::Path, windowed:
     }));
     s.push(end_flight(true, out_dir));
     s.extend(tap_f("host: stand up", false));
-    s.push(temp_set_leaf(Which::Ramp, true));
+    s.push(sees("host: the guest lowers the ramp after landing", 120.0, Which::Ramp, Motion::Open));
     s.push(wait(0.5));
     s.push(ships_agree(GUEST));
     s.push(until("host: sees the guest leave the cabin and stand on the ground", 120.0, |w, c| {
@@ -448,23 +449,28 @@ pub(super) fn guest_steps(s: &mut Vec<Step>, out_dir: &std::path::Path, windowed
         check(c, !aboard && grounded && agl.abs() < 0.3, format!("guest: starts on the apron (aboard {aboard}, grounded {grounded}, {agl:.2} m above ground)"));
         true
     }));
-    s.push(temp_set_leaf(Which::Ramp, true));
+    lower_from_outside(s, "guest: apron to the outside stern panel");
+    s.push(sees("guest: the ramp is down", 5.0, Which::Ramp, Motion::Open));
     s.push(go_to("guest: apron to ramp foot", |w| ramp_foot_at(w, 0.8), 0.6));
     s.push(go_to("guest: over the ramp into the bay", |w| anchor(w, "cargo_bay") + DVec3::Z * 3.0, 0.6));
     s.push(expect_aboard("guest: in the bay", false));
-    s.push(temp_set_leaf(Which::Door, true));
-    s.push(go_to("guest: to the service door", |w| anchor(w, "door_service") + DVec3::Z * 1.2, 0.3));
+    s.push(go_to("guest: to the service door", |w| anchor(w, "door_service") + DVec3::new(0.5, 0.0, 1.2), 0.3));
+    s.push(press("guest: door panel (aft): open", |m| m.door_aft));
+    s.push(wait_leaf("guest: service door open", Which::Door, Motion::Open, DOOR_TRAVEL_S + 2.0));
     s.push(go_to("guest: into the service space", |w| anchor(w, "reactor_service"), 0.4));
     s.push(expect_aboard("guest: in the service space", false));
     s.push(go_to("guest: back through the door", |w| anchor(w, "door_service") + DVec3::Z * 1.5, 0.3));
+    s.push(go_to("guest: beside the door panel", |w| anchor(w, "door_service") + DVec3::new(0.5, 0.0, 1.2), 0.3));
+    s.push(press("guest: door panel (aft): close", |m| m.door_aft));
+    s.push(sees("guest: the service door is closed", DOOR_TRAVEL_S + 2.0, Which::Door, Motion::Closed));
     s.push(go_to("guest: aft in the bay", |w| anchor(w, "cargo_bay") + DVec3::Z * 3.0, 0.6));
     s.push(go_to("guest: to the stair", |w| anchor(w, "stair_foot"), 0.5));
     s.push(go_to("guest: up the stair", |w| anchor(w, "stair_top"), 0.5));
     s.push(go_to("guest: to the mess", |w| anchor(w, "mess"), 0.3));
     s.push(expect_aboard("guest: in the mess", true));
-    s.push(temp_set_leaf(Which::Ramp, false));
     s.push(until("guest: the host comes to the mess", 240.0, |w, _| drawn_local(w, HOST).is_some_and(|p| horizontal(p, HOST_SPOT) < 0.5)));
     s.push(shot_of(HOST, "guest-sees-host-mess", out_dir, windowed));
+    s.push(sees("guest: the host raises the ramp", 120.0, Which::Ramp, Motion::Closed));
     s.push(until("guest: the ship takes off", 120.0, |w, _| ship_agl(w) > 3.0));
     s.push(begin_flight());
     let from = s.len();
@@ -499,9 +505,10 @@ pub(super) fn guest_steps(s: &mut Vec<Step>, out_dir: &std::path::Path, windowed
     record_from(s, from, false);
     s.push(end_flight(false, out_dir));
     s.push(ships_agree(HOST));
-    s.push(temp_set_leaf(Which::Ramp, true));
     s.push(go_to("guest: to the gallery", |w| anchor(w, "stair_top") - DVec3::Z * 1.0, 0.5));
     s.push(go_to("guest: down the stair", |w| anchor(w, "stair_foot") + DVec3::Z * 0.6, 0.5));
+    lower_from_inside(s, "guest: to the stern panel (landed)");
+    s.push(sees("guest: the ramp is down again", 5.0, Which::Ramp, Motion::Open));
     s.push(go_to("guest: to the ramp head", |w| {
         let h = w.resource::<StarterShip>().geo.anchor("ramp_hinge");
         h.at - h.forward

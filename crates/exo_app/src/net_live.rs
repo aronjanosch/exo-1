@@ -193,6 +193,17 @@ pub struct CabinPose {
     pub t: f64,
 }
 
+/// A peer's walker as the host last heard it, aboard the host's ship or on the planet.
+#[derive(Clone, Copy, Debug)]
+pub struct PeerPose {
+    /// Aboard: `pos`, `vel` and `up` are ship-local; else world.
+    pub aboard: bool,
+    pub pos: DVec3,
+    pub vel: DVec3,
+    pub up: DVec3,
+    pub age_s: f64,
+}
+
 #[derive(Component)]
 pub struct RemoteWalker {
     pub owner: u32,
@@ -492,6 +503,22 @@ impl Net {
             return None;
         }
         Some(CabinPose { pos: s.wp, seq: s.seq, age_s: self.now() - self.seen.get(&slot).copied()?, t: s.t })
+    }
+
+    /// Host: a joined peer's walker from its latest snapshot (unchecked, not interpolated).
+    /// `None` when it is not connected or aboard another ship.
+    pub fn walker_pose_of(&self, slot: u32) -> Option<PeerPose> {
+        if !self.cfg.host || !self.peers.contains_key(&slot) {
+            return None;
+        }
+        let s = self.hist.get(&slot)?.history.back()?;
+        let (aboard, pos) = match s.frame {
+            FrameKind::Ship if s.frame_id == self.cfg.slot => (true, s.wp),
+            FrameKind::Planet => (false, self.centres[0] + s.wp),
+            FrameKind::Ship => return None,
+        };
+        let age_s = self.now() - self.seen.get(&slot).copied()?;
+        (s.owner == slot).then(|| PeerPose { aboard, pos, vel: s.wv, up: s.wq * DVec3::Y, age_s })
     }
 
     /// The ship pose (world) in `owner`'s latest snapshot, not interpolated. A guest without a

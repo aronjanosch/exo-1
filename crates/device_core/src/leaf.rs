@@ -97,6 +97,19 @@ impl Leaf {
             _ => 0.0,
         }
     }
+    /// The last motion went towards open.
+    pub fn heading_open(&self) -> bool {
+        self.last_dir > 0.0
+    }
+    /// Takes over another process's state of this leaf (a guest's copy of the host's). Obstruction
+    /// is that process's to decide.
+    pub fn follow(&mut self, pos: f64, motion: Motion, heading_open: bool, blocked: bool) {
+        self.pos = if pos.is_finite() { pos.clamp(0.0, 1.0) } else { self.pos };
+        self.motion = motion;
+        self.returning = false;
+        self.blocked_left = if blocked { BLOCKED_SHOW_S } else { 0.0 };
+        self.last_dir = if heading_open { 1.0 } else { -1.0 };
+    }
     /// Position after `dt` more of the current motion (for the obstruction look-ahead).
     pub fn pos_ahead(&self, dt: f64) -> f64 {
         (self.pos + self.dir() * dt / self.travel_s).clamp(0.0, 1.0)

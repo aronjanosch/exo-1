@@ -5,6 +5,7 @@ use gameplay_core::rng::Rng;
 pub mod controls;
 pub mod leaf;
 pub mod minigame;
+pub mod operate;
 pub mod pump_trial;
 
 #[cfg(test)]

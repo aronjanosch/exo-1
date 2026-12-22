@@ -1,10 +1,14 @@
 //! Co-op on the starter ship (#390): two app instances in one process over loopback, one ship.
 //! Every wait polls for an outcome with a time limit.
 use avian3d::prelude::*;
-use bevy::math::DVec3;
+use bevy::math::{DQuat, DVec3};
 use bevy::prelude::*;
 use exo_app::crate_net::{CrateId, CrateNet};
 use exo_app::health::HealthState;
+use exo_app::interact::UseRequest;
+use exo_app::starter_ship::mechanisms::{Mechanism, Mechanisms, Which};
+use exo_app::starter_ship::support::ShipSupport;
+use device_core::leaf::Motion;
 use exo_app::items::Items;
 use exo_app::menu::{start_session_with, Session};
 use exo_app::net_live::{Net, RemoteWalker, SessionHull};
@@ -13,7 +17,9 @@ use exo_app::ship::{cabin_contains, in_cabin, CabinShape, RemoteShip, Ship};
 use exo_app::starter_ship::StarterShip;
 use exo_app::walker::Player;
 use exo_app::{build_app, Options};
-use item_core::cargo_wire::CrateAsk;
+use exo_app::items_net::RemoteBodies;
+use item_core::cargo_wire::{key, CrateAsk};
+use net_core::loose::{BodyFrame, Pose};
 use std::time::{Duration, Instant};
 
 struct Crew {
@@ -247,4 +253,260 @@ fn a_guest_aboard_in_space_keeps_their_health() {
     let body = &c.host.world().resource::<HealthState>().bodies[&2];
     assert!(body.respawn_in.is_none() && body.health.strength("decompression") == 0.0 && body.health.vitality() > 99.0, "{:?}", body.health);
     assert_eq!(player(&mut c.guest, |p| p.ship), Some(ship));
+}
+
+fn mech(app: &mut App, which: Which) -> Mechanism {
+    let m = *app.world().resource::<Mechanisms>();
+    let e = if which == Which::Ramp { m.ramp } else { m.door };
+    app.world().get::<Mechanism>(e.unwrap()).unwrap().clone()
+}
+
+/// F on a control, without the aim: what `interaction` sends.
+fn use_control(app: &mut App, pick: fn(&Mechanisms) -> Option<Entity>) {
+    let e = pick(app.world().resource::<Mechanisms>()).unwrap();
+    app.world_mut().write_message(UseRequest(e));
+}
+
+/// Stands the player at a ship-frame spot: aboard (feet, ship-local) or outside.
+fn stand(app: &mut App, at: DVec3, aboard: bool) {
+    let ship = trial_ship(app);
+    let (p, r) = (app.world().get::<Position>(ship).unwrap().0, app.world().get::<Rotation>(ship).unwrap().0);
+    let world = p + r * at;
+    player(app, |pl| {
+        pl.ship = aboard.then_some(ship);
+        pl.w.pos = if aboard { at } else { world };
+        pl.w.halt();
+        if aboard {
+            pl.cabin_up = DVec3::Y;
+        } else {
+            pl.up = r * DVec3::Y;
+        }
+    });
+}
+
+/// On the apron in front of the outside stern panel.
+fn at_outside_panel(app: &mut App) {
+    let a = anchor(app, "ramp_control_outside");
+    stand(app, DVec3::new(a.x - 0.15, 0.1, a.z + 0.8), false);
+}
+
+fn at_inside_panel(app: &mut App) {
+    let at = anchor(app, "ramp_control_inside") + DVec3::new(-0.2, -1.2, -0.95);
+    stand(app, DVec3::new(at.x, anchor(app, "cargo_bay").y + 0.02, at.z), true);
+}
+
+fn run_for(c: &mut Crew, ticks: usize) {
+    for _ in 0..ticks {
+        c.step();
+    }
+}
+
+/// Connected, and the guest has heard the host's state (the ship stands).
+fn with_state(c: &mut Crew) {
+    connected(c);
+    c.until(20.0, "the guest hears the host's parts", |c| c.guest.world().resource::<ShipSupport>().landed());
+}
+
+/// The host hears the guest where it was put.
+fn heard(c: &mut Crew) {
+    run_for(c, 30);
+}
+
+fn both_at(c: &mut Crew, which: Which, motion: Motion) -> bool {
+    let (h, g) = (mech(&mut c.host, which), mech(&mut c.guest, which));
+    h.leaf.motion() == motion && g.leaf.motion() == motion && (h.shown_pos() - g.shown_pos()).abs() < 0.02
+}
+
+#[test]
+fn the_guest_lowers_the_hosts_ramp_and_a_late_joiner_hears_it() {
+    let (h, port) = host(27400);
+    let mut c = crew(h, port);
+    with_state(&mut c);
+    at_outside_panel(&mut c.guest);
+    heard(&mut c);
+    use_control(&mut c.guest, |m| m.ramp_outside);
+    c.guest.update();
+    assert_eq!(mech(&mut c.guest, Which::Ramp).leaf.motion(), Motion::Opening, "the guest's lever moves at once");
+    c.until(20.0, "both ramps are down", |c| both_at(c, Which::Ramp, Motion::Open));
+
+    // A second guest process on the same slot joins the lowered ramp.
+    c.guest = app();
+    let t0 = Instant::now();
+    while t0.elapsed() < Duration::from_millis(1300) {
+        c.host.update();
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    join(&mut c.guest, c.port);
+    c.until(30.0, "the late guest has the lowered ramp", |c| both_at(c, Which::Ramp, Motion::Open));
+
+    // And one that joins half way.
+    use_control(&mut c.host, |m| m.ramp_inside);
+    for _ in 0..90 {
+        c.host.update();
+    }
+    let half = mech(&mut c.host, Which::Ramp).leaf.pos();
+    assert!((0.3..0.8).contains(&half), "{half}");
+    c.guest = app();
+    // Silent for over a second, so the slot is free; the host's leaf only moves with its updates.
+    std::thread::sleep(Duration::from_millis(1300));
+    join(&mut c.guest, c.port);
+    c.until(30.0, "the half-way guest follows", |c| {
+        let (h, g) = (mech(&mut c.host, Which::Ramp), mech(&mut c.guest, Which::Ramp));
+        // Its copy leaves "closed" with the first state it hears.
+        let heard = g.leaf.pos() > 0.0;
+        if heard {
+            println!("half way: host {:?} {:.3}, late guest {:?} {:.3}", h.leaf.motion(), h.leaf.pos(), g.leaf.motion(), g.leaf.pos());
+            assert!(h.leaf.moving(), "the guest joined while the ramp moves");
+            assert!(g.leaf.motion() == h.leaf.motion() && (g.shown_pos() - h.shown_pos()).abs() < 0.1);
+        }
+        heard
+    });
+    c.until(20.0, "and ends closed like the host's", |c| both_at(c, Which::Ramp, Motion::Closed));
+}
+
+#[test]
+fn an_ask_from_out_of_reach_moves_nothing_and_the_guest_goes_back() {
+    let (h, port) = host(27800);
+    let mut c = crew(h, port);
+    with_state(&mut c);
+    // The guest stands on the apron at its start, metres from the stern.
+    use_control(&mut c.guest, |m| m.ramp_outside);
+    c.guest.update();
+    assert_eq!(mech(&mut c.guest, Which::Ramp).leaf.motion(), Motion::Opening);
+    c.until(10.0, "the guest's ramp returns", |c| {
+        assert!(mech(&mut c.host, Which::Ramp).leaf.is_closed(), "nothing moves on the host");
+        let g = mech(&mut c.guest, Which::Ramp);
+        g.leaf.is_closed() && g.ease == 0.0
+    });
+    let shown = &c.guest.world().resource::<exo_app::gameplay::Gameplay>().shown;
+    assert!(shown.iter().any(|l| l.text == "Cargo ramp: out of reach"), "{shown:?}");
+}
+
+#[test]
+fn the_ramp_does_not_close_on_a_guest_and_finishes_when_it_leaves() {
+    let (h, port) = host(28400);
+    let mut c = crew(h, port);
+    with_state(&mut c);
+    use_control(&mut c.host, |m| m.ramp_inside);
+    c.until(20.0, "both ramps are down", |c| both_at(c, Which::Ramp, Motion::Open));
+
+    // The guest stands on the lowered leaf, 1.6 m out from the hinge.
+    let hinge = c.guest.world().resource::<StarterShip>().geo.anchor("ramp_hinge");
+    let drop = anchor(&c.guest, "ramp_lowered_deg").x.to_radians();
+    let on_leaf = hinge.at + hinge.forward * (1.6 * drop.cos()) - DVec3::Y * (1.6 * drop.sin() - 0.1);
+    stand(&mut c.guest, on_leaf, false);
+    run_for(&mut c, 60);
+    let ship = trial_ship(&c.guest);
+    let local = |c: &mut Crew| {
+        let (p, r) = (c.guest.world().get::<Position>(ship).unwrap().0, c.guest.world().get::<Rotation>(ship).unwrap().0);
+        let (aboard, at) = player(&mut c.guest, |p| (p.ship.is_some(), p.w.pos));
+        if aboard { at } else { r.inverse() * (at - p) }
+    };
+    let before = local(&mut c);
+    assert!(before.y > 0.2 && player(&mut c.guest, |p| p.w.grounded), "standing on the leaf: {before:?}");
+    use_control(&mut c.host, |m| m.ramp_inside);
+    for i in 0..150 {
+        c.step();
+        let pos = mech(&mut c.host, Which::Ramp).leaf.pos();
+        assert!(pos > 0.97, "tick {i}: the ramp closes on the guest: {pos}");
+    }
+    let after = local(&mut c);
+    assert!(after.distance(before) < 0.1 && player(&mut c.guest, |p| p.w.grounded), "the guest is not thrown: {before:?} -> {after:?}");
+
+    // Out of the way, raise again and drop out while it moves.
+    stand(&mut c.guest, hinge.at + hinge.forward * 8.0 - DVec3::Y * (hinge.at.y - 0.1), false);
+    heard(&mut c);
+    use_control(&mut c.host, |m| m.ramp_inside);
+    run_for(&mut c, 40);
+    assert!(mech(&mut c.host, Which::Ramp).leaf.moving());
+    c.guest.world_mut().resource_mut::<Net>().say_bye();
+    c.guest = app();
+    for _ in 0..400 {
+        c.host.update();
+    }
+    assert!(mech(&mut c.host, Which::Ramp).leaf.is_closed(), "{:?}", mech(&mut c.host, Which::Ramp).leaf);
+}
+
+#[test]
+fn the_door_does_not_close_on_a_guest_in_the_doorway_or_on_its_crate() {
+    let (h, port) = host(28800);
+    let mut c = crew(h, port);
+    with_state(&mut c);
+    use_control(&mut c.host, |m| m.door_aft);
+    c.until(20.0, "both doors are open", |c| both_at(c, Which::Door, Motion::Open));
+    let door = anchor(&c.guest, "door_service") + DVec3::Y * 0.02;
+    stand(&mut c.guest, door, true);
+    heard(&mut c);
+    use_control(&mut c.host, |m| m.door_aft);
+    for i in 0..120 {
+        c.step();
+        let pos = mech(&mut c.host, Which::Door).leaf.pos();
+        // The leaf's edge meets a body in the middle of the doorway at about 0.73.
+        assert!(pos > 0.7, "tick {i}: the door closes on the guest: {pos}");
+    }
+    assert!(both_at(&mut c, Which::Door, Motion::Open), "it turned back on both sides: {:?}", mech(&mut c.host, Which::Door).leaf);
+
+    // The guest steps aside and holds a case in the doorway instead.
+    stand(&mut c.guest, door + DVec3::Z * 3.0, true);
+    heard(&mut c);
+    c.until(10.0, "the host has numbered its cases", |c| c.host.world_mut().query::<&CrateId>().iter(c.host.world()).count() == 2);
+    let id = c.host.world_mut().query::<&CrateId>().iter(c.host.world()).next().unwrap().0;
+    c.host.world_mut().resource_mut::<CrateNet>().asks.push((2, CrateAsk::Take { id }));
+    let at = door + DVec3::Y * 0.8;
+    let t = c.host.world().resource::<Net>().server_now();
+    c.host.world_mut().resource_mut::<RemoteBodies>().tracks.entry(key(id)).or_default().push(Pose { t, frame: BodyFrame::Ship(1), pos: at, vel: DVec3::ZERO, rot: DQuat::IDENTITY });
+    run_for(&mut c, 30);
+    use_control(&mut c.host, |m| m.door_aft);
+    for i in 0..120 {
+        c.step();
+        let pos = mech(&mut c.host, Which::Door).leaf.pos();
+        assert!(pos > 0.3, "tick {i}: the door closes on the carried case: {pos}");
+    }
+    assert!(mech(&mut c.host, Which::Door).leaf.is_open(), "{:?}", mech(&mut c.host, Which::Door).leaf);
+}
+
+#[test]
+fn in_flight_the_guest_is_told_why_the_ramp_stays_shut() {
+    let (mut h, port) = host(29200);
+    fly_host(&mut h, 60.0, DVec3::ZERO);
+    let mut c = crew(h, port);
+    let ship = trial_ship(&c.guest);
+    c.until(30.0, "the guest is put aboard", |c| player(&mut c.guest, |p| p.ship) == Some(ship) && walker_of(&mut c.host, 2).is_some());
+    at_inside_panel(&mut c.guest);
+    heard(&mut c);
+    assert!(!c.guest.world().resource::<ShipSupport>().landed(), "the guest shows the host's answer");
+    // The prompt blocks F; the ask goes out anyway, as from a guest that had not heard yet.
+    use_control(&mut c.guest, |m| m.ramp_inside);
+    c.until(10.0, "refused with the text", |c| {
+        assert!(mech(&mut c.host, Which::Ramp).leaf.is_closed());
+        c.guest.world().resource::<exo_app::gameplay::Gameplay>().shown.iter().any(|l| l.text == "Cargo ramp: ship must stand on its feet")
+    });
+    c.until(10.0, "the guest's ramp is shut again", |c| mech(&mut c.guest, Which::Ramp).leaf.is_closed());
+}
+
+#[test]
+fn a_guest_on_the_leaf_rides_it_down() {
+    let (h, port) = host(29600);
+    let mut c = crew(h, port);
+    with_state(&mut c);
+    use_control(&mut c.host, |m| m.ramp_inside);
+    // About level: the leaf is 4 deg below horizontal at 0.85 and ends at 20.
+    c.until(20.0, "both ramps are nearly down", |c| mech(&mut c.host, Which::Ramp).leaf.pos() > 0.8 && mech(&mut c.guest, Which::Ramp).shown_pos() > 0.8);
+    let m = mech(&mut c.guest, Which::Ramp);
+    let (centre, rot) = m.geom.pose(m.shown_pos());
+    let feet = centre + rot * DVec3::new(0.0, m.geom.size.y * 0.5 + 0.03, -m.geom.size.z * 0.5 + 1.6);
+    stand(&mut c.guest, feet, false);
+    let ship = trial_ship(&c.guest);
+    for i in 0..90 {
+        c.step();
+        let (p, r) = (c.guest.world().get::<Position>(ship).unwrap().0, c.guest.world().get::<Rotation>(ship).unwrap().0);
+        let (aboard, at, grounded) = player(&mut c.guest, |p| (p.ship.is_some(), p.w.pos, p.w.grounded));
+        let at = if aboard { at } else { r.inverse() * (at - p) };
+        let m = mech(&mut c.guest, Which::Ramp);
+        let gap = m.geom.distance(m.shown_pos(), at);
+        assert!((-0.05..0.3).contains(&gap), "tick {i}: feet {gap:.3} m off the leaf at {:.2}: {at:?}", m.shown_pos());
+        assert!(at.distance(feet) < 1.0, "tick {i}: thrown to {at:?}");
+        assert!(i < 30 || grounded, "tick {i}: not standing");
+    }
+    assert!(both_at(&mut c, Which::Ramp, Motion::Open));
 }

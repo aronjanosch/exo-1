@@ -25,3 +25,4 @@ pub mod slam;
 pub mod set_down;
 pub mod catch;
 pub mod dark;
+pub mod thump;

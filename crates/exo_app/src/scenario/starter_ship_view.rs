@@ -555,6 +555,7 @@ pub(super) fn table_jam_steps(s: &mut Vec<Step>, out_dir: &std::path::Path, wind
         })
     };
     let jam = |w: &World| w.resource::<ShipMachines>().table_jam;
+    let thumps = |w: &World| w.resource::<crate::starter_ship::sound::CueLog>().count("table thump");
     s.push(settle());
     s.extend(sit_at_helm());
     s.push(wait(1.5));
@@ -569,6 +570,7 @@ pub(super) fn table_jam_steps(s: &mut Vec<Step>, out_dir: &std::path::Path, wind
     s.push(Box::new(move |w, c| {
         let j = jam(&*w);
         check(c, (1..=4).contains(&j), format!("table jam: a hard landing jams a corner ({j})"));
+        check(c, thumps(w) == 0, "table jam: no thump heard without one".into());
         true
     }));
     s.push(shot("jammed"));
@@ -596,6 +598,7 @@ pub(super) fn table_jam_steps(s: &mut Vec<Step>, out_dir: &std::path::Path, wind
     s.push(wait(0.5));
     s.push(Box::new(move |w, c| {
         check(c, jam(&*w) == 0, format!("table jam: F at the frame frees it ({})", jam(&*w)));
+        check(c, thumps(w) == 1, format!("table jam: the thump is heard once ({})", thumps(w)));
         true
     }));
     s.push(shot("freed"));

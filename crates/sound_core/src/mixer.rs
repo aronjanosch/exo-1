@@ -1,5 +1,5 @@
 use crate::dsp::{Rng, SR, Smooth, Stereo, samples, sane, soft_limit};
-use crate::voices::{alarm::Alarm, break_loose::BreakLoose, coffee::Coffee, door::Door, extinguisher::Extinguisher, fire::Fire, ramp::Ramp, engines::Engines, hull::Hull, impact::Impact, junction::Junction, landing::Landing, latch::LatchShot, pool::{Pool, Shot}, reactor::Reactor, reactor_start::ReactorStart, scram::Scram, dark::Dark, slide::Slides, sparks::Sparks};
+use crate::voices::{alarm::Alarm, break_loose::BreakLoose, coffee::Coffee, door::Door, extinguisher::Extinguisher, fire::Fire, ramp::Ramp, engines::Engines, hull::Hull, impact::Impact, junction::Junction, landing::Landing, latch::LatchShot, pool::{Pool, Shot}, reactor::Reactor, reactor_start::ReactorStart, scram::Scram, dark::Dark, slide::Slides, sparks::Sparks, thump::Thump};
 use crate::hear::{Carry, audible};
 use crate::reverb::{ROOMS, Reverb};
 use crate::voices::set_down::SetDown;
@@ -175,6 +175,7 @@ impl ShipSound {
                 Shot::Scram(Scram::new(hear, self.rng.u32().into()))
             }
             Event::Sparks { strength, hear } => Shot::Sparks(Sparks::new(strength, hear, self.rng.u32().into())?),
+            Event::TableThump { hear } => Shot::Thump(Thump::new(hear, self.rng.u32().into())),
             Event::Coffee { hear } => return self.coffee.brew(hear, self.rng.u32().into(), id),
         };
         let db = match shot {

@@ -71,4 +71,6 @@ pub(super) fn shot_steps(s: &mut Vec<Step>, shot_step: &dyn Fn(&'static str) -> 
     }));
     s.push(view(before_box, junction));
     tag(s, "box-after-the-fire", 1.0);
+    // The run ends with its last step: the picture has to be on disk by then.
+    s.push(wait(3.0));
 }

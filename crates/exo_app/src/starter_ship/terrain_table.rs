@@ -1,4 +1,4 @@
-//! The ship model over the terrain table and the height dial on the helm (#399): the landing picture as
+//! The ship model over the terrain table and the height and speed dials on the helm (#399): the landing picture as
 //! things in the cockpit. `flight_core::terrain_table` has the maths and the scales.
 //!
 //! Everything comes from the ship's pose, velocity and thrust, which the host and a guest both
@@ -46,6 +46,8 @@ const TABLE_TILT_DEG: f32 = 24.0;
 const RAIL: Vec3 = Vec3::new(0.76, 0.705, -1.17);
 const DIAL_BACK: Vec3 = Vec3::new(0.0, 0.09, 0.10);
 const DIAL_DEEP: f32 = 0.07;
+/// Centre of the speed dial on its foot on the port console (`SPEED_AT` in `cockpit_ui.py`).
+const SPEED_AT: Vec3 = Vec3::new(-0.64, 0.985, -1.40);
 /// Where a flame leaves its engine (model frame: x starboard, y up, z aft).
 const FLAME_ROOT: Vec3 = Vec3::new(0.093, 0.063, 0.113);
 
@@ -61,6 +63,10 @@ pub struct TerrainTable {
     /// Lowest foot over the ground (m), from the rays under the feet or else the terrain function.
     pub height: f64,
     pub awake: bool,
+    /// m/s over the ground, and where full stick would take it now (mode, limiter, landing mode, boost);
+    /// None aboard somebody else's ship, whose settings do not travel.
+    pub speed: f64,
+    pub cap: Option<f64>,
     attitude: DQuat,
     thrust: DVec3,
     /// Ground height over the planet's radius (m): per pin, and under the ship's lowest foot.
@@ -71,7 +77,7 @@ pub struct TerrainTable {
 
 impl Default for TerrainTable {
     fn default() -> Self {
-        TerrainTable { readout: None, height: f64::INFINITY, awake: false, attitude: DQuat::IDENTITY, thrust: DVec3::ZERO, ground: Vec::new(), base: 0.0, next: 0 }
+        TerrainTable { readout: None, height: f64::INFINITY, awake: false, speed: 0.0, cap: None, attitude: DQuat::IDENTITY, thrust: DVec3::ZERO, ground: Vec::new(), base: 0.0, next: 0 }
     }
 }
 
@@ -173,6 +179,8 @@ fn measure(
     let r = landing_aid::readout(&landing_aid::Input { pos: pos.0, rot: rot.0, vel: v.0, up, north: None, feet: &feet, ground: &ground, pad: pads.1 });
     t.height = r.height.unwrap_or(f64::INFINITY);
     t.attitude = table::attitude(&tuning.terrain_table, rot.0, up, t.height);
+    t.speed = v.0.length();
+    t.cap = remote.is_none().then_some(ship.sc.status.cap);
     t.thrust = remote.map_or_else(|| ship.thrust_signal(), |r| r.bits.thrust);
     let near = t.height < if t.awake { tuning.terrain_table.sleep_m } else { tuning.terrain_table.wake_m };
     if near {
@@ -207,9 +215,13 @@ enum Part {
     Clamp,
     HandHeight,
     HandSink,
+    SpeedDial,
+    SpeedFoot,
+    HandSpeed,
+    HandCap,
 }
 
-const NODES: [(&str, Part); 15] = [
+const NODES: [(&str, Part); 20] = [
     ("ship_model_body", Part::ShipModel),
     ("ship_model_legs", Part::ShipModel),
     ("ship_model_engine_p", Part::ShipModel),
@@ -225,6 +237,11 @@ const NODES: [(&str, Part); 15] = [
     ("dial_clamp", Part::Clamp),
     ("hand_height", Part::HandHeight),
     ("hand_sink", Part::HandSink),
+    ("speed_body", Part::SpeedDial),
+    ("speed_lamps", Part::SpeedDial),
+    ("speed_foot", Part::SpeedFoot),
+    ("hand_speed", Part::HandSpeed),
+    ("hand_cap", Part::HandCap),
 ];
 
 /// The model's root under the ship; `unbound` until its scene has spawned.
@@ -452,6 +469,8 @@ fn pin_top(shown: &[f32], p: DVec2) -> f64 {
 struct Hands {
     height: f32,
     sink: f32,
+    speed: f32,
+    cap: f32,
 }
 
 #[allow(clippy::type_complexity)]
@@ -482,12 +501,15 @@ pub(super) fn draw_parts(
     let dial = dial_pose(eye);
     let descent = t.readout.as_ref().map_or(0.0, |r| r.descent);
     let dt = time.delta_secs();
-    let follow = |shown: &mut f32, h: f64, tau: f32| {
-        *shown += (table::dial_deg(h) as f32 - *shown) * (1.0 - (-dt / tau).exp());
+    let speed_dial = Transform::from_translation(SPEED_AT).with_rotation(dial_rot(eye, SPEED_AT));
+    let follow = |shown: &mut f32, deg: f64, tau: f32, dial: Transform| {
+        *shown += (deg as f32 - *shown) * (1.0 - (-dt / tau).exp());
         dial * Transform::from_rotation(Quat::from_rotation_y(-shown.to_radians()))
     };
-    let hand_height = follow(&mut hands.height, height, 0.06);
-    let hand_sink = follow(&mut hands.sink, table::height_ahead(&tuning.terrain_table, height, descent), 0.15);
+    let hand_height = follow(&mut hands.height, table::dial_deg(height), 0.06, dial);
+    let hand_sink = follow(&mut hands.sink, table::dial_deg(table::height_ahead(&tuning.terrain_table, height, descent)), 0.15, dial);
+    let hand_speed = follow(&mut hands.speed, table::speed_deg(t.speed), 0.06, speed_dial);
+    let hand_cap = follow(&mut hands.cap, table::speed_deg(t.cap.unwrap_or(0.0)), 0.15, speed_dial);
     let thrust = t.thrust.as_vec3();
     for (part, mut tr, mut vis) in &mut parts {
         let mut show = true;
@@ -500,6 +522,13 @@ pub(super) fn draw_parts(
             Part::Clamp => Transform::from_translation(RAIL),
             Part::HandHeight => hand_height,
             Part::HandSink => hand_sink,
+            Part::SpeedDial => speed_dial,
+            Part::SpeedFoot => Transform::IDENTITY,
+            Part::HandSpeed => hand_speed,
+            Part::HandCap => {
+                show = t.cap.is_some();
+                hand_cap
+            }
             Part::Flame(side) => {
                 // The jet leaves opposite to the push; the model's flame points down.
                 let push = thrust.length().min(1.0);
@@ -512,31 +541,32 @@ pub(super) fn draw_parts(
         };
         // From seat space into the model's root, mesh axes along.
         let turn = Transform::from_rotation(MODEL_TURN);
-        let mesh = if matches!(part, Part::Dial | Part::HandHeight | Part::HandSink | Part::Flame(_)) { Transform::IDENTITY } else { turn };
+        let mesh = if matches!(part, Part::Dial | Part::HandHeight | Part::HandSink | Part::SpeedDial | Part::HandSpeed | Part::HandCap | Part::Flame(_)) { Transform::IDENTITY } else { turn };
         let want = Transform::from_rotation(MODEL_TURN.inverse()) * pose * mesh;
         tr.set_if_neq(want);
         vis.set_if_neq(if show { Visibility::Inherited } else { Visibility::Hidden });
     }
 }
 
-/// Near the ground the instruments replace the seat overlay and nothing lies over the table; in the
-/// exterior view, and in the old look, it stays. An open inventory (Tab) shows its slots.
+/// In the seat the instruments replace the overlay. It stays with the debug key, in the exterior view, in
+/// the old look, and while the warp drive works, which has no instrument yet. An open inventory (Tab)
+/// shows its slots. Horizon and flight path marker go only near the ground, where the table shows them.
 #[allow(clippy::too_many_arguments)]
 fn hide_overlay(
     trial: Res<StarterShip>,
     old: Res<OldLook>,
     view: Res<crate::view::ViewState>,
     ui: Res<crate::items::InventoryUi>,
+    wd: Res<crate::warp::WarpDrive>,
     players: Query<&Player>,
     tables: Query<&TerrainTable>,
     mut off: ResMut<crate::hud::SeatOverlayOff>,
     mut parts: Query<&mut Visibility, With<crate::hud::SeatOverlayPart>>,
 ) {
-    let awake = trial.ship.and_then(|e| tables.get(e).ok()).is_some_and(|t| t.awake);
-    let want = awake && !old.0 && !view.exterior.on && players.iter().any(|p| p.seated);
-    if off.0 != want {
-        off.0 = want;
-    }
+    let warping = wd.drive.phase != warp_core::Phase::Idle;
+    let want = trial.ship.is_some() && !old.0 && !view.exterior.on && !view.debug_hud && !warping && players.iter().any(|p| p.seated);
+    let near = trial.ship.and_then(|e| tables.get(e).ok()).is_some_and(|t| t.awake);
+    off.set_if_neq(crate::hud::SeatOverlayOff { text: want, flight: want && near });
     for mut v in &mut parts {
         v.set_if_neq(if want && !ui.open { Visibility::Hidden } else { Visibility::Inherited });
     }

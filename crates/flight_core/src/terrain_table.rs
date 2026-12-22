@@ -173,6 +173,12 @@ pub fn dial_deg(h: f64) -> f64 {
     -130.0 + 260.0 * (1.0 + h / 2.0).ln() / 101f64.ln()
 }
 
+/// The speed dial's hand at `v` m/s: 0 at -130, 800 (the travel mode's top) at +130, wide below 20.
+pub fn speed_deg(v: f64) -> f64 {
+    let v = if v.is_finite() { v.clamp(0.0, 800.0) } else { 800.0 };
+    -130.0 + 260.0 * (1.0 + v / 5.0).ln() / 161f64.ln()
+}
+
 /// Height `lead_s` from now at the present sink rate (m): the dial's orange hand.
 pub fn height_ahead(t: &TableTuning, height: f64, descent: f64) -> f64 {
     (height - descent * t.lead_s).max(0.0)
@@ -229,7 +235,7 @@ mod tests {
                 assert!(q.is_finite() && lift(&t(), q, h, |_| 0.0).is_finite());
                 assert_eq!((q * DVec3::Y).y > 1e-9, (rot * DVec3::Y).y > 1e-9);
             }
-            assert!(t().rise(f64::NAN).is_finite() && dial_deg(f64::NAN).is_finite());
+            assert!(t().rise(f64::NAN).is_finite() && dial_deg(f64::NAN).is_finite() && speed_deg(f64::NAN).is_finite());
         }
     }
 

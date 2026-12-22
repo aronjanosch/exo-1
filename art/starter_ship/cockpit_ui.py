@@ -7,6 +7,8 @@ its mesh origin is the pivot the game drives it by:
   ship_model_body, ship_model_legs, ship_model_engine_p/_s, ship_model_windows, ship_model_alarm: centre of the four foot soles, sole plane
   ship_model_arm: the model end of the rod (the game puts it in the nose, 0.045 above the soles)
   table_frame, table_brackets: centre of the pin field, on the plane the pins stand on
+  speed_body, speed_lamps, hand_speed, hand_cap: the same for the speed dial
+  speed_foot: seat space, standing on the port console
   dial_body, hand_height, hand_sink: centre of the dial face (face +Z, 12 o'clock +Y, viewer's right +X)
   dial_clamp: centre of the rail (rail along Y)
 Red is reserved for danger: only cui_danger on ship_model_alarm.
@@ -23,7 +25,8 @@ from mathutils.bvhtree import BVHTree
 
 PROBLEMS = []
 NODES = ('ship_model_body', 'ship_model_legs', 'ship_model_engine_p', 'ship_model_engine_s', 'ship_model_windows', 'ship_model_alarm', 'ship_model_arm', 'ship_model_flame_p', 'ship_model_flame_s',
-         'table_frame', 'table_brackets', 'dial_body', 'dial_clamp', 'hand_height', 'hand_sink')
+         'table_frame', 'table_brackets', 'dial_body', 'dial_clamp', 'hand_height', 'hand_sink',
+         'speed_body', 'speed_lamps', 'speed_foot', 'hand_speed', 'hand_cap')
 SHIP_MODEL = NODES[:6]
 
 
@@ -498,9 +501,15 @@ def check_brackets(objs):
 # ------------------------------------------------------------------ dial
 
 FACE_R = 0.20
+RIM_R = 0.2135
 PROUD = 0.0008
 MARKS = (0, 2, 5, 10, 20, 50, 100, 200)
 NUMERAL_R, NUMERAL_H = 0.112, 0.030
+SPEED_MARKS = (0, 5, 20, 50, 150, 400, 800)
+SPEED_SIZE = 0.85         # the speed dial is built like the height dial, then shrunk
+SPEED_AT = Vector((1.40, 0.64, 0.985))                       # its centre, seat space
+SPEED_EYE = Vector((0.05, 0.0, 1.35))
+CONSOLE_TOP = 0.765
 PRINT_GAP = 0.008         # least clearance between two printed things
 PRINTS = []               # (label, x0, x1, y0, y1) of every printed glyph run and tick
 
@@ -513,6 +522,11 @@ def printed(label, verts):
 def angle(h):
     """Degrees clockwise from 12 o'clock for height h (m)."""
     return -130 + 260 * math.log(1 + h / 2) / math.log(101)
+
+
+def speed_angle(v):
+    """The same for the speed dial, v in m/s."""
+    return -130 + 260 * math.log(1 + v / 5) / math.log(161)
 
 
 def polar(a, r):
@@ -571,14 +585,77 @@ def raised_text(node, font, body, height, at, mat='ink', squeeze=1.0):
     node.add(p, mat, closed=False)
 
 
+def shrink(o):
+    o.data.transform(Matrix.Scale(SPEED_SIZE, 4))
+    return o
+
+
 def dial_body(font):
     n = Node('dial_body')
+    dial_case(n)
+    # Two bolts in the rim at the bottom, where the scale leaves room.
+    for a in (158, 202):
+        c = polar(a, RIM_R)
+        hexbolt(n, (c.x, c.y, 0.018), (0, 0, 1), 0.0085, 0.005)
+    for h in MARKS:
+        tick(n, h, angle(h))
+        c = polar(angle(h), NUMERAL_R)
+        raised_text(n, font, str(h), NUMERAL_H, (c.x, c.y))
+    raised_text(n, font, 'HEIGHT', 0.024, (0, -0.110))
+    raised_text(n, font, 'METRES', 0.016, (0, -0.140))
+    return n.finish()
+
+
+LAMP_ANGLES = (154, 171, 189, 206)
+
+
+def speed_body(font):
+    n = Node('speed_body')
+    dial_case(n)
+    for v in SPEED_MARKS:
+        tick(n, v, speed_angle(v))
+        c = polar(speed_angle(v), 0.100 if v >= 100 else 0.110)
+        raised_text(n, font, str(v), 0.038, (c.x, c.y), squeeze=0.85 if v >= 100 else 1.0)
+    raised_text(n, font, 'SPEED', 0.024, (0, -0.112))
+    raised_text(n, font, 'M/S', 0.018, (0, -0.146))
+    # Sockets for the four reactor lamps.
+    for a in LAMP_ANGLES:
+        c = polar(a, RIM_R)
+        n.cyl('dark', (c.x, c.y, 0.006), (c.x, c.y, 0.0245), 0.0255, segs=14, bevel=0.002)
+    return shrink(n.finish())
+
+
+def speed_lamps():
+    n = Node('speed_lamps')
+    for a in LAMP_ANGLES:
+        c = polar(a, RIM_R)
+        n.dome('glow', (c.x, c.y, 0.0245), 0.0195, 0.014, segs=10)
+    return shrink(n.finish())
+
+
+def speed_foot():
+    n = Node('speed_foot')
+    back = SPEED_AT - (SPEED_EYE - SPEED_AT).normalized() * 0.062
+    x, y = back.x + 0.03, back.y
+    n.box('dark', (x, y, CONSOLE_TOP + 0.008), (0.13, 0.13, 0.018), 0.004)
+    for dx in (-0.045, 0.045):
+        for dy in (-0.045, 0.045):
+            hexbolt(n, (x + dx, y + dy, CONSOLE_TOP + 0.016), (0, 0, 1), 0.010, 0.007)
+    a = Vector((x, y, CONSOLE_TOP + 0.012))
+    n.cyl('metal', a, back, 0.020, segs=10, bevel=0.002)
+    for t in (0.18, 0.5):
+        c, d = a.lerp(back, t), (back - a).normalized()
+        n.cyl('teal' if t > 0.4 else 'dark', c - d * 0.009, c + d * 0.009, 0.026, segs=10, bevel=0.002)
+    return n.finish()
+
+
+def dial_case(n):
     # Cream face.
     p = bmesh.new()
     p.faces.new([p.verts.new((FACE_R * math.cos(2 * math.pi * i / 56), FACE_R * math.sin(2 * math.pi * i / 56), 0)) for i in range(56)])
     n.add(p, 'cream', closed=False)
     # Yellow rim tube and the dark drum behind.
-    R, r = 0.2135, 0.017
+    R, r = RIM_R, 0.017
     n.lathe('yellow', [(R + r * math.cos(2 * math.pi * i / 10), 0.003 + r * math.sin(2 * math.pi * i / 10)) for i in range(10)], segs=48)
     seg = 36
     ring = lambda rr, z: [(rr * math.cos(2 * math.pi * i / seg), rr * math.sin(2 * math.pi * i / seg), z) for i in range(seg)]
@@ -586,31 +663,23 @@ def dial_body(font):
     for a in (45, 135, 225, 315):
         c = polar(a, 0.13)
         hexbolt(n, (c.x, c.y, -0.0695), (0, 0, -1), 0.012, 0.006)
-    # Two bolts in the rim at the bottom, where the scale leaves room.
-    for a in (158, 202):
-        c = polar(a, R)
-        hexbolt(n, (c.x, c.y, 0.018), (0, 0, 1), 0.0085, 0.005)
-    for h in MARKS:
-        a = angle(h)
-        d, side = polar(a, 1.0), polar(a + 90, 1.0)
-        w = 0.0042
-        q = [d * 0.155 - side * w * 0.8, d * 0.190 - side * w, d * 0.190 + side * w, d * 0.155 + side * w * 0.8]
-        p = bmesh.new()
-        lo = [p.verts.new((v.x, v.y, 0)) for v in q]
-        hi = [p.verts.new((v.x, v.y, PROUD)) for v in q]
-        p.faces.new(hi)
-        for i in range(4):
-            p.faces.new((lo[i], lo[(i + 1) % 4], hi[(i + 1) % 4], hi[i]))
-        bmesh.ops.recalc_face_normals(p, faces=p.faces)
-        if sum(f.normal.z for f in p.faces) < 0:
-            bmesh.ops.reverse_faces(p, faces=p.faces)
-        printed(f'tick {h}', p.verts)
-        n.add(p, 'ink', closed=False)
-        c = polar(a, NUMERAL_R)
-        raised_text(n, font, str(h), NUMERAL_H, (c.x, c.y))
-    raised_text(n, font, 'HEIGHT', 0.024, (0, -0.110))
-    raised_text(n, font, 'METRES', 0.016, (0, -0.140))
-    return n.finish()
+
+
+def tick(n, label, a):
+    d, side = polar(a, 1.0), polar(a + 90, 1.0)
+    w = 0.0042
+    q = [d * 0.155 - side * w * 0.8, d * 0.190 - side * w, d * 0.190 + side * w, d * 0.155 + side * w * 0.8]
+    p = bmesh.new()
+    lo = [p.verts.new((v.x, v.y, 0)) for v in q]
+    hi = [p.verts.new((v.x, v.y, PROUD)) for v in q]
+    p.faces.new(hi)
+    for i in range(4):
+        p.faces.new((lo[i], lo[(i + 1) % 4], hi[(i + 1) % 4], hi[i]))
+    bmesh.ops.recalc_face_normals(p, faces=p.faces)
+    if sum(f.normal.z for f in p.faces) < 0:
+        bmesh.ops.reverse_faces(p, faces=p.faces)
+    printed(f'tick {label}', p.verts)
+    n.add(p, 'ink', closed=False)
 
 
 def dial_clamp():
@@ -650,6 +719,12 @@ def build(repo):
             table_frame(), table_brackets(), dial_body(font), dial_clamp(),
             hand('hand_height', 'ink', 0.160, 0.024, 0.034, 1.0, 0.019, 0.016, 0.024, 'ink'),
             hand('hand_sink', 'glow', 0.115, 0.042, 0.028, 0.8, 0.028, 0.006, 0.013, 'glow')]
+    check_print()
+    PRINTS.clear()
+    objs += [speed_body(font), speed_lamps(), speed_foot(),
+             shrink(hand('hand_speed', 'ink', 0.160, 0.024, 0.034, 1.0, 0.019, 0.016, 0.024, 'ink')),
+             shrink(hand('hand_cap', 'glow', 0.115, 0.042, 0.028, 0.8, 0.028, 0.006, 0.013, 'glow'))]
+    check_print()
     return {o.name: o for o in objs}
 
 
@@ -685,8 +760,8 @@ def checks(objs):
         hi_ = [max(v.co[i] for v in o.data.vertices) for i in range(3)]
         print(f'tris: {name:15s} {t:5d}  x {lo_[0]:+.3f}..{hi_[0]:+.3f}  y {lo_[1]:+.3f}..{hi_[1]:+.3f}  z {lo_[2]:+.3f}..{hi_[2]:+.3f}')
     print(f'tris: total {total}')
-    if total >= 9000:
-        problem(f'{total} triangles (budget 9000)')
+    if total >= 13000:
+        problem(f'{total} triangles (budget 13000)')
     if tris(objs['dial_body']) >= 4000:
         problem('dial_body over 4000 triangles')
     mats = sorted({m.name for o in objs.values() for m in o.data.materials})
@@ -916,6 +991,14 @@ def renders(objs, rdir, repo, only):
         s.put('hand_sink', clock(angle(30)))
         s.plane(-0.12, colour=(0.20, 0.21, 0.23))
         s.shoot(rdir / 'dial_front.png', (0, 0, 1.0), lens=72, rot=(0, 0, 0), res=(960, 960))
+    if want('speed_front'):
+        s.sun(2.2, (-25, -28, 0), 12)
+        s.put('speed_body')
+        s.put('speed_lamps')
+        s.put('hand_speed', clock(speed_angle(12)))
+        s.put('hand_cap', clock(speed_angle(150)))
+        s.plane(-0.12, colour=(0.20, 0.21, 0.23))
+        s.shoot(rdir / 'speed_front.png', (0, 0, 1.0), lens=72, rot=(0, 0, 0), res=(960, 960))
     if want('dial_clamp'):
         studio()
         s.put('dial_body', Matrix.Translation((-0.17, 0, 0.09)) @ Matrix.Rotation(math.radians(-90), 4, 'Y') @ Matrix.Rotation(math.radians(-90), 4, 'Z'))
@@ -970,6 +1053,15 @@ def renders(objs, rdir, repo, only):
         s.put('hand_height', dm @ clock(angle(5)))
         s.put('hand_sink', dm @ clock(angle(30)))
         s.put('dial_clamp', at=(1.17, -0.736, 0.705))
+        zd = (eye - SPEED_AT).normalized()
+        yd = (Vector((0, 0, 1)) - zd * zd.z).normalized()
+        dm = Matrix((yd.cross(zd), yd, zd)).transposed().to_4x4()
+        dm.translation = SPEED_AT
+        for name in ('speed_body', 'speed_lamps'):
+            s.put(name, dm)
+        s.put('hand_speed', dm @ clock(speed_angle(12)))
+        s.put('hand_cap', dm @ clock(speed_angle(150)))
+        s.put('speed_foot')
         s.sun(2.5, (25, -40, -20))
         s.point(34, (0.3, 0.2, 2.3), (1.0, 0.95, 0.85), 0.3)
         s.point(8, (0.1, -0.5, 1.5), (1.0, 0.95, 0.85), 0.3)
@@ -991,7 +1083,6 @@ def main():
     objs = build(Path(a.repo))
     checks(objs)
     anchors(objs)
-    check_print()
     check_brackets(objs)
     out = Path(a.out)
     out.mkdir(parents=True, exist_ok=True)

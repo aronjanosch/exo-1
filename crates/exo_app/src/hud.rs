@@ -113,11 +113,16 @@ pub struct HudReadout {
     pub flight: Option<FlightHud>,
 }
 
-/// The seat overlay is off: instruments in the cockpit show it instead (#399).
-#[derive(Resource, Default)]
-pub struct SeatOverlayOff(pub bool);
+/// What of the seat overlay the instruments in the cockpit replace now (#399).
+#[derive(Resource, Default, Clone, Copy, PartialEq)]
+pub struct SeatOverlayOff {
+    /// The text strip, badges, speed tape and g bar.
+    pub text: bool,
+    /// Horizon and flight path marker.
+    pub flight: bool,
+}
 
-/// A HUD node that goes away with the seat overlay (`SeatOverlayOff`).
+/// A HUD node that goes away with the overlay's text (`SeatOverlayOff::text`).
 #[derive(Component)]
 pub struct SeatOverlayPart;
 

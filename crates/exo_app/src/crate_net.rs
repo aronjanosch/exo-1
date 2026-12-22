@@ -441,7 +441,8 @@ pub fn crate_views(
     if items.role == Role::Local || !net.connected() {
         return;
     }
-    let Some(own) = ships.iter().next() else { return };
+    // A guest aboard the host's starter ship has no own one; its crates are still posed.
+    let own = ships.iter().next();
     let (t, extrapolate, me) = (net.playout_time(), net.extrapolation(), items.me());
     for (id, mut view, mut c, mut vis, held, handback) in &mut q {
         if handback.is_some() {
@@ -457,7 +458,7 @@ pub fn crate_views(
         };
         let ship = match frame {
             net_core::loose::BodyFrame::Planet(_) => Some(None),
-            net_core::loose::BodyFrame::Ship(n) if n == me => Some(Some(own)),
+            net_core::loose::BodyFrame::Ship(n) if n == me => own.map(Some),
             net_core::loose::BodyFrame::Ship(n) => net.proxy_of(n).map(Some),
         };
         let Some(ship) = ship else {

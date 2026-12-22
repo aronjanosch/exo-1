@@ -638,6 +638,7 @@ fn controls_post_interact(
                 | Target::LeavePanel(_)
                 | Target::Seat
                 | Target::SeatLocked
+                | Target::SeatTaken
                 | Target::StandUp
                 | Target::Counter(_)
                 | Target::Accept(_)

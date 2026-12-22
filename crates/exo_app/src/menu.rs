@@ -199,7 +199,9 @@ pub fn start_session_with(w: &mut World, s: &Session, extra: &[(String, String)]
     let net = Net::try_new(cfg.clone(), &w.resource::<crate::warp::SystemRes>().0)?;
     w.insert_resource(net);
     let offset = (cfg.slot as f64 - 1.0) * 20.0;
-    if (w.resource::<crate::SpawnOffset>().0 - offset).abs() > 1e-9 {
+    // The starter trial has its one ship and its own spawn (`starter_ship::crew`).
+    let trial = w.contains_resource::<crate::starter_ship::StarterShip>();
+    if !trial && (w.resource::<crate::SpawnOffset>().0 - offset).abs() > 1e-9 {
         w.insert_resource(crate::SpawnOffset(offset));
         let old: Vec<Entity> = w.query_filtered::<Entity, Or<(With<crate::walker::Player>, With<crate::ship::Ship>)>>().iter(w).collect();
         for e in old {

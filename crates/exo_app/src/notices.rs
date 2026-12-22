@@ -69,14 +69,34 @@ impl ScreenNotices {
 struct BannerText;
 #[derive(Component)]
 struct ToastText;
+/// Why the host did not let this player in: it stays on screen (banners and toasts fade).
+#[derive(Component)]
+struct RefusalText;
 
 pub fn window_plugin(app: &mut App) {
     app.init_resource::<ScreenNotices>();
     app.add_systems(Startup, spawn);
-    app.add_systems(Update, update.in_set(crate::phases::Frame::Hud));
+    app.add_systems(Update, (update, refusal).in_set(crate::phases::Frame::Hud));
+}
+
+fn refusal(net: Option<Res<crate::net_live::Net>>, mut text: Query<&mut Text, With<RefusalText>>) {
+    let Ok(mut t) = text.single_mut() else { return };
+    let s = net.and_then(|n| n.refusal_text()).unwrap_or_default();
+    if **t != s {
+        **t = s;
+    }
 }
 
 fn spawn(mut commands: Commands) {
+    commands.spawn((
+        RefusalText,
+        Text::new(""),
+        TextFont { font_size: FontSize::Px(24.0), ..default() },
+        TextColor(crate::ui_theme::GOLD),
+        TextShadow { offset: Vec2::splat(2.0), color: crate::ui_theme::SHADOW },
+        Node { position_type: PositionType::Absolute, top: percent(36), width: percent(100), justify_content: JustifyContent::Center, ..default() },
+        TextLayout::justify(Justify::Center),
+    ));
     commands.spawn((
         BannerText,
         Text::new(""),

@@ -158,9 +158,15 @@ pub fn save_now(world: &mut World) -> Result<(), String> {
     Ok(())
 }
 
+/// A guest on somebody else's starter ship has no world of its own to keep or bring back: a save
+/// would overwrite the trial's own (the host's, when both run from one folder) with a guest's view.
+fn is_trial_guest(world: &World) -> bool {
+    world.contains_resource::<crate::starter_ship::StarterShip>() && world.get_resource::<crate::net_live::Net>().is_some_and(|n| !n.cfg.host)
+}
+
 fn autosave(world: &mut World) {
     // During GAME OVER the last save is the one to come back to: nothing overwrites it (#254).
-    if world.contains_resource::<crate::gameover::GameOver>() {
+    if world.contains_resource::<crate::gameover::GameOver>() || is_trial_guest(world) {
         return;
     }
     let dt = world.resource::<Time>().delta_secs_f64();
@@ -182,6 +188,9 @@ fn apply_pending_load(world: &mut World) {
         return;
     }
     let PendingLoad(env) = world.remove_resource::<PendingLoad>().unwrap();
+    if is_trial_guest(world) {
+        return;
+    }
     if let Err(e) = load(world, &env) {
         println!("save: not loaded: {e}");
     }

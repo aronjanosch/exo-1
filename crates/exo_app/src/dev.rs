@@ -197,7 +197,7 @@ pub fn toggle_god(mut menu: ResMut<DevMenu>, god: Option<Res<crate::health::GodM
     }
 }
 
-pub fn jump_to_settlement(mut menu: ResMut<DevMenu>, planet: Res<PlanetRes>, mut ships: Query<(&mut Position, &mut Rotation, &mut LinearVelocity, &mut AngularVelocity), With<Ship>>) {
+pub fn jump_to_settlement(mut menu: ResMut<DevMenu>, planet: Res<PlanetRes>, mut ships: Query<(&mut Position, &mut Rotation, &mut LinearVelocity, &mut AngularVelocity), (With<Ship>, Without<crate::ship::RemoteShip>)>) {
     if !menu.jump {
         return;
     }

@@ -57,6 +57,8 @@ pub struct RemoteShip {
     pub owner: u32,
     /// Cabin gravity (LAG) level from the owner's snapshots, 0..1.
     pub lag: f64,
+    /// Parked, thrust and so on from the owner's snapshots.
+    pub bits: net_core::snapshot::ShipBits,
 }
 
 #[derive(Component, Clone)]
@@ -330,7 +332,8 @@ pub fn ship_control(
     controls: Res<crate::controls::Controls>,
     bindings: Res<Bindings>,
     warp: Res<crate::warp::WarpDrive>,
-    mut q: Query<(Entity, &mut Ship, &Position, &Rotation, &mut LinearVelocity, &mut AngularVelocity, &mut Mass, &mut AngularInertia, (Option<&LandingFeet>, Option<&LaunchHold>))>,
+    mut q: Query<(Entity, &mut Ship, &Position, &Rotation, &mut LinearVelocity, &mut AngularVelocity, &mut Mass, &mut AngularInertia, (Option<&LandingFeet>, Option<&LaunchHold>)), Without<RemoteShip>>,
+    mut theirs: Query<(&mut Ship, &RemoteShip)>,
     collisions: Collisions,
     colliders: Query<(Entity, &ColliderOf)>,
     crates: Query<&crate::cargo::Crate>,
@@ -339,6 +342,17 @@ pub fn ship_control(
     trial_stations: Option<Res<crate::crew_trial::TrialStations>>,
 ) {
     let dt = time.delta_secs_f64();
+    // A ship somebody else flies is not simulated here: sound, HUD and effects read what its
+    // owner sent.
+    for (mut ship, remote) in &mut theirs {
+        let b = remote.bits;
+        ship.piloted = false;
+        ship.parked = b.parked;
+        ship.grounded = b.grounded;
+        ship.lag.level = remote.lag;
+        ship.sc.status.thrust_share = b.thrust;
+        ship.sc.status.boost_active = b.boost;
+    }
     // Crew trial (#345): only the trial ship draws on the reactor; every other ship keeps full
     // authority. The rig names the ship; until it does, the first local ship is it.
     let trial_ship = trial_power.as_ref().and(trial_stations.as_ref().and_then(|s| s.ship).or_else(|| q.iter().next().map(|r| r.0)));

@@ -11,9 +11,9 @@ use net_core::clock::ClockSync;
 use net_core::link::Link;
 use net_core::loose::BodyDatagram;
 use net_core::reliable::Reliable;
-use net_core::snapshot::{FrameKind, Limits, Snapshot};
-use net_core::wire::{self, Packet, UDP_IP_OVERHEAD};
-use std::collections::HashMap;
+use net_core::snapshot::{FrameKind, Limits, ShipBits, Snapshot};
+use net_core::wire::{self, HullId, Packet, Refusal, PROTOCOL, UDP_IP_OVERHEAD};
+use std::collections::{HashMap, HashSet};
 use std::net::{SocketAddr, UdpSocket};
 use std::time::Instant;
 
@@ -23,6 +23,10 @@ pub fn plugin(app: &mut App) {
     app.add_systems(FixedLast, net_post.run_if(resource_exists::<Net>));
     app.add_systems(FixedLast, net_channels.run_if(resource_exists::<Net>).after(net_post));
 }
+
+/// The hull of this session's ship, set by a trial with its own ship; without it the Kackfass-1.
+#[derive(Resource, Clone, Copy, Debug)]
+pub struct SessionHull(pub HullId);
 
 /// Last of the tick: the reliable channels send (item messages queued this tick go out).
 pub fn net_channels(mut net: ResMut<Net>) {
@@ -111,6 +115,15 @@ pub struct NetStats {
 #[derive(Resource)]
 pub struct Net {
     pub cfg: NetConfig,
+    pub hull: HullId,
+    /// Client: the host does not let this process in, and why.
+    pub refused: Option<Refusal>,
+    /// Host: addresses whose refusal has been logged (one line each, not one per hello).
+    refused_logged: HashSet<SocketAddr>,
+    /// Owners whose proxy is a ship this process already had (`adopt`): posed, never despawned.
+    adopted: HashSet<u32>,
+    /// Adopted ships that a snapshot has posed at least once.
+    posed: HashSet<u32>,
     sock: UdpSocket,
     rx: std::sync::Mutex<std::sync::mpsc::Receiver<(SocketAddr, Vec<u8>, f64)>>,
     start: Instant,
@@ -205,6 +218,11 @@ impl Net {
         println!("NET START slot={} host={} port={}", cfg.slot, host, cfg.port);
         Ok(Net {
             cfg,
+            hull: HullId::KACKFASS_1,
+            refused: None,
+            refused_logged: HashSet::new(),
+            adopted: HashSet::new(),
+            posed: HashSet::new(),
             sock,
             rx: std::sync::Mutex::new(rx),
             start,
@@ -253,7 +271,14 @@ impl Net {
             self.handle_host(from, packet, data, now);
         } else if Some(from) == self.host_addr {
             match packet {
-                Packet::Accepted { .. } => self.ready = true,
+                Packet::Accepted { hull, .. } => {
+                    if hull != self.hull {
+                        self.refuse(Refusal::Hull { host: hull });
+                    } else if self.refused.is_none() {
+                        self.ready = true;
+                    }
+                }
+                Packet::Refused(why) if !self.ready => self.refuse(why),
                 Packet::Pong { sent, server_time } => self.clock.on_pong(sent, server_time, now),
                 Packet::Snapshot(s) => self.ingest(s, now),
                 Packet::Reliable(d) => self.host_chan.on_datagram(now, &d),
@@ -271,9 +296,22 @@ impl Net {
 
     fn handle_host(&mut self, from: SocketAddr, packet: Packet, raw: &[u8], now: f64) {
         match packet {
-            Packet::Hello { slot, .. } => {
+            Packet::Hello { slot, protocol, hull, .. } => {
                 let slot = slot as u32;
                 if !(2..=8).contains(&slot) {
+                    return;
+                }
+                let why = if protocol != PROTOCOL {
+                    Some(Refusal::Protocol { host: PROTOCOL })
+                } else {
+                    (hull != self.hull).then_some(Refusal::Hull { host: self.hull })
+                };
+                if let Some(why) = why {
+                    if self.refused_logged.len() < 64 && self.refused_logged.insert(from) {
+                        println!("NET REFUSE slot={slot}: protocol {protocol}, {hull:?} (here {PROTOCOL}, {:?})", self.hull);
+                    }
+                    let no = Packet::Refused(why).encode();
+                    self.send(&no, from);
                     return;
                 }
                 let free = match self.peers.get(&slot) {
@@ -284,13 +322,19 @@ impl Net {
                     match self.peers.get_mut(&slot) {
                         // A repeated hello (the accept was lost): same connection.
                         Some(p) if p.addr == from => p.last = now,
-                        _ => {
+                        old => {
+                            // A rejoin replaces the old connection: the host's state of it is
+                            // released first (held crate, repair, sprays).
+                            if old.is_some() {
+                                self.left_peers.push(slot);
+                                self.hist.remove(&slot);
+                            }
                             println!("NET JOIN slot={slot}");
                             self.peers.insert(slot, Peer { addr: from, last: now, chan: Reliable::new() });
                             self.new_peers.push(slot);
                         }
                     }
-                    let ack = Packet::Accepted { slot: slot as u8 }.encode();
+                    let ack = Packet::Accepted { slot: slot as u8, hull: self.hull }.encode();
                     self.send(&ack, from);
                 }
             }
@@ -359,6 +403,35 @@ impl Net {
         }
         self.seen.insert(s.owner, arrival);
         self.hist.entry(s.owner).or_default().push(s);
+    }
+
+    fn refuse(&mut self, why: Refusal) {
+        if self.refused.is_none() {
+            self.refused = Some(why);
+            println!("NET REFUSED: {}", self.refusal_text().unwrap_or_default());
+        }
+    }
+
+    /// Why the host did not let this player in, for the player. None when it did (or has not said).
+    pub fn refusal_text(&self) -> Option<String> {
+        Some(match self.refused? {
+            Refusal::Protocol { .. } => "Cannot join: the host runs a different game version. Update both to the same version.",
+            Refusal::Hull { host } if host.kind != self.hull.kind => "Cannot join: the host flies another ship. Start both with the same trial.",
+            Refusal::Hull { .. } => "Cannot join: the ship's files differ. Update both to the same version.",
+        }
+        .to_string())
+    }
+
+    /// An existing ship becomes the picture of `owner`'s ship, in place of a proxy. The caller
+    /// gives it the `RemoteShip` and the kinematic body.
+    pub fn adopt(&mut self, owner: u32, ship: Entity) {
+        self.proxies.insert(owner, ship);
+        self.adopted.insert(owner);
+    }
+
+    /// A snapshot has put `owner`'s adopted ship where it is.
+    pub fn posed(&self, owner: u32) -> bool {
+        self.posed.contains(&owner)
     }
 
     pub fn server_now(&self) -> f64 {
@@ -520,6 +593,9 @@ impl Net {
 
     pub fn hud_line(&self) -> String {
         let secs = self.now().max(1e-3);
+        if let Some(why) = self.refusal_text() {
+            return format!("net slot {} | {why}", self.cfg.slot);
+        }
         let state = if self.cfg.host {
             format!("host, {} clients", self.peers.len())
         } else if !self.ready {
@@ -544,7 +620,7 @@ impl Net {
 pub fn spawn_proxy(commands: &mut Commands, owner: u32, pos: DVec3, rot: DQuat) -> Entity {
     let e = commands
         .spawn((
-            RemoteShip { owner, lag: 1.0 },
+            RemoteShip { owner, lag: 1.0, bits: ShipBits::default() },
             RigidBody::Kinematic,
             Position(pos),
             Rotation(rot),
@@ -567,15 +643,21 @@ pub fn net_pre(
     mut origin: ResMut<RenderOrigin>,
     mut players: Query<&mut Player>,
     own: Query<(&Position, &Rotation), (With<Ship>, Without<RemoteShip>)>,
-    mut proxies: Query<(&mut Position, &mut Rotation, &mut LinearVelocity, &mut AngularVelocity, &mut RemoteShip), Without<Ship>>,
+    mut proxies: Query<(&mut Position, &mut Rotation, &mut LinearVelocity, &mut AngularVelocity, &mut RemoteShip), With<RemoteShip>>,
     mut walkers: Query<&mut WorldPose, With<RemoteWalker>>,
+    hull: Option<Res<SessionHull>>,
 ) {
     let net = &mut *net;
+    if let Some(h) = hull {
+        net.hull = h.0;
+    }
     let now = net.now();
-    // Headless has no camera: the own ship is the view, so the render origin follows it.
+    // Headless has no camera: the own ship (or the one a guest is aboard) is the view, so the
+    // render origin follows it.
     if net.cfg.headless {
-        if let Ok((p, _)) = own.single() {
-            origin.view = p.0;
+        let adopted = net.adopted.iter().filter_map(|o| net.proxies.get(o)).find_map(|e| proxies.get(*e).ok().map(|(p, ..)| p.0));
+        if let Some(p) = own.single().ok().map(|(p, _)| p.0).or(adopted) {
+            origin.view = p;
         }
     }
     let incoming: Vec<_> = {
@@ -598,7 +680,18 @@ pub fn net_pre(
     for o in gone {
         net.seen.remove(&o);
         net.hist.remove(&o);
-        if let Some(e) = net.proxies.remove(&o) {
+        if net.adopted.contains(&o) {
+            // The ship is this process's only one: it stops where it was last seen, the walker
+            // stays aboard, and snapshots that return carry it on.
+            if let Some(e) = net.proxies.get(&o)
+                && let Ok((_, _, mut v, mut w, mut rs)) = proxies.get_mut(*e)
+            {
+                v.0 = DVec3::ZERO;
+                w.0 = DVec3::ZERO;
+                rs.bits.thrust = DVec3::ZERO;
+                rs.bits.boost = false;
+            }
+        } else if let Some(e) = net.proxies.remove(&o) {
             if let Ok(mut pl) = players.single_mut() {
                 if pl.ship == Some(e) {
                     if let Ok((p, r, v, ..)) = proxies.get(e) {
@@ -640,8 +733,14 @@ pub fn net_pre(
                     v.0 = s.v;
                     w.0 = if spin.is_finite() { spin } else { DVec3::ZERO };
                     rs.lag = s.lag;
+                    rs.bits = ShipBits::from_flags(s.flags);
+                    if net.adopted.contains(&owner) {
+                        net.posed.insert(owner);
+                    }
                 }
             }
+            // No ship of its own: only its walker is shown.
+            None if ShipBits::from_flags(s.flags).absent => {}
             None => {
                 let e = spawn_proxy(&mut commands, owner, pos, s.q);
                 net.proxies.insert(owner, e);
@@ -683,19 +782,26 @@ pub fn net_post(
     mut net: ResMut<Net>,
     planet: Res<PlanetRes>,
     ships: Query<(&Position, &Rotation, &LinearVelocity, &Ship), Without<RemoteShip>>,
+    adopted: Query<(&Position, &Rotation, &LinearVelocity, &Ship), With<RemoteShip>>,
     remote_ships: Query<&RemoteShip>,
     players: Query<&Player>,
 ) {
     let net = &mut *net;
     let now = net.now();
-    let (Ok((p, r, v, ship)), Ok(pl)) = (ships.single(), players.single()) else { return };
+    // A guest without a ship of its own sends the one it is aboard, marked absent.
+    let own = ships.single().ok();
+    let absent = own.is_none();
+    let (Some((p, r, v, ship)), Ok(pl)) = (own.or_else(|| adopted.single().ok()), players.single()) else { return };
+    if net.refused.is_some() {
+        return;
+    }
     if !net.cfg.host {
         let host = net.host_addr.unwrap();
         if !net.ready {
             net.hello_accum += TICK_S;
             if net.hello_accum >= 0.25 {
                 net.hello_accum = 0.0;
-                let hello = Packet::Hello { slot: net.cfg.slot as u8, planet: planet.id.0 }.encode();
+                let hello = Packet::Hello { slot: net.cfg.slot as u8, planet: planet.id.0, protocol: PROTOCOL, hull: net.hull }.encode();
                 net.send(&hello, host);
             }
         } else {
@@ -715,6 +821,12 @@ pub fn net_post(
         let frame_owner = pl.ship.and_then(|e| remote_ships.get(e).ok()).map(|r| r.owner).unwrap_or(net.cfg.slot);
         let mut s = crate::net::build_snapshot(net.cfg.slot, frame_owner, planet.id.wire(), net.clock.server_now(now), net.seq, &planet, (p, r, v), pl);
         s.lag = ship.lag.level;
+        s.flags = if absent {
+            ShipBits { absent: true, ..Default::default() }
+        } else {
+            ShipBits { absent: false, parked: ship.parked, grounded: ship.grounded, piloted: ship.piloted, boost: ship.boost_active(), thrust: ship.thrust_signal() }
+        }
+        .to_flags();
         let bytes = wire::encode_snapshot(&s);
         let to: Vec<SocketAddr> = if net.cfg.host { net.peers.values().map(|p| p.addr).collect() } else { vec![net.host_addr.unwrap()] };
         for a in to {

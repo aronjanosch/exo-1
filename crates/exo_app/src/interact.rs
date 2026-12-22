@@ -52,11 +52,15 @@ pub struct UseRequest(pub Entity);
 /// The walker sits down when its feet are this close to the seat (m).
 pub const SEAT_RANGE: f64 = 1.8;
 
+const SEAT_TAKEN: &str = "The host flies this ship";
+
 #[derive(Clone, Debug, PartialEq)]
 pub enum Target {
     Seat,
     /// The seat, but the player has no flight licence: the prompt says where to get one.
     SeatLocked,
+    /// The seat of a ship somebody else flies.
+    SeatTaken,
     StandUp,
     Crate(Entity, Reach),
     Drop(Entity),
@@ -170,7 +174,7 @@ fn verb(t: &Target, size: &str, case: Option<&str>) -> String {
     let thing = |s: &str| case.map_or_else(|| format!("the {s} crate"), |c| format!("the {}", c.to_lowercase()));
     match t {
         Target::Seat => "sit".into(),
-        Target::SeatLocked => "sit".into(),
+        Target::SeatLocked | Target::SeatTaken => "sit".into(),
         Target::StandUp => "stand up".into(),
         Target::Crate(_, Reach::Hands) => format!("pick up {}", thing(size)),
         Target::Crate(_, Reach::Tool) => format!("pull {} (grab tool)", thing(size)),
@@ -444,6 +448,7 @@ pub fn interaction(
             // A crate in reach of the hands wins over the seat; the tool's reach does not.
             Some((_, e, Reach::Hands)) => Some(crate_or_release(e, Reach::Hands)),
             _ if use_pick.is_some() => use_pick.map(|(_, e)| Target::Use(e)),
+            _ if at_seat && remotes.contains(ship_e) => Some(Target::SeatTaken),
             _ if at_seat => Some(if gp.may_pilot(crate::gameplay::HOST) { Target::Seat } else { Target::SeatLocked }),
             Some((_, e, r)) => Some(crate_or_release(e, r)),
             None => {
@@ -465,7 +470,7 @@ pub fn interaction(
         Some(Target::Item(_)) => PromptKind::Collect,
         Some(Target::StandUp) if exit_refused.is_some() => PromptKind::Blocked,
         Some(Target::StandUp | Target::LeavePanel(_)) => PromptKind::Leave,
-        Some(Target::SeatLocked | Target::AirlockLocked | Target::Container { by: Some(_), .. }) => PromptKind::Blocked,
+        Some(Target::SeatLocked | Target::SeatTaken | Target::AirlockLocked | Target::Container { by: Some(_), .. }) => PromptKind::Blocked,
         Some(Target::JunctionFuse(_)) if !fuses::holds_fuse(&items) => PromptKind::Blocked,
         Some(Target::ReactorPart(i)) if reactor_rooms.iter().any(|(_, m)| reactor_room::describe(*i, m, holds_canister(&items)).blocked.is_some()) => PromptKind::Blocked,
         Some(Target::Release(e)) if release_err.is_some() || rail_release_err(*e).is_some() => PromptKind::Blocked,
@@ -491,7 +496,7 @@ pub fn interaction(
         Some(Target::Crate(e, _) | Target::Secure(e) | Target::Release(e)) => crates.get(*e).ok().map(|(_, c)| crate_world(c, &frame).0),
         Some(Target::Item(e)) => loose.get(*e).ok().map(|(_, c, _)| crate_world(c, &frame).0),
         Some(Target::Panel(e)) => displays.get(*e).ok().map(|(_, d)| d.centre),
-        Some(Target::Seat | Target::SeatLocked) => Some(frame.to_world(helm.seat_point())),
+        Some(Target::Seat | Target::SeatLocked | Target::SeatTaken) => Some(frame.to_world(helm.seat_point())),
         Some(Target::Use(e)) => usables.get(*e).ok().map(|(_, u)| match u.ship {
             Some(_) => frame.to_world(u.at),
             None => u.at,
@@ -531,6 +536,7 @@ pub fn interaction(
             }
             match t {
                 Target::SeatLocked => p.push_str(&format!(" ({})", gp.licence_hint())),
+                Target::SeatTaken => p.push_str(&format!(" ({SEAT_TAKEN})")),
                 Target::StandUp if exit_refused.is_some() => p.push_str(&format!(" ({})", exit_refused.as_deref().unwrap_or_default())),
                 Target::Counter(g) => p.push_str(&gp.jobs_content.givers.get(g).map(|g| gp.text(&g.record.name)).unwrap_or_default()),
                 Target::Panel(e) => p.push_str(&displays.get(*e).map(|(_, d)| d.name.clone()).unwrap_or_default()),
@@ -599,6 +605,10 @@ pub fn interaction(
                 Target::SeatLocked => {
                     set("Sit", "Pilot seat".into());
                     note = (format!("▲ {}", gp.licence_hint()), Tone::Warn);
+                }
+                Target::SeatTaken => {
+                    set("Sit", "Pilot seat".into());
+                    note = (format!("▲ {SEAT_TAKEN}"), Tone::Warn);
                 }
                 Target::StandUp => {
                     set("Leave", "Pilot seat".into());
@@ -868,6 +878,8 @@ pub fn interaction(
             grab.release();
         }
         Target::AirlockLocked => {}
+        // The prompt says why; F does nothing.
+        Target::SeatTaken => {}
         Target::SeatLocked => gp.notify(gameplay_core::notice::Notice::new(gameplay_core::notice::NoticeKind::Warning, "notice.licence.needed")),
         Target::Counter(g) => gp.open_counter(g),
         Target::Accept(j) => {

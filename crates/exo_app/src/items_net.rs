@@ -102,6 +102,7 @@ pub fn items_net_in(mut commands: Commands, time: Res<Time>, mut net: ResMut<Net
             for slot in net.take_left_peers() {
                 crate_net.left_peers.push(slot);
                 items.note_using(slot, None);
+                items.note_refill(slot, false);
                 items.release_locks(now, slot);
                 items.dig.asks.push((slot, item_core::wire::CutAsk::Stop));
                 items.dig.tap_asks.push((slot, item_core::wire::TapAsk::Stop));

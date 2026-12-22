@@ -15,7 +15,7 @@ use super::{CrewPoses, CrewTrial, Denied, StationId, TrialStations};
 use crate::items::{Items, Role, LOCAL};
 use crate::net_live::Net;
 use crate::phases::Fx;
-use crate::ship::{cabin_contains, RemoteShip, Ship, ShipPart, SEAT_POS};
+use crate::ship::{in_cabin, CabinShape, RemoteShip, Ship, ShipPart, SEAT_POS};
 use crate::walker::Player;
 use avian3d::prelude::*;
 use bevy::ecs::system::SystemParam;
@@ -205,12 +205,12 @@ fn host_tick(
     mut stations: ResMut<TrialStations>,
     mut poses: ResMut<CrewPoses>,
     mut players: Query<&mut Player>,
-    mut ships: Query<(Entity, &mut Ship, &Rotation, Has<Furnished>), Without<RemoteShip>>,
+    mut ships: Query<(Entity, &mut Ship, &Rotation, Has<Furnished>, Option<&CabinShape>), Without<RemoteShip>>,
 ) {
     if is_client(&net) {
         return;
     }
-    let (Ok(mut pl), Ok((ship_e, mut ship, rot, furnished))) = (players.single_mut(), ships.single_mut()) else { return };
+    let (Ok(mut pl), Ok((ship_e, mut ship, rot, furnished, shape))) = (players.single_mut(), ships.single_mut()) else { return };
     let net = net.as_deref();
     if !furnished {
         furnish(&mut commands, ship_e);
@@ -268,7 +268,7 @@ fn host_tick(
     }
     for &slot in &peers {
         let Some(cp) = net.and_then(|n| n.cabin_pose_of(slot)) else { continue };
-        if !cp.pos.is_finite() || cp.age_s > POSE_MAX_AGE_S || !cabin_contains(cp.pos, CABIN_MARGIN) {
+        if !cp.pos.is_finite() || cp.age_s > POSE_MAX_AGE_S || !in_cabin(shape, cp.pos, CABIN_MARGIN) {
             continue;
         }
         if state.waiting.contains(&slot) {
@@ -354,6 +354,7 @@ fn guest_tick(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::ship::cabin_contains;
     use item_core::wire::{PumpMode, ReactorFault};
 
     fn world(at: Option<(u32, DVec3)>) -> (CrewTrial, TrialStations, CrewPoses, RigState) {

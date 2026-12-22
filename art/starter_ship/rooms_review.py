@@ -1,7 +1,7 @@
 """Four rooms of the starter ship lit roughly as the game lights them (#390), from the exported .glb files.
 
   nice blender -b -t 2 --python-exit-code 1 -P art/starter_ship/rooms_review.py -- \
-      --renders <dir outside git> [--views mess,bridge] [--preview] [--content <dir>] [--states]
+      --renders <dir outside git> [--views mess,bridge] [--preview] [--content <dir>] [--states | --wrench]
 
 --states renders only JB-1 in the hold (#395): whole with the wrench on its board, damaged, and burnt
 after repair.
@@ -135,6 +135,7 @@ def main():
     ap.add_argument('--views')
     ap.add_argument('--preview', action='store_true')
     ap.add_argument('--states', action='store_true')
+    ap.add_argument('--wrench', action='store_true', help='one view: the wrench board from beside JB-1')
     ap.add_argument('--content', default=str(V.CONTENT))
     a = ap.parse_args(argv)
     content, out = Path(a.content), Path(a.renders)
@@ -162,6 +163,10 @@ def main():
     c.max_bounces = 0
     c.transparent_max_bounces = 16
     sc.view_settings.view_transform = 'AgX'
+    if a.wrench:
+        cam = V.camera(Vector(H.g2b((-2.4, DOWN, 6.4))), target=Vector(H.g2b((1.1, H.LOWER + 1.2, 5.2))))
+        V.shoot(out / 'wrench_board.png', cam, (640, 360))
+        return
     if a.states:
         states(parts, out)
         return

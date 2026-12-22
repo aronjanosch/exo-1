@@ -13,6 +13,7 @@ use exo_app::grab::Grab;
 use exo_app::items_net::LooseView;
 use exo_app::net_live::Net;
 use exo_app::ship::Ship;
+use exo_app::starter_ship::sound::CueLog;
 use exo_app::restraint::{CaseImpact, SecureRequest, Secured, SecuredAt, ShipRails};
 use exo_app::walker::{Player, EYE_HEIGHT};
 use device_core::leaf::Motion;
@@ -1066,6 +1067,9 @@ fn a_set_down_is_told_once_on_both_and_a_drop_is_none() {
         } else {
             who.world_mut().resource_mut::<Grab>().release();
         }
+        // And it is heard so: by the same count, on both.
+        let cued = |c: &Crew| [&c.host, &c.guest].map(|app| app.world().resource::<CueLog>().count("set down case"));
+        let before = cued(&c);
         let mut told = [0, 0];
         for _ in 0..120 {
             c.step();
@@ -1075,5 +1079,9 @@ fn a_set_down_is_told_once_on_both_and_a_drop_is_none() {
         }
         println!("by guest {by_guest}, on purpose {on_purpose}: told host and guest {told:?}");
         assert_eq!(told, [on_purpose as usize; 2], "by guest {by_guest}");
+        // Not the host's own: here it holds the case on the floor, so putting it down touches nothing.
+        let after = cued(&c);
+        let expected = if by_guest { told } else { [0, 0] };
+        assert_eq!([after[0] - before[0], after[1] - before[1]], expected, "by guest {by_guest}, on purpose {on_purpose}: {:#?}", c.guest.world().resource::<CueLog>().lines);
     }
 }

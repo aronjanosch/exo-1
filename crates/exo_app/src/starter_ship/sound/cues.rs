@@ -61,26 +61,18 @@ impl CaseMotion {
     }
 }
 
-/// How long after a case is let go its first contact counts as a set-down (s): the fall, and on a
-/// guest the news of it.
+/// How long after the crew is told of a set-down the case's contacts belong to it (s).
 const SETDOWN_S: f64 = 1.5;
-/// Into the deck faster than this it fell (m/s). A set-down from the hands arrives at about 4.4.
-const SETDOWN_MPS: f64 = 5.5;
-/// Someone else let go, and it has moved sideways faster than this since: thrown, or torn loose.
-const SETDOWN_DRIFT_MPS: f64 = 2.0;
+/// A second touch in that time slower than this is the case settling (m/s).
+const SETTLE_MPS: f64 = 2.0;
 
-/// A case someone has just let go of, until it has come to the deck.
-pub struct LetGo {
+/// A case the crew has been told is being put down.
+pub struct PutDown {
     tick: u64,
-    at: DVec3,
-    /// The case's up then: sideways is across it.
-    up: DVec3,
-    /// This player's own F: meant, however the case moves. Of others only the motion tells.
-    own: bool,
     sounded: bool,
 }
 
-/// What a contact of a case that was let go is.
+/// What a contact of such a case is.
 #[derive(Debug, PartialEq)]
 pub enum Contact {
     SetDown,
@@ -90,19 +82,20 @@ pub enum Contact {
     Hit,
 }
 
-impl LetGo {
-    pub fn new(tick: u64, at: DVec3, up: DVec3, own: bool) -> LetGo {
-        LetGo { tick, at, up, own, sounded: false }
+impl PutDown {
+    pub fn new(tick: u64) -> PutDown {
+        PutDown { tick, sounded: false }
     }
 
-    pub fn contact(&mut self, tick: u64, dt: f64, speed: f64, pos: DVec3) -> Contact {
-        let since = tick.saturating_sub(self.tick) as f64 * dt;
-        // A quarter second at least: a few ticks' jitter is no speed.
-        let drift = (pos - self.at).reject_from(self.up).length() / since.max(0.25);
-        if since > SETDOWN_S || speed > SETDOWN_MPS || (!self.own && !self.sounded && drift > SETDOWN_DRIFT_MPS) {
+    pub fn contact(&mut self, tick: u64, dt: f64, speed: f64) -> Contact {
+        if tick.saturating_sub(self.tick) as f64 * dt > SETDOWN_S {
             return Contact::Hit;
         }
-        if std::mem::replace(&mut self.sounded, true) { Contact::Settling } else { Contact::SetDown }
+        match std::mem::replace(&mut self.sounded, true) {
+            false => Contact::SetDown,
+            true if speed < SETTLE_MPS => Contact::Settling,
+            true => Contact::Hit,
+        }
     }
 }
 

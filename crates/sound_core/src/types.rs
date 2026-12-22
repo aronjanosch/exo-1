@@ -7,6 +7,8 @@ pub struct Mix {
     /// Set-downs and other gentle contacts.
     pub set_down_db: f32,
     pub latch_db: f32,
+    /// The grab that catches a sliding case.
+    pub catch_db: f32,
     pub slam_db: f32,
     /// Engines, hull creaks and sliding cargo.
     pub lasting_db: f32,
@@ -16,9 +18,9 @@ pub struct Mix {
 
 impl Default for Mix {
     fn default() -> Mix {
-        // A shove, a throw, a hard flight hit and a fall from 1.3 m slam; a set-down arrives at
-        // about 4.4 to 4.6.
-        Mix { set_down_db: 0.0, latch_db: 0.0, slam_db: 0.0, lasting_db: 0.0, slam_mps: 5.0 }
+        // Set-downs are told apart by the game, so whatever hits faster than this is an
+        // accident: flight hits are about 2 to 5.7, a shove 10.
+        Mix { set_down_db: 0.0, latch_db: 0.0, catch_db: 0.0, slam_db: 0.0, lasting_db: 0.0, slam_mps: 2.8 }
     }
 }
 
@@ -219,6 +221,8 @@ pub enum Event {
     Impact { speed_mps: f32, mass_kg: f32, hear: Hear },
     /// A case put down on purpose, at its first contact and instead of that contact's `Impact`.
     SetDown { mass_kg: f32, hear: Hear },
+    /// A sliding case caught by hand.
+    Catch { mass_kg: f32, hear: Hear },
     Latch { latch: Latch, hear: Hear },
     Landing { sink_mps: f32, hear: Hear },
     ReactorStart { hear: Hear },

@@ -3,6 +3,7 @@ use crate::voices::{alarm::Alarm, break_loose::BreakLoose, coffee::Coffee, door:
 use crate::hear::{Carry, audible};
 use crate::reverb::{ROOMS, Reverb};
 use crate::voices::set_down::SetDown;
+use crate::voices::catch::Catch;
 use crate::voices::slam::Slam;
 use crate::{Event, Hear, Latch, Mix, Part, ShipState, ShotId, Take};
 
@@ -121,6 +122,7 @@ impl ShipSound {
         self.mix = Mix {
             set_down_db: held(mix.set_down_db, MIX_DB, d.set_down_db),
             latch_db: held(mix.latch_db, MIX_DB, d.latch_db),
+            catch_db: held(mix.catch_db, MIX_DB, d.catch_db),
             slam_db: held(mix.slam_db, MIX_DB, d.slam_db),
             lasting_db: held(mix.lasting_db, MIX_DB, d.lasting_db),
             slam_mps: held(mix.slam_mps, SLAM_MPS_RANGE, d.slam_mps),
@@ -169,6 +171,7 @@ impl ShipSound {
         let shot = match e {
             Event::Impact { speed_mps, mass_kg, hear } => self.impact(speed_mps, mass_kg, hear)?,
             Event::SetDown { mass_kg, hear } => Shot::SetDown(SetDown::new(mass_kg, hear, self.rng.u32().into())),
+            Event::Catch { mass_kg, hear } => Shot::Catch(Catch::new(mass_kg, hear, self.rng.u32().into())),
             Event::Latch { latch, hear } => self.latch(latch, hear),
             Event::Landing { sink_mps, hear } => Shot::Landing(Landing::new(sink_mps, hear, self.rng.u32().into())?),
             Event::ReactorStart { hear } => {
@@ -189,6 +192,7 @@ impl ShipSound {
         let db = match shot {
             Shot::SetDown(_) | Shot::Impact(_) => self.mix.set_down_db,
             Shot::Latch(_) => self.mix.latch_db,
+            Shot::Catch(_) => self.mix.catch_db,
             Shot::Slam(_) => self.mix.slam_db,
             _ => 0.0,
         };

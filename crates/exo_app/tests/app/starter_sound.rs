@@ -7,7 +7,7 @@ use exo_app::controls::Controls;
 use exo_app::dev::DevMenu;
 use exo_app::grab::Grab;
 use exo_app::restraint::ShipRails;
-use exo_app::starter_ship::sound::CueLog;
+use exo_app::starter_ship::sound::{CaseCaught, CueLog};
 use exo_app::walker::EYE_HEIGHT;
 
 fn steps(app: &mut App, n: u32) {
@@ -133,18 +133,22 @@ fn stand_and_look(app: &mut App, feet: DVec3, at: DVec3) {
     });
 }
 
-/// F to pick the case up, F again to put it down: one set-down cue, and nothing that says accident.
-fn set_down_by_hand(app: &mut App, case: Entity) {
-    let press = |app: &mut App| {
-        app.world_mut().resource_mut::<Controls>().taps.push(KeyCode::KeyF);
-        steps(app, 90);
-    };
+fn press_f(app: &mut App) {
+    app.world_mut().resource_mut::<Controls>().taps.push(KeyCode::KeyF);
+    steps(app, 90);
+}
+
+fn pick_up(app: &mut App, case: Entity) {
+    press_f(app);
+    assert!(app.world().resource::<Grab>().held.is_some_and(|h| h.crate_e == case), "not picked up: {:#?}", cues(app));
+}
+
+/// F to put the held case down: one set-down cue, and nothing that says accident.
+fn put_down(app: &mut App) {
     let count = |app: &App, what: &str| app.world().resource::<CueLog>().count(what);
     let loud = [" impact case ", "knock", "slide start"];
     let before = loud.map(|what| count(app, what));
-    press(app);
-    assert!(app.world().resource::<Grab>().held.is_some_and(|h| h.crate_e == case), "not picked up: {:#?}", cues(app));
-    press(app);
+    press_f(app);
     assert!(app.world().resource::<Grab>().held.is_none(), "not put down: {:#?}", cues(app));
     assert_eq!((count(app, "set down case"), loud.map(|what| count(app, what))), (1, before), "{:#?}", cues(app));
     println!("set-down: {:#?}", cues(app));
@@ -157,7 +161,8 @@ fn an_f_set_down_on_the_deck_is_only_a_set_down() {
     steps(&mut app, 30);
     let case = case_in_the_hold(&mut app);
     steps(&mut app, 90);
-    set_down_by_hand(&mut app, case);
+    pick_up(&mut app, case);
+    put_down(&mut app);
 }
 
 #[test]
@@ -171,15 +176,38 @@ fn an_f_set_down_onto_a_rail_spot_is_only_a_set_down() {
         let s = app.world().get::<ShipRails>(ship).expect("rails").bay.spots.iter().find(|s| s.id == "fore").expect("the fore spot");
         (s.floor(), s.half)
     };
+    // Off the spot (F on a case standing on it would latch it): beside it, on the inboard side.
+    // Just inside the spot's inboard edge: a set-down case lands about 0.4 m ahead of the feet.
+    let feet = floor + DVec3::X * (half[0] - 0.1);
     let mut c = app.world_mut().get_mut::<Crate>(case).unwrap();
-    let rest = floor + DVec3::Y * (c.body.half.y + 0.01);
+    let rest = feet + DVec3::new(1.1, c.body.half.y + 0.01, 0.0);
     c.body.pos = rest;
     c.body.vel = DVec3::ZERO;
     c.body.wake();
-    // Just inside the spot's inboard edge: a set-down case lands about 0.4 m ahead of the feet.
-    stand_and_look(&mut app, floor + DVec3::new(half[0] - 0.1, 0.0, 0.0), floor + DVec3::Y * 0.35);
+    stand_and_look(&mut app, feet, rest);
     steps(&mut app, 90);
-    set_down_by_hand(&mut app, case);
+    pick_up(&mut app, case);
+    // Turn round to the spot with the case in the hands, no faster than it follows.
+    for k in 1..=60 {
+        let a = std::f64::consts::PI * f64::from(k) / 60.0;
+        player(&mut app, |p| p.w.forward = DVec3::new(a.cos(), 0.0, a.sin()));
+        steps(&mut app, 1);
+    }
+    stand_and_look(&mut app, feet, floor + DVec3::Y * 0.35);
+    steps(&mut app, 90);
+    put_down(&mut app);
     let at = app.world().get::<Crate>(case).unwrap().body.pos;
     assert!(app.world().get::<ShipRails>(ship).unwrap().bay.spots.iter().any(|s| s.id == "fore" && s.contains(at)), "{at}");
+}
+
+#[test]
+fn a_caught_case_is_heard_once() {
+    let mut app = app();
+    steps(&mut app, 30);
+    let case = case_in_the_hold(&mut app);
+    steps(&mut app, 90);
+    app.world_mut().write_message(CaseCaught { case });
+    steps(&mut app, 30);
+    assert_eq!(app.world().resource::<CueLog>().count("caught case"), 1, "{:#?}", cues(&app));
+    println!("catch: {:#?}", cues(&app));
 }

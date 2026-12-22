@@ -1,12 +1,12 @@
-//! A crate meeting the deck without an accident, above all set down from the hands: a soft, short,
-//! dull thud that stays under the engines. Accidents are the slam's (`slam.rs`).
+//! A crate meeting the deck below the speed of a slam (`slam.rs`): a short, dull thud. From about
+//! 2 m/s it is heard over the engines; the jitter below that stays small.
 use crate::Hear;
 use crate::dsp::{Stereo, Band, Bank, Lp, Rng, Strike, decay, samples, sane, soft_limit};
 use crate::hear::{Carry, Path};
 
-const LEVEL: f32 = 0.0125;
-/// The speed of a normal set-down (m/s): the thud is at its loudest from here on.
-const FULL_MPS: f32 = 4.6;
+const LEVEL: f32 = 0.08;
+/// The thud is at its loudest from here on (m/s), where slams start by default.
+const FULL_MPS: f32 = 2.8;
 /// How far toward a hard hit the timbre goes: never, so no crack and no splinters.
 const SOFT: f32 = 0.08;
 
@@ -59,7 +59,7 @@ impl Impact {
             path: Path::new(hear, Carry::Slam).with_wet(0.2),
             n: 0,
             len: samples(0.4),
-            amp: (speed / FULL_MPS).clamp(0.1, 1.0).powf(1.2) * (0.9 + 0.1 * heft),
+            amp: (speed / FULL_MPS).clamp(0.1, 1.0).powf(2.2) * (0.9 + 0.1 * heft),
             hard,
             // A harder hit is a shorter, brighter contact.
             strike: Strike::new(0.0, 0.009, 1.0),

@@ -14,6 +14,7 @@ use super::mechanisms::{Mechanism, Which};
 use super::support::ShipSupport;
 use super::StarterShip;
 use crate::cargo::Crate;
+use crate::cargo_motion::CaseSetDown;
 use crate::crate_net::{CrateId, CrateNet};
 use crate::env::PlanetRes;
 use crate::interact::UseRequest;
@@ -23,7 +24,6 @@ use crate::net_live::Net;
 use crate::restraint::{CaseImpact, SecureResult, Secured, SecuredAt, ShipRails};
 use crate::scenario::Script;
 use crate::settings::Settings;
-use crate::items::Items;
 use crate::tuning::Tuning;
 use crate::ship::{CabinShape, RemoteShip, Ship};
 use crate::view::MainCamera;
@@ -32,7 +32,7 @@ use avian3d::prelude::*;
 use bevy::ecs::system::SystemParam;
 use bevy::math::{DQuat, DVec3};
 use bevy::prelude::*;
-use cues::{HullLoad, CaseMotion, Contact, LetGo, Steady, Touchdown};
+use cues::{HullLoad, CaseMotion, Contact, PutDown, Steady, Touchdown};
 use item_core::FrameRef;
 use sound_core::{Barrier, Engines, Event, Hear, Hull, Latch, Motor, Room, ShipSound, ShipState, ShotId, Slide, SAMPLE_RATE};
 use std::collections::{HashMap, VecDeque};
@@ -76,13 +76,11 @@ pub struct ShipAudio {
 #[derive(Resource)]
 struct Live;
 
-/// Cases this player has put down with F, not yet taken up by `watch`.
-#[derive(Resource, Default)]
-struct SetDowns(Vec<Entity>);
-
-/// Before the restraint: it takes `Grab::set_down`.
-fn note_set_downs(grab: Res<Grab>, mut seen: ResMut<SetDowns>) {
-    seen.0.extend_from_slice(&grab.set_down);
+/// Written on every machine when a player catches a sliding case: the grab is heard where the case
+/// is.
+#[derive(Message, Clone, Copy, Debug)]
+pub struct CaseCaught {
+    pub case: Entity,
 }
 
 /// What has sounded, one line each, for the log, the recording and scenarios.
@@ -102,8 +100,7 @@ pub fn plugin(app: &mut App) {
     app.insert_resource(ShipAudio { mixer: Arc::new(Mutex::new(ShipSound::new(0x396))) });
     app.init_resource::<CueLog>().init_resource::<Heard>().init_resource::<Recording>();
     app.init_resource::<takes::TakeLine>();
-    app.init_resource::<SetDowns>();
-    app.add_systems(FixedUpdate, note_set_downs.before(crate::restraint::restraint_step).in_set(crate::phases::Fx::Cargo));
+    app.add_message::<CaseCaught>().add_message::<CaseSetDown>();
     app.add_systems(Update, coffee::place);
     app.add_systems(FixedUpdate, takes::switch.in_set(crate::phases::Fx::Effects));
     app.add_systems(FixedLast, (watch, speak.run_if(not(resource_exists::<Live>))).chain());
@@ -148,6 +145,7 @@ enum Noise {
     Impact { speed: f32, mass: f32 },
     Latch(Latch),
     SetDown { mass: f32 },
+    Catch { mass: f32 },
     Landing { sink: f32 },
     Coffee,
 }
@@ -224,9 +222,7 @@ struct Track {
     ended: Option<u64>,
     since: u64,
     top: f64,
-    /// Another player has it in their hands.
-    other: bool,
-    let_go: Option<LetGo>,
+    put_down: Option<PutDown>,
 }
 
 #[derive(Default)]
@@ -255,7 +251,6 @@ struct Game<'w, 's> {
     support: Res<'w, ShipSupport>,
     planet: Res<'w, PlanetRes>,
     grab: Res<'w, Grab>,
-    items: Res<'w, Items>,
     net: Option<Res<'w, Net>>,
     cargo_net: Option<Res<'w, CrateNet>>,
     buttons: Query<'w, 's, (), With<coffee::CoffeeButton>>,
@@ -269,11 +264,11 @@ fn watch(
     mut latches: MessageReader<SecureResult>,
     mut impacts: MessageReader<CaseImpact>,
     mut uses: MessageReader<UseRequest>,
+    mut set_downs: MessageReader<CaseSetDown>,
+    mut catches: MessageReader<CaseCaught>,
     mut m: Local<Memory>,
     mut heard: ResMut<Heard>,
-    mut set_downs: ResMut<SetDowns>,
 ) {
-    let set_downs = std::mem::take(&mut set_downs.0);
     let dt = time.delta_secs_f64();
     let tick = m.tick;
     m.tick += 1;
@@ -310,6 +305,10 @@ fn watch(
     glide(&mut m.jets, jets, 0.08, 0.3);
     heard.engines = Engines { on: m.engines.on, effort: m.effort, jets: m.jets, hear: Hear::HERE };
 
+    for told in set_downs.read() {
+        m.cases.entry(told.case).or_default().put_down = Some(PutDown::new(tick));
+    }
+
     // Cargo sliding in this ship's cabin.
     heard.slides.clear();
     for (e, c, id, secured, _) in &w.crates {
@@ -321,14 +320,10 @@ fn watch(
         // The book says who holds it: on the host also the guests, on a guest the host.
         let held = w.grab.held.is_some_and(|h| h.crate_e == e) || id.is_some_and(|i| w.cargo_net.as_deref().is_some_and(|n| n.book.holder(i.0).is_some()));
         let was = track.motion.sliding;
-        // Let go: by this player's F, or by another, as the book of holders shows it.
-        let other = id.is_some_and(|i| w.cargo_net.as_deref().and_then(|n| n.book.holder(i.0)).is_some_and(|p| p != w.items.me()));
-        if set_downs.contains(&e) {
-            track.let_go = Some(LetGo::new(tick, c.body.pos, c.body.up, true));
-        } else if track.other && !other && !secured && w.grab.held.is_none_or(|h| h.crate_e != e) {
-            track.let_go = Some(LetGo::new(tick, c.body.pos, c.body.up, false));
+        // Back in the own hands before it came down.
+        if w.grab.held.is_some_and(|h| h.crate_e == e) {
+            track.put_down = None;
         }
-        track.other = other;
         let speed = if c.ship != Some(ship_e) || c.locked || secured || held {
             track.motion.taken();
             None
@@ -392,6 +387,13 @@ fn watch(
         say(heard, format!("latch {latch:?} case {number}"), Some(from), Some(Noise::Latch(latch)));
     }
 
+    for &CaseCaught { case } in catches.read() {
+        let Ok((_, c, id, ..)) = w.crates.get(case) else { continue };
+        let p = if c.ship.is_some() { c.body.pos } else { frame.to_local(c.body.pos) };
+        let number = id.map_or(case.index_u32(), |i| i.0);
+        say(heard, format!("caught case {number}"), Some(inside(p, c.ship.is_some())), Some(Noise::Catch { mass: c.body.mass as f32 }));
+    }
+
     // Impacts.
     for hit in impacts.read() {
         if hit.speed < SILENT_IMPACT {
@@ -404,9 +406,9 @@ fn watch(
         let number = hit.id.unwrap_or_else(|| hit.case.index_u32());
         let track = m.cases.get_mut(&hit.case);
         let contact = track.map_or(Contact::Hit, |t| {
-            let contact = t.let_go.as_mut().map_or(Contact::Hit, |l| l.contact(tick, dt, hit.speed, hit.pos));
+            let contact = t.put_down.as_mut().map_or(Contact::Hit, |p| p.contact(tick, dt, hit.speed));
             if contact == Contact::Hit {
-                t.let_go = None;
+                t.put_down = None;
             } else {
                 // Put there: what it still moves is no slide, and no case breaking loose.
                 t.motion.taken();
@@ -560,6 +562,7 @@ fn speak(
                 Noise::Impact { speed, mass } => Event::Impact { speed_mps: speed, mass_kg: mass, hear },
                 Noise::Latch(latch) => Event::Latch { latch, hear },
                 Noise::SetDown { mass } => Event::SetDown { mass_kg: mass, hear },
+                Noise::Catch { mass } => Event::Catch { mass_kg: mass, hear },
                 Noise::Landing { sink } => Event::Landing { sink_mps: sink, hear },
             });
             // A press during a brew does nothing.

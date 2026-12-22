@@ -291,7 +291,8 @@ fn the_wrench_hangs_through_a_hard_flight_until_the_guest_takes_it() {
 
     // Nor does a hand reach it through the bulkhead, from the service room.
     let hook = anchor(&c.guest, "wrench_hook");
-    let behind = DVec3::new(hook.x, spot.y + 0.02, hook.z - 0.9);
+    let bulkhead = anchor(&c.guest, "junction_box_1").z;
+    let behind = DVec3::new(hook.x, spot.y + 0.02, bulkhead - 0.8);
     stand(&mut c.guest, behind, true);
     look(&mut c.guest, hook);
     run_for(&mut c, 5);

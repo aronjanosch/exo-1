@@ -12,7 +12,7 @@ use crate::startup::{StartStage, StartupTuning, Stand, LEVER_OFF, LEVER_PRIME, L
 use crate::tuning::Tuning;
 use serde::{Deserialize, Serialize};
 
-/// `content/ship/starter_trial/machines.json`.
+/// `content/tuning/ship_machines.json`.
 #[derive(Copy, Clone, Debug, PartialEq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct AboardTuning {
@@ -32,15 +32,15 @@ pub struct AboardTuning {
 
 impl AboardTuning {
     pub fn from_json(text: &str) -> Result<AboardTuning, String> {
-        let t: AboardTuning = content_core::parse_strict("starter_trial/machines.json", text)?;
+        let t: AboardTuning = content_core::parse_strict("ship_machines.json", text)?;
         let share = |v: f64| (0.0..=1.0).contains(&v);
         let time = |v: f64| v.is_finite() && v > 0.0;
         let s = &t.startup;
         if !share(t.battery_thrust_first) || !share(t.battery_thrust_last) || t.battery_thrust_last > t.battery_thrust_first {
-            return Err("starter_trial/machines.json: battery_thrust: 0..1, last at most first".into());
+            return Err("ship_machines.json: battery_thrust: 0..1, last at most first".into());
         }
         if ![t.battery_sag_s, t.battery_recover_s, t.thrust_return_s, t.cover_open_s, s.prime_s, s.prime_kw, s.shutdown_s, s.run_up_boost].into_iter().all(time) {
-            return Err("starter_trial/machines.json: times, prime_kw and run_up_boost must be positive".into());
+            return Err("ship_machines.json: times, prime_kw and run_up_boost must be positive".into());
         }
         Ok(t)
     }
@@ -127,7 +127,7 @@ impl View {
         match c {
             Control::Switch(i) => {
                 let on = self.switches.get(i as usize).copied().unwrap_or(false);
-                let name = ["Battery switch", "Trap switch", "Injector switch"].get(i as usize).copied().unwrap_or("Switch");
+                let name = ["Battery", "Trap", "Injector"].get(i as usize).copied().unwrap_or("Switch");
                 let want = if i > 2 {
                     Err("no such switch")
                 } else if lit {
@@ -152,7 +152,7 @@ impl View {
                 } else {
                     Ok(Want::Lever(LEVER_PRIME))
                 };
-                Offer { verb: if primed || lit { "Run" } else { "Prime" }, name: "Reactor", want }
+                Offer { verb: if primed || lit { "Start" } else { "Prime" }, name: "Reactor", want }
             }
             Control::Stop => {
                 let want = if !self.cover {
@@ -200,6 +200,16 @@ impl ShipReactor {
         }
         let (stand, sag, back) = if cold { (Stand::cold(), 1.0, 0.0) } else { (Stand::warm(), 0.0, 1.0) };
         ShipReactor { room, t, stand, cover_s: 0.0, sag, back, stops: 0 }
+    }
+
+    /// New values for the running reactor (a saved tuning file).
+    pub fn set_tuning(&mut self, t: AboardTuning) {
+        self.t = t;
+        self.room.set_startup(t.startup);
+    }
+
+    pub fn tuning(&self) -> AboardTuning {
+        self.t
     }
 
     pub fn room(&self) -> &EngineRoom {
@@ -300,7 +310,7 @@ mod tests {
     use super::*;
     use crate::drive_link::TICK_S;
 
-    const FILE: &str = include_str!("../../../content/ship/starter_trial/machines.json");
+    const FILE: &str = include_str!("../../../content/tuning/ship_machines.json");
 
     fn ship(cold: bool) -> ShipReactor {
         ShipReactor::new(&Tuning::shipped(), AboardTuning::from_json(FILE).unwrap(), 7, cold)

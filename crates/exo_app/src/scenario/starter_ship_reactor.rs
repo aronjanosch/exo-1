@@ -169,12 +169,12 @@ fn work(s: &mut Vec<Step>, name: &'static str, control: Control, says: &'static 
 
 /// At the start stand: the whole start by hand.
 fn start_by_hand(s: &mut Vec<Step>) {
-    work(s, "guest: battery switch on", Control::Switch(0), "Battery switch", |m| m.reactor.switches[0]);
-    work(s, "guest: trap switch on", Control::Switch(1), "Trap switch", |m| m.reactor.switches[1]);
-    work(s, "guest: injector switch on", Control::Switch(2), "Injector switch", |m| m.reactor.switches[2]);
-    work(s, "guest: lever to PRIME", Control::Lever, "Prime", |m| m.reactor.stage == StartStage::Prime);
+    work(s, "guest: battery switch on", Control::Switch(0), "switch on battery", |m| m.reactor.switches[0]);
+    work(s, "guest: trap switch on", Control::Switch(1), "switch on trap", |m| m.reactor.switches[1]);
+    work(s, "guest: injector switch on", Control::Switch(2), "switch on injector", |m| m.reactor.switches[2]);
+    work(s, "guest: lever to PRIME", Control::Lever, "prime reactor", |m| m.reactor.stage == StartStage::Prime);
     s.push(until("guest: the five lamps are lit", 20.0, |w, _| w.resource::<ShipMachines>().reactor.trap >= 1.0));
-    work(s, "guest: lever to RUN", Control::Lever, "Run", |m| matches!(m.reactor.stage, StartStage::RunUp | StartStage::Running));
+    work(s, "guest: lever to RUN", Control::Lever, "start reactor", |m| matches!(m.reactor.stage, StartStage::RunUp | StartStage::Running));
     s.push(until("guest: the mains are on", 10.0, |w, _| mains(w) == Mains::On));
 }
 
@@ -197,8 +197,8 @@ pub(super) fn guest_steps(s: &mut Vec<Step>) {
     s.push(until("guest: the ship is at flying height", 120.0, |w, _| ship_agl(w) > CRUISE - 5.0));
     s.push(wait(2.0));
     s.push(go_to("guest: over to STOP", |w| anchor(w, "scram_use"), 0.2));
-    work(s, "guest: lift the cover", Control::Stop, "STOP cover", |m| m.reactor.cover);
-    work(s, "guest: STOP", Control::Stop, "STOP", |m| m.mains == Mains::Off);
+    work(s, "guest: lift the cover", Control::Stop, "lift stop cover", |m| m.reactor.cover);
+    work(s, "guest: STOP", Control::Stop, "stop the reactor", |m| m.mains == Mains::Off);
     s.push(go_to("guest: back to the start stand", |w| anchor(w, "start_stand_use"), 0.2));
     start_by_hand(s);
     s.push(until("guest: landed", 120.0, |w, _| ship_agl(w) < 0.5 && ship_vel(w).length() < 0.05));

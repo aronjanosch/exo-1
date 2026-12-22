@@ -20,7 +20,6 @@ pub use reactor_core::aboard::{Control, Mains, View, Want};
 use reactor_core::aboard::{AboardTuning, ShipReactor};
 use reactor_core::StartStage;
 
-pub const TUNING: &str = include_str!("../../../../content/ship/starter_trial/machines.json");
 /// Reach of the controls from the eye (m), as the ramp's.
 const REACH: f64 = 2.2;
 /// The room's seed: nothing random is switched on aboard.
@@ -44,14 +43,15 @@ pub struct ShipMachines {
 #[derive(Component, Clone, Copy, Debug)]
 pub struct MachineControl(pub Control);
 
-fn new_sim(cold: bool) -> ShipReactor {
-    let tuning = AboardTuning::from_json(TUNING).unwrap_or_else(|e| panic!("{e}"));
+fn new_sim(tuning: AboardTuning, cold: bool) -> ShipReactor {
     ShipReactor::new(&reactor_core::Tuning::shipped(), tuning, SEED, cold)
 }
 
 /// `--cold-start`: the ship stands dark and the crew starts it by hand.
 pub fn plugin(app: &mut App, cold: bool) {
-    let sim = new_sim(cold);
+    // The loaded tuning follows with the first tick (`step`).
+    let tuning = AboardTuning::from_json(crate::tuning::SHIP_MACHINES).unwrap_or_else(|e| panic!("{e}"));
+    let sim = new_sim(tuning, cold);
     let reactor = sim.view();
     app.insert_resource(ShipMachines { mains: reactor.mains(), reactor, sim, told: None }).init_resource::<TrialPower>();
     app.add_systems(PostStartup, spawn);
@@ -94,9 +94,12 @@ fn offer(view: &View, control: Control, u: &mut Usable) -> bool {
 }
 
 /// Host and solo: one tick of the reactor before the ship flies with its power.
-fn step(time: Res<Time>, net: Option<Res<Net>>, support: Res<ShipSupport>, mut machines: ResMut<ShipMachines>, mut power: ResMut<TrialPower>, mut ships: Query<&mut Ship, Without<RemoteShip>>) {
+fn step(time: Res<Time>, tuning: Res<crate::tuning::Tuning>, net: Option<Res<Net>>, support: Res<ShipSupport>, mut machines: ResMut<ShipMachines>, mut power: ResMut<TrialPower>, mut ships: Query<&mut Ship, Without<RemoteShip>>) {
     if is_guest(net.as_deref()) {
         return;
+    }
+    if tuning.is_changed() {
+        machines.sim.set_tuning(tuning.ship_machines);
     }
     machines.sim.step(time.delta_secs_f64(), power.effort, !support.landed());
     machines.refresh();
@@ -119,7 +122,7 @@ impl ShipMachines {
 
     /// Scenarios: a new reactor, running or cold.
     pub fn renew(&mut self, cold: bool) {
-        self.sim = new_sim(cold);
+        self.sim = new_sim(self.sim.tuning(), cold);
         self.refresh();
     }
 

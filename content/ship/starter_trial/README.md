@@ -100,7 +100,6 @@ that spot, within 2.2 m (the canister mouths too).
 | `interior_colliders.json` | #370 | furniture colliders, same `boxes[]` format |
 | `reactor.glb` | #393 | the reactor, from `art/starter_ship/reactor.py` |
 | `start_stand.glb`, `scram.glb`, `coolant_pump.glb`, `junction_box_1.glb` | #393 | the controls, from `art/starter_ship/controls.py` |
-| `machines.json` | #394 | tuning of the reactor aboard: start-up times, thrust on batteries |
 | `rails.json`, `rail_spot.glb` | #382 | deck rails: restraint spots (`id`, floor point `centre`, footprint `half` x/z), and the model placed on each spot (flush rails, marks, post with the node `latch`), both from `art/starter_ship/rails.py` |
 | `clamp.glb` | #371 | the one-case clamp study; kept, no longer mounted in the trial |
 

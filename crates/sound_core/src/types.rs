@@ -1,5 +1,29 @@
 //! What the game tells the mixer. Numbers are taken as they come; the mixer clamps them.
 
+/// The mix the owner judges in play. Levels in dB on top of the built-in mix; the default changes
+/// nothing. The mixer clamps what it is given.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Mix {
+    /// Set-downs and other gentle contacts.
+    pub set_down_db: f32,
+    pub latch_db: f32,
+    /// The grab that catches a sliding case.
+    pub catch_db: f32,
+    pub slam_db: f32,
+    /// Engines, hull creaks and sliding cargo.
+    pub lasting_db: f32,
+    /// A case this fast or faster slams (m/s).
+    pub slam_mps: f32,
+}
+
+impl Default for Mix {
+    fn default() -> Mix {
+        // Set-downs are told apart by the game, so whatever hits faster than this is an
+        // accident: flight hits are about 2 to 5.7, a shove 10.
+        Mix { set_down_db: 0.0, latch_db: 0.0, catch_db: 0.0, slam_db: 0.0, lasting_db: 0.0, slam_mps: 2.8 }
+    }
+}
+
 /// How a source reaches THIS listener. Every client computes it for its own player.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Hear {
@@ -197,6 +221,8 @@ pub enum Event {
     Impact { speed_mps: f32, mass_kg: f32, hear: Hear },
     /// A case put down on purpose, at its first contact and instead of that contact's `Impact`.
     SetDown { mass_kg: f32, hear: Hear },
+    /// A sliding case caught by hand.
+    Catch { speed_mps: f32, mass_kg: f32, hear: Hear },
     Latch { latch: Latch, hear: Hear },
     Landing { sink_mps: f32, hear: Hear },
     ReactorStart { hear: Hear },

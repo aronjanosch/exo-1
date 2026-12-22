@@ -61,6 +61,44 @@ impl CaseMotion {
     }
 }
 
+/// How long after the crew is told of a set-down the case's contacts belong to it (s).
+const SETDOWN_S: f64 = 1.5;
+/// A second touch in that time slower than this is the case settling (m/s).
+const SETTLE_MPS: f64 = 2.0;
+
+/// A case the crew has been told is being put down.
+pub struct PutDown {
+    tick: u64,
+    sounded: bool,
+}
+
+/// What a contact of such a case is.
+#[derive(Debug, PartialEq)]
+pub enum Contact {
+    SetDown,
+    /// A small second touch of a set-down: nothing to hear.
+    Settling,
+    /// Anything else, as any other hit.
+    Hit,
+}
+
+impl PutDown {
+    pub fn new(tick: u64) -> PutDown {
+        PutDown { tick, sounded: false }
+    }
+
+    pub fn contact(&mut self, tick: u64, dt: f64, speed: f64) -> Contact {
+        if tick.saturating_sub(self.tick) as f64 * dt > SETDOWN_S {
+            return Contact::Hit;
+        }
+        match std::mem::replace(&mut self.sounded, true) {
+            false => Contact::SetDown,
+            true if speed < SETTLE_MPS => Contact::Settling,
+            true => Contact::Hit,
+        }
+    }
+}
+
 /// Airborne this long (s) and this high (support plane above the ground, m) before a touchdown counts.
 const AIRBORNE_S: f64 = 1.0;
 const AIRBORNE_M: f64 = 0.4;

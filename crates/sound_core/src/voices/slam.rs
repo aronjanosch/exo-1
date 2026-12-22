@@ -21,12 +21,13 @@ pub struct Slam {
 }
 
 impl Slam {
-    pub fn new(take: Take, speed_mps: f32, mass_kg: f32, hear: Hear, seed: u64) -> Slam {
+    /// `from_mps`: the speed where slams start.
+    pub fn new(take: Take, speed_mps: f32, from_mps: f32, mass_kg: f32, hear: Hear, seed: u64) -> Slam {
         let mut rng = Rng::new(seed);
-        // The whole story from the threshold on, but 9 dB under the hardest hits: only those are
-        // as loud as a slam gets. A shove (10 m/s) is 4 dB under.
-        let force = ((sane(speed_mps, 0.0, 30.0) - 5.0) / 13.0).clamp(0.0, 1.0);
-        let loud = 10f32.powf(0.45 * (force.powf(0.6) - 1.0));
+        // The whole story from the threshold on, but 16 dB under the hardest hits, rising fast
+        // at first: 4.4 m/s is 11 dB under, 5.7 m/s 9, a shove (10 m/s) 5.
+        let force = ((sane(speed_mps, 0.0, 30.0) - from_mps) / (18.0 - from_mps)).clamp(0.0, 1.0);
+        let loud = 10f32.powf(0.8 * (force.sqrt() - 1.0));
         let mass = sane(mass_kg, 1.0, 2000.0);
         let size = (60.0 / mass).powf(0.12).clamp(0.8, 1.25);
         let heft = (mass / 60.0).powf(0.1).clamp(0.85, 1.1);

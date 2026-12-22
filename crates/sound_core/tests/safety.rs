@@ -42,8 +42,9 @@ fn busy() -> (ShipSound, ShipState) {
     (s, state)
 }
 
-fn every_event(x: f32, hear: Hear) -> [Event; 10] {
+fn every_event(x: f32, hear: Hear) -> [Event; 11] {
     [
+        Event::Catch { speed_mps: x, mass_kg: x, hear },
         Event::SetDown { mass_kg: x, hear },
         Event::Impact { speed_mps: x, mass_kg: x, hear },
         Event::Latch { latch: Latch::Secure, hear },
@@ -63,6 +64,7 @@ fn hostile_input_stays_finite_and_bounded() {
     let mut s = ShipSound::new(1);
     for (i, &x) in values.iter().cycle().take(90).enumerate() {
         let y = values[(i * 7 + 3) % values.len()];
+        s.set_mix(Mix { set_down_db: x, latch_db: y, catch_db: y, slam_db: x, lasting_db: y, slam_mps: x });
         for barrier in [Barrier::Clear, Barrier::Door { open: x }, Barrier::Hull, Barrier::Outside] {
             let hear = Hear::new(y, barrier);
             s.set_state(&ShipState {
@@ -286,6 +288,8 @@ fn chunk_size_does_not_change_the_samples() {
             state.fire = Fire { intensity: step as f32 / 5.0, hear: Hear::HERE };
             state.alarm = Alarm { level: [AlarmLevel::Warn, AlarmLevel::Danger, AlarmLevel::Off][step % 3], hear: Hear::HERE };
             s.set_state(&state);
+            // The mix moving under it too.
+            s.set_mix(Mix { lasting_db: -3.0 * step as f32, latch_db: step as f32, ..Default::default() });
             // Rooms too, one of them changing under a sound.
             let room = [Room::Hold, Room::Corridor, Room::Mess, Room::Outside][step % 4];
             for e in every_event(5.0, Hear::HERE.in_room(room)) {
@@ -447,7 +451,7 @@ fn loudness(x: &[f32]) -> (f32, f32) {
 
 /// Putting a case down is the most frequent and most careful thing a player does.
 #[test]
-fn a_set_down_stays_far_below_a_slam_and_below_the_engines() {
+fn a_hit_is_heard_by_its_speed_between_the_set_down_and_the_hardest_slam() {
     let hear = Hear::new(2.0, Barrier::Clear).in_room(Room::Hold);
     let heard = |event: Event| {
         // Mean over seeds: every hit is drawn anew.
@@ -464,21 +468,23 @@ fn a_set_down_stays_far_below_a_slam_and_below_the_engines() {
     let mut s = ShipSound::new(1);
     s.set_state(&ShipState { volume: 1.0, engines: Engines { on: true, effort: 0.2, jets: 0.05, hear }, ..Default::default() });
     render(&mut s, 3 * RATE);
-    let cruise = loudness(&render(&mut s, 4 * RATE));
-    let db = |x: f32| 20.0 * x.log10();
-    println!("2 m in the hold, peak / loudest 100 ms in dBFS\nengines cruise: {:.1} / {:.1}", db(cruise.0), db(cruise.1));
-    for speed in [4.4, 4.6, 6.0, 10.0, 20.0] {
-        let (p, l) = hit(speed);
-        println!("hit {speed} m/s: {:.1} / {:.1}", db(p), db(l));
+    let db = |(p, l): (f32, f32)| (20.0 * p.log10(), 20.0 * l.log10());
+    let cruise = db(loudness(&render(&mut s, 4 * RATE)));
+    println!("2 m in the hold, peak / loudest 100 ms in dBFS\nengines cruise: {cruise:.1?}");
+    let speeds = [1.0, 2.0, 3.0, 4.4, 5.7, 10.0, 18.0];
+    let hits = speeds.map(|v| db(hit(v)));
+    for (v, h) in speeds.iter().zip(hits) {
+        println!("hit {v} m/s: {h:.1?}");
     }
-    // Both ways a set-down reaches the mixer: marked, or as the hit it physically is.
-    let slam = hit(6.0);
+    let catch = db(heard(Event::Catch { speed_mps: 2.0, mass_kg: 60.0, hear }));
+    println!("catch: {catch:.1?}");
+    // Jitter stays under the engines, a flight hit is over them, and speed keeps telling.
+    assert!(hits[0].1 < cruise.1 && hits[1].1 > cruise.1 + 3.0, "{hits:?} {cruise:?}");
+    assert!(hits.windows(2).all(|h| h[1].1 > h[0].1 + 0.5) && hits[6].1 > hits[1].1 + 15.0, "{hits:?}");
     for mass_kg in [15.0, 60.0, 240.0] {
-        let marked = heard(Event::SetDown { mass_kg, hear });
-        println!("set-down event {mass_kg} kg: {:.1} / {:.1}", db(marked.0), db(marked.1));
-        for set_down in [marked, hit(4.6)] {
-            assert!(db(set_down.1) < db(slam.1) - 18.0 && db(set_down.0) < db(slam.0) - 14.0, "{set_down:?} {slam:?}");
-            assert!(db(set_down.1) < db(cruise.1) - 3.0, "{set_down:?} {cruise:?}");
-        }
+        let set_down = db(heard(Event::SetDown { mass_kg, hear }));
+        println!("set-down {mass_kg} kg: {set_down:.1?}");
+        assert!(set_down.1 < hits[2].1 - 12.0 && set_down.1 < cruise.1 - 3.0, "{set_down:?} {hits:?} {cruise:?}");
+        assert!(catch.1 > set_down.1 + 10.0 && catch.1 < hits[2].1, "{catch:?} {set_down:?} {hits:?}");
     }
 }

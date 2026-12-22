@@ -48,6 +48,9 @@ MATS = {
     'glass': ((0.20, 0.35, 0.40), 0.1),
 }
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import palette  # noqa: E402
+
 PROBLEMS = []
 
 
@@ -210,11 +213,7 @@ def build_stern_panel(mats):
 
 
 def export(o, path):
-    bpy.ops.object.select_all(action='DESELECT')
-    o.select_set(True)
-    bpy.context.view_layer.objects.active = o
-    bpy.ops.export_scene.gltf(filepath=str(path), export_format='GLB', use_selection=True, export_apply=True,
-                              export_yup=True, export_cameras=False, export_lights=False, export_extras=False)
+    palette.export([o], path)
     tris = sum(len(p.vertices) - 2 for p in o.data.polygons)
     print(f'wrote {path} ({tris} triangles)')
     if tris > 3000:

@@ -13,6 +13,8 @@ pub mod handling;
 pub mod helm;
 pub mod hull;
 pub mod landing_aid;
+pub mod machines;
+mod machines_view;
 pub mod mechanisms;
 pub mod shared;
 mod shove;
@@ -62,6 +64,8 @@ pub struct StarterShipPlugin {
     pub heading_deg: f64,
     /// `--delivery` (#384): the opt-in delivery variant (shed, order, relay); off keeps the plain trial.
     pub delivery: bool,
+    /// `--cold-start` (#394): the reactor is off and the crew starts it by hand.
+    pub cold_start: bool,
 }
 
 impl Plugin for StarterShipPlugin {
@@ -77,6 +81,7 @@ impl Plugin for StarterShipPlugin {
         app.add_plugins(mechanisms::plugin);
         app.add_plugins(support::plugin);
         dressing::plugin(app);
+        machines::plugin(app, self.cold_start);
         app.add_plugins((sound::plugin, shove::plugin));
         if self.delivery {
             delivery::plugin(app);
@@ -97,6 +102,7 @@ pub fn window_plugin(app: &mut App) {
     cargo::window_plugin(app);
     mechanisms::window_plugin(app);
     dressing::window_plugin(app);
+    machines_view::window_plugin(app);
     delivery::window_plugin(app);
     sound::window_plugin(app);
 }

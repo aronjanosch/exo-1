@@ -282,20 +282,27 @@ def strut(name, a, b, r, mat, n=4):
     mesh(name, verts, faces, mat)
 
 
-def cable(name, pts, r=0.075, clamp_every=1.3):
-    """A power cable along the points, a knuckle at every bend and pale clamps along the runs."""
+def cable(name, pts, r=0.075, band_every=1.0):
+    """A matte power cable along the points, a knuckle at every bend, a short glowing band about every
+    metre (the material the game lights to show flow) and a pale clamp every second one."""
+    done = 0.0
     for i, (a, b) in enumerate(zip(pts, pts[1:])):
-        strut(f'{name}_{i}', a, b, r, 'power', n=8)
+        strut(f'{name}_{i}', a, b, r, 'power_body', n=8)
         d = [b[k] - a[k] for k in range(3)]
         L = math.sqrt(sum(v * v for v in d))
         u = [v / L for v in d]
-        count = int(L / clamp_every) + (1 if L > 0.45 else 0)
-        for j in range(count):
-            t = L * (j + 0.5) / count
+
+        def collar(tag, t, half, grow, mat):
             c = [a[k] + u[k] * t for k in range(3)]
-            strut(f'{name}_{i}_clamp_{j}', [c[k] - u[k] * 0.04 for k in range(3)], [c[k] + u[k] * 0.04 for k in range(3)], r + 0.022, 'rib', n=8)
+            strut(f'{name}_{i}_{tag}', [c[k] - u[k] * half for k in range(3)], [c[k] + u[k] * half for k in range(3)], r + grow, mat, n=8)
+        count = max(1 if L > 0.3 else 0, round(L / band_every))
+        for j in range(count):
+            collar(f'band_{j}', L * (j + 0.5) / count, 0.07, 0.008, 'power')
+            done += 1
+            if done % 2 == 0 and L / count > 0.6:
+                collar(f'clamp_{j}', L * (j + 0.5) / count + 0.3, 0.035, 0.022, 'rib')
     for i, p in enumerate(pts[1:-1]):
-        box(f'{name}_knee_{i}', tuple(v - r - 0.012 for v in p), tuple(v + r + 0.012 for v in p), 'power')
+        box(f'{name}_knee_{i}', tuple(v - r - 0.012 for v in p), tuple(v + r + 0.012 for v in p), 'power_body')
 
 
 def power():
@@ -305,7 +312,7 @@ def power():
     W = HW
     up = LC - 0.16              # under the lower ceiling and its ribs
     bulk = H.BULK
-    x_gland = H.REACTOR_AT[0] - H.REACTOR_R - 0.07
+    x_gland = H.REACTOR_AT[0] - H.REACTOR_R - 0.16
     gland = H.polar(H.GLAND_R, H.GLAND_DEG, H.GLAND_Y)
     y0, z0 = gland[1], gland[2]
     jx = H.JB_AT[0]
@@ -325,10 +332,10 @@ def power():
         y = LOWER + 2.20 + dy
         start = [(jx - 0.20 - 0.14 * k, top - 0.02, bulk + 0.14 + dz), (jx - 0.20 - 0.14 * k, y, bulk + 0.14 + dz), (wx, y, bulk + 0.14 + dz)]
         if k == 0:
-            cable('power_port', start + [(wx, y, end), (-3.0, y, end), (-3.0, y, H.STERN - 0.02)], r=0.065, clamp_every=1.6)
+            cable('power_port', start + [(wx, y, end), (-3.0, y, end), (-3.0, y, H.STERN - 0.02)], r=0.065)
         else:
             cable('power_stbd', start + [(wx, y, end - 0.3), (wx, over, end - 0.3), (2.6, over, end - 0.3), (2.6, over - 0.55, end - 0.3),
-                                         (2.6, over - 0.55, H.STERN - 0.02)], r=0.065, clamp_every=1.6)
+                                         (2.6, over - 0.55, H.STERN - 0.02)], r=0.065)
     for tag, x, y in (('port', -3.0, LOWER + 2.20), ('stbd', 2.6, over - 0.55)):
         box(f'engine_gland_{tag}', (x - 0.2, y - 0.2, H.STERN - 0.09), (x + 0.2, y + 0.2, H.STERN - 0.005), 'dark')
         # Port: above its gland, the crate stack hides anything lower.
@@ -366,7 +373,8 @@ def service_space():
     edge = H.octagon(-0.06)
     for i in range(8):
         a, b = edge[i], edge[(i + 1) % 8]
-        strut(f'shaft_glow_{i}', (a[0], LC - 0.045, a[1]), (b[0], LC - 0.045, b[1]), 0.02 + 0.002 * (i % 2), 'glow_edge')
+        y = H.MAIN - H.AFT_LIP - 0.025 if i == 4 else LC - 0.045     # up in the bevel on the aft edge
+        strut(f'shaft_glow_{i}', (a[0], y, a[1]), (b[0], y, b[1]), 0.02 + 0.002 * (i % 2), 'glow_edge')
     # Workbench (starboard, behind the door's swing zone) with a pegboard above.
     wb = (2.8, 1.4, 3.3)       # x0, z0, z1
     box('svc_bench_top', (wb[0], LOWER + 0.85, wb[1]), (W - 0.01, LOWER + 0.92, wb[2]), 'rib')
@@ -426,9 +434,8 @@ def signs():
     sign('floor_mind_ramp', 'MIND THE RAMP', (0.0, LOWER + 2 * LIFT, H.STERN - 1.25), (0, 1, 0), t=(0, 0, 1), h=0.26, plate=None, mat='stripe')
     # Gallery rail, aft face, seen from the ramp and the whole bay: the way up.
     sign('sign_bridge_up', 'BRIDGE  MESS', (-1.3, MAIN + 0.62, H.MAIN_AFT + 0.015), (0, 0, 1), h=0.2, plate=(2.6, 0.42), arrow='up')
-    # Bulkhead between JB-1 and the service door, cargo-bay side: what is in there, and the box's name.
+    # Bulkhead between JB-1 and the service door, cargo-bay side: what is in there.
     sign('sign_engine_bay', 'ENGINE', (-1.9, LOWER + 1.85, H.BULK + 0.115), (0, 0, 1), h=0.17, plate=(1.15, 0.36), arrow='right')
-    sign('sign_jb', 'JB-1', (-1.68, LOWER + 1.30, H.BULK + 0.115), (0, 0, 1), h=0.15, plate=(0.66, 0.3), arrow='left', plate_mat='stripe', mat='stripe_dark')
     # Hanging sign over the stair head on the main deck, both faces.
     sign('sign_hang_down', 'CARGO  ENGINE', (2.35, CEIL - 0.48, H.MAIN_AFT - 1.6 - 0.02), (0, 0, -1), h=0.17, plate=(2.3, 0.4), arrow='down')
     sign('sign_hang_up', 'BRIDGE', (2.35, CEIL - 0.48, H.MAIN_AFT - 1.6 + 0.02), (0, 0, 1), h=0.17, plate=(2.3, 0.4), arrow='up')
@@ -457,7 +464,7 @@ def lights():
         ('bay_fwd', (0.0, hang, 7.0), 'warm', 450_000.0, 6.2, False),
         ('bay_aft', (0.0, hang, 11.6), 'warm', 450_000.0, 6.2, True),
         ('bay_door', (0.0, LC - 0.2, 4.4), 'warm', 90_000.0, 3.5, False),
-        ('service', (0.0, LC - 0.25, 2.45), 'warm', 220_000.0, 3.5, False),     # aft of the reactor
+        ('service', (0.0, LC - 0.25, 3.3), 'warm', 220_000.0, 3.5, False),     # aft of the reactor
         ('deck_aft', (0.0, hang, 3.0), 'warm', 280_000.0, 5.0, False),           # aft of the shaft
         ('deck_fwd', (0.0, hang, -5.0), 'warm', 280_000.0, 5.0, False),
         ('mess', (-5.3, hang, -6.0), 'warm', 200_000.0, 4.5, False),

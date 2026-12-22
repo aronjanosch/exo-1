@@ -59,7 +59,8 @@ MATS = {
     'lamp_warm': ((1.0, 0.70, 0.36), 0.5, 4.0),
     'lamp_cool': ((0.85, 0.92, 1.0), 0.5, 4.0),
     'glow_edge': ((1.0, 0.86, 0.42), 0.5, 2.5),
-    'power': ((0.82, 0.22, 0.92), 0.45, 0.6),     # the one colour of power cables; the game may light it
+    'power_body': ((0.30, 0.14, 0.40), 0.9, None),   # the one colour of power cables, matte
+    'power': ((0.70, 0.32, 0.95), 0.45, 1.4),        # its flow bands; the game lights these
 }
 MAT_ALIAS = {'stripe': 'accent', 'stripe_dark': 'dark'}
 

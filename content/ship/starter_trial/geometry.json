@@ -1313,15 +1313,15 @@
    ]
   },
   {
-   "name": "reactor_arm_x",
+   "name": "reactor_base_x",
    "centre": [
     0.0,
-    3.6,
+    1.74,
     0.2
    ],
    "size": [
     2.36,
-    4.8,
+    1.08,
     1.1
    ],
    "kind": "furniture",
@@ -1329,15 +1329,15 @@
    "draw": false
   },
   {
-   "name": "reactor_arm_z",
+   "name": "reactor_base_z",
    "centre": [
     0.0,
-    3.6,
+    1.74,
     0.2
    ],
    "size": [
     1.1,
-    4.8,
+    1.08,
     2.36
    ],
    "kind": "furniture",
@@ -1345,16 +1345,112 @@
    "draw": false
   },
   {
-   "name": "reactor_core_block",
+   "name": "reactor_base_block",
    "centre": [
     0.0,
-    3.595,
+    1.7375,
     0.2
    ],
    "size": [
     1.8,
-    4.79,
+    1.075,
     1.8
+   ],
+   "kind": "furniture",
+   "colour": "dark",
+   "draw": false
+  },
+  {
+   "name": "reactor_column_x",
+   "centre": [
+    0.0,
+    3.79,
+    0.2
+   ],
+   "size": [
+    1.72,
+    3.02,
+    0.72
+   ],
+   "kind": "furniture",
+   "colour": "dark",
+   "draw": false
+  },
+  {
+   "name": "reactor_column_z",
+   "centre": [
+    0.0,
+    3.79,
+    0.2
+   ],
+   "size": [
+    0.72,
+    3.02,
+    1.72
+   ],
+   "kind": "furniture",
+   "colour": "dark",
+   "draw": false
+  },
+  {
+   "name": "reactor_column_block",
+   "centre": [
+    0.0,
+    3.7875,
+    0.2
+   ],
+   "size": [
+    1.26,
+    3.015,
+    1.26
+   ],
+   "kind": "furniture",
+   "colour": "dark",
+   "draw": false
+  },
+  {
+   "name": "reactor_crown_x",
+   "centre": [
+    0.0,
+    5.775,
+    0.2
+   ],
+   "size": [
+    2.2,
+    0.95,
+    1.0
+   ],
+   "kind": "furniture",
+   "colour": "dark",
+   "draw": false
+  },
+  {
+   "name": "reactor_crown_z",
+   "centre": [
+    0.0,
+    5.775,
+    0.2
+   ],
+   "size": [
+    1.0,
+    0.95,
+    2.2
+   ],
+   "kind": "furniture",
+   "colour": "dark",
+   "draw": false
+  },
+  {
+   "name": "reactor_crown_block",
+   "centre": [
+    0.0,
+    5.7725,
+    0.2
+   ],
+   "size": [
+    1.64,
+    0.945,
+    1.64
    ],
    "kind": "furniture",
    "colour": "dark",
@@ -1364,13 +1460,29 @@
    "name": "start_stand",
    "centre": [
     -1.9,
-    1.775,
+    1.66,
     1.54
    ],
    "size": [
     0.9,
-    1.15,
+    0.92,
     0.54
+   ],
+   "kind": "furniture",
+   "colour": "dark",
+   "draw": false
+  },
+  {
+   "name": "start_stand_desk",
+   "centre": [
+    -1.9,
+    2.21,
+    1.385
+   ],
+   "size": [
+    0.9,
+    0.18,
+    0.23
    ],
    "kind": "furniture",
    "colour": "dark",
@@ -1396,12 +1508,12 @@
    "name": "scram_pedestal",
    "centre": [
     1.45,
-    1.775,
+    1.7,
     2.2
    ],
    "size": [
     0.48,
-    1.15,
+    1.0,
     0.44
    ],
    "kind": "furniture",
@@ -1428,13 +1540,77 @@
    "name": "junction_box_1",
    "centre": [
     -2.6,
-    2.09,
-    4.29
+    2.05,
+    4.22
    ],
    "size": [
-    1.08,
-    1.18,
-    0.38
+    0.9,
+    1.0,
+    0.24
+   ],
+   "kind": "furniture",
+   "colour": "dark",
+   "draw": false
+  },
+  {
+   "name": "junction_box_1_post_-1",
+   "centre": [
+    -3.1,
+    2.105,
+    4.285
+   ],
+   "size": [
+    0.07,
+    1.09,
+    0.37
+   ],
+   "kind": "furniture",
+   "colour": "dark",
+   "draw": false
+  },
+  {
+   "name": "junction_box_1_post_+1",
+   "centre": [
+    -2.1,
+    2.105,
+    4.285
+   ],
+   "size": [
+    0.07,
+    1.09,
+    0.37
+   ],
+   "kind": "furniture",
+   "colour": "dark",
+   "draw": false
+  },
+  {
+   "name": "junction_box_1_bar_low",
+   "centre": [
+    -2.6,
+    1.6,
+    4.44
+   ],
+   "size": [
+    0.93,
+    0.07,
+    0.1
+   ],
+   "kind": "furniture",
+   "colour": "dark",
+   "draw": false
+  },
+  {
+   "name": "junction_box_1_bar_top",
+   "centre": [
+    -2.6,
+    2.6,
+    4.425
+   ],
+   "size": [
+    0.93,
+    0.06,
+    0.07
    ],
    "kind": "furniture",
    "colour": "dark",
@@ -2055,6 +2231,18 @@
     0.0
    ]
   },
+  "extinguisher_use": {
+   "at": [
+    0.1,
+    1.2,
+    4.75
+   ],
+   "forward": [
+    1.0,
+    0.0,
+    0.0
+   ]
+  },
   "canister_use": {
    "at": [
     1.4722,
@@ -2069,9 +2257,9 @@
   },
   "canister_1": {
    "at": [
-    0.6282,
-    2.14,
-    0.7271
+    0.7907,
+    2.3521,
+    0.8634
    ],
    "forward": [
     0.766,
@@ -2081,14 +2269,122 @@
   },
   "canister_2": {
    "at": [
-    0.7705,
-    2.14,
-    0.4805
+    0.9699,
+    2.3521,
+    0.553
    ],
    "forward": [
     0.9397,
     0.0,
     0.342
+   ]
+  },
+  "start_lever_grip": {
+   "at": [
+    -1.57,
+    2.624,
+    1.518
+   ],
+   "forward": [
+    -0.3687,
+    0.0,
+    0.9296
+   ]
+  },
+  "toggle_boot_1": {
+   "at": [
+    -2.01,
+    2.247,
+    1.792
+   ],
+   "forward": [
+    0.1934,
+    0.0,
+    0.9811
+   ]
+  },
+  "toggle_boot_2": {
+   "at": [
+    -1.88,
+    2.247,
+    1.792
+   ],
+   "forward": [
+    -0.0358,
+    0.0,
+    0.9994
+   ]
+  },
+  "toggle_boot_3": {
+   "at": [
+    -1.75,
+    2.247,
+    1.792
+   ],
+   "forward": [
+    -0.2596,
+    0.0,
+    0.9657
+   ]
+  },
+  "scram_button": {
+   "at": [
+    1.45,
+    2.37,
+    2.2
+   ],
+   "forward": [
+    0.0,
+    0.0,
+    1.0
+   ]
+  },
+  "pump_lever_grip": {
+   "at": [
+    2.87,
+    2.244,
+    -0.519
+   ],
+   "forward": [
+    -0.5417,
+    0.0,
+    0.8406
+   ]
+  },
+  "junction_box_1_toggle_1": {
+   "at": [
+    -2.84,
+    1.738,
+    4.423
+   ],
+   "forward": [
+    0.2951,
+    0.0,
+    0.9555
+   ]
+  },
+  "junction_box_1_toggle_2": {
+   "at": [
+    -2.36,
+    1.738,
+    4.423
+   ],
+   "forward": [
+    -0.2951,
+    0.0,
+    0.9555
+   ]
+  },
+  "extinguisher_grip": {
+   "at": [
+    0.815,
+    2.63,
+    4.35
+   ],
+   "forward": [
+    -0.8727,
+    0.0,
+    0.4882
    ]
   },
   "cargo_bay": {

@@ -38,13 +38,21 @@ TRIANGLE_BUDGET = 9000
 TOP = H.REACTOR_H
 DECK = H.MAIN - H.LOWER          # the main deck's top in this frame
 
-GLASS_R = 0.60
+GLASS_R = 0.70
 GLASS_Z = (1.26, 4.14)
-HEART_Z = 3.12                    # just over deck height: whole from the corridor, its lower half from below
-HEART_W, HEART_H, HEART_D = 1.14, 1.50, 0.30
-DAMPER_Z = 4.03                   # running: drawn up under the crown; off it drops onto the heart's middle
-RINGS = ((1.58, 0.74, 0.87, 'x', 11.0), (4.00, 0.90, 1.00, 'z', -10.0))   # height, radii, rest tilt
-CLAWS = (-145.0, 130.0, -95.0)    # nothing in front: the heart shows from the door and the start stand
+# The heart floats in the glass: point at z 2.25 (ship y 3.45), lobe tops at 3.70 (ship y 4.90). From
+# the corridor the deck edge hides all below y 3.77, so a lower point leaves two ovals; a higher heart
+# is lost to the service door under the lower ceiling.
+HEART_Z = 2.975
+HEART_W, HEART_H, HEART_D = 1.34, 1.45, 0.24
+# Right half from the notch to the point, (x of the half width, z of the height).
+HEART_HALF = ((0.0, 0.72), (0.10, 0.86), (0.26, 0.97), (0.47, 1.0), (0.70, 0.96), (0.87, 0.86), (0.97, 0.74),
+              (1.0, 0.62), (0.93, 0.50), (0.73, 0.37), (0.48, 0.23), (0.23, 0.10), (0.0, 0.0))   # straight sides: the taper still reads with the point cut off
+DAMPER_Z = 3.95                   # running: drawn up over the heart; off and scram drop it across the notch
+DAMPER_R, DAMPER_H = 0.87, 0.38
+RINGS = ((1.58, 0.76, 0.89, 'x', 11.0), (4.00, 0.93, 1.00, 'z', -10.0))   # height, radii, rest tilt
+# Kept out of the views of the heart: corridor, stair top, start stand and service door.
+CLAWS = (-104.0, -127.0, 120.0)
 FLANGE_DEG = 100.0                # the coolant hoses' flanges, starboard
 CLAW_PATH = ((1.00, 0.55), (1.09, 1.45), (1.09, 3.30), (1.05, 3.85), (0.95, 4.18), (0.74, 4.30))
 FLAPS = (142.0, -142.0, -45.0)    # none straight toward the corridor: an open flap would hide the beacon
@@ -80,14 +88,14 @@ def _flaps(deg):
 _LEVEL = {'ring_1': {'rx': -RINGS[0][4]}, 'ring_2': {'rz': -RINGS[1][4]}}
 # Offsets from the exported (running) pose; glow = (sRGB colour, emission strength) per node.
 STATES = {
-    'off': {'pose': {'damper': {'y': -0.95}, **_LEVEL}, 'glow': _glow(((0.16, 0.19, 0.25), 0.0), ((0.2, 0.22, 0.25), 0.0))},
-    'starting': {'pose': {'damper': {'y': -0.48}, 'ring_1': {'rx': 4.0, 'ry': 40.0}, 'ring_2': {'rz': -3.0, 'rx': 10.0}},
-                 'glow': _glow(((1.0, 0.62, 0.16), 0.7), ((1.0, 0.62, 0.16), 1.5))},
-    'running': {'pose': {}, 'glow': _glow(((0.36, 0.78, 1.0), 3.2), ((0.44, 0.82, 1.0), 2.5))},
-    'hot': {'pose': {'damper': {'y': 0.04}, 'ring_1': {'ry': 70.0, 'rz': 9.0}, 'ring_2': {'rx': -11.0}, **_flaps(-62.0)},
-            'glow': _glow(((1.0, 0.42, 0.02), 3.0), ((1.0, 0.45, 0.08), 3.0), ((1.0, 0.68, 0.05), 9.0), ((1.0, 0.36, 0.05), 6.0))},
-    'scram': {'pose': {'damper': {'y': -1.05, 'rz': 7.0}, **_LEVEL},
-              'glow': _glow(((0.85, 0.06, 0.04), 0.9), ((0.3, 0.05, 0.04), 0.0), ((1.0, 0.04, 0.02), 9.0))},
+    'off': {'pose': {'damper': {'y': -0.85}, **_LEVEL}, 'glow': _glow(((0.10, 0.12, 0.17), 0.0), ((0.2, 0.22, 0.25), 0.0))},
+    'starting': {'pose': {'damper': {'y': -0.42}, 'ring_1': {'rx': 4.0, 'ry': 40.0}, 'ring_2': {'rz': -3.0, 'rx': 10.0}},
+                 'glow': _glow(((1.0, 0.58, 0.0), 0.55), ((1.0, 0.66, 0.16), 1.5))},
+    'running': {'pose': {}, 'glow': _glow(((0.36, 0.78, 1.0), 2.4), ((0.44, 0.82, 1.0), 2.5))},
+    'hot': {'pose': {'damper': {'y': 0.02}, 'ring_1': {'ry': 70.0, 'rz': 9.0}, 'ring_2': {'rx': -11.0}, **_flaps(-70.0)},
+            'glow': _glow(((1.0, 0.22, 0.0), 1.7), ((1.0, 0.45, 0.08), 3.0), ((1.0, 0.62, 0.02), 9.0), ((1.0, 0.36, 0.05), 6.0))},
+    'scram': {'pose': {'damper': {'y': -1.05, 'rz': 14.0}, **_LEVEL},
+              'glow': _glow(((0.55, 0.02, 0.02), 0.8), ((0.3, 0.05, 0.04), 0.0), ((1.0, 0.02, 0.01), 7.0))},
 }
 
 
@@ -141,6 +149,12 @@ def heart_outline(w, h, n=20):
     xs, zs = [p[0] for p in pts], [p[1] for p in pts]
     cx, cz = (max(xs) + min(xs)) / 2, (max(zs) + min(zs)) / 2
     return [((x - cx) * w / (max(xs) - min(xs)), (z - cz) * h / (max(zs) - min(zs))) for x, z in pts]
+
+
+def big_heart(w, h):
+    """HEART_HALF mirrored, in (x, z), centred on its box; the same winding as heart_outline."""
+    pts = list(HEART_HALF) + [(-x, z) for x, z in reversed(HEART_HALF[1:-1])]
+    return [(x * w / 2, (z - 0.5) * h) for x, z in pts]
 
 
 def puffy(mesh, mat, outline, layers, m=None):
@@ -221,14 +235,19 @@ def build_charm(b):
     b.cyl(DARK, 0.062, 0.006, (-0.02, -0.04, 0.183), seg=12, m=m)
     b.ring(CREAM, 0.05, 0.03, 0.022, (0.068, -0.04, 0.095), axis='Y', seg=10, m=m)
     b.cyl(RED, 0.078, 0.035, (-0.02, -0.04, 0.09), seg=12, m=m)
-    # Coolant flanges (starboard fore) and the power gland (port); hoses and cables belong to the
+    # Coolant flanges (starboard fore) and the power flange (port); hoses and cables belong to the
     # pump model and the dressing.
     for z in (0.42, 0.70):
         m = face(90, APOTHEM + 0.01, z) @ Matrix.Translation((APOTHEM * math.tan(math.radians(FLANGE_DEG - 90)), 0, 0))
         b.cyl(STEEL, 0.132, 0.06, (0, -0.01, 0), axis='Y', seg=12, m=m)
-    m = face(-135, APOTHEM + 0.01, H.GLAND_Y) @ Matrix.Translation((APOTHEM * math.tan(math.radians(H.GLAND_DEG + 135)), 0, 0))
-    b.box(DARK, (0.22, 0.07, 0.22), (0, 0.01, 0), m=m)
-    b.cyl(YELLOW, 0.085, 0.04, (0, -0.022, 0), axis='Y', seg=12, m=m)
+    # A chunky flange plugged into the port shoulder, aft of the claws: the power cable screws onto it.
+    a = math.radians(H.GLAND_DEG + 90)
+    m = face(-90, H.GLAND_R * math.cos(a) - 0.15, H.GLAND_Y) @ Matrix.Translation((H.GLAND_R * math.sin(a), 0, 0))
+    b.cyl(STEEL, 0.16, 0.10, (0, -0.06, 0), axis='Y', seg=12, m=m)
+    b.cyl(DARK, 0.115, 0.06, (0, -0.122, 0), axis='Y', seg=12, m=m)
+    for k in range(6):
+        u = math.radians(60 * k + 30)
+        b.cyl(CREAM, 0.022, 0.028, (0.132 * math.cos(u), -0.116, 0.132 * math.sin(u)), axis='Y', seg=6, m=m)
 
 
 def build_bay(b, coll):
@@ -253,10 +272,10 @@ def build_column(b, coll):
     # Spindle: the heart hangs between two injectors.
     b.revolve(STEEL, [(0.30, 1.32), (0.17, 1.55), (0.14, 1.80)], seg=12)
     b.revolve(DARK, [(0.18, 1.78), (0.18, 1.86)], seg=12)
-    b.revolve(STEEL, [(0.09, HEART_Z + 0.42), (0.09, 3.96), (0.24, GLASS_Z[1])], seg=12)
-    b.revolve(DARK, [(0.19, HEART_Z + 0.72), (0.19, HEART_Z + 0.80)], seg=12)
+    # The upper injector stops well above the notch: nothing may fill it.
+    b.revolve(STEEL, [(0.06, 3.74), (0.09, 3.96), (0.24, GLASS_Z[1])], seg=12)
     # Collar that seats the glass.
-    b.ring(DARK, 0.70, 0.56, 0.11, (0, 0, GLASS_Z[0] + 0.05), seg=16)
+    b.ring(DARK, 0.79, 0.66, 0.11, (0, 0, GLASS_Z[0] + 0.05), seg=16)
 
     g = Mesh()
     g.revolve('starter_reactor_glass', [(GLASS_R, GLASS_Z[0]), (GLASS_R, GLASS_Z[1])], seg=16, centre=(0, 0, -sum(GLASS_Z) / 2))
@@ -264,19 +283,19 @@ def build_column(b, coll):
 
     core = Mesh()
     d = HEART_D
-    puffy(core, 'starter_reactor_core', heart_outline(HEART_W, HEART_H), ((-d, 0.42), (-d * 0.72, 0.82), (0.0, 1.0), (d * 0.72, 0.82), (d, 0.42)))
-    # The artery up into the heart: the glow reaches down to where the service space sees it.
-    core.revolve('starter_reactor_core', [(0.11, 1.84 - HEART_Z), (0.075, 2.10 - HEART_Z), (0.075, -0.55)], seg=10)
+    puffy(core, 'starter_reactor_core', big_heart(HEART_W, HEART_H), ((-d, 0.42), (-d * 0.72, 0.82), (0.0, 1.0), (d * 0.72, 0.82), (d, 0.42)))
     core.finish('core_glow', coll, Matrix.Translation((0, 0, HEART_Z)))
 
-    # The damper: a heavy collar riding on the glass, three grips.
+    # The damper: a fat hazard collar, the reactor's state you can read from the far end of the corridor.
     d = Mesh()
-    d.ring(DARK, 0.77, 0.625, 0.26, seg=16)
-    d.ring(YELLOW, 0.785, 0.76, 0.09, seg=16)
-    for k in range(3):
-        m = face(60 + 120 * k, 0.77, 0.0)
-        d.box(STEEL, (0.20, 0.10, 0.34), (0, -0.03, 0), m=m)
-        d.box(RED, (0.12, 0.05, 0.16), (0, -0.09, 0), m=m)
+    half, ro = DAMPER_H / 2, DAMPER_R
+    d.ring(YELLOW, ro, 0.72, DAMPER_H, seg=16)
+    for z in (-half, half):
+        d.ring(DARK, ro + 0.02, 0.72, 0.05, (0, 0, z), seg=16)
+    for k in range(10):
+        a = 36 * k
+        verts = [pol(r, a + u, z) for r in (ro + 0.012, ro - 0.02) for u, z in ((0, -half), (17, -half), (31, half), (14, half))]
+        solid(d, DARK, verts, [(0, 1, 2, 3), (7, 6, 5, 4), (0, 4, 5, 1), (1, 5, 6, 2), (2, 6, 7, 3), (3, 7, 4, 0)])
     d.finish('damper', coll, Matrix.Translation((0, 0, DAMPER_Z)))
 
     for i, (z, r0, r1, axis, tilt) in enumerate(RINGS, start=1):
@@ -351,13 +370,14 @@ def build_crown(b, coll):
     b.cyl(BOILER, 0.155, 0.06, (0, 0, 0.13), seg=10, m=m)
     b.cyl(CREAM, 0.18, 0.05, (0, 0, 0.275), seg=10, m=m)
 
-    b.revolve(DARK, [(0.27, 4.57), (0.25, 4.64)], seg=12)
+    # The beacon: a big lamp, readable from the far end of the corridor.
+    b.revolve(DARK, [(0.36, 4.56), (0.33, 4.68)], seg=12)
     beacon = Mesh()
-    beacon.revolve('starter_reactor_beacon', [(0.19, 0.0), (0.17, 0.09), (0.10, 0.14), (0.0, 0.15)], seg=12)
-    beacon.finish('beacon', coll, Matrix.Translation((0, 0, 4.632)))
+    beacon.revolve('starter_reactor_beacon', [(0.28, 0.0), (0.27, 0.14), (0.20, 0.26), (0.10, 0.32), (0.0, 0.33)], seg=12)
+    beacon.finish('beacon', coll, Matrix.Translation((0, 0, 4.672)))
     for deg in (45, 135, 225, 315):
-        b.box(STEEL, (0.025, 0.025, 0.17), (0, -0.215, 4.71), m=Matrix.Rotation(math.radians(deg), 4, 'Z'))
-    b.ring(STEEL, 0.24, 0.195, 0.022, (0, 0, 4.787), seg=12)
+        b.box(STEEL, (0.03, 0.03, 0.37), (0, -0.31, 4.85), m=Matrix.Rotation(math.radians(deg), 4, 'Z'))
+    b.ring(STEEL, 0.33, 0.27, 0.03, (0, 0, TOP - 0.015), seg=12)
 
 
 REQUIRED = (['reactor_body', 'core_glow', 'core_glass', 'ring_1', 'ring_2', 'damper', 'vent_glow', 'beacon']

@@ -390,6 +390,7 @@ def check(objs, man, glb):
     else:
         print('ramp: swing from closed to lowered clear of every collider')
     check_shaft(boxes, man)
+    check_aims(boxes, man)
     # Anchors on floors, ground anchors free.
     for name, an in man['anchors'].items():
         at = an['at']
@@ -445,6 +446,30 @@ def check(objs, man, glb):
     print(f'walkable floor per volume (m2, floor level only, overlaps counted twice): {areas}')
     report['areas'] = areas
     return report
+
+
+def check_aims(boxes, man):
+    """Every control's aim point is outside all colliders (but its own thin control) and in plain
+    sight of a player standing on its spot: eye 1.65, within 2.2 m."""
+    solid = boxes + boxes_from_manifest({'boxes': interior_layout.manifest()['boxes']})
+    aims = {name: (use, own) for name, (_, _, use, own) in L.AIMS.items()}
+    aims.update({f'canister_{i + 1}': ('canister_use', ()) for i in range(len(L.SLOT_DEG))})
+    for name, (use, own) in aims.items():
+        at, spot = man['anchors'][name]['at'], man['anchors'][use]['at']
+        others = [b for b in solid if b[0]['name'] not in own]
+        eye = (spot[0], spot[1] + 1.65, spot[2])
+        d = [at[i] - eye[i] for i in range(3)]
+        dist = math.hypot(*d)
+        inside = inside_any(others, at, pad=0.005)
+        t, b = ray_boxes(others, eye, [c / dist for c in d], tmax=dist)
+        if inside:
+            problem(f'aim {name} {at} is inside collider {inside["name"]}')
+        elif b:
+            problem(f'aim {name} is hidden from {use} by {b["name"]} at {t:.2f} of {dist:.2f} m')
+        elif dist > 2.2:
+            problem(f'aim {name} is {dist:.2f} m from {use}')
+        else:
+            print(f'aim {name}: in sight of {use}, {dist:.2f} m')
 
 
 def floor_survey(boxes, man):

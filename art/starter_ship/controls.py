@@ -107,7 +107,9 @@ def build_start_stand(coll):
     lv = Mesh()
     lv.cyl(STEEL, 0.042, 0.08, (0, 0, 0), axis='X', seg=10)
     lv.box(STEEL, (0.04, 0.34, 0.04), (0, -0.17, 0))
-    lv.revolve(RED, [(0.0, -0.085), (0.06, -0.06), (0.085, 0.0), (0.06, 0.06), (0.0, 0.085)], seg=12, centre=(0, -0.38, 0))
+    # Cream with a black band: red means SCRAM.
+    lv.revolve(CREAM, [(0.0, -0.085), (0.06, -0.06), (0.085, 0.0), (0.06, 0.06), (0.0, 0.085)], seg=12, centre=(0, -0.38, 0))
+    lv.cyl(RUBBER, 0.089, 0.045, (0, -0.38, 0), seg=12)
     lv.finish('lever_start', coll, f @ Matrix.Rotation(math.radians(-35.0), 4, 'X'))
     b.finish('start_stand_body', coll)
 
@@ -212,8 +214,6 @@ def build_junction_box(coll):
         b.box(YELLOW, (DOOR_W - 0.12, 0.025, 0.035), (0, -0.05, dz0 + 0.07 + k * 0.07))
     for x in (-0.18, 0.18):
         b.box(DARK, (0.16, 0.10, 0.12), (x, -0.07, dz1 - 0.09))
-    b.box(CREAM, (0.30, 0.012, 0.085), (0, -d - 0.004, z1 - 0.052))
-    lettering(b, DARK, 'JB-1', 0.055, frame((0, -d - 0.012, z1 - 0.052)))
     for x, word in ((-0.24, 'ENGINES'), (0.24, 'JUMP')):
         lettering(b, CREAM, word, 0.06, frame((x, -d - 0.010, 0.47)))
         b.box(DARK, (0.14, 0.014, 0.19), (x, -d - 0.004, 0.62))
@@ -227,10 +227,11 @@ def build_junction_box(coll):
 
     door = Mesh()      # built in the hinge's frame: runs along +X from the hinge on its left edge
     door.box(CASE, (DOOR_W - 0.01, 0.03, dz1 - dz0 - 0.008), (DOOR_W / 2, -0.015, (dz1 - dz0) / 2))
-    for k in range(5):
-        door.box(DARK, (DOOR_W * 0.5, 0.01, 0.018), (DOOR_W * 0.42, -0.033, 0.10 + k * 0.05))
+    # The name, once, big, on the door.
+    door.box(CREAM, (0.52, 0.008, 0.27), (0.31, -0.033, 0.20))
+    lettering(door, DARK, 'JB-1', 0.17, frame((0.31, -0.039, 0.20)))
     door.box(STEEL, (0.035, 0.05, 0.16), (DOOR_W - 0.07, -0.052, (dz1 - dz0) / 2))
-    door.box(YELLOW, (0.09, 0.008, 0.09), (DOOR_W - 0.18, -0.033, 0.20), m=Matrix.Identity(4))
+    door.box(YELLOW, (0.07, 0.008, 0.07), (DOOR_W - 0.13, -0.033, 0.20))
     door.finish('door', coll, Matrix.Translation((-DOOR_W / 2, -d, dz0)))
 
     for i, x in enumerate((-0.24, 0.24), start=1):
@@ -263,6 +264,25 @@ def build_junction_box(coll):
     coll.objects.link(spark)
 
 
+# The moving or pressed part behind each of hull_layout.AIMS, and its grip in the part's own frame.
+GRIPS = {'start_lever_grip': ('lever_start', (0, -0.38, 0)), 'toggle_boot_1': ('toggle_boot_1', (0, -0.115, 0)),
+         'toggle_boot_2': ('toggle_boot_2', (0, -0.115, 0)), 'toggle_boot_3': ('toggle_boot_3', (0, -0.115, 0)),
+         'scram_button': ('button_scram', (0, 0, 0.15)), 'pump_lever_grip': ('lever_pump', (0, -0.02, 0.38)),
+         'junction_box_1_toggle_1': ('toggle_1', (0, -0.10, 0)), 'junction_box_1_toggle_2': ('toggle_2', (0, -0.10, 0))}
+
+
+def check_grips(name, coll):
+    """The aim anchors sit on the grips as built."""
+    bpy.context.view_layer.update()
+    for aim, (part, local) in GRIPS.items():
+        model, at = H.AIMS[aim][:2]
+        if model != name:
+            continue
+        p = coll.objects[part].matrix_world @ Vector(local)
+        if (Vector((p.x, p.z, -p.y)) - Vector(at)).length > 0.01:
+            print(f'PROBLEM: aim {aim} {at} is off its grip ({p.x:.3f}, {p.z:.3f}, {-p.y:.3f})')
+
+
 MODELS = {
     'start_stand': (build_start_stand, ['start_stand_body', 'toggle_boot_1', 'toggle_boot_2', 'toggle_boot_3', 'lever_start'] + [f'lamp_prime_{i + 1}' for i in range(5)]),
     'scram': (build_scram, ['scram_body', 'button_scram', 'cover_scram']),
@@ -288,6 +308,7 @@ def main():
         for need in required:
             if need not in coll.objects.keys():
                 print(f'PROBLEM: {name} node {need} missing')
+        check_grips(name, coll)
         R.export(coll, os.path.join(a.out, f'{name}.glb'))
 
 

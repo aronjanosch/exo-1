@@ -71,7 +71,21 @@ on a floor, free for a walker (hull.py checks them), `forward` toward the machin
 | `coolant_pump`, `coolant_pump_use` | floor point of the pump block | aft | `coolant_pump.glb` |
 | `junction_box_1`, `junction_box_1_use` | on the bulkhead's cargo face, at floor height under the centre | aft | `junction_box_1.glb` |
 | `extinguisher` | floor point under the bottle (part of `interior.glb`) | port | |
-| `canister_1`, `canister_2`, `canister_use` | a slot's seat point, as nodes `slot_1`, `slot_2` | horizontal way out of the slot | in `reactor.glb` |
+| `canister_1`, `canister_2`, `canister_use` | a slot's **mouth** (where one aims), outside every collider; the seat is node `slot_1`, `slot_2` | horizontal way out of the slot | in `reactor.glb` |
+
+### Aim points
+
+Where a player looks to use a control: `at` is the grip in its rest pose, `forward` is level, toward
+the matching spot. hull.py checks each is outside all colliders and in sight from eye height 1.65 on
+that spot, within 2.2 m (the canister mouths too).
+
+| Name | Grip | Spot |
+|---|---|---|
+| `start_lever_grip`, `toggle_boot_1..3` | `start_stand.glb` | `start_stand_use` |
+| `scram_button` | `scram.glb`, under the closed `cover_scram` | `scram_use` |
+| `pump_lever_grip` | `coolant_pump.glb` | `coolant_pump_use` |
+| `junction_box_1_toggle_1`, `junction_box_1_toggle_2` | `junction_box_1.glb` | `junction_box_1_use` |
+| `extinguisher_grip` | the bottle's handle, `interior.glb` | `extinguisher_use` |
 
 ## Other files
 
@@ -96,25 +110,26 @@ on a floor, free for a walker (hull.py checks them), `forward` toward the machin
 An octagonal opening in the main deck (x ±1.35, z -1.15..1.55) sits over the reactor, railed all round.
 The collider `shaft_catch` is an invisible lid at deck height inside the railing: the game's hull test
 wants a floor under every main-deck probe, and a thrown case comes to rest there.
-Power cables (material `starter_int_power`, `interior.glb`) run from the reactor's port gland through
-JB-1 to the two `ENGINES` glands at the stern.
+Power cables (`interior.glb`) run from the flange on the reactor's port shoulder through JB-1 to the
+two `ENGINES` glands at the stern. The body is matte (`starter_int_power_body`); the short bands about
+every metre are `starter_int_power`, the material to light for flow.
 
 Models: metres, front glTF +Z, origin as in the anchor table. Lamps and glows carry their own
 material. Angles are glTF, about the node's own axis, from the exported rest pose.
 
 ### `reactor.glb`
 
-Radius 1.2 m, height 4.8 m (top 1.9 m over the main deck). The rest pose is **running**; the other
+Radius 1.2 m, height 5.05 m (top 2.15 m over the main deck). The rest pose is **running**; the other
 states (`off`, `starting`, `hot`, `scram`) are offsets and glow colours in `reactor.py`, `STATES`.
 
 | Node | What it does |
 |---|---|
 | `reactor_body` | everything static, one mesh |
-| `core_glow` | the heart and its artery, origin at the heart's centre (may beat by scale); material `starter_reactor_core` |
+| `core_glow` | the heart, origin at its centre (may beat by scale); material `starter_reactor_core` |
 | `core_glass` | the glass column |
-| `damper` | collar on the glass: up y 0, `off` y -0.95, `scram` y -1.05 and tilted |
+| `damper` | hazard collar on the glass: up y 0, `off` y -0.85, `scram` y -1.05 and tilted |
 | `ring_1`, `ring_2` | tilted rings, spin about y; emitters `starter_reactor_ring_glow` |
-| `vent_flap_1..3` | hinged on their local x; open x -62° |
+| `vent_flap_1..3` | hinged on their local x; open x -70° |
 | `vent_glow` | slots under the flaps; material `starter_reactor_vent` |
 | `beacon` | lamp on the crown; material `starter_reactor_beacon` |
 | `slot_1`, `slot_2` | canister sockets, local +y out of the slot; a seated canister takes the node's transform |

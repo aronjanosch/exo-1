@@ -58,11 +58,12 @@ CONSOLE_HW = 1.0
 # ---- the service space (#393): the reactor under an opening in the main deck, and its machines.
 # Machine spots are floor points; their models face the given direction (glTF +Z).
 REACTOR_AT = (0.0, LOWER, 0.2)
-REACTOR_H = 4.8                 # top at y 6.0, 1.9 m above the main deck, 0.9 m under its ceiling
+REACTOR_H = 5.05                # top at y 6.25, 2.15 m above the main deck, 0.65 m under its ceiling
 REACTOR_R = 1.2                 # footprint radius, canister bay included
 OPEN_X = 1.35                   # opening half width
 OPEN_Z = (-1.15, 1.55)          # opening along z, centred on the reactor axis
 OPEN_CHAMFER = 0.5              # its corners, cut for an octagonal look
+AFT_BEVEL, AFT_LIP = 0.6, 0.04  # the aft edge's bevelled underside: length, and thickness left at the edge
 RAIL_OUT = 0.03                 # the railing stands this far outside the slab edge
 RAIL_H = 1.05
 START_STAND_AT = (-1.9, LOWER, 1.55)
@@ -70,8 +71,8 @@ SCRAM_AT = (1.45, LOWER, 2.2)   # leaves a 1.1 m way between it and the reactor 
 PUMP_AT = (2.6, LOWER, -0.9)
 JB_AT = (-2.6, LOWER, BULK + 0.1)       # on the bulkhead's cargo face
 EXT_AT = (0.89, LOWER, 4.35)            # beside the service door, on the face of the under-stair block
-GLAND_DEG = -122.0              # the reactor's power gland, port fore; the cable run starts there
-GLAND_R, GLAND_Y = 1.15, 0.92
+GLAND_DEG = -79.6               # the reactor's power flange, port shoulder: seen from the service door
+GLAND_R, GLAND_Y = 1.17, 0.95   # the flange's outer face, where the cable starts
 # Canister slots on the reactor's starboard-aft flank: angle from +z toward +x, seat radius and
 # height over the lower floor; the slot points out and 45 degrees up, so a seated canister sticks out.
 SLOT_DEG = (50.0, 70.0)
@@ -224,7 +225,13 @@ def main_floor():
         obox(f'main_floor_corner_{tag}', centre, (c * math.sqrt(2) + 0.7, SLAB, depth), quat_axis('y', 45.0 if sx * sz > 0 else -45.0), 'floor', 'floor', draw=False)
     fwd = [(-NOSE_HW, BOW), (NOSE_HW, BOW), (W, CHAMFER_Z + 0.1), (W, z0), (-W, z0), (-W, CHAMFER_Z + 0.1)]
     prism('main_floor_drawn', fwd, 'y', y0, MAIN, 'floor')
-    prism('main_floor_drawn_aft', [(-W, z1), (W, z1), (W, MAIN_AFT), (-W, MAIN_AFT)], 'y', y0, MAIN, 'floor')
+    # Aft of the opening the underside is bevelled away: from the service door the heart's lobes
+    # would otherwise be behind the slab.
+    hx, z2 = x - c, z1 + AFT_BEVEL
+    prism('main_floor_drawn_aft', [(-W, z2), (W, z2), (W, MAIN_AFT), (-W, MAIN_AFT)], 'y', y0, MAIN, 'floor')
+    for x0, x1, tag in ((-W, -hx, 'port'), (hx, W, 'stbd')):
+        prism(f'main_floor_drawn_aft_{tag}', [(x0, z1), (x1, z1), (x1, z2), (x0, z2)], 'y', y0, MAIN, 'floor')
+    prism('main_floor_drawn_bevel', [(MAIN - AFT_LIP, z1), (MAIN, z1), (MAIN, z2), (y0, z2)], 'x', -hx, hx, 'floor')
     for s, tag in ((-1, 'port'), (1, 'stbd')):
         poly = [(s * W, z0), (s * (x - c), z0), (s * x, z0 + c), (s * x, z1 - c), (s * (x - c), z1), (s * W, z1)]
         prism(f'main_floor_drawn_{tag}', poly, 'y', y0, MAIN, 'floor')
@@ -238,7 +245,8 @@ def railing():
     edge, line = octagon(-0.02), octagon(RAIL_OUT)
     for i in range(8):
         a, b = edge[i], edge[(i + 1) % 8]
-        seg(f'shaft_fascia_{i}', a, b, MAIN - SLAB - 0.03, MAIN + 0.12, 0.05 + 0.002 * (i % 2), 'accent', draw=True)
+        deep = AFT_LIP if i == 4 else SLAB + 0.03      # side 4 is the aft edge: only the kick lip
+        seg(f'shaft_fascia_{i}', a, b, MAIN - deep, MAIN + 0.12, 0.05 + 0.002 * (i % 2), 'accent', draw=True)
         a, b = line[i], line[(i + 1) % 8]
         seg(f'shaft_rail_mid_{i}', a, b, MAIN + 0.55, MAIN + 0.60, 0.04 + 0.002 * (i % 2), 'rib')
         seg(f'shaft_handrail_{i}', a, b, MAIN + RAIL_H - 0.08, MAIN + RAIL_H + 0.002 * (i % 2), 0.085, 'accent')
@@ -257,19 +265,28 @@ def machine_colliders():
         box(name, lo, hi, 'dark', 'furniture', draw=False, group='machine')
 
     x, y, z = REACTOR_AT
-    # Two crossed arms and a square between them: an octagon near enough, full height.
-    solid('reactor_arm_x', (x - 1.18, y, z - 0.55), (x + 1.18, y + REACTOR_H, z + 0.55))
-    solid('reactor_arm_z', (x - 0.55, y, z - 1.18), (x + 0.55, y + REACTOR_H, z + 1.18))
-    solid('reactor_core_block', (x - 0.9, y, z - 0.9), (x + 0.9, y + REACTOR_H - 0.01, z + 0.9))
+    # Fat base, slim column, wide crown, each two crossed arms and a square (an octagon near enough).
+    # The canister slots stick out over the base and must stay in view.
+    for part, lo, hi, arm, half, core in (('base', 0.0, 1.08, 1.18, 0.55, 0.9), ('column', 1.08, 4.1, 0.86, 0.36, 0.63),
+                                          ('crown', 4.1, REACTOR_H, 1.1, 0.5, 0.82)):
+        solid(f'reactor_{part}_x', (x - arm, y + lo, z - half), (x + arm, y + hi, z + half))
+        solid(f'reactor_{part}_z', (x - half, y + lo, z - arm), (x + half, y + hi, z + arm))
+        solid(f'reactor_{part}_block', (x - core, y + lo, z - core), (x + core, y + hi - 0.005, z + core))
     x, y, z = START_STAND_AT
-    solid('start_stand', (x - 0.45, y, z - 0.28), (x + 0.45, y + 1.15, z + 0.26))
+    solid('start_stand', (x - 0.45, y, z - 0.28), (x + 0.45, y + 0.92, z + 0.26))
+    solid('start_stand_desk', (x - 0.45, y + 0.92, z - 0.28), (x + 0.45, y + 1.1, z - 0.05))
     solid('start_stand_column', (x - 0.47, y + 1.15, z - 0.26), (x - 0.21, y + 2.12, z))
     x, y, z = SCRAM_AT
-    solid('scram_pedestal', (x - 0.24, y, z - 0.22), (x + 0.24, y + 1.15, z + 0.22))
+    solid('scram_pedestal', (x - 0.24, y, z - 0.22), (x + 0.24, y + 1.0, z + 0.22))
     x, y, z = PUMP_AT
     solid('coolant_pump', (x - 0.42, y, z - 0.3), (x + 0.42, y + 1.2, z + 0.3))
     x, y, z = JB_AT
-    solid('junction_box_1', (x - 0.54, y + 0.3, z), (x + 0.54, y + 1.48, z + 0.38))
+    # The box itself, then the bumper frame bar by bar: the toggles sit inside the frame.
+    solid('junction_box_1', (x - 0.45, y + 0.35, z), (x + 0.45, y + 1.35, z + 0.24))
+    for s in (-1, 1):
+        solid(f'junction_box_1_post_{s:+d}', (x + s * 0.5 - 0.035, y + 0.36, z), (x + s * 0.5 + 0.035, y + 1.45, z + 0.37))
+    solid('junction_box_1_bar_low', (x - 0.465, y + 0.365, z + 0.29), (x + 0.465, y + 0.435, z + 0.39))
+    solid('junction_box_1_bar_top', (x - 0.465, y + 1.37, z + 0.29), (x + 0.465, y + 1.43, z + 0.36))
 
 
 def build():
@@ -754,8 +771,23 @@ def anchors():
     }
 
 
-# Anchors that are a machine's origin (on it, not a place to stand).
-MACHINE_ANCHORS = ('reactor', 'start_stand', 'scram', 'coolant_pump', 'junction_box_1', 'extinguisher', 'canister_1', 'canister_2')
+SLOT_MOUTH = 0.30                 # from a slot's seat along its axis to the mouth one aims at
+# What one aims at on each control: (model anchor, grip in the model's glTF frame, standing spot, the
+# control's own colliders, which may cover it). controls.py checks the grips against its meshes.
+AIMS = {
+    'start_lever_grip': ('start_stand', (0.33, 1.424, -0.032), 'start_stand_use', ()),
+    'toggle_boot_1': ('start_stand', (-0.11, 1.047, 0.242), 'start_stand_use', ()),
+    'toggle_boot_2': ('start_stand', (0.02, 1.047, 0.242), 'start_stand_use', ()),
+    'toggle_boot_3': ('start_stand', (0.15, 1.047, 0.242), 'start_stand_use', ()),
+    'scram_button': ('scram', (0.0, 1.17, 0.0), 'scram_use', ()),
+    'pump_lever_grip': ('coolant_pump', (0.27, 1.044, 0.381), 'coolant_pump_use', ()),
+    'junction_box_1_toggle_1': ('junction_box_1', (-0.24, 0.538, 0.323), 'junction_box_1_use', ()),
+    'junction_box_1_toggle_2': ('junction_box_1', (0.24, 0.538, 0.323), 'junction_box_1_use', ()),
+    'extinguisher_grip': ('extinguisher', (-0.075, 1.43, 0.0), 'extinguisher_use', ()),
+}
+
+# Anchors on a machine (its origin, or a point to aim at), not places to stand.
+MACHINE_ANCHORS = ('reactor', 'start_stand', 'scram', 'coolant_pump', 'junction_box_1', 'extinguisher', 'canister_1', 'canister_2', *AIMS)
 
 
 def machine_anchors():
@@ -774,10 +806,20 @@ def machine_anchors():
         "junction_box_1": a(JB_AT),
         "junction_box_1_use": a((JB_AT[0], LOWER, 5.2), (0.0, 0.0, -1.0)),
         "extinguisher": a(EXT_AT, (-1.0, 0.0, 0.0)),
+        "extinguisher_use": a((0.1, LOWER, EXT_AT[2] + 0.4), (1.0, 0.0, 0.0)),
         "canister_use": a(canister, (-math.sin(math.radians(60.0)), 0.0, -math.cos(math.radians(60.0)))),
     }
     for i, deg in enumerate(SLOT_DEG, start=1):
-        out[f"canister_{i}"] = a(polar(SLOT_R, deg, SLOT_Y), (math.sin(math.radians(deg)), 0.0, math.cos(math.radians(deg))))
+        reach = SLOT_MOUTH * math.sin(math.radians(SLOT_TILT))
+        rise = SLOT_MOUTH * math.cos(math.radians(SLOT_TILT))
+        out[f"canister_{i}"] = a(polar(SLOT_R + reach, deg, SLOT_Y + rise), (math.sin(math.radians(deg)), 0.0, math.cos(math.radians(deg))))
+    # The aim points: `forward` is level, toward whoever stands on the matching spot.
+    for name, (model, grip, use, _) in AIMS.items():
+        base = out[model]["at"]
+        at = [base[i] + grip[i] for i in range(3)]
+        to = (out[use]["at"][0] - at[0], out[use]["at"][2] - at[2])
+        n = math.hypot(*to)
+        out[name] = a(at, (to[0] / n, 0.0, to[1] / n))
     return out
 
 

@@ -4,8 +4,10 @@
 //! It only reads the game; every cue is also a log line.
 mod coffee;
 mod cues;
+mod mix;
 mod output;
 mod takes;
+pub use mix::mix_from_json;
 
 use super::helm::HelmView;
 use super::mechanisms::{Mechanism, Which};
@@ -21,6 +23,8 @@ use crate::net_live::Net;
 use crate::restraint::{CaseImpact, SecureResult, Secured, SecuredAt, ShipRails};
 use crate::scenario::Script;
 use crate::settings::Settings;
+use crate::items::Items;
+use crate::tuning::Tuning;
 use crate::ship::{CabinShape, RemoteShip, Ship};
 use crate::view::MainCamera;
 use crate::walker::{cabin_frame, CabinFloor, Player, EYE_HEIGHT};
@@ -28,7 +32,7 @@ use avian3d::prelude::*;
 use bevy::ecs::system::SystemParam;
 use bevy::math::{DQuat, DVec3};
 use bevy::prelude::*;
-use cues::{HullLoad, CaseMotion, Steady, Touchdown};
+use cues::{HullLoad, CaseMotion, Contact, LetGo, Steady, Touchdown};
 use item_core::FrameRef;
 use sound_core::{Barrier, Engines, Event, Hear, Hull, Latch, Motor, Room, ShipSound, ShipState, ShotId, Slide, SAMPLE_RATE};
 use std::collections::{HashMap, VecDeque};
@@ -72,6 +76,15 @@ pub struct ShipAudio {
 #[derive(Resource)]
 struct Live;
 
+/// Cases this player has put down with F, not yet taken up by `watch`.
+#[derive(Resource, Default)]
+struct SetDowns(Vec<Entity>);
+
+/// Before the restraint: it takes `Grab::set_down`.
+fn note_set_downs(grab: Res<Grab>, mut seen: ResMut<SetDowns>) {
+    seen.0.extend_from_slice(&grab.set_down);
+}
+
 /// What has sounded, one line each, for the log, the recording and scenarios.
 #[derive(Resource, Default)]
 pub struct CueLog {
@@ -89,6 +102,8 @@ pub fn plugin(app: &mut App) {
     app.insert_resource(ShipAudio { mixer: Arc::new(Mutex::new(ShipSound::new(0x396))) });
     app.init_resource::<CueLog>().init_resource::<Heard>().init_resource::<Recording>();
     app.init_resource::<takes::TakeLine>();
+    app.init_resource::<SetDowns>();
+    app.add_systems(FixedUpdate, note_set_downs.before(crate::restraint::restraint_step).in_set(crate::phases::Fx::Cargo));
     app.add_systems(Update, coffee::place);
     app.add_systems(FixedUpdate, takes::switch.in_set(crate::phases::Fx::Effects));
     app.add_systems(FixedLast, (watch, speak.run_if(not(resource_exists::<Live>))).chain());
@@ -132,6 +147,7 @@ struct Cue {
 enum Noise {
     Impact { speed: f32, mass: f32 },
     Latch(Latch),
+    SetDown { mass: f32 },
     Landing { sink: f32 },
     Coffee,
 }
@@ -208,6 +224,9 @@ struct Track {
     ended: Option<u64>,
     since: u64,
     top: f64,
+    /// Another player has it in their hands.
+    other: bool,
+    let_go: Option<LetGo>,
 }
 
 #[derive(Default)]
@@ -236,6 +255,7 @@ struct Game<'w, 's> {
     support: Res<'w, ShipSupport>,
     planet: Res<'w, PlanetRes>,
     grab: Res<'w, Grab>,
+    items: Res<'w, Items>,
     net: Option<Res<'w, Net>>,
     cargo_net: Option<Res<'w, CrateNet>>,
     buttons: Query<'w, 's, (), With<coffee::CoffeeButton>>,
@@ -251,7 +271,9 @@ fn watch(
     mut uses: MessageReader<UseRequest>,
     mut m: Local<Memory>,
     mut heard: ResMut<Heard>,
+    mut set_downs: ResMut<SetDowns>,
 ) {
+    let set_downs = std::mem::take(&mut set_downs.0);
     let dt = time.delta_secs_f64();
     let tick = m.tick;
     m.tick += 1;
@@ -299,6 +321,14 @@ fn watch(
         // The book says who holds it: on the host also the guests, on a guest the host.
         let held = w.grab.held.is_some_and(|h| h.crate_e == e) || id.is_some_and(|i| w.cargo_net.as_deref().is_some_and(|n| n.book.holder(i.0).is_some()));
         let was = track.motion.sliding;
+        // Let go: by this player's F, or by another, as the book of holders shows it.
+        let other = id.is_some_and(|i| w.cargo_net.as_deref().and_then(|n| n.book.holder(i.0)).is_some_and(|p| p != w.items.me()));
+        if set_downs.contains(&e) {
+            track.let_go = Some(LetGo::new(tick, c.body.pos, c.body.up, true));
+        } else if track.other && !other && !secured && w.grab.held.is_none_or(|h| h.crate_e != e) {
+            track.let_go = Some(LetGo::new(tick, c.body.pos, c.body.up, false));
+        }
+        track.other = other;
         let speed = if c.ship != Some(ship_e) || c.locked || secured || held {
             track.motion.taken();
             None
@@ -372,6 +402,26 @@ fn watch(
             FrameRef::Planet(_) => (frame.to_local(hit.pos), false),
         };
         let number = hit.id.unwrap_or_else(|| hit.case.index_u32());
+        let track = m.cases.get_mut(&hit.case);
+        let contact = track.map_or(Contact::Hit, |t| {
+            let contact = t.let_go.as_mut().map_or(Contact::Hit, |l| l.contact(tick, dt, hit.speed, hit.pos));
+            if contact == Contact::Hit {
+                t.let_go = None;
+            } else {
+                // Put there: what it still moves is no slide, and no case breaking loose.
+                t.motion.taken();
+            }
+            contact
+        });
+        match contact {
+            Contact::SetDown => {
+                let text = format!("set down case {number} at {:.2} m/s {:.0} kg", hit.speed, hit.mass);
+                say(heard, text, Some(inside(p, aboard)), Some(Noise::SetDown { mass: hit.mass as f32 }));
+                continue;
+            }
+            Contact::Settling => continue,
+            Contact::Hit => {}
+        }
         let text = format!("impact case {number} {:.2} m/s {:.0} kg{}", hit.speed, hit.mass, if aboard { "" } else { " outside" });
         say(heard, text, Some(inside(p, aboard)), Some(Noise::Impact { speed: hit.speed as f32, mass: hit.mass as f32 }));
     }
@@ -471,6 +521,7 @@ fn speak(
     head: Head,
     trial: Res<StarterShip>,
     settings: Res<Settings>,
+    tuning: Res<Tuning>,
     audio: Res<ShipAudio>,
     mut log: ResMut<CueLog>,
     live: Option<Res<Live>>,
@@ -498,6 +549,7 @@ fn speak(
     let who = net.as_deref().map_or("", |n| if n.cfg.host { "[host]" } else { "[guest]" });
     let heard = &mut *heard;
     let mut mixer = audio.mixer.lock().unwrap_or_else(PoisonError::into_inner);
+    mixer.set_mix(tuning.sound);
     mixer.set_state(&state);
     heard.shots.retain(|&(id, from)| mixer.update_shot(id, ears.hear(from)));
     for cue in heard.cues.drain(..) {
@@ -507,6 +559,7 @@ fn speak(
                 Noise::Coffee => Event::Coffee { hear },
                 Noise::Impact { speed, mass } => Event::Impact { speed_mps: speed, mass_kg: mass, hear },
                 Noise::Latch(latch) => Event::Latch { latch, hear },
+                Noise::SetDown { mass } => Event::SetDown { mass_kg: mass, hear },
                 Noise::Landing { sink } => Event::Landing { sink_mps: sink, hear },
             });
             // A press during a brew does nothing.

@@ -63,6 +63,7 @@ fn hostile_input_stays_finite_and_bounded() {
     let mut s = ShipSound::new(1);
     for (i, &x) in values.iter().cycle().take(90).enumerate() {
         let y = values[(i * 7 + 3) % values.len()];
+        s.set_mix(Mix { set_down_db: x, latch_db: y, slam_db: x, lasting_db: y, slam_mps: x });
         for barrier in [Barrier::Clear, Barrier::Door { open: x }, Barrier::Hull, Barrier::Outside] {
             let hear = Hear::new(y, barrier);
             s.set_state(&ShipState {
@@ -286,6 +287,8 @@ fn chunk_size_does_not_change_the_samples() {
             state.fire = Fire { intensity: step as f32 / 5.0, hear: Hear::HERE };
             state.alarm = Alarm { level: [AlarmLevel::Warn, AlarmLevel::Danger, AlarmLevel::Off][step % 3], hear: Hear::HERE };
             s.set_state(&state);
+            // The mix moving under it too.
+            s.set_mix(Mix { lasting_db: -3.0 * step as f32, latch_db: step as f32, ..Default::default() });
             // Rooms too, one of them changing under a sound.
             let room = [Room::Hold, Room::Corridor, Room::Mess, Room::Outside][step % 4];
             for e in every_event(5.0, Hear::HERE.in_room(room)) {

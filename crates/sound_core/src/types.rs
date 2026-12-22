@@ -1,5 +1,27 @@
 //! What the game tells the mixer. Numbers are taken as they come; the mixer clamps them.
 
+/// The mix the owner judges in play. Levels in dB on top of the built-in mix; the default changes
+/// nothing. The mixer clamps what it is given.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Mix {
+    /// Set-downs and other gentle contacts.
+    pub set_down_db: f32,
+    pub latch_db: f32,
+    pub slam_db: f32,
+    /// Engines, hull creaks and sliding cargo.
+    pub lasting_db: f32,
+    /// A case this fast or faster slams (m/s).
+    pub slam_mps: f32,
+}
+
+impl Default for Mix {
+    fn default() -> Mix {
+        // A shove, a throw, a hard flight hit and a fall from 1.3 m slam; a set-down arrives at
+        // about 4.4 to 4.6.
+        Mix { set_down_db: 0.0, latch_db: 0.0, slam_db: 0.0, lasting_db: 0.0, slam_mps: 5.0 }
+    }
+}
+
 /// How a source reaches THIS listener. Every client computes it for its own player.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Hear {

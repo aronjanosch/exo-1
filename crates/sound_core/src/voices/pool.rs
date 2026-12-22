@@ -65,7 +65,8 @@ impl Shot {
     }
 }
 
-pub struct Pool([Option<(ShotId, Shot)>; SHOTS]);
+/// Each shot with the level it was started at.
+pub struct Pool([Option<(ShotId, Shot, f32)>; SHOTS]);
 
 impl Pool {
     pub fn new() -> Pool {
@@ -73,9 +74,13 @@ impl Pool {
     }
 
     pub fn add(&mut self, id: ShotId, shot: Shot) -> ShotId {
-        let level = |s: &Option<(ShotId, Shot)>| s.as_ref().map_or(-1.0, |s| s.1.level());
+        self.add_at(id, shot, 1.0)
+    }
+
+    pub fn add_at(&mut self, id: ShotId, shot: Shot, gain: f32) -> ShotId {
+        let level = |s: &Option<(ShotId, Shot, f32)>| s.as_ref().map_or(-1.0, |s| s.1.level() * s.2);
         if let Some(slot) = self.0.iter_mut().min_by(|a, b| level(a).total_cmp(&level(b))) {
-            *slot = Some((id, shot));
+            *slot = Some((id, shot, gain));
         }
         id
     }
@@ -88,7 +93,7 @@ impl Pool {
 
     /// Knocks go where their case goes.
     pub fn follow(&mut self, slides: &[Slide]) {
-        for (_, shot) in self.0.iter_mut().flatten() {
+        for (_, shot, _) in self.0.iter_mut().flatten() {
             if let Shot::BreakLoose(v) = shot
                 && let Some(s) = slides.iter().find(|s| s.case == v.case)
             {
@@ -99,7 +104,7 @@ impl Pool {
 
     /// A SCRAM takes a start-up down with it.
     pub fn cut_starts(&mut self) {
-        for (_, shot) in self.0.iter_mut().flatten() {
+        for (_, shot, _) in self.0.iter_mut().flatten() {
             if let Shot::ReactorStart(v) = shot {
                 v.cut();
             }
@@ -109,7 +114,7 @@ impl Pool {
     pub fn next(&mut self) -> Stereo {
         let mut sum = Stereo::default();
         for slot in &mut self.0 {
-            match slot.as_mut().map(|s| s.1.next()) {
+            match slot.as_mut().map(|s| s.1.next().map(|x| x * s.2)) {
                 Some(Some(x)) => sum += x,
                 Some(None) => *slot = None,
                 None => {}

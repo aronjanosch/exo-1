@@ -4,17 +4,16 @@ use crate::hear::{Carry, audible};
 use crate::reverb::{ROOMS, Reverb};
 use crate::voices::set_down::SetDown;
 use crate::voices::slam::Slam;
-use crate::{Event, Hear, Latch, Part, ShipState, ShotId, Take};
+use crate::{Event, Hear, Latch, Mix, Part, ShipState, ShotId, Take};
 
 /// How long a SCRAM holds the drones down, and ignores `reactor.running`.
 const SCRAM_S: f32 = 1.5;
 /// What is left of the drones meanwhile.
 const DUCKED: f32 = 0.02;
 
-/// A case this fast or faster tells the whole story of a slam (m/s): a shove, a throw, a hard
-/// flight hit, a fall from well above the hands (1.3 m). Below it, a soft thud: a normal set-down
-/// arrives at about 4.4 to 4.6.
-const SLAM_MPS: f32 = 5.0;
+/// The range `Mix` is held to: its levels (dB) and the speed where a slam starts (m/s).
+const MIX_DB: (f32, f32) = (-30.0, 12.0);
+const SLAM_MPS_RANGE: (f32, f32) = (2.0, 15.0);
 /// A second hit this soon after a slam is part of it, and only thuds.
 const SLAM_GAP_S: f32 = 0.45;
 /// A slam at least this audible to the listener pushes everything that lasts down.
@@ -24,6 +23,11 @@ const SLAM_HOLD_S: f32 = 0.15;
 const SLAM_RETURN_S: f32 = 1.0;
 /// Latches within this time of the last one climb the scale.
 const COMBO_S: f32 = 4.0;
+
+/// Decibels as a factor.
+fn gain(db: f32) -> f32 {
+    10f32.powf(db / 20.0)
+}
 
 /// Voices are of two kinds with a bus each: "drones" hum while a machine runs, "happenings" are
 /// things that move, hit or give way. A SCRAM silences the first without touching the second.
@@ -58,6 +62,9 @@ pub struct ShipSound {
     coffee: Coffee,
     rooms: [Reverb; ROOMS],
     takes: [Take; Part::ALL.len()],
+    mix: Mix,
+    /// Level of engines, creaks and slides as `mix` asks.
+    lasting_gain: Smooth,
     /// Samples rendered.
     now: u64,
     last_slam: Option<u64>,
@@ -94,6 +101,8 @@ impl ShipSound {
             coffee: Coffee::default(),
             rooms: std::array::from_fn(Reverb::new),
             takes: Default::default(),
+            mix: Mix::default(),
+            lasting_gain: Smooth::new(1.0, 0.03, 0.03),
             now: 0,
             last_slam: None,
             slam_duck: 1.0,
@@ -101,6 +110,26 @@ impl ShipSound {
             last_secure: None,
             combo: 0,
             rng,
+        }
+    }
+
+    /// May be called at any time. What lasts glides to its new level; a one-shot keeps the level
+    /// it started with.
+    pub fn set_mix(&mut self, mix: Mix) {
+        let d = Mix::default();
+        let held = |x: f32, (lo, hi): (f32, f32), or: f32| if x.is_finite() { x.clamp(lo, hi) } else { or };
+        self.mix = Mix {
+            set_down_db: held(mix.set_down_db, MIX_DB, d.set_down_db),
+            latch_db: held(mix.latch_db, MIX_DB, d.latch_db),
+            slam_db: held(mix.slam_db, MIX_DB, d.slam_db),
+            lasting_db: held(mix.lasting_db, MIX_DB, d.lasting_db),
+            slam_mps: held(mix.slam_mps, SLAM_MPS_RANGE, d.slam_mps),
+        };
+        let lasting = gain(self.mix.lasting_db);
+        if self.now == 0 {
+            self.lasting_gain.snap(lasting);
+        } else {
+            self.lasting_gain.target = lasting;
         }
     }
 
@@ -157,19 +186,25 @@ impl ShipSound {
             Event::Sparks { strength, hear } => Shot::Sparks(Sparks::new(strength, hear, self.rng.u32().into())?),
             Event::Coffee { hear } => return self.coffee.brew(hear, self.rng.u32().into(), id),
         };
-        Some(self.shots.add(id, shot))
+        let db = match shot {
+            Shot::SetDown(_) | Shot::Impact(_) => self.mix.set_down_db,
+            Shot::Latch(_) => self.mix.latch_db,
+            Shot::Slam(_) => self.mix.slam_db,
+            _ => 0.0,
+        };
+        Some(self.shots.add_at(id, shot, gain(db)))
     }
 
     fn impact(&mut self, speed_mps: f32, mass_kg: f32, hear: Hear) -> Option<Shot> {
         let fresh = self.last_slam.is_none_or(|t| self.now - t >= u64::from(samples(SLAM_GAP_S)));
-        if sane(speed_mps, 0.0, 100.0) < SLAM_MPS || !fresh {
+        if sane(speed_mps, 0.0, 100.0) < self.mix.slam_mps || !fresh {
             return Some(Shot::Impact(Impact::new(speed_mps, mass_kg, hear, self.rng.u32().into())?));
         }
         self.last_slam = Some(self.now);
         if audible(hear, Carry::Slam) >= SLAM_HEARD {
             self.slam_hold = samples(SLAM_HOLD_S);
         }
-        Some(Shot::Slam(Slam::new(self.takes[Part::Slam as usize], speed_mps, mass_kg, hear, self.rng.u32().into())))
+        Some(Shot::Slam(Slam::new(self.takes[Part::Slam as usize], speed_mps, self.mix.slam_mps, mass_kg, hear, self.rng.u32().into())))
     }
 
     fn latch(&mut self, latch: Latch, hear: Hear) -> Shot {
@@ -218,9 +253,10 @@ impl ShipSound {
                 (self.slam_duck + (1.0 - SLAM_DUCK) / (SLAM_RETURN_S * SR)).min(1.0)
             };
             self.now += 1;
-            let drones = self.engines.next() + self.reactor.next() + self.junction.next();
+            let level = self.lasting_gain.next();
+            let drones = self.engines.next() * level + self.reactor.next() + self.junction.next();
             let machines = self.ramp.next() + self.door.next() + self.extinguisher.next() + self.coffee.next();
-            let lasting = self.hull.next() + self.slides.next() + machines + self.fire.next();
+            let lasting = (self.hull.next() + self.slides.next()) * level + machines + self.fire.next();
             let mut mix: Stereo = (drones * self.duck + lasting) * self.slam_duck + self.shots.next() + self.alarm.next();
             for (room, send) in self.rooms.iter_mut().zip(mix.send) {
                 let (l, r) = room.process(send);
@@ -238,8 +274,10 @@ impl ShipSound {
     pub fn reset(&mut self) {
         let volume = self.volume.target;
         let takes = self.takes;
+        let mix = self.mix;
         *self = ShipSound::new(self.seed);
         self.takes = takes;
+        self.set_mix(mix);
         self.volume.snap(volume);
     }
 

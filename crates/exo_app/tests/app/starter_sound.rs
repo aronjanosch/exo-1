@@ -5,6 +5,8 @@ use bevy::prelude::*;
 use exo_app::cargo::Crate;
 use exo_app::controls::Controls;
 use exo_app::dev::DevMenu;
+use exo_app::grab::Grab;
+use exo_app::restraint::ShipRails;
 use exo_app::starter_ship::sound::CueLog;
 use exo_app::walker::EYE_HEIGHT;
 
@@ -55,10 +57,10 @@ fn a_shoved_case_on_the_parked_ship_knocks_once_and_slams() {
     let log = app.world().resource::<CueLog>();
     let all = cues(&app);
     assert_eq!((log.count("knock"), log.count("engines")), (1, 0), "{all:#?}");
-    // Hard enough for the whole story of a slam (`sound_core`: 2.8 m/s).
+    // Hard enough for the whole story of a slam (`sound.json`: slam_mps).
     let hardest = all.iter().filter_map(|l| l.split(" impact case ").nth(1)?.split_whitespace().nth(1)?.parse::<f64>().ok()).skip(before.iter().filter(|l| l.contains("impact")).count()).fold(0.0, f64::max);
     println!("shove: hardest impact {hardest} m/s: {all:#?}");
-    assert!(hardest >= 2.8, "{all:#?}");
+    assert!(hardest >= 5.0, "{all:#?}");
 }
 
 #[test]
@@ -115,4 +117,69 @@ fn the_take_keys_switch_and_shove_also_with_no_case_left() {
     let log = app.world().resource::<CueLog>();
     let all = cues(&app);
     assert_eq!((log.count("SLAM B \"ringing gong\""), log.count("LATCH B \"spring bell\""), log.count("ENGINES A (no take B yet)"), log.count("shoving the nearest loose case")), (1, 1, 1, 1), "{all:#?}");
+}
+
+/// Feet at `feet`, looking at `at`, both in the ship's frame.
+fn stand_and_look(app: &mut App, feet: DVec3, at: DVec3) {
+    let ship = trial_ship(app);
+    let to = at - (feet + DVec3::Y * EYE_HEIGHT);
+    player(app, |p| {
+        p.ship = Some(ship);
+        p.w.pos = feet + DVec3::Y * 0.02;
+        p.w.halt();
+        p.w.forward = DVec3::new(to.x, 0.0, to.z).normalize();
+        p.cabin_up = DVec3::Y;
+        p.pitch = to.y.atan2(to.x.hypot(to.z));
+    });
+}
+
+/// F to pick the case up, F again to put it down: one set-down cue, and nothing that says accident.
+fn set_down_by_hand(app: &mut App, case: Entity) {
+    let press = |app: &mut App| {
+        app.world_mut().resource_mut::<Controls>().taps.push(KeyCode::KeyF);
+        steps(app, 90);
+    };
+    let count = |app: &App, what: &str| app.world().resource::<CueLog>().count(what);
+    let loud = [" impact case ", "knock", "slide start"];
+    let before = loud.map(|what| count(app, what));
+    press(app);
+    assert!(app.world().resource::<Grab>().held.is_some_and(|h| h.crate_e == case), "not picked up: {:#?}", cues(app));
+    press(app);
+    assert!(app.world().resource::<Grab>().held.is_none(), "not put down: {:#?}", cues(app));
+    assert_eq!((count(app, "set down case"), loud.map(|what| count(app, what))), (1, before), "{:#?}", cues(app));
+    println!("set-down: {:#?}", cues(app));
+}
+
+#[test]
+fn an_f_set_down_on_the_deck_is_only_a_set_down() {
+    let mut app = app();
+    app.world_mut().resource_mut::<Controls>().scripted = true;
+    steps(&mut app, 30);
+    let case = case_in_the_hold(&mut app);
+    steps(&mut app, 90);
+    set_down_by_hand(&mut app, case);
+}
+
+#[test]
+fn an_f_set_down_onto_a_rail_spot_is_only_a_set_down() {
+    let mut app = app();
+    app.world_mut().resource_mut::<Controls>().scripted = true;
+    steps(&mut app, 30);
+    let case = case_in_the_hold(&mut app);
+    let ship = trial_ship(&app);
+    let (floor, half) = {
+        let s = app.world().get::<ShipRails>(ship).expect("rails").bay.spots.iter().find(|s| s.id == "fore").expect("the fore spot");
+        (s.floor(), s.half)
+    };
+    let mut c = app.world_mut().get_mut::<Crate>(case).unwrap();
+    let rest = floor + DVec3::Y * (c.body.half.y + 0.01);
+    c.body.pos = rest;
+    c.body.vel = DVec3::ZERO;
+    c.body.wake();
+    // Just inside the spot's inboard edge: a set-down case lands about 0.4 m ahead of the feet.
+    stand_and_look(&mut app, floor + DVec3::new(half[0] - 0.1, 0.0, 0.0), floor + DVec3::Y * 0.35);
+    steps(&mut app, 90);
+    set_down_by_hand(&mut app, case);
+    let at = app.world().get::<Crate>(case).unwrap().body.pos;
+    assert!(app.world().get::<ShipRails>(ship).unwrap().bay.spots.iter().any(|s| s.id == "fore" && s.contains(at)), "{at}");
 }

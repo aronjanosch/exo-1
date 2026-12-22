@@ -11,9 +11,9 @@ use avian3d::prelude::*;
 use bevy::math::DVec3;
 use bevy::prelude::*;
 
-/// Speed the case is shoved off with (m/s): with the deck's friction it slides about 2 m.
-/// TODO(initiator): feel.
-const SHOVE_MPS: f64 = 6.0;
+/// Speed the case is shoved off with (m/s). The deck takes about 10 m/s every second, so across the
+/// whole hold it still arrives at 6 m/s: a slam every time. TODO(initiator): feel.
+const SHOVE_MPS: f64 = 12.0;
 
 pub fn plugin(app: &mut App) {
     app.add_systems(FixedUpdate, shove.after(crate::dev::update_dev).in_set(crate::phases::Fx::Effects));
@@ -48,9 +48,14 @@ fn shove(
         menu.last = Some("shove: no loose case in the hold".into());
         return;
     };
-    // Away from whoever asked.
-    let away = (c.body.pos - from).with_y(0.0).normalize_or(DVec3::Z);
+    // Sideways into the farther wall, so it has the hold to get going; the other way if whoever
+    // asked stands there.
+    let p = c.body.pos;
+    let mut side = if p.x > 0.0 { -1.0 } else { 1.0 };
+    if (from.x - p.x) * side > 0.0 && (from.z - p.z).abs() < 1.2 {
+        side = -side;
+    }
     c.body.wake();
-    c.body.vel = away * SHOVE_MPS;
+    c.body.vel = DVec3::X * side * SHOVE_MPS;
     menu.last = Some("case shoved".into());
 }

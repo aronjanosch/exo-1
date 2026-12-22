@@ -174,15 +174,15 @@ impl Brew {
         }
         let steam = self.steam.process(white) * self.spit;
 
-        // "boing": the spring is let go.
+        // The spring is let go.
         let s = t - SPRING_AT;
-        let mut boing = 0.0;
+        let mut spring = 0.0;
         if (0.0..0.45).contains(&s) {
             if self.n.is_multiple_of(32) {
                 let wobble = 1.0 + 0.22 * (s * 75.0).sin() * (1.0 - s / 0.45);
                 self.spring.retune(Mode::driven((230.0 + 900.0 * s) * wobble, 0.03, 1.0));
             }
-            boing = self.spring.process(white) * (s / 0.01).min(1.0) * (1.0 - s / 0.45).powi(2);
+            spring = self.spring.process(white) * (s / 0.01).min(1.0) * (1.0 - s / 0.45).powi(2);
         }
         let ta = self.cups[0].next(&mut self.rng);
         let daa = self.cups[1].next(&mut self.rng);
@@ -196,7 +196,7 @@ impl Brew {
         let air = air - self.sigh_floor.process(air);
         let sigh = if s > 0.0 { air * (s / 0.2).min(1.0) * (1.0 - s).max(0.0).powf(1.5) } else { 0.0 };
 
-        let x = casing + pump + gurgle * 1.4 + drip * 0.9 + steam * 0.8 + boing * 1.1 + cups * 1.7 + sigh * 0.9;
+        let x = casing + pump + gurgle * 1.4 + drip * 0.9 + steam * 0.8 + spring * 1.1 + cups * 1.7 + sigh * 0.9;
         self.n += 1;
         Some(self.path.process(soft_limit(LEVEL * x, 0.2, 0.4)))
     }

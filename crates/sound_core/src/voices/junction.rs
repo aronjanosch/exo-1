@@ -32,7 +32,7 @@ impl Junction {
         Junction {
             seed,
             rng: Rng::new(seed),
-            path: Path::new(Default::default(), Carry::Conduit),
+            path: Path::new(Default::default(), Carry::Conduit).with_wet(0.5),
             damage: Smooth::new(0.0, 0.05, 0.1),
             load: Smooth::new(0.0, 0.2, 0.2),
             heat: Smooth::new(0.0, 0.3, 0.3),
@@ -54,7 +54,7 @@ impl Junction {
         if edges && self.active() {
             self.path.set(s.hear);
         } else {
-            self.path = Path::new(s.hear, Carry::Conduit);
+            self.path = Path::new(s.hear, Carry::Conduit).with_wet(0.5);
         }
         for (v, x) in [(&mut self.damage, s.damage), (&mut self.load, s.load), (&mut self.heat, s.heat)] {
             v.target = sane(x, 0.0, 1.0);

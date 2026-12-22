@@ -43,7 +43,7 @@ fn cues(app: &App) -> Vec<String> {
 }
 
 #[test]
-fn a_shoved_case_on_the_parked_ship_knocks_once_and_nothing_else_sounds() {
+fn a_shoved_case_on_the_parked_ship_knocks_once_and_slams() {
     let mut app = app();
     case_in_the_hold(&mut app);
     steps(&mut app, 120);
@@ -54,7 +54,11 @@ fn a_shoved_case_on_the_parked_ship_knocks_once_and_nothing_else_sounds() {
     steps(&mut app, 240);
     let log = app.world().resource::<CueLog>();
     let all = cues(&app);
-    assert_eq!((log.count("knock"), log.count("slide start"), log.count("slide end"), log.count("engines")), (1, 1, 1, 0), "{all:#?}");
+    assert_eq!((log.count("knock"), log.count("engines")), (1, 0), "{all:#?}");
+    // Hard enough for the whole story of a slam (`sound_core`: 2.8 m/s).
+    let hardest = all.iter().filter_map(|l| l.split(" impact case ").nth(1)?.split_whitespace().nth(1)?.parse::<f64>().ok()).skip(before.iter().filter(|l| l.contains("impact")).count()).fold(0.0, f64::max);
+    println!("shove: hardest impact {hardest} m/s: {all:#?}");
+    assert!(hardest >= 2.8, "{all:#?}");
 }
 
 #[test]
@@ -84,4 +88,31 @@ fn the_coffee_button_brews_once() {
     }
     assert_eq!(app.world().resource::<CueLog>().count("coffee brews"), 1, "{prompt}: {:#?}", cues(&app));
     println!("prompt '{prompt}': {:#?}", cues(&app));
+}
+
+#[test]
+fn the_take_keys_switch_and_shove_also_with_no_case_left() {
+    let mut app = app();
+    app.world_mut().resource_mut::<Controls>().scripted = true;
+    steps(&mut app, 30);
+    let press = |app: &mut App, keys: &[KeyCode]| {
+        for &k in keys {
+            app.world_mut().resource_mut::<Controls>().taps.push(k);
+            steps(app, 5);
+        }
+    };
+    press(&mut app, &[KeyCode::F4, KeyCode::F5, KeyCode::F6, KeyCode::F7, KeyCode::Semicolon]);
+    // Shift+F4 with every case gone.
+    let w = app.world_mut();
+    let cases: Vec<Entity> = w.query_filtered::<Entity, With<Crate>>().iter(w).collect();
+    cases.into_iter().for_each(|e| {
+        app.world_mut().despawn(e);
+    });
+    app.world_mut().resource_mut::<Controls>().held.insert(KeyCode::ShiftLeft);
+    steps(&mut app, 5);
+    press(&mut app, &[KeyCode::F4]);
+    steps(&mut app, 30);
+    let log = app.world().resource::<CueLog>();
+    let all = cues(&app);
+    assert_eq!((log.count("SLAM B \"ringing gong\""), log.count("LATCH B \"spring bell\""), log.count("ENGINES A (no take B yet)"), log.count("shoving the nearest loose case")), (1, 1, 1, 1), "{all:#?}");
 }

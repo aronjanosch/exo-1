@@ -40,7 +40,7 @@ impl Reactor {
         Reactor {
             seed,
             rng: Rng::new(seed),
-            path: Path::new(Default::default(), Carry::Air),
+            path: Path::new(Default::default(), Carry::Air).with_wet(0.2),
             on: false,
             run: 0.0,
             starting: false,
@@ -65,7 +65,7 @@ impl Reactor {
         if edges {
             self.path.set(s.hear);
         } else {
-            self.path = Path::new(s.hear, Carry::Air);
+            self.path = Path::new(s.hear, Carry::Air).with_wet(0.2);
             self.load.snap(self.load.target);
             // A start heard before the first state still fades in.
             self.run = if s.running && !self.starting { 1.0 } else { 0.0 };

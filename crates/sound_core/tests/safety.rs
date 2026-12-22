@@ -285,7 +285,9 @@ fn chunk_size_does_not_change_the_samples() {
             state.fire = Fire { intensity: step as f32 / 5.0, hear: Hear::HERE };
             state.alarm = Alarm { level: [AlarmLevel::Warn, AlarmLevel::Danger, AlarmLevel::Off][step % 3], hear: Hear::HERE };
             s.set_state(&state);
-            for e in every_event(5.0, Hear::HERE) {
+            // Rooms too, one of them changing under a sound.
+            let room = [Room::Hold, Room::Corridor, Room::Mess, Room::Outside][step % 4];
+            for e in every_event(5.0, Hear::HERE.in_room(room)) {
                 // One SCRAM in the middle, so the drones are also heard.
                 if step == 4 || !matches!(e, Event::Scram { .. }) {
                     s.event(e);
@@ -371,4 +373,66 @@ fn hostile_directions_stay_finite() {
         }
         bounded(&render(&mut s, 400));
     }
+}
+
+const ROOMS: [Room; 4] = [Room::Hold, Room::Corridor, Room::Mess, Room::Outside];
+
+#[test]
+fn rooms_fed_hard_stay_bounded_and_die_to_silence() {
+    let (mut s, mut state) = busy();
+    for i in 0..1200 {
+        let hear = Hear::HERE.in_room(ROOMS[i / 7 % 4]);
+        state.slides.truncate(3);
+        state.slides.iter_mut().for_each(|c| c.hear = hear);
+        state.engines.hear = hear;
+        state.hull.hear = hear;
+        s.set_state(&state);
+        for e in [Event::Impact { speed_mps: 20.0, mass_kg: 240.0, hear }, Event::Latch { latch: Latch::Secure, hear }] {
+            s.event(e);
+        }
+        bounded(&render(&mut s, 735));
+    }
+    s.set_state(&ShipState { volume: 1.0, ..Default::default() });
+    // The longest voice, then the longest tail.
+    render(&mut s, 14 * RATE);
+    assert_eq!(s.active_voices(), 0);
+    let after = render(&mut s, RATE);
+    assert!(after.iter().all(|&x| x == 0.0), "a room still sounds");
+}
+
+#[test]
+fn a_room_answers_after_the_sound_has_gone() {
+    let tail = |room| {
+        let mut s = ShipSound::new(9);
+        s.event(Event::Latch { latch: Latch::Secure, hear: Hear::HERE.in_room(room) });
+        render(&mut s, RATE);
+        ears(&render(&mut s, RATE / 2)).0
+    };
+    assert!(tail(Room::Hold) > 100.0 * tail(Room::Dry) + 1e-3);
+}
+
+#[test]
+fn switching_takes_leaves_a_sounding_shot_alone_and_changes_the_next() {
+    let run = |switch: bool, again: bool| {
+        let mut s = ShipSound::new(12);
+        let hit = Event::Impact { speed_mps: 9.0, mass_kg: 60.0, hear: Hear::HERE.in_room(Room::Hold) };
+        s.event(hit);
+        let mut out = render(&mut s, RATE / 10);
+        if switch {
+            for part in Part::ALL {
+                s.set_take(part, Take::B);
+            }
+        }
+        out.extend(render(&mut s, 3 * RATE));
+        if again {
+            s.event(hit);
+            out.extend(render(&mut s, RATE));
+        }
+        bounded(&out);
+        out
+    };
+    assert!(run(false, false) == run(true, false));
+    assert!(run(false, true) != run(true, true));
+    let mut s = ShipSound::new(1);
+    assert!(!s.set_take(Part::Ramp, Take::B) && s.take(Part::Ramp) == Take::A, "there is no ramp take B yet");
 }

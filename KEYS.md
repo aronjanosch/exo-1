@@ -102,5 +102,10 @@ The switches of Star Citizen's flight control (the flight model is the SC model,
 | 8 | `dev_8` | In the open dev menu: put the ship 150 m above the next settlement, stopped and level |
 | 9 | `dev_9` | In the open dev menu: noclip on/off (through walls along the view; walk keys, jump up, crouch down, run faster) |
 | ' | `dev_quote` | In the open dev menu, starter-ship trial: shove the nearest loose case in the hold along the deck (host only). The key right of `;` on a US layout, Ä on a German one |
+| F4 | `take_slam` | Starter-ship trial, debug builds: switch the slam between take A and B; the screen shows all five takes. **Shift+F4** shoves the nearest loose case in the hold into a wall (host only) |
+| F5 | `take_latch` | The same for the latch |
+| F6 | `take_engines` | The same for the engines (no take B yet) |
+| F7 | `take_coffee` | The same for the coffee machine (no take B yet) |
+| ; | `take_ramp` | The same for the ramp (no take B yet). Right of L: Ö on a German layout |
 
 One key may serve several actions when they apply in different situations: Space jumps on foot and lifts the ship, Shift runs and boosts.

@@ -63,7 +63,7 @@ impl Voice {
             case: s.case,
             speed,
             hold,
-            path: Path::new(s.hear, Carry::Deck),
+            path: Path::new(s.hear, Carry::Deck).with_wet(0.6),
             mass,
             heft: heft(mass).clamp(0.0, 1.0),
             age: 0,

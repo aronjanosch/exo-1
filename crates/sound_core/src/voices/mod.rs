@@ -20,3 +20,5 @@ pub mod reactor_start;
 pub mod scram;
 pub mod slide;
 pub mod sparks;
+pub mod layers;
+pub mod slam;

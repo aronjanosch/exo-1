@@ -39,7 +39,7 @@ impl Engines {
         Engines {
             seed,
             rng: Rng::new(seed),
-            path: Path::new(Default::default(), Carry::Deck),
+            path: Path::new(Default::default(), Carry::Deck).with_wet(0.2),
             run: Smooth::new(0.0, 0.6, 0.45),
             effort: Smooth::new(0.0, 0.4, 0.7),
             jets: Smooth::new(0.0, 0.08, 0.25),
@@ -64,7 +64,7 @@ impl Engines {
 
     pub fn set(&mut self, s: &crate::Engines) {
         if s.on && !self.active() {
-            self.path = Path::new(s.hear, Carry::Deck);
+            self.path = Path::new(s.hear, Carry::Deck).with_wet(0.2);
         }
         self.path.set(s.hear);
         self.run.target = if s.on { 1.0 } else { 0.0 };

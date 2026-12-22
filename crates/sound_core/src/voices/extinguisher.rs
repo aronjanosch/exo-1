@@ -44,7 +44,7 @@ impl Extinguisher {
         Extinguisher {
             seed,
             rng: Rng::new(seed),
-            path: Path::new(Default::default(), Carry::Air),
+            path: Path::new(Default::default(), Carry::Air).with_wet(0.5),
             spraying: false,
             dry: false,
             stream: Smooth::new(0.0, 0.02, 0.07),
@@ -82,7 +82,7 @@ impl Extinguisher {
         if self.active() {
             self.path.set(s.hear);
         } else {
-            self.path = Path::new(s.hear, Carry::Air);
+            self.path = Path::new(s.hear, Carry::Air).with_wet(0.5);
         }
         let flowing = s.spraying && !s.dry;
         self.stream.target = if flowing { 1.0 } else { 0.0 };

@@ -8,14 +8,73 @@ pub struct Hear {
     /// Direction from the listener's head to the source in head space: x right, y up, z back,
     /// as a camera. Any length; zero or not finite is centred.
     pub dir: [f32; 3],
+    /// The space the SOURCE is in: it answers with that room's echoes, through the same barrier.
+    pub room: Room,
+}
+
+/// A space of the ship, or the open.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Room {
+    /// No answer at all.
+    #[default]
+    Dry,
+    /// Big, steel, a long tail.
+    Hold,
+    /// The upper deck and the bridge: short and fluttering.
+    Corridor,
+    /// Small, warm, dark.
+    Mess,
+    /// No walls: the ground and one far echo.
+    Outside,
+}
+
+/// A sound with two takes to choose between.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Part {
+    Slam,
+    Latch,
+    Engines,
+    Coffee,
+    Ramp,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Take {
+    #[default]
+    A,
+    B,
+}
+
+impl Part {
+    pub const ALL: [Part; 5] = [Part::Slam, Part::Latch, Part::Engines, Part::Coffee, Part::Ramp];
+
+    pub fn name(self) -> &'static str {
+        ["slam", "latch", "engines", "coffee", "ramp"][self as usize]
+    }
+
+    /// The take's short name; `None` while there is no such take yet.
+    pub fn take_name(self, take: Take) -> Option<&'static str> {
+        match (self, take) {
+            (Part::Slam, Take::A) => Some("heavy crash"),
+            (Part::Slam, Take::B) => Some("ringing gong"),
+            (Part::Latch, Take::A) => Some("bolt clunk"),
+            (Part::Latch, Take::B) => Some("spring bell"),
+            (_, Take::A) => Some("current sound"),
+            (_, Take::B) => None,
+        }
+    }
 }
 
 impl Hear {
-    pub const HERE: Hear = Hear { distance_m: 0.0, barrier: Barrier::Clear, dir: [0.0; 3] };
+    pub const HERE: Hear = Hear { distance_m: 0.0, barrier: Barrier::Clear, dir: [0.0; 3], room: Room::Dry };
 
     /// Centred, until `toward` says where it is.
     pub fn new(distance_m: f32, barrier: Barrier) -> Hear {
-        Hear { distance_m, barrier, dir: [0.0; 3] }
+        Hear { distance_m, barrier, dir: [0.0; 3], room: Room::Dry }
+    }
+
+    pub fn in_room(self, room: Room) -> Hear {
+        Hear { room, ..self }
     }
 
     pub fn toward(self, dir: [f32; 3]) -> Hear {

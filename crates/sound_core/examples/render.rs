@@ -1,5 +1,7 @@
 //! Renders every voice to WAV with a spectrogram and `metrics.md`, for checking without ears:
 //! `cargo run -p sound_core --release --example render -- <outdir>`
+//! The takes (both of slam and latch, in their rooms) go to `<outdir>/takes`; `-- <outdir> takes`
+//! renders only those.
 #[path = "support/fft.rs"]
 mod fft;
 #[path = "support/image.rs"]
@@ -8,6 +10,8 @@ mod image;
 mod measure;
 #[path = "support/spectrogram.rs"]
 mod spectrogram;
+#[path = "support/takes.rs"]
+mod takes;
 
 use sound_core::*;
 use std::io::Write;
@@ -424,6 +428,10 @@ fn main() -> std::io::Result<()> {
         std::process::exit(2);
     };
     std::fs::create_dir_all(&dir)?;
+    takes::render(&dir.join("takes"))?;
+    if std::env::args().nth(2).as_deref() == Some("takes") {
+        return Ok(());
+    }
     let near = Hear::new(2.0, Barrier::Clear);
     let impact = |speed_mps, mass_kg| once(2.6, Event::Impact { speed_mps, mass_kg, hear: near });
     let latch = |latch, hear| once(1.2, Event::Latch { latch, hear });

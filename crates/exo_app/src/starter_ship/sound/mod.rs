@@ -5,6 +5,7 @@
 mod coffee;
 mod cues;
 mod output;
+mod takes;
 
 use super::helm::HelmView;
 use super::mechanisms::{Mechanism, Which};
@@ -29,7 +30,7 @@ use bevy::math::{DQuat, DVec3};
 use bevy::prelude::*;
 use cues::{HullLoad, CaseMotion, Steady, Touchdown};
 use item_core::FrameRef;
-use sound_core::{Barrier, Engines, Event, Hear, Hull, Latch, Motor, ShipSound, ShipState, ShotId, Slide, SAMPLE_RATE};
+use sound_core::{Barrier, Engines, Event, Hear, Hull, Latch, Motor, Room, ShipSound, ShipState, ShotId, Slide, SAMPLE_RATE};
 use std::collections::{HashMap, VecDeque};
 use std::sync::{Arc, Mutex, PoisonError};
 
@@ -87,7 +88,9 @@ impl CueLog {
 pub fn plugin(app: &mut App) {
     app.insert_resource(ShipAudio { mixer: Arc::new(Mutex::new(ShipSound::new(0x396))) });
     app.init_resource::<CueLog>().init_resource::<Heard>().init_resource::<Recording>();
+    app.init_resource::<takes::TakeLine>();
     app.add_systems(Update, coffee::place);
+    app.add_systems(FixedUpdate, takes::switch.in_set(crate::phases::Fx::Effects));
     app.add_systems(FixedLast, (watch, speak.run_if(not(resource_exists::<Live>))).chain());
     app.add_systems(Last, save_recording.run_if(resource_exists::<Script>));
 }
@@ -95,6 +98,7 @@ pub fn plugin(app: &mut App) {
 pub fn window_plugin(app: &mut App) {
     app.insert_resource(Live);
     output::register(app);
+    app.add_systems(Update, takes::banner);
     app.add_systems(Update, speak.in_set(crate::phases::Frame::Camera).after(crate::view::update_camera));
 }
 
@@ -157,6 +161,8 @@ struct Ears {
     look: DQuat,
     door: f32,
     ramp: f32,
+    /// The mess volume, ship space: its own room within the upper deck.
+    mess: (DVec3, DVec3),
 }
 
 impl Ears {
@@ -165,6 +171,12 @@ impl Ears {
             Place::Ramp if self.zone == Place::Outside => Place::Outside,
             Place::Ramp => Place::Hold,
             p => p,
+        };
+        let room = match zone {
+            Place::Outside => Room::Outside,
+            Place::Upper if from.at.cmpge(self.mess.0).all() && from.at.cmple(self.mess.1).all() => Room::Mess,
+            Place::Upper => Room::Corridor,
+            _ => Room::Hold,
         };
         let through = |open: f32| if open < 0.01 { Barrier::Hull } else { Barrier::Door { open } };
         let barrier = match (self.zone, zone) {
@@ -178,7 +190,7 @@ impl Ears {
         };
         // Direction from the camera that renders, distance from the player's head.
         let dir = self.look.inverse() * (from.at - self.eye);
-        Hear::new(self.body.distance(from.at) as f32, barrier).toward(dir.as_vec3().to_array())
+        Hear::new(self.body.distance(from.at) as f32, barrier).toward(dir.as_vec3().to_array()).in_room(room)
     }
 
     /// "20 deg left, 3.1 m" for the log.
@@ -446,7 +458,8 @@ impl Head<'_, '_> {
                 }
             },
         };
-        Some(Ears { body, zone, eye, look, door, ramp })
+        let mess = trial.geo.volumes.iter().find(|v| v.name == "mess").map_or((DVec3::ZERO, DVec3::ZERO), |v| (v.min, v.max));
+        Some(Ears { body, zone, eye, look, door, ramp, mess })
     }
 }
 

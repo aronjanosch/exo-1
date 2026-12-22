@@ -1,7 +1,7 @@
 //! A fixed number of one-shots. When it is full, the quietest one makes room.
 use crate::{Hear, ShotId, Slide};
 use crate::dsp::Stereo;
-use super::{break_loose::BreakLoose, impact::Impact, landing::Landing, latch::LatchShot, reactor_start::ReactorStart, scram::Scram, sparks::Sparks};
+use super::{break_loose::BreakLoose, impact::Impact, landing::Landing, latch::LatchShot, reactor_start::ReactorStart, scram::Scram, slam::Slam, sparks::Sparks};
 
 pub const SHOTS: usize = 16;
 
@@ -10,6 +10,7 @@ pub const SHOTS: usize = 16;
 pub enum Shot {
     BreakLoose(BreakLoose),
     Impact(Impact),
+    Slam(Slam),
     Latch(LatchShot),
     Landing(Landing),
     ReactorStart(ReactorStart),
@@ -23,6 +24,7 @@ impl Shot {
         match self {
             Shot::BreakLoose(v) => v.next(),
             Shot::Impact(v) => v.next(),
+            Shot::Slam(v) => v.next(),
             Shot::Latch(v) => v.next(),
             Shot::Landing(v) => v.next(),
             Shot::ReactorStart(v) => v.next(),
@@ -35,6 +37,7 @@ impl Shot {
         match self {
             Shot::BreakLoose(v) => v.place(hear),
             Shot::Impact(v) => v.place(hear),
+            Shot::Slam(v) => v.place(hear),
             Shot::Latch(v) => v.place(hear),
             Shot::Landing(v) => v.place(hear),
             Shot::ReactorStart(v) => v.place(hear),
@@ -48,6 +51,7 @@ impl Shot {
         match self {
             Shot::BreakLoose(v) => v.level(),
             Shot::Impact(v) => v.level(),
+            Shot::Slam(v) => v.level(),
             Shot::Latch(v) => v.level(),
             Shot::Landing(v) => v.level(),
             Shot::ReactorStart(v) => v.level(),

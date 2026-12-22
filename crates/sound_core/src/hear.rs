@@ -1,6 +1,7 @@
 //! What distance, walls and the turn of the head do to a source on its way to the listener's ears.
 use crate::dsp::{Lp, SR, Smooth, Stereo, sane};
-use crate::{Barrier, Hear};
+use crate::reverb::ROOMS;
+use crate::{Barrier, Hear, Room};
 
 #[derive(Clone, Copy, Debug)]
 pub enum Carry {
@@ -70,6 +71,34 @@ fn route(hear: Hear, carry: Carry) -> (f32, f32) {
     (far * gain, cutoff)
 }
 
+/// How much of a source reaches the listener, 0..1.
+pub fn audible(hear: Hear, carry: Carry) -> f32 {
+    route(hear, carry).0
+}
+
+/// How much goes into the source's room: through the same walls, but falling off far less with
+/// distance than the direct sound, so far things sound wetter.
+fn send(hear: Hear, carry: Carry) -> [f32; ROOMS] {
+    let near = Hear { distance_m: 0.0, ..hear };
+    let walls = route(near, carry).0;
+    let far = if walls > 0.0 { route(hear, carry).0 / walls } else { 0.0 };
+    // Less of a room comes through its walls than of the sound that made it.
+    let doorway = match hear.barrier {
+        Barrier::Clear => 1.0,
+        Barrier::Door { open } => 0.55 + 0.45 * sane(open, 0.0, 1.0),
+        Barrier::Hull | Barrier::Outside => 0.55,
+    };
+    let level = doorway * walls * far.max(0.0).powf(0.35);
+    let room = match hear.room {
+        Room::Dry => None,
+        Room::Hold => Some(0),
+        Room::Corridor => Some(1),
+        Room::Mess => Some(2),
+        Room::Outside => Some(3),
+    };
+    std::array::from_fn(|i| if room == Some(i) { level } else { 0.0 })
+}
+
 /// One source's way to the listener.
 #[derive(Clone, Copy, Debug)]
 pub struct Path {
@@ -79,6 +108,9 @@ pub struct Path {
     lp: [Lp; 2],
     pan: Smooth,
     dull: Smooth,
+    send: [Smooth; ROOMS],
+    /// Share of the room this kind of source takes: a steady drone would only fill it with wash.
+    wet: f32,
     /// Filter states of the dulling behind and of the far ear, and their strongest coefficients.
     behind: f32,
     shadow: f32,
@@ -99,6 +131,8 @@ impl Path {
             lp: Default::default(),
             pan: Smooth::new(pan, 0.04, 0.04),
             dull: Smooth::new(dull, 0.04, 0.04),
+            send: send(hear, carry).map(|x| Smooth::new(x, 0.12, 0.12)),
+            wet: 1.0,
             behind: 0.0,
             shadow: 0.0,
             behind_k: Lp::coefficient(BEHIND_HZ),
@@ -108,19 +142,30 @@ impl Path {
         }
     }
 
+    pub fn with_wet(mut self, wet: f32) -> Path {
+        self.wet = wet;
+        self
+    }
+
     /// Glide to a new position.
     pub fn set(&mut self, hear: Hear) {
         let (gain, cutoff) = route(hear, self.carry);
         self.gain.target = gain;
         self.k.target = Lp::coefficient(cutoff);
         (self.pan.target, self.dull.target) = place(hear);
+        for (s, to) in self.send.iter_mut().zip(send(hear, self.carry)) {
+            s.target = to;
+        }
     }
 
     /// Both ears. A centred source in front comes out of each exactly as it went through the walls.
     pub fn process(&mut self, x: f32) -> Stereo {
         let k = self.k.next();
         let y = self.lp[0].process_with(x, k);
-        let y = self.lp[1].process_with(y, k) * self.gain.next();
+        let y = self.lp[1].process_with(y, k);
+        let filtered = y * self.wet;
+        let into = std::array::from_fn(|i| filtered * self.send[i].next());
+        let y = y * self.gain.next();
         let y = smear(&mut self.behind, y, 1.0 - self.dull.next() * (1.0 - self.behind_k));
 
         let pan = self.pan.next();
@@ -134,7 +179,7 @@ impl Path {
         let far = smear(&mut self.shadow, late, 1.0 - side / PAN_MAX * (1.0 - self.shadow_k));
 
         let (l, r) = if pan > 0.0 { (far, y) } else { (y, far) };
-        Stereo { l: l * (1.0 - pan).sqrt(), r: r * (1.0 + pan).sqrt() }
+        Stereo { l: l * (1.0 - pan).sqrt(), r: r * (1.0 + pan).sqrt(), send: into }
     }
 }
 

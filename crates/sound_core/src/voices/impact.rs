@@ -51,7 +51,8 @@ impl Impact {
         let f = 215.0 * (15.0 / mass).powf(0.32) * (1.0 - 0.12 * hard) * rng.range(0.95, 1.05);
         let long = 1.0 + 1.6 * hard;
         Some(Impact {
-            path: Path::new(hear, Carry::Slam),
+            // The gentle one: it stays small, also in the hold.
+            path: Path::new(hear, Carry::Slam).with_wet(0.45),
             n: 0,
             len: samples(1.0 + 1.5 * hard),
             amp: (0.18 + 1.7 * hard).min(1.0) * (0.9 + 0.1 * heft),

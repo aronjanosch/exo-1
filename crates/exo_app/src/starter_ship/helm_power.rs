@@ -32,6 +32,8 @@ pub struct HelmPower {
     pub jam: u8,
     /// The hop of all pins under a thump, 1 at the blow and gone soon after.
     pub hop: f32,
+    /// Hard landings per corner since the game started; both players count the same jams.
+    pub dents: [u8; 4],
     /// STOPs seen so far; None before the first look, so a cold start is not taken for one.
     stops: Option<u32>,
     since_stop: f32,
@@ -39,7 +41,7 @@ pub struct HelmPower {
 
 impl Default for HelmPower {
     fn default() -> Self {
-        HelmPower { mains: 1.0, engines: 1.0, drop: 0.0, jam: 0, hop: 0.0, stops: None, since_stop: f32::INFINITY }
+        HelmPower { mains: 1.0, engines: 1.0, drop: 0.0, jam: 0, hop: 0.0, dents: [0; 4], stops: None, since_stop: f32::INFINITY }
     }
 }
 
@@ -82,6 +84,9 @@ pub(super) fn follow(time: Res<Time>, machines: Option<Res<ShipMachines>>, seen:
         power.since_stop += dt;
     }
     power.hop = if power.jam != 0 && machines.table_jam == 0 { 1.0 } else { (power.hop - dt / HOP_S).max(0.0) };
+    if machines.table_jam != power.jam && let Some(n) = (machines.table_jam as usize).checked_sub(1).and_then(|i| power.dents.get_mut(i)) {
+        *n = n.saturating_add(1);
+    }
     power.jam = machines.table_jam;
     let mains = match machines.mains {
         Mains::On => 1.0,

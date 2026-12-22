@@ -51,6 +51,9 @@ const SPEED_AT: Vec3 = Vec3::new(-0.64, 0.985, -1.40);
 /// Where a flame leaves its engine (model frame: x starboard, y up, z aft).
 const FLAME_ROOT: Vec3 = Vec3::new(0.093, 0.063, 0.113);
 
+/// Centre of the dent per corner on the model (`DENTS` in `cockpit_ui.py`; model frame as above).
+const DENTS: [Vec3; 4] = [Vec3::new(-0.050, 0.0746, -0.036), Vec3::new(0.050, 0.0746, -0.036), Vec3::new(-0.1076, 0.0776, 0.080), Vec3::new(0.1076, 0.0776, 0.080)];
+
 /// F12: today's seat overlay and landing scope instead of the instruments here.
 #[derive(Resource, Default)]
 pub struct OldLook(pub bool);
@@ -219,9 +222,11 @@ pub(super) enum Part {
     SpeedFoot,
     HandSpeed,
     HandCap,
+    /// What a hard landing left at a corner (1..4, as `hit_corner`).
+    Dent(u8),
 }
 
-const NODES: [(&str, Part); 20] = [
+const NODES: [(&str, Part); 24] = [
     ("ship_model_body", Part::ShipModel),
     ("ship_model_legs", Part::ShipModel),
     ("ship_model_engine_p", Part::ShipModel),
@@ -242,6 +247,10 @@ const NODES: [(&str, Part); 20] = [
     ("speed_foot", Part::SpeedFoot),
     ("hand_speed", Part::HandSpeed),
     ("hand_cap", Part::HandCap),
+    ("ship_model_dent_1", Part::Dent(1)),
+    ("ship_model_dent_2", Part::Dent(2)),
+    ("ship_model_dent_3", Part::Dent(3)),
+    ("ship_model_dent_4", Part::Dent(4)),
 ];
 
 /// The model's root under the ship; `unbound` until its scene has spawned.
@@ -522,6 +531,13 @@ pub(super) fn draw_parts(
             Part::Clamp => Transform::from_translation(RAIL),
             Part::HandHeight => hand_height,
             Part::HandSink => hand_sink,
+            Part::Dent(k) => {
+                let i = (k as usize - 1).min(3);
+                show = power.dents[i] > 0;
+                // A second hit on the same corner makes it bigger.
+                let size = if power.dents[i] > 1 { 1.35 } else { 1.0 };
+                model * Transform::from_translation(DENTS[i]).with_scale(Vec3::splat(size))
+            }
             Part::SpeedDial => speed_dial,
             Part::SpeedFoot => Transform::IDENTITY,
             Part::HandSpeed => hand_speed,

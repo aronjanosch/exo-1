@@ -18,6 +18,11 @@ const PUFF_RISE: f32 = 4.2;
 const PUFF_S: f32 = 4.5;
 const LIGHT: f32 = 60_000.0;
 const SMOKE: Vec3 = Vec3::new(0.10, 0.09, 0.085);
+/// The extinguisher's lamp: over its anchor (m), clear of the bottle.
+const LAMP_UP: f32 = 1.95;
+/// Puffs nearer to the eye than this (m) are gone, and whole from the second on: close up a solid
+/// lump looks like a rock.
+const PUFF_NEAR: (f32, f32) = (1.2, 4.0);
 /// Over this distance (m) the sight clears at the hold's edge.
 const EDGE_M: f32 = 0.6;
 
@@ -44,7 +49,7 @@ struct Puff(usize);
 struct FireLight;
 
 pub fn window_plugin(app: &mut App) {
-    app.add_systems(PostStartup, setup);
+    app.add_systems(PostStartup, (setup, extinguisher_lamp));
     app.add_systems(Update, (flames, puffs, sight).run_if(resource_exists::<HoldBlaze>).in_set(Frame::World));
 }
 
@@ -60,7 +65,7 @@ fn setup(mut commands: Commands, trial: Res<StarterShip>, mut meshes: ResMut<Ass
     };
     commands.entity(ship).with_children(|c| {
         c.spawn((FireLight, PointLight { color: Color::srgb(1.0, 0.62, 0.28), intensity: 0.0, range: 9.0, shadow_maps_enabled: false, ..default() }, Transform::default()));
-        let mat = materials.add(StandardMaterial { base_color: Color::srgb(0.17, 0.16, 0.155), perceptual_roughness: 1.0, ..default() });
+        let mat = materials.add(StandardMaterial { base_color: Color::srgb(0.27, 0.26, 0.25), perceptual_roughness: 1.0, ..default() });
         for i in 0..PUFFS {
             c.spawn((Puff(i), Mesh3d(look.ball.clone()), MeshMaterial3d(mat.clone()), Transform::default(), Visibility::Hidden));
         }
@@ -68,9 +73,34 @@ fn setup(mut commands: Commands, trial: Res<StarterShip>, mut meshes: ResMut<Ass
     commands.insert_resource(look);
 }
 
+/// A green sign over the extinguisher that points down at it. Its battery is its own: it burns
+/// with the mains off, and the smoke does not dim it, so the crew can go for the light.
+fn extinguisher_lamp(mut commands: Commands, trial: Res<StarterShip>, mut meshes: ResMut<Assets<Mesh>>, mut materials: ResMut<Assets<StandardMaterial>>) {
+    let Some(ship) = trial.ship else { return };
+    let a = trial.geo.anchor("extinguisher");
+    let out = a.forward.as_vec3();
+    let glow = materials.add(StandardMaterial { base_color: LinearRgba::rgb(0.10, 3.2, 0.55).into(), unlit: true, fog_enabled: false, ..default() });
+    let case = materials.add(StandardMaterial { base_color: Color::srgb(0.13, 0.14, 0.15), perceptual_roughness: 0.8, ..default() });
+    let at = Transform::from_translation(a.at.as_vec3() + Vec3::Y * LAMP_UP).with_rotation(Quat::from_rotation_y(out.x.atan2(out.z)));
+    commands.entity(ship).with_children(|c| {
+        c.spawn((at, Visibility::default(), Name::new("extinguisher_lamp"))).with_children(|c| {
+            c.spawn((Mesh3d(meshes.add(Cuboid::new(0.34, 0.16, 0.06))), MeshMaterial3d(case), Transform::from_xyz(0.0, 0.0, 0.03)));
+            c.spawn((Mesh3d(meshes.add(Cuboid::new(0.28, 0.10, 0.05))), MeshMaterial3d(glow.clone()), Transform::from_xyz(0.0, 0.0, 0.055)));
+            let arrow = Transform::from_xyz(0.0, -0.17, 0.05).with_rotation(Quat::from_rotation_x(std::f32::consts::PI));
+            c.spawn((Mesh3d(meshes.add(Cone::new(0.09, 0.14))), MeshMaterial3d(glow), arrow));
+            c.spawn((PointLight { color: Color::srgb(0.35, 1.0, 0.55), intensity: 9_000.0, range: 3.5, shadow_maps_enabled: false, ..default() }, Transform::from_xyz(0.0, -0.25, 0.45)));
+        });
+    });
+}
+
 /// A solid lump with flat faces, as everything aboard: see-through balls look like soap bubbles.
 pub(super) fn puff_mesh() -> Mesh {
     Sphere::new(0.5).mesh().ico(1).expect("20 faces, once divided").with_duplicated_vertices().with_computed_flat_normals()
+}
+
+/// Share of its size a puff this far (m) from the eye is drawn at.
+fn near(d: f32) -> f32 {
+    ((d - PUFF_NEAR.0) / (PUFF_NEAR.1 - PUFF_NEAR.0)).clamp(0.0, 1.0)
 }
 
 /// Grows out of the flame and shrinks away, 0..1 over its life `f`.
@@ -133,7 +163,9 @@ fn flames(
     }
 }
 
-fn puffs(time: Res<Time>, fire: Res<HoldBlaze>, mut puffs: Query<(&Puff, &mut Transform, &mut Visibility)>) {
+fn puffs(time: Res<Time>, trial: Res<StarterShip>, fire: Res<HoldBlaze>, places: Query<&GlobalTransform>, cam: Query<&GlobalTransform, With<MainCamera>>, mut puffs: Query<(&Puff, &mut Transform, &mut Visibility)>) {
+    // Both of the last frame, as in `sight`.
+    let eye = trial.ship.and_then(|e| places.get(e).ok()).zip(cam.single().ok()).map(|(s, c)| s.affine().inverse().transform_point3(c.translation()));
     let n = fire.flames.len();
     // A small flame smokes a little, not at once with all puffs.
     let shown = ((fire.total() * 7.0).ceil() as usize).min(PUFFS);
@@ -148,7 +180,7 @@ fn puffs(time: Res<Time>, fire: Res<HoldBlaze>, mut puffs: Query<(&Puff, &mut Tr
         let foot = fire.flames[p.0 % n].0.as_vec3();
         tr.translation = foot + Vec3::new(a * (0.5 + 1.2 * f), 0.8 + PUFF_RISE * f, b * (0.5 + 1.2 * f));
         tr.rotation = Quat::from_rotation_y(6.0 * a + f) * Quat::from_rotation_x(6.0 * b);
-        tr.scale = Vec3::splat((0.18 + 0.30 * spot(p.0 + 1700)) * puff_size(f)) * Vec3::new(1.0, 0.8, 1.0);
+        tr.scale = Vec3::splat((0.18 + 0.30 * spot(p.0 + 1700)) * puff_size(f) * eye.map_or(1.0, |e| near(e.distance(tr.translation)))) * Vec3::new(1.0, 0.8, 1.0);
     }
 }
 

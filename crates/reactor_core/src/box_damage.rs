@@ -24,6 +24,12 @@ pub struct BoxTuning {
     pub heat_full_s: f64,
     /// Seconds a hot box without load takes to cool.
     pub cool_s: f64,
+    /// A box that burned and is not whole yet: up to this load it cools, above it heats again.
+    pub ease_load: f64,
+    /// Its heat when the flames at it go out; below the 0.5 of `Smoking`, so it warns once more.
+    pub doused_heat: f64,
+    /// Seconds from there to the next fire at full load.
+    pub again_s: f64,
 }
 
 impl BoxTuning {
@@ -36,8 +42,11 @@ impl BoxTuning {
         if !(t.hit_least > 0.0 && t.hit_least <= t.hit_most && t.hit_most <= 1.0 && (0.0..=1.0).contains(&t.pass_least)) {
             return Err("junction_box.json: 0 < hit_least <= hit_most <= 1, pass_least 0..1".into());
         }
-        if ![t.hit_again_s, t.heat_full_s, t.cool_s].into_iter().all(|v| v.is_finite() && v > 0.0) {
-            return Err("junction_box.json: hit_again_s, heat_full_s and cool_s must be positive".into());
+        if ![t.hit_again_s, t.heat_full_s, t.cool_s, t.again_s].into_iter().all(|v| v.is_finite() && v > 0.0) {
+            return Err("junction_box.json: hit_again_s, heat_full_s, cool_s and again_s must be positive".into());
+        }
+        if !((0.0..1.0).contains(&t.ease_load) && (0.0..0.5).contains(&t.doused_heat)) {
+            return Err("junction_box.json: ease_load 0..1, doused_heat 0 to below 0.5".into());
         }
         Ok(t)
     }
@@ -58,7 +67,7 @@ pub enum BoxEvent {
     Damaged,
     /// The heat passed half: smoke and a glowing cover, the last warning.
     Smoking,
-    /// It burns now; said once, until the box is cool again.
+    /// It burns now; said once, until the flames at it are out or the box is cool again.
     Ignite,
 }
 
@@ -71,11 +80,15 @@ pub struct JunctionDamage {
     since_hit: f64,
     lit: bool,
     burnt: bool,
+    /// Flames stand at it now.
+    flames: bool,
+    /// It burned and is not whole since: it catches fire again sooner, but never under a low load.
+    singed: bool,
 }
 
 impl Default for JunctionDamage {
     fn default() -> Self {
-        JunctionDamage { condition: 1.0, heat: 0.0, since_hit: f64::INFINITY, lit: false, burnt: false }
+        JunctionDamage { condition: 1.0, heat: 0.0, since_hit: f64::INFINITY, lit: false, burnt: false, flames: false, singed: false }
     }
 }
 
@@ -132,6 +145,17 @@ impl JunctionDamage {
         }
     }
 
+    /// Whether flames stand at the box now, told every step: they keep it hot, and what they leave
+    /// behind is hot enough to start again.
+    pub fn flames(&mut self, on: bool, t: &BoxTuning) {
+        if on {
+            (self.heat, self.lit, self.burnt, self.singed) = (1.0, true, true, true);
+        } else if self.flames {
+            (self.heat, self.lit) = (t.doused_heat, false);
+        }
+        self.flames = on;
+    }
+
     /// `load`: what the engines draw through the box, 0..1 (0 with its switch off).
     pub fn step(&mut self, dt: f64, load: f64, t: &BoxTuning) -> Option<BoxEvent> {
         if !dt.is_finite() || dt <= 0.0 {
@@ -139,10 +163,17 @@ impl JunctionDamage {
         }
         self.since_hit += dt;
         let load = if load.is_finite() { load.clamp(0.0, 1.0) } else { 0.0 };
+        if self.flames {
+            return None;
+        }
+        if self.condition >= 1.0 {
+            self.singed = false;
+        }
         let was = self.heat;
         // Squared like the current in a bad contact: half the load buys four times the time.
-        let gain = load * load * ((1.0 - self.condition) / t.hit_most) / t.heat_full_s;
-        let cool = if load > 0.0 && self.condition < 1.0 { 0.0 } else { 1.0 / t.cool_s };
+        let (from, full) = if self.singed { (t.ease_load, (1.0 - t.doused_heat) / t.again_s) } else { (0.0, (1.0 - self.condition) / t.hit_most / t.heat_full_s) };
+        let heats = load > from && self.condition < 1.0;
+        let (gain, cool) = if heats { (load * load * full, 0.0) } else { (0.0, 1.0 / t.cool_s) };
         self.heat = (self.heat + (gain - cool) * dt).clamp(0.0, 1.0);
         if self.heat <= 0.0 {
             self.lit = false;
@@ -160,7 +191,7 @@ impl JunctionDamage {
 mod tests {
     use super::*;
 
-    const T: BoxTuning = BoxTuning { hit_from_j: 150.0, hit_full_j: 650.0, jolt_from_mps: 9.0, jolt_full_mps: 14.0, hit_least: 0.35, hit_most: 0.6, hit_again_s: 1.0, pass_least: 0.35, heat_full_s: 25.0, cool_s: 15.0 };
+    const T: BoxTuning = BoxTuning { hit_from_j: 150.0, hit_full_j: 650.0, jolt_from_mps: 9.0, jolt_full_mps: 14.0, hit_least: 0.35, hit_most: 0.6, hit_again_s: 1.0, pass_least: 0.35, heat_full_s: 25.0, cool_s: 15.0, ease_load: 0.45, doused_heat: 0.4, again_s: 10.0 };
 
     /// Seconds to `want` at a steady load, at most `limit`.
     fn time_to(b: &mut JunctionDamage, want: BoxEvent, load: f64, limit: f64) -> Option<f64> {
@@ -224,7 +255,7 @@ mod tests {
     #[test]
     fn broken_tuning_is_refused() {
         const GOOD: &str = r#"{"_comment": "", "hit_from_j": 150.0, "hit_full_j": 650.0, "jolt_from_mps": 9.0, "jolt_full_mps": 14.0,
-            "hit_least": 0.35, "hit_most": 0.6, "hit_again_s": 1.0, "pass_least": 0.35, "heat_full_s": 25.0, "cool_s": 15.0}"#;
+            "hit_least": 0.35, "hit_most": 0.6, "hit_again_s": 1.0, "pass_least": 0.35, "heat_full_s": 25.0, "cool_s": 15.0, "ease_load": 0.45, "doused_heat": 0.4, "again_s": 10.0}"#;
         assert_eq!(BoxTuning::from_json(GOOD), Ok(T));
         for (good, bad) in [
             ("\"hit_most\": 0.6", "\"hit_most\": 0.0"),
@@ -232,9 +263,50 @@ mod tests {
             ("\"cool_s\": 15.0", "\"cool_s\": -1.0"),
             ("\"hit_full_j\": 650.0", "\"hit_full_j\": 100.0"),
             ("\"pass_least\": 0.35", "\"pass_least\": 1.5"),
+            ("\"doused_heat\": 0.4", "\"doused_heat\": 0.6"),
+            ("\"ease_load\": 0.45", "\"ease_load\": 1.0"),
         ] {
             assert!(GOOD.contains(good) && BoxTuning::from_json(&GOOD.replace(good, bad)).is_err(), "{bad}");
         }
+    }
+
+    /// Burned for a while, then put out.
+    fn doused() -> JunctionDamage {
+        let mut b = JunctionDamage::default();
+        b.take(Blow::Case { mass: BOLTS, speed: 5.6 }, &T);
+        time_to(&mut b, BoxEvent::Ignite, 1.0, 60.0).unwrap();
+        for _ in 0..600 {
+            b.flames(true, &T);
+            assert_eq!(b.step(1.0 / 60.0, 0.0, &T), None);
+            assert_eq!(b.heat(), 1.0, "no load, and still hot in the flames");
+        }
+        b.flames(false, &T);
+        b
+    }
+
+    #[test]
+    fn a_doused_box_smokes_and_burns_again_under_high_load_but_never_when_the_pilot_eases_off() {
+        let mut b = doused();
+        let warned = time_to(&mut b, BoxEvent::Smoking, 1.0, 60.0).unwrap();
+        let burns = time_to(&mut b, BoxEvent::Ignite, 1.0, 60.0).unwrap();
+        println!("smokes after {warned:.1} s, burns {burns:.1} s later");
+        assert!((9.0..11.0).contains(&(warned + burns)) && burns > 5.0, "{warned} {burns}");
+        // Hovering and cruising ask for 0.29 of the thrust, whatever the box lets through.
+        for load in [0.0, 0.29, 0.45] {
+            let mut b = doused();
+            assert_eq!(time_to(&mut b, BoxEvent::Ignite, load, 3600.0), None, "load {load}");
+            assert_eq!(b.heat(), 0.0);
+        }
+        // Easing off in the middle of the warning is in time.
+        let mut b = doused();
+        time_to(&mut b, BoxEvent::Smoking, 1.0, 60.0).unwrap();
+        assert_eq!(time_to(&mut b, BoxEvent::Ignite, 0.29, 600.0), None);
+        // A whole box is a whole box, soot or not.
+        let mut b = doused();
+        b.repair(1.0);
+        assert_eq!(time_to(&mut b, BoxEvent::Ignite, 1.0, 600.0), None);
+        b.take(Blow::Case { mass: BOLTS, speed: 5.6 }, &T);
+        assert!(time_to(&mut b, BoxEvent::Ignite, 1.0, 60.0).unwrap() >= 20.0, "a new hit starts from the beginning");
     }
 
     #[test]

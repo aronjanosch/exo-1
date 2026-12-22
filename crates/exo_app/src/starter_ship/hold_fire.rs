@@ -155,6 +155,7 @@ fn step(
     if burned.junction > 0.0 {
         junction.burn(burned.junction);
     }
+    junction.flames(fire.sim.at_box(), &tuning.junction_box);
     if burned.out {
         println!("starter_ship: the fire in the hold is out (smoke {:.2})", fire.sim.smoke());
     }

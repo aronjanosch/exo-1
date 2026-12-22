@@ -1,5 +1,5 @@
 {
-  "_comment": "Junction box 1 in the hold (reactor_core::box_damage::BoxTuning, #395). TODO(initiator): every value is a starting point for play; saving the file changes the running game (dev builds). hit_from_j: a case with less energy does nothing; hit_full_j: the energy that takes the most one hit can. jolt_from_mps and jolt_full_mps: the same for a landing's sink speed. hit_least and hit_most: condition (of 1) one hit takes. hit_again_s: a bounce within this is the same hit. pass_least: share of the engines' power a box at condition 0 still passes. heat_full_s: seconds from a hit_most damage to fire at full load (half the load takes four times as long). cool_s: seconds a hot box without load takes to cool.",
+  "_comment": "Junction box 1 in the hold (reactor_core::box_damage::BoxTuning, #395). TODO(initiator): every value is a starting point for play; saving the file changes the running game (dev builds). hit_from_j: a case with less energy does nothing; hit_full_j: the energy that takes the most one hit can. jolt_from_mps and jolt_full_mps: the same for a landing's sink speed. hit_least and hit_most: condition (of 1) one hit takes. hit_again_s: a bounce within this is the same hit. pass_least: share of the engines' power a box at condition 0 still passes. heat_full_s: seconds from a hit_most damage to fire at full load (half the load takes four times as long). cool_s: seconds a hot box without load takes to cool. A box that burned and is not whole again: up to ease_load it cools (hovering and cruising ask for 0.29, accelerating 0.6 and more, climbing up to 1), above it heats again; doused_heat is its heat when the flames at it go out (it smokes from 0.5), again_s the seconds from there to the next fire at full load.",
   "hit_from_j": 150.0,
   "hit_full_j": 650.0,
   "jolt_from_mps": 9.0,
@@ -9,5 +9,8 @@
   "hit_again_s": 1.0,
   "pass_least": 0.35,
   "heat_full_s": 25.0,
-  "cool_s": 15.0
+  "cool_s": 15.0,
+  "ease_load": 0.45,
+  "doused_heat": 0.4,
+  "again_s": 10.0
 }

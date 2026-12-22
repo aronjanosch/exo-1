@@ -92,85 +92,116 @@ def steam_material():
     p = mat.node_tree.nodes['Principled BSDF']
     c = (0.85, 0.88, 0.92, 1.0)
     p.inputs['Base Color'].default_value = c
-    p.inputs['Alpha'].default_value = 0.72
+    p.inputs['Alpha'].default_value = 0.42
     p.inputs['Roughness'].default_value = 1.0
     p.inputs['Emission Color'].default_value = c
-    p.inputs['Emission Strength'].default_value = 0.22      # no bounce light in the game: it must stay white
+    p.inputs['Emission Strength'].default_value = 0.16      # no bounce light in the game: it must stay white
     mat.surface_render_method = 'BLENDED'
     mat.diffuse_color = c
     return name
 
 
-BUTTON = (FACE + 0.048, L.COFFEE_BUTTON[0], L.COFFEE_BUTTON[1])
-GAUGE = (FACE + 0.024, L.COFFEE_GAUGE[0], L.COFFEE_GAUGE[1])
-HINGE = (FACE + 0.032, L.COFFEE_FLAP[0], L.COFFEE_FLAP[1])
-SPOUT = (-5.18, 0.948, -3.0)
+SIDE = -3.45                          # the body face toward the mess, z (ship)
+BUTTON = (L.COFFEE_BUTTON[0], L.COFFEE_BUTTON[1] + 0.19, L.COFFEE_BUTTON[2])     # the cap's underside at rest
+GAUGE = (L.COFFEE_GAUGE[0], L.COFFEE_GAUGE[1], SIDE - 0.035)
+HINGE = (L.COFFEE_FLAP[0], L.COFFEE_FLAP[1], SIDE - 0.035)
+SPOUT = (L.COFFEE_SPOUT[0], 0.948, L.COFFEE_SPOUT[1])
+TRAY = 0.601
 HOPPER = (-5.85, 1.802, -3.0)
-LID = (-5.775, 2.36, -3.035)
-MOUTH = (FACE + 0.075, 1.18, L.COFFEE_FLAP[1])
+LID = (-5.77, 2.335, -2.66)           # its hinge: the aft edge of the hopper's mouth
+BEANS = (-5.77, 2.23, -3.20)
+MOUTH = (L.COFFEE_FLAP[0], L.COFFEE_FLAP[1] - 0.2, SIDE - 0.09)
+TOP_MOUTH = (-5.77, 2.42, -3.30)
 # The brewed mug: on the drip tray, a little crooked; yaw turns the print to the room.
-MUG_DROP = (-5.19, 0.6115, -3.0)
-MUG_YAW, MUG_TILT = 107.0, 7.0
+MUG_DROP = (L.COFFEE_SPOUT[0], 0.6115, L.COFFEE_SPOUT[1])
+MUG_YAW, MUG_TILT = 197.0, 7.0              # print to the mess
+PUFF = 0.038
+
+
+def ball(n, mat, at, r, rings=6, seg=10):
+    n.turned(mat, [(r * math.sin(math.pi * k / rings) + 0.001, -r * math.cos(math.pi * k / rings)) for k in range(rings + 1)], at, 'up', n=seg)
 
 
 def build(coll):
     interior.make_materials()
+    # A mushroom plunger as wide as two hands on a fat stem; it goes down into its socket.
     b = Node(coll, 'button', BUTTON)
-    b.turned(m('alarm'), [(0.078, 0.0), (0.078, 0.036), (0.062, 0.056), (0.030, 0.068)], BUTTON, 'x', n=16)
-    b.turned(m('sign_ink'), [(0.028, 0.0685), (0.018, 0.0715)], BUTTON, 'x', n=10)
+    b.turned(m('accent'), [(0.135, 0.0), (0.140, 0.028), (0.120, 0.070), (0.075, 0.100), (0.020, 0.112)], BUTTON, 'up', n=18)
+    b.turned(m('sign_ink'), [(0.050, 0.1125), (0.030, 0.118)], BUTTON, 'up', n=12)
+    b.turned(m('metal'), [(0.055, -0.235), (0.055, 0.002)], BUTTON, 'up', n=12)
     b.finish()
 
     h = Node(coll, 'hopper', HOPPER)
-    lo, hi = (-6.14, -5.56, -3.24, -2.76), (-6.30, -5.25, -3.47, -2.60)     # x0, x1, z0, z1 at foot and mouth
-    pts = [(x, y, z) for (x0, x1, z0, z1), y in ((lo, 1.802), (hi, 2.32)) for x, z in ((x0, z0), (x1, z0), (x1, z1), (x0, z1))]
+    lo, hi = (-6.12, -5.58, -3.22, -2.78), (-6.24, -5.31, -3.43, -2.66)     # x0, x1, z0, z1 at foot and mouth
+    top = 2.31
+    pts = [(x, y, z) for (x0, x1, z0, z1), y in ((lo, HOPPER[1]), (hi, top)) for x, z in ((x0, z0), (x1, z0), (x1, z1), (x0, z1))]
     h.solid(m('metal'), pts, [(0, 1, 2, 3), (4, 7, 6, 5), (0, 4, 5, 1), (1, 5, 6, 2), (2, 6, 7, 3), (3, 7, 4, 0)])
-    h.box(m('accent'), (hi[0] - 0.012, 2.30, hi[2] - 0.012), (hi[1] + 0.012, 2.36, hi[3] + 0.012))
-    # A bean window on the front: the beans are what jumps about, the eye reads the shake off the frame.
-    fx = lambda up: lo[1] + (hi[1] - lo[1]) * (up - 1.802) / 0.518
-    def plate(mat, y0, y1, z0, z1, off):
-        h.solid(mat, [(fx(y) + o, y, z) for o in (off - 0.012, off) for y, z in ((y0, z0), (y0, z1), (y1, z1), (y1, z0))],
+    rim = 0.012
+    for x0, x1, z0, z1 in ((hi[0] - rim, hi[1] + rim, hi[2] - rim, hi[2] + 0.05), (hi[0] - rim, hi[1] + rim, hi[3] - 0.05, hi[3] + rim),
+                           (hi[0] - rim, hi[0] + 0.05, hi[2] + 0.05, hi[3] - 0.05), (hi[1] - 0.05, hi[1] + rim, hi[2] + 0.05, hi[3] - 0.05)):
+        h.box(m('accent'), (x0, 2.29, z0), (x1, 2.338, z1))
+    # A bean window on the side that faces the mess: the beans jump about behind it.
+    fz = lambda up: lo[2] + (hi[2] - lo[2]) * (up - HOPPER[1]) / (top - HOPPER[1])
+    def pane(mat, y0, y1, x0, x1, off):
+        h.solid(mat, [(x, y, fz(y) - o) for o in (off - 0.014, off) for x, y in ((x0, y0), (x1, y0), (x1, y1), (x0, y1))],
                 [(0, 1, 2, 3), (4, 7, 6, 5), (0, 4, 5, 1), (1, 5, 6, 2), (2, 6, 7, 3), (3, 7, 4, 0)])
-    plate(m('dark'), 1.92, 2.22, -3.18, -2.82, 0.014)
-    plate(m('sign_ink'), 1.945, 2.195, -3.155, -2.845, 0.020)
-    for i, (y, z) in enumerate(((1.975, -3.12), (1.98, -3.05), (1.97, -2.97), (1.985, -2.89), (2.02, -3.085), (2.025, -3.0), (2.015, -2.925), (2.06, -3.04), (2.14, -2.93))):
-        h.turned(m('strap') if i % 3 == 0 else m('crate'), [(0.030, 0.0), (0.032, 0.008), (0.018, 0.016)], (fx(y) + 0.02 + 0.0007 * i, y, z), 'x', n=8)
+    pane(m('dark'), 1.90, 2.24, -6.07, -5.63, 0.014)
+    pane(m('sign_ink'), 1.93, 2.21, -6.04, -5.66, 0.020)
+    for i, (x, y) in enumerate(((-5.99, 1.97), (-5.90, 1.975), (-5.81, 1.965), (-5.72, 1.98), (-5.945, 2.04), (-5.85, 2.035), (-5.76, 2.05), (-5.90, 2.10), (-5.75, 2.15))):
+        ball(h, m('strap') if i % 3 == 0 else m('crate'), (x, y, fz(y) - 0.028 - 0.0005 * i), 0.043, rings=4, seg=8)
     h.finish()
 
     lid = Node(coll, 'hopper_lid', LID, parent='hopper')
-    lid.box(m('dark'), (hi[0] + 0.02, 2.362, hi[2] + 0.02), (hi[1] - 0.02, 2.43, hi[3] - 0.02))
-    lid.turned(m('alarm'), [(0.05, 0.068), (0.04, 0.09), (0.075, 0.10), (0.075, 0.13), (0.04, 0.15)], LID, 'up', n=12)
+    lid.box(m('dark'), (hi[0] + 0.01, 2.34, hi[2] - 0.01), (hi[1] - 0.01, 2.40, hi[3]))
+    lid.box(m('accent'), (hi[0] + 0.01, 2.352, hi[2] - 0.03), (hi[1] - 0.01, 2.39, hi[2] - 0.012))     # its red lips
+    lid.turned(m('sign_ink'), [(0.05, 0.398), (0.04, 0.42), (0.085, 0.43), (0.085, 0.465), (0.04, 0.485)], (-5.77, 2.0, -3.05), 'up', n=12)
     lid.finish()
 
-    n = Node(coll, 'gauge_needle', GAUGE, rest=None)
+    beans = Node(coll, 'beans', BEANS)
+    for i in range(14):
+        a = i * 2.4
+        r = 0.05 + 0.017 * i
+        ball(beans, m('crate') if i % 3 else m('strap'), (BEANS[0] + r * math.cos(a), BEANS[1] + 0.035 * ((i * 5) % 4) - 0.05, BEANS[2] + 0.45 * r * math.sin(a)), 0.055, rings=4, seg=8)
+    beans.finish()
+
+    n = Node(coll, 'gauge_needle', GAUGE)
     a = math.radians(NEEDLE_REST)
-    u, v = math.sin(a), math.cos(a)          # reader's right is ship -z
+    u, v = math.sin(a), math.cos(a)          # the reader's right is ship -x
     def N(r, s, o):
-        return (GAUGE[0] + o, GAUGE[1] + v * r - u * s, GAUGE[2] - u * r - v * s)
-    pts = [N(r, s, o) for o in (0.0, 0.006) for r, s in ((-0.022, -0.012), (0.080, -0.002), (0.080, 0.002), (-0.022, 0.012))]
-    n.solid(m('alarm'), pts, [(0, 1, 2, 3), (4, 7, 6, 5), (0, 4, 5, 1), (1, 5, 6, 2), (2, 6, 7, 3), (3, 7, 4, 0)])
-    n.turned(m('dark'), [(0.018, -0.004), (0.018, 0.012), (0.008, 0.018)], GAUGE, 'x', n=10)
+        return (GAUGE[0] - u * r - v * s, GAUGE[1] + v * r - u * s, GAUGE[2] - o)
+    pts = [N(r, s, o) for o in (0.0, 0.014) for r, s in ((-0.07, -0.038), (0.225, -0.007), (0.225, 0.007), (-0.07, 0.038))]
+    n.solid(m('dark'), pts, [(0, 1, 2, 3), (4, 7, 6, 5), (0, 4, 5, 1), (1, 5, 6, 2), (2, 6, 7, 3), (3, 7, 4, 0)])
+    ball(n, m('alarm'), (GAUGE[0], GAUGE[1], GAUGE[2] - 0.04), 0.045)
     n.finish()
 
-    # The flap hangs from its hinge and rests ajar: rotation about glTF X (= Blender X), negative opens.
-    f = Node(coll, 'flap', HINGE, rest=Matrix.Rotation(math.radians(-FLAP_AJAR), 4, 'X'))
+    # The flap hangs from its hinge and rests ajar: it turns about glTF Z (ship x), positive opens.
+    f = Node(coll, 'flap', HINGE, rest=Matrix.Rotation(math.radians(FLAP_AJAR), 4, (0, -1, 0)))
     x, y, z = HINGE
-    f.box(m('repair'), (x - 0.006, y - 0.232, z - 0.11), (x + 0.006, y - 0.004, z + 0.11))
+    f.box(m('repair'), (x - 0.155, y - 0.32, z - 0.012), (x + 0.155, y - 0.006, z + 0.012))
+    f.box(m('accent'), (x - 0.17, y - 0.34, z - 0.02), (x + 0.17, y - 0.28, z + 0.014))
     for k in range(3):
-        f.box(m('dark'), (x + 0.006, y - 0.082 - 0.045 * k, z - 0.075), (x + 0.010, y - 0.064 - 0.045 * k, z + 0.075))
-    f.turned(m('accent'), [(0.022, 0.006), (0.024, 0.024), (0.012, 0.034)], (x, y - 0.205, z), 'x', n=10)
-    f.turned(m('dark'), [(0.014, -0.012), (0.014, 0.012)], (x, y - 0.005, z), 'x', n=8)
+        f.box(m('dark'), (x - 0.11, y - 0.10 - 0.055 * k, z - 0.018), (x + 0.11, y - 0.07 - 0.055 * k, z - 0.011))
+    f.box(m('dark'), (x - 0.155, y - 0.022, z - 0.022), (x + 0.155, y + 0.008, z + 0.022))
     f.finish()
 
-    d = Node(coll, 'drip', SPOUT)
-    d.turned('starter_coffee_drop', [(0.001, 0.0), (0.015, -0.022), (0.026, -0.038), (0.021, -0.053), (0.001, -0.060)], SPOUT, 'up', n=10)
+    # The coffee: a stream as thick as a thumb and a half, growing down from the spout.
+    d = Node(coll, 'stream', SPOUT)
+    drop = SPOUT[1] - TRAY - 0.006
+    d.turned('starter_coffee_drop', [(0.036, 0.0), (0.050, -0.06), (0.036, -0.14), (0.052, -0.23), (0.040, -drop + 0.04), (0.056, -drop)], SPOUT, 'up', n=12)
     d.finish()
+    s = Node(coll, 'splash', (SPOUT[0], TRAY + 0.004, SPOUT[2]))
+    s.turned('starter_coffee_drop', [(0.07, 0.0), (0.05, 0.012), (0.02, 0.016)], (SPOUT[0], TRAY + 0.004, SPOUT[2]), 'up', n=12)
+    for i in range(7):
+        a = i * 2 * math.pi / 7
+        ball(s, 'starter_coffee_drop', (SPOUT[0] + 0.075 * math.cos(a), TRAY + 0.05 + 0.025 * (i % 3), SPOUT[2] + 0.075 * math.sin(a)), 0.022, rings=4, seg=8)
+    s.finish()
 
     steam = steam_material()
-    for i, seed in enumerate((0.0, 1.9, 4.1)):
-        s = Node(coll, f'steam_{i + 1}', MOUTH)
-        for j, (dx, dy, dz, r) in enumerate(((0.0, 0.0, 0.0, 0.050), (0.012, 0.030, 0.040, 0.036), (0.006, 0.026, -0.038, 0.032))):
-            c = (MOUTH[0] + dx, MOUTH[1] + dy, MOUTH[2] + dz * math.cos(seed))
-            s.turned(steam, [(r * math.sin(math.pi * k / 6) + 0.001, -r * math.cos(math.pi * k / 6)) for k in range(7)], c, 'up', n=10)
+    for i, (mouth, seed) in enumerate(((MOUTH, 0.0), (MOUTH, 1.9), (MOUTH, 4.1), (TOP_MOUTH, 2.7))):
+        s = Node(coll, f'steam_{i + 1}', mouth)
+        # Separate little puffs, apart from each other: see-through wisps, not one ball.
+        for dx, dy, dz, r in ((0.0, 0.0, 0.0, 1.0), (0.070, 0.038, 0.010, 0.7), (-0.062, 0.050, -0.012, 0.8), (0.018, 0.094, 0.006, 0.6), (-0.020, -0.052, 0.004, 0.45), (0.055, -0.030, -0.008, 0.4)):
+            ball(s, steam, (mouth[0] + dx * math.cos(seed), mouth[1] + dy * (1.0 if i % 2 == 0 else 0.8), mouth[2] + dz), PUFF * r, rings=5, seg=8)
         s.finish()
 
     e = bpy.data.objects.new('mug_drop', None)
@@ -189,69 +220,86 @@ def timeline():
     def track(node, channel, keys):
         t.setdefault(node, {})[channel] = [[round(k[0], 3), *[round(v, 4) for v in k[1:]]] for k in keys]
 
-    # Button: a little bulge (anticipation), in with a squash, held, springs out past rest.
-    track('button', 'translation', [(0, 0, 0, 0), (0.10, 0, 0, 0.014), (0.20, 0, 0, -0.046), (0.55, 0, 0, -0.046), (0.68, 0, 0, 0.018), (0.80, 0, 0, -0.008), (0.90, 0, 0, 0)])
-    track('button', 'scale', [(0, 1, 1, 1), (0.20, 1.06, 1.06, 0.9), (0.55, 1.06, 1.06, 0.9), (0.68, 0.96, 0.96, 1.08), (0.90, 1, 1, 1)])
-    # Hopper: crouches, shakes while it grinds, winds down, gives one last shudder with the hiss.
-    pos, rot, scl = [(0, 0, 0, 0), (0.35, 0, 0, 0)], [(0, 0, 0, 0), (0.35, 0, 0, 0)], [(0, 1, 1, 1), (0.30, 1, 1, 1), (0.45, 1.05, 0.93, 1.05), (0.60, 0.98, 1.04, 0.98), (0.75, 1, 1, 1)]
-    k, now = 0, 0.55
-    while now < 2.75:
-        amp = min(1.0, (now - 0.35) / 0.6) * (1.0 if now < 2.3 else (2.8 - now) / 0.5)
+    def y(keys):
+        return [(a, 0, b, 0) for a, b in keys]
+
+    # Button: rises (anticipation), slams 15 cm down with a squash, STAYS down while the machine works,
+    # pops back up past its rest when the coffee is done.
+    track('button', 'translation', y([(0, 0), (0.14, 0.085), (0.24, -0.18), (0.32, -0.13), (0.40, -0.175), (5.30, -0.175), (5.42, 0.11), (5.54, -0.03), (5.66, 0.025), (5.76, 0), (DURATION, 0)]))
+    track('button', 'scale', [(0, 1, 1, 1), (0.14, 0.9, 1.15, 0.9), (0.24, 1.06, 0.6, 1.06), (0.34, 0.95, 1.08, 0.95), (0.44, 1, 1, 1),
+                              (5.30, 1, 1, 1), (5.42, 0.88, 1.22, 0.88), (5.54, 1.05, 0.86, 1.05), (5.70, 1, 1, 1), (DURATION, 1, 1, 1)])
+    # Hopper: crouches, springs up in its collar, shakes hard while it grinds, sags with relief.
+    pos, rot, scl = [(0, 0), (0.30, 0), (0.55, 0), (0.72, 0.085)], [(0, 0), (0.55, 0)], [(0, 1, 1, 1), (0.30, 1, 1, 1), (0.55, 1.12, 0.80, 1.12), (0.72, 0.92, 1.14, 0.92)]
+    k, now = 0, 0.86
+    while now < 2.70:
+        amp = 1.0 if now < 2.35 else (2.82 - now) / 0.5
         s = 1 if k % 2 else -1
-        pos.append((now, 0.012 * s * amp, (0.022 + 0.008 * (k % 2)) * amp, 0.006 * (1 if k % 4 < 2 else -1) * amp))
-        rot.append((now, 1.4 * amp * (1 if k % 3 else -1), 0, -3.0 * s * amp))
-        k, now = k + 1, now + 0.09
-    for when, a in ((2.85, 0.0), (3.95, 0.0), (4.05, 1.0), (4.15, -0.7), (4.25, 0.35), (4.4, 0.0), (DURATION, 0.0)):
-        pos.append((when, 0.008 * a, 0.02 * abs(a), 0))
-        rot.append((when, 0, 0, -2.0 * a))
-    track('hopper', 'translation', pos)
-    track('hopper', 'rotation', rot)
-    track('hopper', 'scale', scl + [(DURATION, 1, 1, 1)])
-    # Lid: three hops, each higher; the last one lands askew and rattles back.
-    lift, tip = [(0, 0, 0, 0)], [(0, 0, 0, 0)]
-    for land, high, roll in ((1.15, 0.055, 4.0), (1.80, 0.085, -7.0), (2.55, 0.125, 13.0)):
-        lift += [(land - 0.28, 0, 0, 0), (land - 0.14, 0, high, 0), (land, 0, 0, 0), (land + 0.07, 0, high * 0.18, 0), (land + 0.13, 0, 0, 0)]
-        tip += [(land - 0.28, 0, 0, 0), (land - 0.14, 0, 0, roll), (land, 0, 0, -roll * 0.3), (land + 0.13, 0, 0, 0)]
-    lift.append((DURATION, 0, 0, 0))
-    tip.append((DURATION, 0, 0, 0))
-    track('hopper_lid', 'translation', lift)
-    track('hopper_lid', 'rotation', tip)
-    # Needle: clockwise is negative about +z. Climbs, hesitates, pegs in the red and shivers, drops, bounces.
-    keys = [(0, 0), (0.9, 0), (1.0, 6), (1.8, -80), (2.1, -68), (2.5, -75), (3.2, -165), (3.4, -155), (3.7, -215)]
-    keys += [(3.7 + 0.06 * i, -228 if i % 2 else -240) for i in range(1, 8)]
-    keys += [(4.6, 8), (4.75, -28), (4.9, 4), (5.0, -8), (5.1, 0), (DURATION, 0)]
-    track('gauge_needle', 'rotation', [(a, 0, 0, b) for a, b in keys])
-    # Flap: rattles harder, bursts open with the steam, slams, bounces and settles ajar as before.
-    flap = [(0, 0), (1.9, 0), (2.0, -3), (2.1, 3), (2.2, 0)]
-    for i in range(12):
-        flap.append((2.6 + 0.105 * i, (-1.4 * i - 3) if i % 2 == 0 else min(9.0, 2 + i)))
-    flap += [(3.86, 9), (3.98, -62), (4.10, -44), (4.22, -54), (4.45, -42), (4.66, 9), (4.78, -16), (4.90, 9), (5.02, -5), (5.12, 4), (5.25, 0), (DURATION, 0)]
-    track('flap', 'rotation', [(a, b, 0, 0) for a, b in flap])
-    # Drip: three fat drops swell, fall to the tray and splat.
-    fall = -(SPOUT[1] - 0.601)
-    pos, scl = [(0, 0, 0, 0)], [(0, 0, 0, 0)]
-    for start in (2.75, 3.35, 3.95):
-        pos += [(start, 0, 0, 0), (start + 0.28, 0, 0, 0), (start + 0.46, 0, fall + 0.078, 0), (start + 0.50, 0, fall + 0.018, 0), (start + 0.58, 0, fall + 0.012, 0), (start + 0.59, 0, 0, 0)]
-        scl += [(start, 0, 0, 0), (start + 0.22, 1, 1, 1), (start + 0.28, 0.9, 1.3, 0.9), (start + 0.46, 0.9, 1.2, 0.9), (start + 0.50, 2.0, 0.25, 2.0), (start + 0.58, 2.3, 0.15, 2.3), (start + 0.59, 0, 0, 0)]
-    pos.append((DURATION, 0, 0, 0))
-    scl.append((DURATION, 0, 0, 0))
-    track('drip', 'translation', pos)
-    track('drip', 'scale', scl)
-    for i, (start, side) in enumerate(((3.96, 0.10), (4.18, -0.09), (4.42, 0.03))):
-        p = [(0, 0, 0, 0), (start, 0, 0, 0), (start + 0.25, side * 1.2, 0.08, 0.27), (start + 0.95, side * 2.4, 0.48, 0.42), (DURATION, 0, 0, 0)]
-        s = [(0, 0, 0, 0), (start, 0.0, 0.0, 0.0), (start + 0.06, 0.9, 0.9, 0.9), (start + 0.40, 2.5, 2.5, 2.5), (start + 0.70, 3.0, 3.0, 3.0), (start + 0.95, 0, 0, 0), (DURATION, 0, 0, 0)]
-        track(f'steam_{i + 1}', 'translation', p)
-        track(f'steam_{i + 1}', 'scale', s)
-    # The mug (the game's own mug.glb, shown from `mug_shown_at`): falls out, squashes, rocks, stays crooked.
-    track('mug_drop', 'translation', [(0, 0, 0.14, 0), (4.90, 0, 0.14, 0), (5.08, 0, 0, 0), (5.20, 0, 0.040, 0), (5.34, 0, 0.012, 0), (5.48, 0, 0.008, 0), (5.62, 0, 0.003, 0), (5.76, 0, 0, 0), (DURATION, 0, 0, 0)])
-    track('mug_drop', 'rotation', [(0, 0, 0, 0), (4.90, 0, 0, 0), (5.08, 0, 0, 0), (5.20, 0, 0, 5), (5.34, 0, 0, -8), (5.48, 0, 0, 5), (5.62, 0, 0, -2), (5.76, 0, 0, 0), (DURATION, 0, 0, 0)])
-    track('mug_drop', 'scale', [(0, 1, 1, 1), (4.90, 0.9, 1.15, 0.9), (5.08, 1.14, 0.84, 1.14), (5.20, 0.96, 1.05, 0.96), (5.34, 1, 1, 1), (DURATION, 1, 1, 1)])
-    cues = [(0.18, 'button_clunk'), (0.55, 'button_release'), (0.45, 'grinder_start'), (1.15, 'lid_clink'), (1.80, 'lid_clink'),
-            (2.55, 'lid_clank_big'), (2.60, 'flap_rattle'), (2.75, 'grinder_stop'), (2.90, 'pressure_rise'), (3.25, 'drip'), (3.85, 'drip'),
-            (3.96, 'flap_bang_open'), (3.96, 'steam_hiss'), (4.45, 'drip'), (4.66, 'flap_slam'), (5.08, 'mug_clunk'), (5.20, 'mug_wobble'), (5.65, 'done_ding')]
+        pos.append((now, 0.07 * amp + 0.02 * (k % 2) * amp))
+        rot.append((now, 11.5 * s * amp))
+        scl.append((now, 1.0 + 0.05 * s * amp, 1.0 - 0.07 * s * amp, 1.0 + 0.05 * s * amp))
+        k, now = k + 1, now + 0.13
+    pos += [(2.85, 0), (3.95, 0), (4.05, 0.075), (4.18, 0.02), (4.30, 0.04), (4.45, 0), (5.25, 0), (5.45, 0), (DURATION, 0)]
+    rot += [(2.85, 0), (3.95, 0), (4.05, -9), (4.18, 6), (4.30, -3), (4.45, 0), (DURATION, 0)]
+    scl += [(2.85, 1, 1, 1), (3.95, 1.08, 0.86, 1.08), (4.08, 0.93, 1.12, 0.93), (4.30, 1, 1, 1), (5.25, 1, 1, 1), (5.45, 1.10, 0.84, 1.10), (5.65, 0.97, 1.05, 0.97), (5.80, 1, 1, 1), (DURATION, 1, 1, 1)]
+    track('hopper', 'translation', y(pos))
+    track('hopper', 'rotation', [(a, b, 0, 0) for a, b in rot])
+    track('hopper', 'scale', scl)
+    # Lid: clacks like a mouth, hinged at the back; flies wide with the bang; slams shut at the end.
+    lid = [(0, 0), (0.55, 0), (0.72, 0), (0.90, 15), (1.04, 0), (1.12, 3), (1.20, 0), (1.38, 17), (1.54, 0), (1.70, 0), (1.90, 19), (2.08, 2), (2.20, 16), (2.34, 0),
+           (2.55, 19), (2.72, 0), (2.80, 4), (2.90, 0), (3.95, 0), (4.10, 22), (4.28, 10), (4.45, 20), (4.62, 0), (4.70, 8), (4.80, 0),
+           (5.25, 0), (5.40, 16), (5.52, 0), (5.60, 5), (5.68, 0), (DURATION, 0)]
+    track('hopper_lid', 'rotation', [(a, 0, 0, b * 0.72) for a, b in lid])          # the ceiling is close
+    # Beans: spit out of the gap, twice while grinding and once with the bang.
+    bpos, bscl = [(0, 0, 0, 0)], [(0, 0, 0, 0)]
+    for start in (1.24, 1.82, 2.47, 4.02):
+        bpos += [(start, 0, 0, 0), (start + 0.17, 0.08, 0.27, 0), (start + 0.34, 0.24, 0.16, 0), (start + 0.46, 0.34, -0.16, 0)]
+        bscl += [(start, 0, 0, 0), (start + 0.06, 1, 1, 1), (start + 0.34, 1.1, 1, 1.1), (start + 0.46, 0, 0, 0)]
+    track('beans', 'translation', bpos + [(DURATION, 0, 0, 0)])
+    track('beans', 'scale', bscl + [(DURATION, 0, 0, 0)])
+    # Needle: clockwise is negative about +x. Climbs in jerks, slams into the red and rattles, drops, bounces.
+    keys = [(0, 0), (0.45, 0), (0.60, 14), (1.20, -62), (1.40, -42), (2.00, -115), (2.20, -96), (2.80, -175), (3.00, -158), (3.35, -232)]
+    keys += [(3.35 + 0.075 * i, -212 if i % 2 else -250) for i in range(1, 9)]
+    keys += [(4.05, -255), (4.45, 16), (4.62, -46), (4.80, 8), (4.95, -16), (5.10, 0), (DURATION, 0)]
+    track('gauge_needle', 'rotation', [(a, b, 0, 0) for a, b in keys])
+    # Flap: taps, rattles wider and wider, bursts open, clacks, slams, and is left ajar as ever.
+    flap = [(0, 0), (1.95, 0), (2.02, 14), (2.10, -6), (2.20, 0)]
+    for i in range(10):
+        flap.append((2.75 + 0.115 * i, 9 + 3 * i if i % 2 == 0 else -8))
+    flap += [(3.90, -9), (4.04, 88), (4.18, 34), (4.32, 80), (4.48, 28), (4.62, 66), (4.80, -9), (4.92, 30), (5.04, -9), (5.14, 10), (5.24, 0), (DURATION, 0)]
+    track('flap', 'rotation', [(a, 0, 0, b) for a, b in flap])
+    # Stream: coughs once, then pours (growing down from the spout) and wobbles; a last spurt.
+    st = [(0, 0, 0, 0), (2.55, 0, 0, 0), (2.62, 1.0, 0.35, 1.0), (2.72, 0, 0, 0), (2.85, 1.2, 0.1, 1.2), (3.02, 1.35, 1, 1.35)]
+    st += [(3.02 + 0.11 * i, 1.35 if i % 2 == 0 else 0.85, 1, 0.85 if i % 2 == 0 else 1.35) for i in range(1, 9)]
+    st += [(4.05, 0.3, 1, 0.3), (4.10, 0, 0, 0), (4.48, 0, 0, 0), (4.56, 1.1, 1, 1.1), (4.68, 0.6, 1, 0.6), (4.72, 0, 0, 0), (DURATION, 0, 0, 0)]
+    track('stream', 'scale', st)
+    sp = [(0, 0, 0, 0), (2.95, 0, 0, 0)]
+    for i in range(6):
+        a = 3.02 + 0.18 * i
+        sp += [(a, 0.45, 0.5, 0.45), (a + 0.12, 1.15, 1.5, 1.15), (a + 0.17, 1.3, 0.4, 1.3)]
+    sp += [(4.12, 0, 0, 0), (4.55, 0, 0, 0), (4.62, 0.9, 1.3, 0.9), (4.74, 0, 0, 0), (DURATION, 0, 0, 0)]
+    track('splash', 'scale', sp)
+    # Steam: three bursts of puffs that leave the hatch fast and climb past the gauge's right side into
+    # the room, one wisp off the top when it is done.
+    for i, (start, side, size) in enumerate(((3.98, 0.20, 2.7), (4.20, 0.06, 2.4), (4.44, 0.14, 2.1), (5.38, 0.0, 1.7))):
+        dur = 1.0 if i < 3 else 0.55
+        if i < 3:
+            p = [(start, 0, 0, 0), (start + 0.20, 0.28, 0.08, side * 0.9), (start + 0.55, 0.46, 0.40, side * 1.4), (start + dur, 0.58, 0.90, side * 1.7)]
+        else:
+            p = [(start, 0, 0, 0), (start + 0.22, 0.05, 0.10, 0), (start + dur, 0.14, 0.18, 0)]
+        s = [(start, 0, 0, 0), *[(start + dur * f, size * k, size * k, size * k) for f, k in ((0.12, 0.5), (0.45, 0.85), (0.78, 1.0))], (start + dur, 0, 0, 0)]
+        track(f'steam_{i + 1}', 'translation', [(0, 0, 0, 0)] + p + [(DURATION, 0, 0, 0)])
+        track(f'steam_{i + 1}', 'scale', [(0, 0, 0, 0)] + s + [(DURATION, 0, 0, 0)])
+    # The mug (the game's own mug.glb, shown from `mug_shown_at`): falls out, squashes, hops, rocks, stays crooked.
+    track('mug_drop', 'translation', y([(0, 0.13), (4.90, 0.13), (5.06, 0), (5.22, 0.11), (5.38, 0.012), (5.52, 0.03), (5.66, 0.006), (5.80, 0), (DURATION, 0)]))
+    track('mug_drop', 'rotation', [(a, 0, 0, b) for a, b in ((0, 0), (5.06, 0), (5.22, 9), (5.38, -11), (5.52, 8), (5.66, -4), (5.80, 0), (DURATION, 0))])
+    track('mug_drop', 'scale', [(0, 1, 1, 1), (4.90, 0.8, 1.2, 0.8), (5.06, 1.28, 0.68, 1.28), (5.22, 0.9, 1.12, 0.9), (5.38, 1.1, 0.9, 1.1), (5.55, 1, 1, 1), (DURATION, 1, 1, 1)])
+    cues = [(0.14, 'button_creak'), (0.24, 'button_slam'), (0.55, 'hopper_inhale'), (0.72, 'grinder_start'), (0.90, 'lid_clack'), (1.38, 'lid_clack'),
+            (1.90, 'lid_clack'), (2.02, 'flap_tap'), (2.55, 'spout_cough'), (2.55, 'lid_clack'), (2.75, 'flap_rattle'), (2.82, 'grinder_stop'), (2.85, 'pour_start'),
+            (3.35, 'pressure_whine'), (4.04, 'flap_bang_open'), (4.04, 'steam_blast'), (4.10, 'pour_stop'), (4.56, 'last_spurt'), (4.80, 'flap_slam'),
+            (5.06, 'mug_clunk'), (5.30, 'button_pop'), (5.38, 'mug_wobble'), (5.40, 'steam_sigh'), (5.55, 'done_ding')]
     return dict(version=1, model='ship/starter_trial/coffee_machine.glb', duration=DURATION,
                 units='offsets from the rest pose, node glTF axes: translation m (added), rotation deg (rest * EulerRot::XYZ), scale (multiplies); linear between keys',
-                hidden_at_rest=['drip', 'steam_1', 'steam_2', 'steam_3'], mug_shown_at=4.90,
+                hidden_at_rest=['beans', 'stream', 'splash', 'steam_1', 'steam_2', 'steam_3', 'steam_4'], mug_shown_at=4.90,
                 tracks=t, cues=[dict(t=a, name=b) for a, b in sorted(cues)])
 
 
@@ -303,7 +351,7 @@ def check(coll, tl, out):
         bpy.ops.import_scene.gltf(filepath=str(out / f))
     bpy.context.view_layer.update()
     static = []
-    centre = ship(-5.8, 1.5, -3.0)
+    centre = ship(-5.8, 1.4, -3.4)
     for o in [o for o in bpy.data.objects if o not in before and o.type == 'MESH']:
         me = o.data
         me.calc_loop_triangles()
@@ -338,6 +386,33 @@ def check(coll, tl, out):
         bpy.data.materials.remove(mat)        # an imported starter_palette would be reused by the export
 
 
+BREW_AIM = (-5.55, 5.10, -3.60)          # the button cap (ship frame)
+BREW_SPOT = (-5.55, MAIN, -4.45)         # where one stands to press it
+
+
+def check_aim(out):
+    """The button is aimed at like the other controls (hull.check_aims): outside every collider, in sight
+    from eye height 1.65 on its spot, within 2.2 m; the spot itself is free for a walker."""
+    import hull
+    geo = json.loads((out / 'geometry.json').read_text())
+    solid = hull.boxes_from_manifest(geo) + hull.boxes_from_manifest(json.loads((out / 'interior_colliders.json').read_text()))
+    eye = (BREW_SPOT[0], BREW_SPOT[1] + 1.65, BREW_SPOT[2])
+    d = [BREW_AIM[i] - eye[i] for i in range(3)]
+    dist = math.hypot(*d)
+    inside = hull.inside_any(solid, BREW_AIM, pad=0.005)
+    _, hit = hull.ray_boxes(solid, eye, [c / dist for c in d], tmax=dist)
+    # The walker's cylinder (r 0.35, 1.8 m), sampled.
+    body = [(BREW_SPOT[0] + 0.35 * math.cos(a * math.pi / 8), MAIN + h, BREW_SPOT[2] + 0.35 * math.sin(a * math.pi / 8)) for a in range(16) for h in (0.1, 0.5, 0.9, 1.4, 1.8)]
+    blocked = next((b for b in (hull.inside_any(solid, p) for p in body) if b), None)
+    for what, b in (('aim brew_button is inside collider', inside), ('aim brew_button is hidden by', hit), ('the brew spot is blocked by', blocked)):
+        if b:
+            problem(f'{what} {b["name"]}')
+    if dist > 2.2:
+        problem(f'aim brew_button is {dist:.2f} m from its spot')
+    if not (inside or hit or blocked):
+        print(f'aim brew_button: in sight of {BREW_SPOT}, {dist:.2f} m')
+
+
 def main():
     argv = sys.argv[sys.argv.index('--') + 1:]
     ap = argparse.ArgumentParser()
@@ -351,6 +426,7 @@ def main():
     build(coll)
     tl = timeline()
     check(coll, tl, out)
+    check_aim(out)
     objs = list(coll.objects)
     bpy.context.view_layer.update()
     palette.export(objs, out / 'coffee_machine.glb')
@@ -365,8 +441,8 @@ def main():
             o.data.calc_loop_triangles()
             tris += len(o.data.loop_triangles)
     print(f'coffee_machine.glb: {prims} primitives, {tris} triangles')
-    if prims > 9:
-        problem(f'{prims} primitives (budget 9)')
+    if prims > 14:
+        problem(f'{prims} primitives (budget 14)')
     print(f'{len(PROBLEMS)} problem(s)')
     sys.exit(1 if PROBLEMS else 0)
 

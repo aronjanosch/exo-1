@@ -164,20 +164,24 @@ def mess():
     box('mess_floor_patch', (-6.2, MAIN, -8.2), (-4.9, MAIN + LIFT, -6.4), 'repair_dark')
 
 
-def annulus(name, cy, cz, r_in, r_out, x0, x1, mat, n=16):
-    """A flat ring standing on a face that looks along x."""
-    verts = [(x, cy + r * math.cos(2 * math.pi * i / n), cz + r * math.sin(2 * math.pi * i / n))
-             for x in (x0, x1) for r in (r_in, r_out) for i in range(n)]
+def annulus(name, u, v, r_in, r_out, a0, a1, mat, n=20, axis='z'):
+    """A thick ring from a0 to a1 along `axis`, centred on (u, v): (x, y) for 'z', (x, z) for 'y'."""
+    def P(p, q, a):
+        return (p, q, a) if axis == 'z' else (p, a, q)
+    verts = [P(u + r * math.cos(2 * math.pi * i / n), v + r * math.sin(2 * math.pi * i / n), a)
+             for a in (a0, a1) for r in (r_in, r_out) for i in range(n)]
     faces = []
     for a, b in ((0, 2), (2, 3), (3, 1), (1, 0)):
         faces += [(a * n + i, a * n + (i + 1) % n, b * n + (i + 1) % n, b * n + i) for i in range(n)]
     mesh(name, verts, faces, mat)
 
 
-# (height over the deck, z) on the machine's face; coffee_machine.py hangs the moving parts there.
-COFFEE_BUTTON = (1.27, -3.25)
-COFFEE_GAUGE = (1.30, -2.77)
-COFFEE_FLAP = (1.40, -3.02)       # its hinge line
+COFFEE_SPOUT = (-6.04, -3.59)            # x, z of the pour
+# The show, on the mess side of the machine (ship x, height over the deck, ...); coffee_machine.py
+# hangs the moving parts there.
+COFFEE_BUTTON = (-5.55, 0.76, -3.60)      # x, the socket's top, z
+COFFEE_GAUGE = (-6.02, 1.45, 0.26)        # x, height, dial radius
+COFFEE_FLAP = (-5.54, 1.53)               # x, its hinge line's height
 
 
 def coffee_machine():
@@ -190,30 +194,44 @@ def coffee_machine():
     box('coffee_plinth', (bx[0] - 0.03, y0, bz[0] - 0.03), (bx[1] + 0.05, y0 + 0.12, bz[1]), 'dark')
     box('coffee_body', (bx[0], y0 + 0.12, bz[0]), (bx[1], y0 + 1.75, bz[1]), 'coffee')
     box('coffee_face', (bx[1], y0 + 0.75, bz[0] + 0.1), (bx[1] + 0.03, y0 + 1.6, bz[1] - 0.1), 'metal')
-    box('coffee_drip_tray', (bx[1], y0 + 0.55, bz[0] + 0.15), (bx[1] + 0.28, y0 + 0.6, bz[1] - 0.15), 'metal')
-    box('coffee_spout', (bx[1] + 0.03, y0 + 1.05, -3.06), (bx[1] + 0.2, y0 + 1.13, -2.94), 'metal')
-    box('coffee_spout_tip', (bx[1] + 0.14, y0 + 0.95, -3.04), (bx[1] + 0.2, y0 + 1.05, -2.96), 'metal')
-    # The parts that perform (button, hopper and lid, needle, flap, drip, steam) are in
-    # coffee_machine.glb (art/starter_ship/coffee_machine.py). Here stays what they sit on.
-    face = bx[1] + 0.03
-    # The button's collar: it goes in here.
-    annulus('coffee_button_ring', y0 + COFFEE_BUTTON[0], COFFEE_BUTTON[1], 0.085, 0.11, face, face + 0.046, 'dark')
-    # The pressure gauge's case and dial; the needle moves.
-    gy, gz = y0 + COFFEE_GAUGE[0], COFFEE_GAUGE[1]
-    annulus('coffee_gauge_bezel', gy, gz, 0.092, 0.11, face, face + 0.035, 'accent')
-    prism('coffee_gauge_face', ngon(gy, gz, 0.094, 16), 'x', face, face + 0.014, 'sign_ink')
-    for k in range(9):
-        a = math.radians(-120 + 30 * k)          # clockwise from up, as the reader sees it
-        u, v = math.sin(a), math.cos(a)
-        mk = 'alarm' if k >= 7 else 'dark'
-        r0, r1, w = (0.056 if k >= 7 else 0.066), 0.086, (0.012 if k >= 7 else 0.005)
-        pts = [(gy + v * r + u * s * w, gz - u * r + v * s * w) for r, s in ((r0, -1), (r1, -1), (r1, 1), (r0, 1))]
-        prism(f'coffee_gauge_tick_{k}', pts, 'x', face + 0.014, face + 0.016, mk)
+    # The parts that perform (button, hopper and lid, needle, flap, stream, steam) are in
+    # coffee_machine.glb (art/starter_ship/coffee_machine.py). Here stays what they sit on. The show is
+    # on the side that looks into the mess (z = bz[0]): the benches see the front face edge-on.
+    face, side = bx[1] + 0.03, bz[0]
+    for k in range(5):                                        # the front keeps a grille
+        box(f'coffee_grille_{k}', (face, y0 + 1.22 + 0.055 * k, -3.2), (face + 0.012, y0 + 1.245 + 0.055 * k, -2.8), 'dark')
+    # Spout and tray, on a cream backplate so the brown pour reads across the room.
+    sx, sz = COFFEE_SPOUT
+    box('coffee_backplate', (sx - 0.2, y0 + 0.64, side - 0.012), (sx + 0.2, y0 + 1.06, side), 'sign_ink')
+    box('coffee_drip_tray', (sx - 0.19, y0 + 0.55, side - 0.27), (sx + 0.19, y0 + 0.60, side), 'metal')
+    box('coffee_spout', (sx - 0.075, y0 + 1.05, sz - 0.06), (sx + 0.075, y0 + 1.13, side - 0.012), 'metal')
+    box('coffee_spout_tip', (sx - 0.05, y0 + 0.95, sz - 0.045), (sx + 0.05, y0 + 1.05, sz + 0.045), 'metal')
+    # Socket, tray and spout stick out of the mess side: one low box keeps a walker off them. Its top
+    # stays under the button cap, which is aimed at from above.
+    PARTS.append(dict(name='coffee_counter', collide=True, collider_only=True, mat=None,
+                      centre=(-5.835, y0 + 0.38, side - 0.16), size=(0.83, 0.76, 0.26), rot=H.IDQ))
+    # The plunger's socket: a fat ring on a bracket; the button's stem slides through it.
+    bxx, bup, bzz = COFFEE_BUTTON
+    annulus('coffee_socket', bxx, bzz, 0.075, 0.12, y0 + bup - 0.14, y0 + bup, 'accent', axis='y')
+    box('coffee_socket_arm', (bxx - 0.06, y0 + bup - 0.13, bzz + 0.115), (bxx + 0.06, y0 + bup - 0.03, side), 'dark')
+    # The pressure gauge's case and dial, big enough to read from the far bench; the needle moves.
+    gx, gup, gr = COFFEE_GAUGE
+    gy = y0 + gup
+    annulus('coffee_gauge_bezel', gx, gy, gr - 0.02, gr + 0.025, side - 0.05, side, 'accent', axis='z')
+    prism('coffee_gauge_face', ngon(gx, gy, gr - 0.015, 20), 'z', side - 0.02, side, 'sign_ink')
+
+    def dial(name, a0, a1, r0, r1, z, mat):          # a0, a1: degrees clockwise from up, as the reader sees it
+        pts = [(gx - math.sin(math.radians(a)) * r, gy + math.cos(math.radians(a)) * r) for a, r in ((a0, r0), (a0, r1), (a1, r1), (a1, r0))]
+        prism(name, pts, 'z', z, side - 0.02, mat)
+    for k in range(3):
+        dial(f'coffee_gauge_red_{k}', 60 + 22 * k, 82 + 22 * k, 0.12, gr - 0.022, side - 0.023, 'alarm')
+    for k in range(6):
+        dial(f'coffee_gauge_tick_{k}', -123 + 36 * k, -117 + 36 * k, gr - 0.075, gr - 0.025, side - 0.024, 'dark')
     # The hatch behind the flap, and its hinge.
-    fy_top, fz = y0 + COFFEE_FLAP[0], COFFEE_FLAP[1]
-    box('coffee_hatch', (face, fy_top - 0.215, fz - 0.095), (face + 0.004, fy_top - 0.015, fz + 0.095), 'stripe_dark')
-    for side in (-1, 1):
-        box(f'coffee_hinge_{side}', (face, fy_top - 0.012, fz + side * 0.135 - 0.018), (face + 0.04, fy_top + 0.016, fz + side * 0.135 + 0.018), 'dark')
+    fx, ftop = COFFEE_FLAP[0], y0 + COFFEE_FLAP[1]
+    box('coffee_hatch', (fx - 0.14, ftop - 0.30, side - 0.006), (fx + 0.14, ftop - 0.02, side), 'stripe_dark')
+    for k in (-1, 1):
+        box(f'coffee_hinge_{k}', (fx + k * 0.19 - 0.025, ftop - 0.02, side - 0.05), (fx + k * 0.19 + 0.025, ftop + 0.022, side), 'dark')
     # The rubber collar the shaking hopper sits in (it lifts the hopper over the top strap).
     for k, (lo_x, hi_x, lo_z, hi_z) in enumerate(((0.17, 0.83, -3.28, -3.22), (0.17, 0.83, -2.78, -2.72), (0.17, 0.23, -3.22, -2.78), (0.77, 0.83, -3.22, -2.78))):
         box(f'coffee_collar_{k}', (bx[0] + lo_x, y0 + 1.75, lo_z), (bx[0] + hi_x, y0 + 1.79 + 0.001 * (k < 2), hi_z), 'dark')
@@ -478,7 +496,7 @@ def signs():
     sign('sign_bridge', 'BRIDGE', (0.0, H.MAIN + H.PORTAL_H + 0.27, H.BRIDGE_AFT + 0.075), (0, 0, 1), h=0.15, plate=(1.2, 0.24))
     sign('sign_service_panel', 'SERVICE', (1.9, LOWER + 2.05, H.LOWER_FWD + 0.035), (0, 0, 1), h=0.11, plate=None, mat='rib')
     # Coffee machine face: the label it deserves.
-    sign('sign_coffee', 'COFFEE', (H.MESS_X + 1.05 + 0.035, MAIN + 1.505, -3.0), (1, 0, 0), h=0.1, plate=None, mat='sign_ink')
+    sign('sign_coffee', 'COFFEE', (-5.80, MAIN + 0.225, -3.456), (0, 0, -1), h=0.16, plate=None, mat='sign_ink')     # mess side, big
 
 
 def lights():

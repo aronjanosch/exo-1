@@ -136,7 +136,8 @@ def build_mug(coll):
     g.finish('mug_glass', coll)
 
     c = Mesh()      # origin at its bottom; scale.y (glTF) is the level
-    c.cyl(COFFEE, LIQ_R - 0.001, COLUMN_FULL, (0, 0, COLUMN_FULL / 2), seg=32)
+    # Its top rim lies on the bowl's sphere, so the two read as one body at any level and tilt.
+    c.cyl(COFFEE, math.sqrt(LIQ_R ** 2 - UNDER ** 2) - 0.0003, COLUMN_FULL, (0, 0, COLUMN_FULL / 2), seg=32)
     c.finish('coffee_column', coll, Matrix.Translation((0, 0, FLOOR_Z)))
 
     s = Mesh()      # origin at the centre of the surface

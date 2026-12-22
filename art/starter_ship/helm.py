@@ -52,7 +52,6 @@ MATS = {
     'repair': ((0.35, 0.55, 0.52), 0.6, 0.0),    # mismatched repair panel (faded teal)
     'cushion': ((0.42, 0.36, 0.22), 0.9, 0.0),   # old brown seat cushions, patched
     'patch': ((0.62, 0.20, 0.16), 0.9, 0.0),     # red tape patch on the cushion
-    'needle': ((0.85, 0.08, 0.06), 0.4, 0.0),    # the stick's button
     'metal': ((0.55, 0.56, 0.58), 0.35, 0.0),    # stick, toggles, bolts
 }
 
@@ -164,7 +163,7 @@ def build(mats):
     b.cyl('stick_boot', (0.18, -0.33, 0.77), 0.04, 0.04, 'dark')
     b.rod('stick', (0.18, -0.33, 0.77), (0.21, -0.33, 0.93), 0.017, 'metal')
     b.box('stick_grip', (0.215, -0.33, 0.97), (0.06, 0.05, 0.1), 'dark', rot=rot_y(10))
-    b.box('stick_button', (0.245, -0.33, 1.01), (0.02, 0.02, 0.02), 'needle')
+    b.box('stick_button', (0.245, -0.33, 1.01), (0.02, 0.02, 0.02), 'accent')
     b.box('throttle_quadrant', (0.14, 0.33, 0.77), (0.2, 0.06, 0.04), 'repair')
     b.rod('throttle', (0.12, 0.33, 0.78), (0.2, 0.33, 0.9), 0.016, 'metal')
     b.ball('throttle_knob', (0.2, 0.33, 0.92), 0.04, 'accent')

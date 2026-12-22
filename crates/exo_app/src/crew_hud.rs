@@ -58,9 +58,11 @@ pub struct CrewHud {
     /// Degrees 0..360 in `reference`'s frame.
     pub heading: f64,
     pub reference: Reference,
+    /// The strip shows: on foot outdoors, in the exterior view, and to a pilot with a tracked job.
+    pub compass: bool,
     pub vitals: Vec<VitalLine>,
     pub credits: Option<CreditsView>,
-    /// Contrast of every slot but the held one, 1 down to the idle level.
+    /// Contrast of the whole bar, 1 down to the idle level.
     pub contrast: f64,
     pub hints: Vec<Hint>,
     pub held_name: String,
@@ -76,7 +78,7 @@ pub struct NavView {
 
 impl Default for CrewHud {
     fn default() -> Self {
-        CrewHud { heading: 0.0, reference: Reference::True, vitals: Vec::new(), credits: None, contrast: 1.0, hints: Vec::new(), held_name: String::new(), nav: None }
+        CrewHud { heading: 0.0, reference: Reference::True, compass: false, vitals: Vec::new(), credits: None, contrast: 1.0, hints: Vec::new(), held_name: String::new(), nav: None }
     }
 }
 
@@ -93,6 +95,7 @@ fn update_compass(
     mut hud: ResMut<CrewHud>,
     gp: Option<Res<crate::gameplay::Gameplay>>,
     look_theme: Option<Res<DisplayLook>>,
+    view: Option<Res<ViewState>>,
 ) {
     let nav = gp.as_deref().and_then(|g| g.arrow.as_ref()).zip(look_theme.as_deref()).and_then(|(a, l)| Some(NavView { marker: nav_marker(a.bearing_deg, l.0.hud.compass.span_deg)?, label: nav_label(&a.name, a.dist_m) }));
     if hud.nav != nav {
@@ -104,6 +107,10 @@ fn update_compass(
     let inside = pl.ship.is_some() || pl.seated;
     let here = if inside { sp.0 } else { pl.w.pos };
     let r = reference(inside, ship.lag.landed, near(here));
+    let compass = if pl.seated { hud.nav.is_some() || view.is_some_and(|v| v.exterior.on) } else { !inside };
+    if hud.compass != compass {
+        hud.compass = compass;
+    }
     let bow = sr.0 * DVec3::NEG_Z;
     let look = if pl.seated { bow } else { pl.world_look(frame) };
     let (up, fwd) = match r {
@@ -153,7 +160,7 @@ fn update_bar(
     items: Res<Items>,
     grab: Res<Grab>,
     active: Res<crate::displays::ActiveDisplay>,
-    inter: Res<Interaction>,
+    (inter, medic): (Res<Interaction>, Res<crate::health_view::MedicView>),
     mut ui: ResMut<InventoryUi>,
     mut idle: Local<BarIdle>,
     mut seen: Local<Option<BarState>>,
@@ -163,7 +170,9 @@ fn update_bar(
     let carrying = grab.held.map_or(0, |h| h.hands);
     let state: BarState = (view.selected, (0..item_core::BAR_SLOTS).map(|i| view.slot(i).map(|s| (s.item.kind.to_string(), s.count))).collect(), carrying, ui.open);
     let pressed = std::mem::take(&mut ui.touched);
-    if seen.as_ref() != Some(&state) || ui.open || pressed {
+    // Slots with something for the patient in view stay up: the medic panel outlines them.
+    let help = medic.view.is_some() && !medic.suitable.is_empty();
+    if seen.as_ref() != Some(&state) || ui.open || pressed || help {
         idle.touch();
     }
     *seen = Some(state);
@@ -410,6 +419,7 @@ const TICK_BOX: f32 = 44.0;
 
 #[derive(Component, Clone, Copy)]
 enum CompassPart {
+    Root,
     Heading,
     Tick(usize),
     Bar(usize),
@@ -544,7 +554,7 @@ fn spawn_hud(commands: &mut Commands, theme: &display_core::Theme, fonts: &HudFo
 
     let c = &h.compass;
     commands
-        .spawn((HudPart, Node { top: px(c.top as f32), left: percent(50.0), margin: UiRect::left(px(-(c.width as f32) * 0.5)), width: px(c.width as f32), height: px(c.height as f32), ..abs() }))
+        .spawn((HudPart, CompassPart::Root, Node { display: Display::None, top: px(c.top as f32), left: percent(50.0), margin: UiRect::left(px(-(c.width as f32) * 0.5)), width: px(c.width as f32), height: px(c.height as f32), ..abs() }))
         .with_children(|root| {
             root.spawn(Node { left: px(0), top: px(0), width: percent(100.0), justify_content: JustifyContent::Center, ..abs() }).with_children(|b| {
                 b.spawn((CompassPart::Heading, hud_text(&fonts.mono, "000°", c.heading_size, col(k.fg_title), h)));
@@ -587,7 +597,7 @@ fn spawn_hud(commands: &mut Commands, theme: &display_core::Theme, fonts: &HudFo
             });
         });
 
-    // health bars; each only while it applies, the health always.
+    // health bars; each only while it applies.
     let v = &h.vitals;
     commands.spawn((HudPart, Node { left: px(edge), bottom: px(edge), width: px(v.width as f32), flex_direction: FlexDirection::Column, row_gap: px(v.gap as f32), ..abs() })).with_children(|root| {
         // The burn line sits on a dark plate: its warm text would vanish on the burning edge.
@@ -779,6 +789,7 @@ fn update_compass_ui(
     let marks = compass_ticks(hud.heading, hud.reference, c);
     for (part, mut n) in &mut nodes {
         match *part {
+            CompassPart::Root => set_display(&mut n, if hud.compass { Display::Flex } else { Display::None }),
             CompassPart::Tick(i) => match marks.get(i) {
                 Some(m) => edit(&mut n, |n| {
                     n.display = Display::Flex;
@@ -1196,8 +1207,8 @@ fn update_credits_ui(
     }
 }
 
-fn update_readout_row(view: Res<ViewState>, players: Query<&Player>, mut row: Query<&mut Node, With<ReadoutRow>>) {
-    let show = view.debug_hud || players.single().is_ok_and(|p| p.seated);
+fn update_readout_row(view: Res<ViewState>, off: Option<Res<crate::hud::SeatOverlayOff>>, players: Query<&Player>, mut row: Query<&mut Node, With<ReadoutRow>>) {
+    let show = view.debug_hud || players.single().is_ok_and(|p| p.seated) && !off.is_some_and(|o| o.0);
     if let Ok(mut n) = row.single_mut() {
         set_display(&mut n, if show { Display::Flex } else { Display::None });
     }

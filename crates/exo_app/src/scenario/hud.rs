@@ -65,7 +65,7 @@ pub(super) fn hud_steps(s: &mut Vec<Step>, shot_step: &dyn Fn(&'static str) -> S
     s.push(Box::new(|w, c| {
         begin(w, c, "hud: calm on the dev area");
         let h = hud(w);
-        check(c, kinds(&h) == [VitalKind::Health] && h.credits.is_none() && h.hints.is_empty() && h.held_name.is_empty(), format!("hud: calm: health only ({:?}), no credits, no hints", kinds(&h)));
+        check(c, kinds(&h).is_empty() && h.compass && h.credits.is_none() && h.hints.is_empty() && h.held_name.is_empty(), format!("hud: calm: compass outdoors, no vitals ({:?}), no credits, no hints", kinds(&h)));
         true
     }));
     s.push(shot_step("hud_calm"));

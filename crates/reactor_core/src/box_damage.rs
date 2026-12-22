@@ -26,6 +26,23 @@ pub struct BoxTuning {
     pub cool_s: f64,
 }
 
+impl BoxTuning {
+    pub fn from_json(text: &str) -> Result<BoxTuning, String> {
+        let t: BoxTuning = content_core::parse_strict("junction_box.json", text)?;
+        let rises = |from: f64, to: f64| from > 0.0 && to > from && to.is_finite();
+        if !rises(t.hit_from_j, t.hit_full_j) || !rises(t.jolt_from_mps, t.jolt_full_mps) {
+            return Err("junction_box.json: hit_from_j below hit_full_j and jolt_from_mps below jolt_full_mps, all above 0".into());
+        }
+        if !(t.hit_least > 0.0 && t.hit_least <= t.hit_most && t.hit_most <= 1.0 && (0.0..=1.0).contains(&t.pass_least)) {
+            return Err("junction_box.json: 0 < hit_least <= hit_most <= 1, pass_least 0..1".into());
+        }
+        if ![t.hit_again_s, t.heat_full_s, t.cool_s].into_iter().all(|v| v.is_finite() && v > 0.0) {
+            return Err("junction_box.json: hit_again_s, heat_full_s and cool_s must be positive".into());
+        }
+        Ok(t)
+    }
+}
+
 /// What shook the box, as the host saw it. The caller passes on only what met the box or its foot,
 /// and no case that somebody holds.
 #[derive(Copy, Clone, Debug, PartialEq)]
@@ -194,6 +211,22 @@ mod tests {
             println!("{what}: fire after {s:.0} s at full load");
             assert!((20.0..=42.0).contains(&s), "{what}: {s:.0} s");
             assert!(time_to(&mut hurt(hit), BoxEvent::Ignite, 0.3, 200.0).is_none(), "{what}: gentle flying buys time");
+        }
+    }
+
+    #[test]
+    fn broken_tuning_is_refused() {
+        const GOOD: &str = r#"{"_comment": "", "hit_from_j": 150.0, "hit_full_j": 650.0, "jolt_from_mps": 9.0, "jolt_full_mps": 14.0,
+            "hit_least": 0.35, "hit_most": 0.6, "hit_again_s": 1.0, "pass_least": 0.35, "heat_full_s": 25.0, "cool_s": 15.0}"#;
+        assert_eq!(BoxTuning::from_json(GOOD), Ok(T));
+        for (good, bad) in [
+            ("\"hit_most\": 0.6", "\"hit_most\": 0.0"),
+            ("\"heat_full_s\": 25.0", "\"heat_full_s\": 0.0"),
+            ("\"cool_s\": 15.0", "\"cool_s\": -1.0"),
+            ("\"hit_full_j\": 650.0", "\"hit_full_j\": 100.0"),
+            ("\"pass_least\": 0.35", "\"pass_least\": 1.5"),
+        ] {
+            assert!(GOOD.contains(good) && BoxTuning::from_json(&GOOD.replace(good, bad)).is_err(), "{bad}");
         }
     }
 

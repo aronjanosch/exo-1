@@ -33,15 +33,26 @@ pub struct ShipMachines {
     /// Main power: lights, screens and sound follow this.
     pub mains: Mains,
     pub reactor: View,
+    /// The terrain table's jammed corner (#399): 0 free, 1 bow port, 2 bow starboard, 3 stern port,
+    /// 4 stern starboard. Not saved.
+    pub table_jam: u8,
     /// The real thing; a guest's stands still.
     sim: ShipReactor,
     /// Host: what the guests heard last, and when.
     told: Option<(View, f64)>,
+    jam_told: u8,
+    /// Another host's ship: its state is only shown here.
+    guest: bool,
 }
 
 /// A reactor control: F asks for what it offers.
 #[derive(Component, Clone, Copy, Debug)]
 pub struct MachineControl(pub Control);
+
+/// On a `Usable` at the terrain table's frame: F there frees the jammed corner, for everybody. The
+/// host measures a guest's reach at the same `Usable`.
+#[derive(Component, Clone, Copy, Debug)]
+pub struct TableThump;
 
 fn new_sim(tuning: AboardTuning, cold: bool) -> ShipReactor {
     ShipReactor::new(&reactor_core::Tuning::shipped(), tuning, SEED, cold)
@@ -53,7 +64,7 @@ pub fn plugin(app: &mut App, cold: bool) {
     let tuning = AboardTuning::from_json(crate::tuning::SHIP_MACHINES).unwrap_or_else(|e| panic!("{e}"));
     let sim = new_sim(tuning, cold);
     let reactor = sim.view();
-    app.insert_resource(ShipMachines { mains: reactor.mains(), reactor, sim, told: None }).init_resource::<TrialPower>();
+    app.insert_resource(ShipMachines { mains: reactor.mains(), reactor, table_jam: 0, sim, told: None, jam_told: 0, guest: false }).init_resource::<TrialPower>();
     app.add_systems(PostStartup, spawn);
     app.add_systems(FixedUpdate, step.after(crate::items_net::items_net_in).in_set(Fx::Input));
     app.add_systems(
@@ -95,7 +106,11 @@ fn offer(view: &View, control: Control, u: &mut Usable) -> bool {
 
 /// Host and solo: one tick of the reactor before the ship flies with its power.
 fn step(time: Res<Time>, tuning: Res<crate::tuning::Tuning>, net: Option<Res<Net>>, support: Res<ShipSupport>, mut machines: ResMut<ShipMachines>, mut power: ResMut<TrialPower>, mut ships: Query<&mut Ship, Without<RemoteShip>>) {
-    if is_guest(net.as_deref()) {
+    let guest = is_guest(net.as_deref());
+    if machines.guest != guest {
+        machines.guest = guest;
+    }
+    if guest {
         return;
     }
     if tuning.is_changed() {
@@ -121,6 +136,15 @@ impl ShipMachines {
         done
     }
 
+    /// Host and solo: a hard landing jams this corner (1..4) of the terrain table, in place of an
+    /// older jam. Does nothing on a guest or for any other number.
+    pub fn jam(&mut self, corner: u8) {
+        if !self.guest && (1..=4).contains(&corner) {
+            println!("starter_ship: terrain table jammed at corner {corner}");
+            self.table_jam = corner;
+        }
+    }
+
     /// Scenarios: a new reactor, running or cold.
     pub fn renew(&mut self, cold: bool) {
         self.sim = new_sim(self.sim.tuning(), cold);
@@ -141,8 +165,15 @@ impl ShipMachines {
     }
 }
 
-fn use_controls(mut uses: MessageReader<UseRequest>, controls: Query<&MachineControl>, mut machines: ResMut<ShipMachines>, mut net: Option<ResMut<Net>>) {
+fn use_controls(mut uses: MessageReader<UseRequest>, controls: Query<&MachineControl>, thumps: Query<(), With<TableThump>>, mut machines: ResMut<ShipMachines>, mut net: Option<ResMut<Net>>) {
     for UseRequest(e) in uses.read() {
+        if thumps.contains(*e) && machines.table_jam != 0 {
+            if let Some(net) = net.as_deref_mut().filter(|n| is_guest(Some(&**n))) {
+                net.send_reliable(None, &wire::encode(&ToHost::Machine(MachineAsk::Thump)));
+            } else {
+                machines.table_jam = 0;
+            }
+        }
         let Ok(MachineControl(control)) = controls.get(*e) else { continue };
         let Ok(want) = machines.reactor.offer(*control).want else { continue };
         if is_guest(net.as_deref()) {
@@ -158,13 +189,14 @@ fn use_controls(mut uses: MessageReader<UseRequest>, controls: Query<&MachineCon
 }
 
 /// Host: decide the guests' asks by where the host itself sees them.
-#[allow(clippy::type_complexity)]
+#[allow(clippy::type_complexity, clippy::too_many_arguments)]
 fn host_asks(
     tuning: Res<crate::tuning::Tuning>,
     net: Option<ResMut<Net>>,
     link: Option<ResMut<ShipLink>>,
     mut machines: ResMut<ShipMachines>,
     controls: Query<(&MachineControl, &Usable)>,
+    thumps: Query<&Usable, With<TableThump>>,
     ships: Query<(Entity, &Position, &Rotation), With<Ship>>,
     floors: Query<(&ChildOf, &Position, &Rotation, &ColliderTransform), With<CabinFloor>>,
 ) {
@@ -172,16 +204,22 @@ fn host_asks(
     let Some((ship_e, sp, sr)) = ships.iter().next() else { return };
     let frame = cabin_frame(ship_e, (sp, sr), &floors);
     for (slot, ask) in std::mem::take(&mut link.machine_asks) {
-        let want = from_wire(ask);
         let pose = net.walker_pose_of(slot);
         let eye = pose.map(|p| {
             let at = p.pos + p.up * EYE_HEIGHT;
             (if p.aboard { at } else { frame.to_local(at) }).to_array()
         });
         let age_s = pose.map_or(f64::INFINITY, |p| p.age_s);
-        let near = controls.iter().find(|(c, _)| c.0 == want.control()).is_some_and(|(_, u)| reaches(eye, age_s, u.at.to_array(), u.reach + reach_margin(age_s, tuning.walker.walk_speed)).is_ok());
-        let refusal = if !near { Some(MachineNews::OutOfReach) } else { machines.sim.ask(want).err().map(|_| MachineNews::NotNow) };
-        println!("starter_ship: slot {slot}: {want:?} -> {}", refusal.map_or("done".to_string(), |r| format!("{r:?}")));
+        let near = |u: &Usable| reaches(eye, age_s, u.at.to_array(), u.reach + reach_margin(age_s, tuning.walker.walk_speed)).is_ok();
+        let refusal = match from_wire(ask) {
+            Some(want) if controls.iter().any(|(c, u)| c.0 == want.control() && near(u)) => machines.sim.ask(want).err().map(|_| MachineNews::NotNow),
+            None if thumps.iter().any(near) => {
+                machines.table_jam = 0;
+                None
+            }
+            _ => Some(MachineNews::OutOfReach),
+        };
+        println!("starter_ship: slot {slot}: {ask:?} -> {}", refusal.map_or("done".to_string(), |r| format!("{r:?}")));
         if let Some(r) = refusal {
             net.send_reliable(Some(slot), &wire::encode(&ToClient::Machine(r)));
         }
@@ -201,7 +239,8 @@ fn guest_news(net: Option<Res<Net>>, link: Option<ResMut<ShipLink>>, mut machine
                 machines.reactor = view_of(&s);
                 machines.note_mains();
             }
-            MachineNews::OutOfReach => super::mechanisms::toast(&mut gp, "starter_ship.machine", "Reactor: out of reach".into()),
+            MachineNews::TableJam(corner) => machines.table_jam = corner,
+            MachineNews::OutOfReach => super::mechanisms::toast(&mut gp, "starter_ship.machine", "Out of reach".into()),
             // Somebody else was faster; the state says so by itself.
             MachineNews::NotNow => {}
         }
@@ -229,10 +268,19 @@ fn host_news(time: Res<Time>, net: Option<ResMut<Net>>, link: Option<Res<ShipLin
         still != v || ended(was.trap, v.trap) || ended(was.glow, v.glow) || (was != v && now - at >= NEWS_EVERY_S)
     });
     let news = wire::encode(&ToClient::Machine(MachineNews::Reactor(state_of(&v))));
+    let jammed = machines.table_jam != machines.jam_told;
+    let jam = wire::encode(&ToClient::Machine(MachineNews::TableJam(machines.table_jam)));
     for slot in net.peer_slots() {
-        if changed || link.new_peers.contains(&slot) {
+        let new = link.new_peers.contains(&slot);
+        if changed || new {
             net.send_reliable(Some(slot), &news);
         }
+        if jammed || new {
+            net.send_reliable(Some(slot), &jam);
+        }
+    }
+    if jammed {
+        machines.jam_told = machines.table_jam;
     }
     if changed {
         machines.told = Some((v, now));
@@ -248,13 +296,15 @@ fn to_wire(w: Want) -> MachineAsk {
     }
 }
 
-fn from_wire(a: MachineAsk) -> Want {
-    match a {
+/// The reactor's part of the asks; None: the table's thump.
+fn from_wire(a: MachineAsk) -> Option<Want> {
+    Some(match a {
         MachineAsk::Switch { i, on } => Want::Switch(i, on),
         MachineAsk::Lever(d) => Want::Lever(d),
         MachineAsk::LiftCover => Want::LiftCover,
         MachineAsk::Stop => Want::Stop,
-    }
+        MachineAsk::Thump => return None,
+    })
 }
 
 fn state_of(v: &View) -> ReactorState {

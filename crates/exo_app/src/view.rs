@@ -151,7 +151,7 @@ pub fn setup_view(mut commands: Commands, sys: Option<Res<crate::warp::SystemRes
         });
     // TODO(initiator): the position, size and colours are placeholders.
     commands
-        .spawn(Node { position_type: PositionType::Absolute, top: px(36), left: px(8), column_gap: px(6), ..default() })
+        .spawn((crate::hud::SeatOverlayPart, Node { position_type: PositionType::Absolute, top: px(36), left: px(8), column_gap: px(6), ..default() }))
         .with_children(|c| {
             for i in 0..BADGE_SLOTS {
                 c.spawn((
@@ -179,6 +179,7 @@ pub fn setup_view(mut commands: Commands, sys: Option<Res<crate::warp::SystemRes
     ));
     commands.spawn((
         QuantumLine,
+        crate::hud::SeatOverlayPart,
         Text::new(""),
         TextFont { font_size: FontSize::Px(16.0), ..default() },
         TextColor(Color::srgb(0.55, 0.95, 1.0)),
@@ -471,7 +472,7 @@ pub fn update_flight_panel(
 #[allow(clippy::too_many_arguments)]
 pub fn update_flight_visuals(
     readout: Res<crate::hud::HudReadout>,
-    view: Res<ViewState>,
+    (view, off): (Res<ViewState>, Option<Res<crate::hud::SeatOverlayOff>>),
     ships: Query<&BodyInterp, With<Ship>>,
     cam: Query<(&Camera, &WorldPose), With<MainCamera>>,
     (origin, fixed): (Res<RenderOrigin>, Res<Time<Fixed>>),
@@ -490,7 +491,7 @@ pub fn update_flight_visuals(
     let gt = GlobalTransform::from(Transform::from_translation((wp.pos - origin.origin).as_vec3()).with_rotation(wp.rot.as_quat()));
     let screen = |p: DVec3| c.world_to_viewport(&gt, (p - origin.origin).as_vec3()).ok();
     let nose = screen(ip + ir * DVec3::NEG_Z * 5000.0);
-    let Some(nose) = nose.filter(|_| !view.orbit) else {
+    let Some(nose) = nose.filter(|_| !view.orbit && !off.is_some_and(|o| o.0)) else {
         vis.set_if_neq(Visibility::Hidden);
         return;
     };

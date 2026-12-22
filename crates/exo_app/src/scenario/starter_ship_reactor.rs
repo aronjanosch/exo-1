@@ -28,6 +28,9 @@ use reactor_core::StartStage;
 const PRESS_S: f64 = 0.6;
 /// Ordinary flying height: the delivery's cruise (m over the ground).
 const CRUISE: f64 = 80.0;
+/// Level flight before the STOP (s), so the engines carry the ship when the mains fail. Started cold
+/// with Space held they give nothing for their spool time, and the batteries never win that back.
+const LEVEL_S: f64 = 1.5;
 
 #[derive(Clone, Copy)]
 struct Fall {
@@ -44,6 +47,10 @@ struct Falls {
     lowest: f64,
     worst_sink: f64,
     back_at: Option<f64>,
+    /// Distance from the planet's centre at the STOP, and when the ship was `height` below it: the
+    /// fall without the hills.
+    from_r: f64,
+    fallen_at: Option<f64>,
     rows: Vec<String>,
 }
 
@@ -72,38 +79,54 @@ fn fall(f: Fall) -> Step {
             let (pos, rot) = w.resource::<Falls>().ground.unwrap();
             let up = planet(w).up(pos);
             teleport_ship(w, pos + up * f.height, rot);
-            let e = ship_e(w);
-            w.get_mut::<LinearVelocity>(e).unwrap().0 = rot * DVec3::NEG_Z * f.speed;
             with_ship(w, |s| s.sc.reset_state());
+            w.resource_mut::<ShipMachines>().renew(false);
+            c.v.insert("stopped", 0.0);
+        }
+        if c.t < LEVEL_S {
+            let frame = ship_frame_of(w);
+            let up = planet(w).up(frame.origin);
+            let ahead = (frame.rot * DVec3::NEG_Z).reject_from(up).normalize_or_zero();
+            let e = ship_e(w);
+            w.get_mut::<LinearVelocity>(e).unwrap().0 = ahead * f.speed;
+            return false;
+        }
+        let t = c.t - LEVEL_S;
+        let radius = ship_frame_of(w).origin.distance(planet(w).centre);
+        if c.v["stopped"] == 0.0 {
+            c.v.insert("stopped", 1.0);
             let mut m = w.resource_mut::<ShipMachines>();
-            m.renew(false);
             m.direct(Want::LiftCover).unwrap();
             m.direct(Want::Stop).unwrap();
             let mut r = w.resource_mut::<Falls>();
             (r.lowest, r.worst_sink, r.back_at) = (f64::MAX, 0.0, None);
+            (r.from_r, r.fallen_at) = (radius, None);
             keys(w, f.held, true);
             c.v.insert("press", f.hands_after.unwrap_or(f64::MAX));
         }
-        if c.t >= c.v["press"] && mains(w) != Mains::On && let Some(want) = next_press(w) {
+        if t >= c.v["press"] && mains(w) != Mains::On && let Some(want) = next_press(w) {
             w.resource_mut::<ShipMachines>().direct(want).unwrap();
-            c.v.insert("press", c.t + PRESS_S);
+            c.v.insert("press", t + PRESS_S);
         }
         let (agl, down, on) = (ship_agl(w), sink(w), mains(w) == Mains::On);
-        // The contact of the run before is still noted in the first ticks.
-        let landed = c.t > 0.3 && (with_ship(w, |s| s.grounded) || agl < 0.05);
+        let landed = with_ship(w, |s| s.grounded) || agl < 0.05;
         let mut r = w.resource_mut::<Falls>();
         r.lowest = r.lowest.min(agl);
         r.worst_sink = r.worst_sink.max(down);
         if on && r.back_at.is_none() {
-            r.back_at = Some(c.t);
+            r.back_at = Some(t);
+        }
+        if r.fallen_at.is_none() && r.from_r - radius >= f.height {
+            r.fallen_at = Some(t);
         }
         let saved = on && down < 0.5;
-        if !landed && !saved && c.t < 90.0 {
+        if !landed && !saved && t < 90.0 {
             return false;
         }
         let (lowest, worst, back) = (r.lowest, r.worst_sink, r.back_at.map_or("-".into(), |b| format!("{b:.1}")));
-        let end_s = if landed { format!("GROUND at {:.1} s", c.t) } else if saved { format!("saved at {:.1} s", c.t) } else { "still up after 90 s".into() };
-        let line = format!("{}: {end_s}; mains back {back} s, lowest {lowest:.1} m, fastest sink {worst:.1} m/s", c.phase);
+        let fallen = r.fallen_at.map_or("-".into(), |b| format!("{b:.1}"));
+        let end_s = if landed { format!("GROUND at {t:.1} s") } else if saved { format!("saved at {t:.1} s") } else { "still up after 90 s".into() };
+        let line = format!("{}: {end_s}; mains back {back} s, {:.0} m down at {fallen} s, lowest {lowest:.1} m, fastest sink {worst:.1} m/s", c.phase, f.height);
         r.rows.push(line.clone());
         keys(w, f.held, false);
         c.v.insert(if landed { "hit" } else { "saved" }, worst);
@@ -126,7 +149,7 @@ pub(super) fn fall_steps(s: &mut Vec<Step>) {
     const NOTHING: &[KeyCode] = &[];
     const UP: &[KeyCode] = &[KeyCode::Space];
     const ON: &[KeyCode] = &[KeyCode::KeyW];
-    for (h, v, held) in [(40.0, 0.0, NOTHING), (CRUISE, 0.0, NOTHING), (CRUISE, 0.0, UP), (CRUISE, 60.0, NOTHING), (CRUISE, 60.0, UP), (CRUISE, 60.0, ON), (200.0, 0.0, NOTHING)] {
+    for (h, v, held) in [(40.0, 0.0, NOTHING), (CRUISE, 0.0, NOTHING), (CRUISE, 0.0, UP), (CRUISE, 30.0, NOTHING), (CRUISE, 30.0, UP), (CRUISE, 60.0, NOTHING), (CRUISE, 60.0, UP), (CRUISE, 60.0, ON), (CRUISE, 90.0, NOTHING), (CRUISE, 90.0, UP), (200.0, 0.0, NOTHING)] {
         s.push(fall(row(h, v, held, None)));
     }
     // The run from the mess to the stand takes about 8 s; an argument costs 6 more.

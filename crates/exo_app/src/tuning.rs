@@ -13,6 +13,8 @@ pub const SUIT: &str = include_str!("../../../content/tuning/suit.json");
 pub const CAMERA: &str = include_str!("../../../content/tuning/camera.json");
 pub const GRAB: &str = include_str!("../../../content/tuning/grab.json");
 pub const CABIN_FIELD: &str = include_str!("../../../content/tuning/cabin_field.json");
+pub const CABIN_LIGHT: &str = include_str!("../../../content/tuning/cabin_light.json");
+pub const TERRAIN_TABLE: &str = include_str!("../../../content/tuning/terrain_table.json");
 pub const SHIP_MACHINES: &str = include_str!("../../../content/tuning/ship_machines.json");
 pub const SOUND: &str = include_str!("../../../content/tuning/sound.json");
 pub const HUD: &str = include_str!("../../../content/tuning/hud.json");
@@ -39,13 +41,15 @@ pub struct Tuning {
     pub ship_machines: AboardTuning,
     pub sound: sound_core::Mix,
     pub hud: crate::hud::HudTuning,
+    pub cabin_light: flight_core::cabin_light::CabinLight,
+    pub terrain_table: flight_core::terrain_table::TableTuning,
     /// Starting ship definition; each instance receives its own flight state.
     pub ship_type: ShipType,
 }
 
 impl Tuning {
     pub fn load() -> Tuning {
-        Tuning { ground: ok(GroundTuning::from_json(GROUND)), walker: ok(WalkerConfig::from_json(WALKER)), suit: ok(SuitConfig::from_json(SUIT)), camera: ok(CameraTuning::from_json(CAMERA)), grab: ok(GrabConfig::from_json(GRAB)), cabin_field: ok(CabinField::from_json(CABIN_FIELD)), ship_machines: ok(AboardTuning::from_json(SHIP_MACHINES)), sound: ok(crate::starter_ship::sound::mix_from_json(SOUND)), hud: ok(crate::hud::HudTuning::from_json(HUD)), ship_type: ok(ShipType::from_json(SHIP_MODEL, SC)) }
+        Tuning { ground: ok(GroundTuning::from_json(GROUND)), walker: ok(WalkerConfig::from_json(WALKER)), suit: ok(SuitConfig::from_json(SUIT)), camera: ok(CameraTuning::from_json(CAMERA)), grab: ok(GrabConfig::from_json(GRAB)), cabin_field: ok(CabinField::from_json(CABIN_FIELD)), ship_machines: ok(AboardTuning::from_json(SHIP_MACHINES)), sound: ok(crate::starter_ship::sound::mix_from_json(SOUND)), hud: ok(crate::hud::HudTuning::from_json(HUD)), cabin_light: ok(flight_core::cabin_light::CabinLight::from_json(CABIN_LIGHT)), terrain_table: ok(flight_core::terrain_table::TableTuning::from_json(TERRAIN_TABLE)), ship_type: ok(ShipType::from_json(SHIP_MODEL, SC)) }
     }
 }
 

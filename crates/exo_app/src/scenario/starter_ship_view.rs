@@ -387,6 +387,7 @@ fn touch_down(name: &'static str, limit: f64) -> Step {
             drive_axis(w, KeyCode::Space, KeyCode::ControlLeft, -sink, vv);
             c.v.insert("last_vv", vv);
             c.v.insert("last_err", err.length());
+            c.v.insert("last_vh", vh.length());
         } else if !c.v.contains_key("touch_v") {
             keys(w, &APPROACH_KEYS, false);
             c.v.insert("touch_v", -c.v.get("last_vv").copied().unwrap_or(vv));
@@ -403,8 +404,9 @@ fn touch_down(name: &'static str, limit: f64) -> Step {
             let tv = c.v.get("touch_v").copied().unwrap_or(f64::NAN);
             let te = c.v.get("touch_err").copied().unwrap_or(f64::NAN);
             let line = format!(
-                "TOUCHDOWN: centre {te:.2} m off the pad centre at contact, {:.2} m after settling; vertical speed {tv:.2} m/s; furthest foot {worst:.2} m from the pad centre (pad radius {radius:.0} m, margin {:+.2} m); landed lamp {}",
+                "TOUCHDOWN: centre {te:.2} m off the pad centre at contact, {:.2} m after settling; vertical speed {tv:.2} m/s, sideways {:.2} m/s; furthest foot {worst:.2} m from the pad centre (pad radius {radius:.0} m, margin {:+.2} m); landed lamp {}",
                 err.length(),
+                c.v.get("last_vh").copied().unwrap_or(f64::NAN),
                 radius - worst,
                 s.landed
             );
@@ -458,4 +460,181 @@ pub(super) fn approach_steps(s: &mut Vec<Step>, out_dir: &std::path::Path, windo
     s.push(touch_down("touch down on the pad (landing mode, scope)", 60.0));
     s.push(shot("landed-fp-scope"));
     s.push(wait(1.5));
+}
+
+fn table(w: &mut World) -> crate::starter_ship::terrain_table::TerrainTable {
+    let e = ship_e(w);
+    w.get::<crate::starter_ship::terrain_table::TerrainTable>(e).cloned().unwrap_or_default()
+}
+
+/// The same moment in both looks: the terrain table, then F12 and the old overlay, then back.
+fn both_looks(s: &mut Vec<Step>, shot: &dyn Fn(&'static str) -> Step, model: &'static str, old: &'static str) {
+    let f12 = || -> Step {
+        Box::new(|w, _| {
+            tap(w, KeyCode::F12);
+            true
+        })
+    };
+    s.push(shot(model));
+    s.push(wait(0.3));
+    s.push(f12());
+    s.push(wait(0.3));
+    s.push(shot(old));
+    s.push(wait(0.3));
+    s.push(f12());
+    s.push(wait(0.3));
+}
+
+/// #399: a STOP seen from the helm in the air, by day and by night: running, the pins down, on batteries,
+/// running again. Pictures only; the reactor is asked directly.
+pub(super) fn helm_power_steps(s: &mut Vec<Step>, out_dir: &std::path::Path, windowed: bool) {
+    use crate::starter_ship::machines::ShipMachines;
+    use reactor_core::aboard::Want;
+    let dir = out_dir.to_path_buf();
+    let shot = |tag: &'static str| shot_step(dir.clone(), windowed, tag);
+    let stop = || -> Step {
+        Box::new(|w, _| {
+            let mut m = w.resource_mut::<ShipMachines>();
+            m.direct(Want::LiftCover).unwrap();
+            m.direct(Want::Stop).unwrap();
+            keys(w, &[KeyCode::Space], true);
+            true
+        })
+    };
+    let run = || -> Step {
+        Box::new(|w, _| {
+            w.resource_mut::<ShipMachines>().renew(false);
+            keys(w, &[KeyCode::Space], false);
+            true
+        })
+    };
+    s.push(settle());
+    s.extend(sit_at_helm());
+    s.push(switch("K: landing mode on", KeyCode::KeyK, false));
+    s.push(hold_until("lift off (Space)", &[KeyCode::Space], 30.0, |w| above_ground(w) > 60.0));
+    s.push(wait(2.0));
+    s.push(shot("day-running"));
+    s.push(wait(0.6));
+    s.push(stop());
+    s.push(wait(0.6));
+    s.push(shot("day-pins-down"));
+    s.push(wait(0.6));
+    s.push(wait(5.5));
+    s.push(shot("day-batteries"));
+    s.push(wait(0.6));
+    s.push(run());
+    s.push(wait(2.0));
+    s.push(shot("day-back"));
+    s.push(wait(0.6));
+    s.push(Box::new(|w, _| {
+        let up = planet(w).up(ship_frame_of(w).origin);
+        if let Some(mut sun) = w.get_resource_mut::<crate::daynight::Sun>() {
+            sun.fixed = Some(-up);
+        }
+        true
+    }));
+    s.push(stop());
+    s.push(wait(5.5));
+    s.push(shot("night-batteries"));
+    s.push(wait(0.6));
+    s.push(run());
+    s.push(wait(1.0));
+}
+
+/// #399: a gentle landing leaves the terrain table alone, a hard one jams a corner, and F at the frame frees
+/// it. The landings are told, not flown.
+pub(super) fn table_jam_steps(s: &mut Vec<Step>, out_dir: &std::path::Path, windowed: bool) {
+    use crate::starter_ship::machines::ShipMachines;
+    let dir = out_dir.to_path_buf();
+    let shot = |tag: &'static str| shot_step(dir.clone(), windowed, tag);
+    let landing = |sink: f64| -> Step {
+        Box::new(move |w, _| {
+            let ship = ship_e(w);
+            w.write_message(crate::cargo_motion::ShipTouchdown { ship, sink });
+            true
+        })
+    };
+    let jam = |w: &World| w.resource::<ShipMachines>().table_jam;
+    s.push(settle());
+    s.extend(sit_at_helm());
+    s.push(wait(1.5));
+    s.push(landing(1.0));
+    s.push(wait(0.3));
+    s.push(Box::new(move |w, c| {
+        check(c, jam(&*w) == 0, "table jam: a gentle landing jams nothing".into());
+        true
+    }));
+    s.push(landing(5.0));
+    s.push(wait(1.0));
+    s.push(Box::new(move |w, c| {
+        let j = jam(&*w);
+        check(c, (1..=4).contains(&j), format!("table jam: a hard landing jams a corner ({j})"));
+        true
+    }));
+    s.push(shot("jammed"));
+    s.push(wait(0.3));
+    s.push(Box::new(|w, _| {
+        let e = ship_e(w);
+        let seat = w.resource::<crate::starter_ship::StarterShip>().geo.anchor("seat").at;
+        with_player(w, |pl| {
+            pl.seated = false;
+            pl.ship = Some(e);
+            pl.w.pos = seat + DVec3::new(0.85, 0.05, -0.35);
+            pl.w.halt();
+        });
+        starter_ship_crew::look_at_local(w, seat + DVec3::new(0.36, 0.62, -0.84));
+        true
+    }));
+    s.push(wait(1.0));
+    s.push(shot("beside-the-chair"));
+    s.push(wait(0.3));
+    s.push(Box::new(|w, _| {
+        println!("table jam: prompt '{}'", w.resource::<crate::interact::Interaction>().prompt);
+        tap(w, KeyCode::KeyF);
+        true
+    }));
+    s.push(wait(0.5));
+    s.push(Box::new(move |w, c| {
+        check(c, jam(&*w) == 0, format!("table jam: F at the frame frees it ({})", jam(&*w)));
+        true
+    }));
+    s.push(shot("freed"));
+    s.push(wait(1.0));
+}
+
+/// #399: one landing on the pad seen in both looks at 40, 10 and 3 m and on the ground, in landing
+/// mode. The scripted pilot does not look at either, so the touchdown numbers are the same flight.
+pub(super) fn table_steps(s: &mut Vec<Step>, out_dir: &std::path::Path, windowed: bool, night: bool) {
+    let dir = out_dir.to_path_buf();
+    let shot = |tag: &'static str| shot_step(dir.clone(), windowed, tag);
+    if night {
+        s.push(Box::new(|w, _| {
+            let up = planet(w).up(ship_frame_of(w).origin);
+            if let Some(mut sun) = w.get_resource_mut::<crate::daynight::Sun>() {
+                sun.fixed = Some(-up);
+            }
+            true
+        }));
+    }
+    s.push(settle());
+    s.extend(sit_at_helm());
+    s.push(wait(1.5));
+    both_looks(s, &shot, "0-parked-table", "0-parked-old");
+    s.push(switch("K: landing mode on", KeyCode::KeyK, false));
+    s.push(hold_until("lift off (Space)", &[KeyCode::Space], 20.0, |w| above_ground(w) > 38.0));
+    s.push(approach("approach the pad at 40 m", 40.0, 40.0, 90.0, Some((20.0, dir.clone(), windowed, "1-40m-20m-away-table"))));
+    both_looks(s, &shot, "2-40m-table", "2-40m-old");
+    s.push(approach("down to 10 m", 10.0, 10.0, 60.0, None));
+    both_looks(s, &shot, "3-10m-table", "3-10m-old");
+    s.push(approach("down to 3 m", 3.0, 3.0, 60.0, None));
+    both_looks(s, &shot, "4-3m-table", "4-3m-old");
+    s.push(touch_down("touch down on the pad", 60.0));
+    s.push(Box::new(|w, c| {
+        let (t, landed) = (table(w), scope(w).landed);
+        let r = t.readout.as_ref();
+        check(c, t.awake && landed && r.is_some_and(|r| r.pad.is_some()) && t.height.abs() < flight_core::landing_aid::CONTACT_M, format!("on the ground: table awake {}, height {:.3} m, landed {landed}", t.awake, t.height));
+        true
+    }));
+    both_looks(s, &shot, "5-ground-table", "5-ground-old");
+    s.push(wait(1.0));
 }

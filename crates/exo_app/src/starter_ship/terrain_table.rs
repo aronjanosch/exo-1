@@ -11,6 +11,7 @@ use super::StarterShip;
 use crate::controls::{Actions, Tap};
 use crate::env::PlanetRes;
 use crate::ship::{RemoteShip, Ship};
+use crate::tuning::Tuning;
 use crate::walker::Player;
 use avian3d::prelude::*;
 use bevy::asset::RenderAssetUsages;
@@ -25,9 +26,6 @@ use flight_core::terrain_table::{self as table, PINS, PITCH, SCALE};
 
 pub const MODEL: &str = "ship/starter_trial/cockpit_ui.glb";
 
-/// The table wakes below this height over the ground (m) and sleeps again above the second.
-const WAKE_M: f64 = 90.0;
-const SLEEP_M: f64 = 110.0;
 /// Seconds the pins take to rise or to lie down.
 const WAKE_SECS: f32 = 1.2;
 /// Terrain heights read per tick: the whole field about ten times a second.
@@ -103,7 +101,7 @@ fn measure(
     time: Res<Time>,
     planet: Res<PlanetRes>,
     trial: Res<StarterShip>,
-    spatial: SpatialQuery,
+    (spatial, tuning): (SpatialQuery, Res<Tuning>),
     players: Query<&Player>,
     mut ships: Query<(Entity, &Ship, Option<&RemoteShip>, &Position, &Rotation, &LinearVelocity, &mut TerrainTable)>,
     mut pads: Local<(f64, Option<(DVec3, f64)>)>,
@@ -130,9 +128,9 @@ fn measure(
     }
     let r = landing_aid::readout(&landing_aid::Input { pos: pos.0, rot: rot.0, vel: v.0, up, north: None, feet: &feet, ground: &ground, pad: pads.1 });
     t.height = r.height.unwrap_or(f64::INFINITY);
-    t.attitude = table::attitude(rot.0, up, t.height);
+    t.attitude = table::attitude(&tuning.terrain_table, rot.0, up, t.height);
     t.thrust = remote.map_or_else(|| ship.thrust_signal(), |r| r.bits.thrust);
-    let near = t.height < if t.awake { SLEEP_M } else { WAKE_M };
+    let near = t.height < if t.awake { tuning.terrain_table.sleep_m } else { tuning.terrain_table.wake_m };
     if near {
         let centre = pos.0 + rot.0 * (feet.iter().copied().sum::<DVec3>() / feet.len().max(1) as f64);
         let (right, nose) = landing_aid::horizon_basis(rot.0, up);
@@ -223,8 +221,8 @@ const SHADES: usize = 32;
 const ROWS: usize = 8;
 
 /// The pins' colours: per row a base (ground, pad) blending to a mark (ring, cross) from left to
-/// right, then the same four rows in the model's shadow, which darkens the ground and not the marks; and the same picture as light, so the
-/// marks show at night.
+/// right, then the same four rows in the model's shadow, which darkens the
+/// ground and not the marks; and the same picture as light, so the marks show at night.
 fn palette() -> [Image; 2] {
     let c = |r: f32, g: f32, b: f32| Vec3::new(r, g, b);
     let (ground, pad, ring, cross) = (c(0.36, 0.42, 0.41), c(0.15, 0.18, 0.20), c(0.98, 0.76, 0.08), c(1.0, 1.0, 0.97));
@@ -330,7 +328,7 @@ fn bind_parts(mut commands: Commands, mut models: Query<(Entity, &mut PartsRoot)
     }
 }
 
-fn draw_pins(time: Res<Time>, trial: Res<StarterShip>, tables: Query<&TerrainTable>, mut fields: Query<&mut PinField>, mut meshes: ResMut<Assets<Mesh>>) {
+fn draw_pins(time: Res<Time>, trial: Res<StarterShip>, tuning: Res<Tuning>, tables: Query<&TerrainTable>, mut fields: Query<&mut PinField>, mut meshes: ResMut<Assets<Mesh>>) {
     let (Some(t), Ok(mut f)) = (trial.ship.and_then(|e| tables.get(e).ok()), fields.single_mut()) else { return };
     let dt = time.delta_secs();
     f.since += dt;
@@ -345,10 +343,10 @@ fn draw_pins(time: Res<Time>, trial: Res<StarterShip>, tables: Query<&TerrainTab
     let mut moved = false;
     let f = &mut *f;
     for i in 0..PINS * PINS {
-        let h = (PIN_LEVEL + t.ground.get(i).map_or(0.0, |g| table::rise(g - t.base)) as f32 * f.wake).max(PIN_LOW);
+        let h = (PIN_LEVEL + t.ground.get(i).map_or(0.0, |g| tuning.terrain_table.rise(g - t.base)) as f32 * f.wake).max(PIN_LOW);
         // The last hair is taken at once: a table at rest uploads nothing.
         let next = if (h - f.shown[i]).abs() < 2e-4 { h } else { f.shown[i] + (h - f.shown[i]) * ease };
-        let m = t.readout.as_ref().map_or_else(Default::default, |r| table::marks(table::pin_at(i), r));
+        let m = t.readout.as_ref().map_or_else(Default::default, |r| table::marks(&tuning.terrain_table, table::pin_at(i), r));
         let (row, w) = if m.cross > m.ring { (2.0, m.cross) } else { (0.0, m.ring) };
         let row = row + if m.pad > 0.5 { 1.0 } else { 0.0 } + if m.shadow && t.awake { 4.0 } else { 0.0 };
         let shade = (w as f32 * f.wake * (SHADES - 1) as f32).round();
@@ -401,7 +399,7 @@ struct Hands {
 fn draw_parts(
     time: Res<Time>,
     trial: Res<StarterShip>,
-    old: Res<OldLook>,
+    (old, tuning): (Res<OldLook>, Res<Tuning>),
     ships: Query<(&TerrainTable, Option<&super::helm::HelmView>)>,
     fields: Query<&PinField>,
     mut roots: Query<&mut Visibility, With<Instruments>>,
@@ -416,7 +414,7 @@ fn draw_parts(
     let seat = trial.geo.anchor("seat").at;
     let eye = view.map_or(Vec3::new(0.0, 1.35, -0.05), |h| (h.eye - seat).as_vec3());
     let (q, height) = if t.readout.is_some() { (t.attitude, t.height) } else { (DQuat::IDENTITY, 0.0) };
-    let y = table::lift(q, height, |p| pin_top(&field.shown, p)) as f32;
+    let y = table::lift(&tuning.terrain_table, q, height, |p| pin_top(&field.shown, p)) as f32;
     let tab = table_pose();
     let hung = tab * Transform::from_xyz(0.0, y, 0.0);
     let model = hung * Transform::from_rotation(q.as_quat());
@@ -428,7 +426,7 @@ fn draw_parts(
         dial * Transform::from_rotation(Quat::from_rotation_y(-shown.to_radians()))
     };
     let hand_height = follow(&mut hands.height, height, 0.06);
-    let hand_sink = follow(&mut hands.sink, table::height_ahead(height, descent), 0.15);
+    let hand_sink = follow(&mut hands.sink, table::height_ahead(&tuning.terrain_table, height, descent), 0.15);
     let thrust = t.thrust.as_vec3();
     for (part, mut tr, mut vis) in &mut parts {
         let mut show = true;

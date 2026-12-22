@@ -4,6 +4,7 @@ pub mod aboard;
 pub mod airlock;
 pub mod bots;
 pub mod battery;
+pub mod box_damage;
 pub mod helm;
 pub mod hull;
 pub mod engine;

@@ -1,0 +1,222 @@
+//! The junction box in the hold as cargo treats it (#395): a hard hit damages it, load heats a
+//! damaged box, a hot box burns. No dice: the same hit does the same damage, and nothing happens
+//! without a hit.
+use serde::{Deserialize, Serialize};
+
+#[derive(Copy, Clone, Debug, PartialEq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct BoxTuning {
+    /// A hit below this does nothing (J), and the energy that takes the most one hit can.
+    pub hit_from_j: f64,
+    pub hit_full_j: f64,
+    /// A landing that sinks faster than this (m/s) shakes the box like a hit, at `jolt_full_mps` like
+    /// the hardest one. The ship brakes itself to about 1 m/s: only a real drop does this.
+    pub jolt_from_mps: f64,
+    pub jolt_full_mps: f64,
+    /// Condition one hit takes at least and at most (of 1).
+    pub hit_least: f64,
+    pub hit_most: f64,
+    /// Seconds without a new hit counting: a case that bounces is one hit.
+    pub hit_again_s: f64,
+    /// Share of the engines' power a box at condition 0 still passes.
+    pub pass_least: f64,
+    /// Seconds from the damage to the fire at full load, for a box at `hit_most` damage.
+    pub heat_full_s: f64,
+    /// Seconds a hot box without load takes to cool.
+    pub cool_s: f64,
+}
+
+/// What shook the box, as the host saw it. The caller passes on only what met the wall the box hangs
+/// on, and no case that somebody holds.
+#[derive(Copy, Clone, Debug, PartialEq)]
+pub enum Blow {
+    /// A loose case: `mass` kg, `speed` m/s into the wall just before the contact.
+    Case { mass: f64, speed: f64 },
+    /// The ship touched down sinking at `sink` m/s.
+    Landing { sink: f64 },
+}
+
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub enum BoxEvent {
+    Damaged,
+    /// The heat passed half: smoke and a glowing cover, the last warning.
+    Smoking,
+    /// It burns now; said once, until the box is cool again.
+    Ignite,
+}
+
+#[derive(Copy, Clone, Debug, PartialEq)]
+pub struct JunctionDamage {
+    /// 1 whole .. 0.
+    condition: f64,
+    /// 0 cool .. 1 burning.
+    heat: f64,
+    since_hit: f64,
+    lit: bool,
+    burnt: bool,
+}
+
+impl Default for JunctionDamage {
+    fn default() -> Self {
+        JunctionDamage { condition: 1.0, heat: 0.0, since_hit: f64::INFINITY, lit: false, burnt: false }
+    }
+}
+
+impl JunctionDamage {
+    pub fn condition(&self) -> f64 {
+        self.condition
+    }
+
+    pub fn heat(&self) -> f64 {
+        self.heat
+    }
+
+    /// It has burned once: the soot stays, a wrench does not wash it off.
+    pub fn burnt(&self) -> bool {
+        self.burnt
+    }
+
+    /// Share of the engines' power that gets through.
+    pub fn passes(&self, t: &BoxTuning) -> f64 {
+        t.pass_least + (1.0 - t.pass_least) * self.condition
+    }
+
+    /// The same blow always does the same damage; a light one, or a bounce of the last one, none.
+    pub fn take(&mut self, blow: Blow, t: &BoxTuning) -> Option<BoxEvent> {
+        let (force, from, full) = match blow {
+            Blow::Case { mass, speed } => (0.5 * mass * speed * speed, t.hit_from_j, t.hit_full_j),
+            Blow::Landing { sink } => (sink, t.jolt_from_mps, t.jolt_full_mps),
+        };
+        if !force.is_finite() || force < from || self.since_hit < t.hit_again_s {
+            return None;
+        }
+        self.damage((force - from) / (full - from).max(1e-9), t)
+    }
+
+    /// `k`: 0 the lightest hit that counts .. 1 the hardest.
+    fn damage(&mut self, k: f64, t: &BoxTuning) -> Option<BoxEvent> {
+        let k = k.clamp(0.0, 1.0);
+        self.condition = (self.condition - (t.hit_least + (t.hit_most - t.hit_least) * k)).max(0.0);
+        self.since_hit = 0.0;
+        Some(BoxEvent::Damaged)
+    }
+
+    /// The wrench: `share` of a whole repair.
+    pub fn repair(&mut self, share: f64) {
+        if share.is_finite() {
+            self.condition = (self.condition + share.max(0.0)).min(1.0);
+        }
+    }
+
+    /// `load`: what the engines draw through the box, 0..1 (0 with its switch off).
+    pub fn step(&mut self, dt: f64, load: f64, t: &BoxTuning) -> Option<BoxEvent> {
+        if !dt.is_finite() || dt <= 0.0 {
+            return None;
+        }
+        self.since_hit += dt;
+        let load = if load.is_finite() { load.clamp(0.0, 1.0) } else { 0.0 };
+        let was = self.heat;
+        // Squared like the current in a bad contact: half the load buys four times the time.
+        let gain = load * load * ((1.0 - self.condition) / t.hit_most) / t.heat_full_s;
+        let cool = if load > 0.0 && self.condition < 1.0 { 0.0 } else { 1.0 / t.cool_s };
+        self.heat = (self.heat + (gain - cool) * dt).clamp(0.0, 1.0);
+        if self.heat <= 0.0 {
+            self.lit = false;
+        }
+        if self.heat >= 1.0 && !self.lit {
+            self.lit = true;
+            self.burnt = true;
+            return Some(BoxEvent::Ignite);
+        }
+        (was < 0.5 && self.heat >= 0.5).then_some(BoxEvent::Smoking)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const T: BoxTuning = BoxTuning { hit_from_j: 150.0, hit_full_j: 900.0, jolt_from_mps: 9.0, jolt_full_mps: 14.0, hit_least: 0.35, hit_most: 0.6, hit_again_s: 1.0, pass_least: 0.35, heat_full_s: 25.0, cool_s: 15.0 };
+
+    /// Seconds to `want` at a steady load, at most `limit`.
+    fn time_to(b: &mut JunctionDamage, want: BoxEvent, load: f64, limit: f64) -> Option<f64> {
+        let mut s = 0.0;
+        while s < limit {
+            s += 1.0 / 60.0;
+            if b.step(1.0 / 60.0, load, &T) == Some(want) {
+                return Some(s);
+            }
+        }
+        None
+    }
+
+    /// The delivery's cases (kg); in flight they meet the walls at 2.9 to 5.6 m/s.
+    const INSTRUMENT: f64 = 15.0;
+    const BOLTS: f64 = 60.0;
+
+    #[test]
+    fn nothing_happens_without_a_cause() {
+        let mut b = JunctionDamage::default();
+        assert_eq!(time_to(&mut b, BoxEvent::Ignite, 1.0, 3600.0), None);
+        for v in [0.5, 1.5, 2.2] {
+            assert_eq!((b.take(Blow::Case { mass: BOLTS, speed: v }, &T), b.take(Blow::Case { mass: INSTRUMENT, speed: 2.0 * v }, &T)), (None, None), "a light bump");
+        }
+        assert_eq!(b.take(Blow::Landing { sink: 1.1 }, &T), None, "an ordinary hard landing");
+        assert_eq!((b.condition(), b.heat(), b.passes(&T)), (1.0, 0.0, 1.0));
+    }
+
+    #[test]
+    fn the_same_hit_does_the_same_damage_and_a_bounce_is_one_hit() {
+        let (mut a, mut b) = (JunctionDamage::default(), JunctionDamage::default());
+        assert_eq!(a.take(Blow::Case { mass: BOLTS, speed: 5.0 }, &T), Some(BoxEvent::Damaged));
+        assert_eq!(b.take(Blow::Case { mass: BOLTS, speed: 5.0 }, &T), Some(BoxEvent::Damaged));
+        assert_eq!(b.take(Blow::Case { mass: BOLTS, speed: 5.0 }, &T), None);
+        assert_eq!(a, b);
+        assert!(a.passes(&T) > 0.35 && a.passes(&T) < 0.9);
+    }
+
+    #[test]
+    fn one_hard_hit_burns_after_20_to_40_s_at_full_load_and_gentle_flying_buys_time() {
+        let hurt = |hit: &dyn Fn(&mut JunctionDamage) -> Option<BoxEvent>| {
+            let mut b = JunctionDamage::default();
+            assert_eq!(hit(&mut b), Some(BoxEvent::Damaged));
+            b
+        };
+        let hits: [(&str, &dyn Fn(&mut JunctionDamage) -> Option<BoxEvent>); 5] = [
+            ("bolts at 2.9 m/s", &|b| b.take(Blow::Case { mass: BOLTS, speed: 2.9 }, &T)),
+            ("bolts at 4.5 m/s", &|b| b.take(Blow::Case { mass: BOLTS, speed: 4.5 }, &T)),
+            ("bolts at 5.6 m/s", &|b| b.take(Blow::Case { mass: BOLTS, speed: 5.6 }, &T)),
+            ("instrument at 5.6 m/s", &|b| b.take(Blow::Case { mass: INSTRUMENT, speed: 5.6 }, &T)),
+            ("a drop at 12.7 m/s", &|b| b.take(Blow::Landing { sink: 12.7 }, &T)),
+        ];
+        for (what, hit) in hits {
+            let s = time_to(&mut hurt(hit), BoxEvent::Ignite, 1.0, 120.0).unwrap();
+            println!("{what}: fire after {s:.0} s at full load");
+            assert!((20.0..=42.0).contains(&s), "{what}: {s:.0} s");
+            assert!(time_to(&mut hurt(hit), BoxEvent::Ignite, 0.3, 200.0).is_none(), "{what}: gentle flying buys time");
+        }
+    }
+
+    #[test]
+    fn the_soot_outlasts_the_repair() {
+        let mut b = JunctionDamage::default();
+        b.take(Blow::Case { mass: BOLTS, speed: 5.6 }, &T);
+        assert!(!b.burnt());
+        time_to(&mut b, BoxEvent::Ignite, 1.0, 60.0).unwrap();
+        b.repair(1.0);
+        assert_eq!(time_to(&mut b, BoxEvent::Ignite, 1.0, 600.0), None);
+        assert!(b.burnt() && b.heat() == 0.0 && b.condition() == 1.0);
+    }
+
+    #[test]
+    fn switching_off_cools_it_and_a_repair_ends_it() {
+        let mut b = JunctionDamage::default();
+        b.take(Blow::Case { mass: BOLTS, speed: 5.6 }, &T);
+        time_to(&mut b, BoxEvent::Smoking, 1.0, 60.0).unwrap();
+        assert_eq!(time_to(&mut b, BoxEvent::Ignite, 0.0, 60.0), None);
+        assert_eq!(b.heat(), 0.0);
+        b.repair(1.0);
+        assert_eq!(time_to(&mut b, BoxEvent::Ignite, 1.0, 600.0), None);
+        assert_eq!(b.passes(&T), 1.0);
+    }
+}

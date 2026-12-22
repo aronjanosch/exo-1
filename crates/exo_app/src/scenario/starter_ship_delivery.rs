@@ -575,6 +575,9 @@ pub(super) fn fly(name: &'static str, dest: Dest) -> Step {
                 let (on_t, off_t) = if dist < 8.0 { (0.3, 0.1) } else { (0.8, 0.3) };
                 let f_dir = p.axes[0].step(df, on_t, off_t, 0.4, t);
                 let r_dir = p.axes[1].step(dr, on_t, off_t, 0.1, t);
+                // With a foot down the pilot leaves the place as it is: a key held against the feet
+                // is past the spool delay, and full thrust slid the ship up to 10 m off the spot (#397).
+                let (f_dir, r_dir) = if p.touch_v.is_some() { (0, 0) } else { (f_dir, r_dir) };
                 on[0] = f_dir > 0;
                 on[1] = f_dir < 0;
                 on[3] = r_dir > 0;

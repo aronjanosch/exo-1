@@ -575,7 +575,7 @@ pub fn health_segments(l: &VitalLine) -> HealthSegments {
 
 /// The lines to show now, top to bottom: the burn while it burns or builds up, radiation only
 /// above zero (warn above 0, bad above half), oxygen only while it is set (it drops), and health
-/// always. The health's bar ends at its reduced maximum (`cap`).
+/// only while it would not read a full 100 %. The health's bar ends at its reduced maximum (`cap`).
 pub fn vital_lines(v: &VitalsIn, look: &VitalsLook) -> Vec<VitalLine> {
     let share = |x: f64| if x.is_finite() { x.clamp(0.0, 1.0) } else { 0.0 };
     let tone = |x: f64| {
@@ -602,7 +602,10 @@ pub fn vital_lines(v: &VitalsIn, look: &VitalsLook) -> Vec<VitalLine> {
         out.push(VitalLine { kind: VitalKind::Oxygen, frac: share(o), tone: tone(share(o)), cap: 1.0, level: 0, on_fire: false, sick: false, costs });
     }
     let h = share(v.health);
-    out.push(VitalLine { kind: VitalKind::Health, frac: h, tone: tone(h), cap: share(v.max_share), level: 0, on_fire: false, sick: false, costs });
+    let cap = share(v.max_share);
+    if h.min(cap) < 0.995 {
+        out.push(VitalLine { kind: VitalKind::Health, frac: h, tone: tone(h), cap, level: 0, on_fire: false, sick: false, costs });
+    }
     out
 }
 

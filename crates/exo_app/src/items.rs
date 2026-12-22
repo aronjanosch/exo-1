@@ -1096,17 +1096,15 @@ fn draw_bar(
     let drag = ui.drag_from.filter(|f| open && *moved && controls.pointer.is_some() && view.slot(*f).is_some());
     // With a container open the window draws the places under a drag (accept or refuse).
     let drop_on = drag.and(hover).filter(|h| Some(*h) != drag).filter(|_| container.rack.is_none());
-    let contrast_of = |sel: bool| -> f64 {
-        if open {
-            1.0
-        } else if carrying > 0 {
-            b.carry_contrast
-        } else if sel {
-            1.0
-        } else {
-            hud.contrast
-        }
+    let contrast = if open {
+        1.0
+    } else if carrying > 0 {
+        b.carry_contrast * hud.contrast
+    } else {
+        hud.contrast
     };
+    // Faded out it is gone, not only clear: the text shadows have a colour of their own.
+    let bar = if contrast > 0.0 { Display::Flex } else { Display::None };
     let dashed_closed = carrying > 0 && !open;
     let selected = view.selected;
     let accent = |a: f64| col_a(k.accent, a);
@@ -1134,6 +1132,7 @@ fn draw_bar(
                 let lift = if i == selected && !open { b.lift as f32 } else { 0.0 };
                 let border = if i == selected && open { sl.border_selected } else { sl.border } as f32;
                 edit(&mut n, |n| {
+                    n.display = bar;
                     n.left = Val::Px(at.x);
                     n.top = Val::Px(at.y - lift);
                     n.width = Val::Px(edge);
@@ -1176,6 +1175,7 @@ fn draw_bar(
             BarPart::Row => {
                 let width = last.x + size - first.x;
                 edit(&mut n, |n| {
+                    n.display = bar;
                     n.left = Val::Px(first.x);
                     n.top = Val::Px(row_top);
                     n.width = Val::Px(width);
@@ -1198,17 +1198,16 @@ fn draw_bar(
 
     for (part, mut border) in &mut borders {
         if let BarPart::Slot(i) = *part {
-            let c = contrast_of(i == selected);
             let want = if drag == Some(i) || dashed_closed {
                 Color::NONE
             } else if open && hover == Some(i) {
                 accent(1.0)
             } else if i == selected {
-                col(k.fg_title)
+                col_a(k.fg_title, contrast)
             } else if stack_of(i).is_some() {
-                soft(b.filled_border * c)
+                soft(b.filled_border * contrast)
             } else {
-                soft(b.empty_border * c)
+                soft(b.empty_border * contrast)
             };
             set_border(&mut border, want);
         }
@@ -1216,25 +1215,25 @@ fn draw_bar(
     for (part, mut bg) in &mut fills {
         if let BarPart::Condition(i) = *part {
             let tone = stack_of(i).and_then(|st| st.item.condition).map_or(display_core::Tone::Normal, condition_tone);
-            set_bg(&mut bg, match tone {
-                display_core::Tone::Warn => col(k.warn),
-                display_core::Tone::Bad => col(k.bad),
-                _ => col(k.accent),
-            });
+            let tone = match tone {
+                display_core::Tone::Warn => k.warn,
+                display_core::Tone::Bad => k.bad,
+                _ => k.accent,
+            };
+            set_bg(&mut bg, col_a(tone, contrast));
         } else if let BarPart::Slot(i) = *part {
-            let c = contrast_of(i == selected);
             let want = if drag == Some(i) {
                 ink(b.empty_bg)
             } else if dashed_closed {
-                ink(b.carry_bg * c)
+                ink(b.carry_bg * contrast)
             } else if open && hover == Some(i) {
                 accent(b.hover_bg)
             } else if i == selected {
-                col_a(k.fg_title, b.selected_bg)
+                col_a(k.fg_title, b.selected_bg * contrast)
             } else if stack_of(i).is_some() {
-                ink(b.filled_bg * c)
+                ink(b.filled_bg * contrast)
             } else {
-                ink(b.empty_bg * c)
+                ink(b.empty_bg * contrast)
             };
             set_bg(&mut bg, want);
         }
@@ -1242,7 +1241,7 @@ fn draw_bar(
     for (part, mut shadow) in &mut shadows {
         if let BarPart::Slot(i) = *part {
             let want = if i == selected && !open && !dashed_closed {
-                vec![ShadowStyle { color: dark(0.55), x_offset: Val::Px(0.0), y_offset: Val::Px(4.0), spread_radius: Val::Px(0.0), blur_radius: Val::Px(10.0) }]
+                vec![ShadowStyle { color: dark(0.55 * contrast), x_offset: Val::Px(0.0), y_offset: Val::Px(4.0), spread_radius: Val::Px(0.0), blur_radius: Val::Px(10.0) }]
             } else {
                 Vec::new()
             };
@@ -1254,7 +1253,7 @@ fn draw_bar(
     set_dashes(ORIGIN_DASHES, drag.is_some(), soft(b.origin_alpha), &mut frames, &mut dashes);
     set_dashes(DROP_DASHES, drop_on.is_some(), accent(1.0), &mut frames, &mut dashes);
     for i in 0..item_core::BAR_SLOTS {
-        set_dashes(i as u32, dashed_closed, soft(b.carry_border * contrast_of(i == selected)), &mut frames, &mut dashes);
+        set_dashes(i as u32, dashed_closed, soft(b.carry_border * contrast), &mut frames, &mut dashes);
     }
 
     let held_name = &hud.held_name;
@@ -1277,26 +1276,25 @@ fn draw_bar(
     for (part, mut t, mut tc, mut f) in &mut texts {
         match *part {
             BarPart::Key(i) => {
-                let c = contrast_of(i == selected);
                 set_font(&mut f, &fonts.mono, sl.num_size);
-                set_text_colour(&mut tc, if i == selected { col_a(k.fg_title, c) } else { soft(sl.num_alpha * c) });
+                set_text_colour(&mut tc, if i == selected { col_a(k.fg_title, contrast) } else { soft(sl.num_alpha * contrast) });
             }
             BarPart::Code(i) => {
                 let hidden = drag == Some(i);
                 set_text(&mut t, &code_of(i));
                 set_font(&mut f, &fonts.bold, sl.code_size);
-                set_text_colour(&mut tc, col_a(k.fg_title, if hidden { 0.0 } else { contrast_of(i == selected) }));
+                set_text_colour(&mut tc, col_a(k.fg_title, if hidden { 0.0 } else { contrast }));
             }
             BarPart::Count(i) => {
                 set_text(&mut t, &count_of(i));
                 set_font(&mut f, &fonts.mono, sl.tag_size);
-                set_text_colour(&mut tc, col_a(k.fg_1, if drag == Some(i) { 0.0 } else { contrast_of(i == selected) }));
+                set_text_colour(&mut tc, col_a(k.fg_1, if drag == Some(i) { 0.0 } else { contrast }));
             }
             BarPart::Hands(i) => {
                 let two = stack_of(i).and_then(|st| items.defs.of(st)).is_some_and(|d| d.hands == 2);
                 set_text(&mut t, if two { "2H" } else { "" });
                 set_font(&mut f, &fonts.mono, sl.tag_size);
-                set_text_colour(&mut tc, soft(0.85 * if drag == Some(i) { 0.0 } else { contrast_of(i == selected) }));
+                set_text_colour(&mut tc, soft(0.85 * if drag == Some(i) { 0.0 } else { contrast }));
             }
             BarPart::Name => {
                 set_text(&mut t, &shown.to_uppercase());

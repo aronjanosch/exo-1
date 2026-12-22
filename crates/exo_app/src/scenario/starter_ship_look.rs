@@ -35,6 +35,30 @@ fn stand_at(name: &'static str, at: impl Fn(&World) -> DVec3 + Send + Sync + 'st
     })
 }
 
+/// #399: the quiet HUD on foot, pictures only: nothing in the hold, the slots after a slot key, health
+/// once it is below full, and the compass outside.
+pub(super) fn quiet_hud_steps(s: &mut Vec<Step>, shot_step: &dyn Fn(&'static str) -> Step) {
+    s.push(settle());
+    s.push(stand_at("hold", |w| anchor(w, "cargo_bay"), |w| anchor(w, "stair_top"), true));
+    s.push(wait(4.0));
+    s.push(shot_step("hold-calm"));
+    s.push(wait(0.3));
+    s.push(Box::new(|w, _| {
+        tap(w, KeyCode::Digit2);
+        true
+    }));
+    s.push(wait(0.3));
+    s.push(shot_step("hold-slot-key"));
+    s.push(wait(4.0));
+    s.push(stand_at("outside", |w| {
+        let h = w.resource::<crate::starter_ship::StarterShip>().geo.anchor("ramp_hinge");
+        h.at + h.forward * (h.size.y + 2.5) - DVec3::Y * h.at.y
+    }, |w| anchor(w, "cargo_bay") + DVec3::Y * 1.5, false));
+    s.push(wait(4.0));
+    s.push(shot_step("outside-calm"));
+    s.push(wait(0.3));
+}
+
 /// One spot in both lights: the planet's ambient light (share 0), then the cabin's own (share 1).
 fn light_pair(s: &mut Vec<Step>, shot_step: &dyn Fn(&'static str) -> Step, at: &'static str, look: &'static str, tags: [&'static str; 2]) {
     s.push(stand_at(at, move |w| anchor(w, at), move |w| anchor(w, look), true));

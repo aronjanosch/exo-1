@@ -65,10 +65,10 @@ pub(super) fn reload_steps(s: &mut Vec<Step>, out_dir: &std::path::Path) {
         (rate == 12.0 && w.resource::<crate::hot_reload::HotReload>().last_error.is_none()).then(|| format!("angular decay {rate} again"))
     }));
     let model_file = dir.join("ship/kackfass_1/type.json");
-    let renamed = crate::tuning::SHIP_MODEL.replace("Kackfass-1", "Kackfass-1 Test");
+    let renamed = crate::tuning::SHIP_MODEL.replace("Rustbucket", "Rustbucket Test");
     s.push(edit("reload: ship model name", model_file.clone(), renamed, |w| {
         let name = with_ship(w, |s| s.model.name.clone());
-        (name == "Kackfass-1 Test").then(|| format!("ship name: {name}"))
+        (name == "Rustbucket Test").then(|| format!("ship name: {name}"))
     }));
     let body_file = dir.join("ship/kackfass_1/sc_ship.json");
     let heavier = crate::tuning::SC[0].replace("\"mass\": 2000.0", "\"mass\": 3500.0");
@@ -85,6 +85,6 @@ pub(super) fn reload_steps(s: &mut Vec<Step>, out_dir: &std::path::Path) {
     }));
     s.push(edit("reload: ship name restored", model_file, crate::tuning::SHIP_MODEL.to_string(), |w| {
         let name = with_ship(w, |s| s.model.name.clone());
-        (name == "Kackfass-1").then(|| name)
+        (name == "Rustbucket").then(|| name)
     }));
 }

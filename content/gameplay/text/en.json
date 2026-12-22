@@ -409,7 +409,7 @@
   ],
   "track.standing_plot_shed.name": "Plot Shed standing",
   "job.kackfass_relay.title": "RIDGE RELAY FREIGHT",
-  "job.kackfass_relay.brief": "Both cases on the apron go to the relay on the ridge, in the Kackfass. The instrument pays by its condition: strap it down or fly like a feather.",
+  "job.kackfass_relay.brief": "Both cases on the apron go to the relay on the ridge. The instrument pays by its condition: strap it down or fly like a feather.",
   "giver.plot_shed.name": "Plot Shed",
   "giver.plot_shed.greet.first": [
     "Welcome. The cases have been expecting someone with a ship this big.",

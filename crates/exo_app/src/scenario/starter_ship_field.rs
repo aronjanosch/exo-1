@@ -193,7 +193,7 @@ struct Field {
     rows: Vec<Row>,
 }
 
-/// Direct: level, at rest, same place and heading, new flight state. `height` above the take-off
+/// Direct: level, at rest, same place and heading, new flight state, junction box whole. `height` above the take-off
 /// spot; None: standing on it.
 fn place_ship(w: &mut World, height: Option<f64>) {
     let (pos, rot) = w.resource::<Field>().ground.unwrap();
@@ -205,6 +205,8 @@ fn place_ship(w: &mut World, height: Option<f64>) {
         s.sc.drive.boost.charge = 1.0;
         s.ground = GroundRules::new(ground);
     });
+    // A case that hit junction box 1 before would leave this manoeuvre a weaker ship.
+    w.insert_resource(crate::starter_ship::junction_box::JunctionBox::default());
 }
 
 /// Direct: a loose case back to its start pose; every case with full condition and a new meter.

@@ -2,8 +2,8 @@
 
 The hull (#366, hull_layout.py) owns the structure: floors, walls, glass, ribs, stair, sill. This file
 adds what makes the old freighter readable on foot: the mess (table, benches, the coffee machine),
-signs and arrows at the route's decisions, the scenic reactor casing and paired pipe runs in the
-service space, a wide hazard band at the ramp, repair panels, lamp fixtures, emissive edge strips,
+signs and arrows at the route's decisions, paired pipe runs, the power cables from the reactor
+through junction box JB-1 to the engines, the fire extinguisher, a wide hazard band at the ramp, repair panels, lamp fixtures, emissive edge strips,
 the local lights and the furniture colliders.
 
 Same frame and helpers as hull_layout (x starboard, y up, z aft, origin on the support plane);
@@ -126,6 +126,8 @@ def build():
     coffee_machine()
     cargo_bay()
     service_space()
+    power()
+    extinguisher()
     main_deck()
     signs()
     lights()
@@ -225,22 +227,14 @@ def cargo_bay():
             prism(f'ramp_band_stripe_{k}', [(px, pz) for px, pz in clipped], 'y', LOWER + LIFT, LOWER + 2 * LIFT, 'stripe')
         x += 0.6
         k += 1
-    # Crate stack in the port fwd corner (under the gallery edge): old freight that never left.
-    stack = [((-W + 0.05, LOWER, 4.15), (-W + 1.15, LOWER + 1.1, 5.25), 'crate'),
-             ((-W + 1.2, LOWER, 4.2), (-W + 2.0, LOWER + 0.8, 5.0), 'repair'),
-             ((-W + 0.15, LOWER + 1.1, 4.25), (-W + 0.95, LOWER + 1.7, 5.05), 'repair')]
+    # Crate stack in the port aft corner: old freight that never left. Clear of JB-1 and the rail spots.
+    stack = [((-W + 0.05, LOWER, 12.35), (-W + 1.15, LOWER + 1.1, 13.45), 'crate'),
+             ((-W + 0.10, LOWER + 1.1, 12.55), (-W + 0.90, LOWER + 1.9, 13.35), 'repair'),
+             ((-W + 0.08, LOWER, 13.47), (-W + 0.68, LOWER + 0.6, 13.80), 'repair')]
     for i, (lo, hi, m) in enumerate(stack):
         box(f'bay_crate_{i}', lo, hi, m, collide=True)
         # pale corner bands
         box(f'bay_crate_{i}_band', (lo[0] - 0.01, hi[1] - 0.12, lo[2] - 0.01), (hi[0] + 0.01, hi[1] - 0.04, hi[2] + 0.01), 'rib')
-    # Cargo net on the port wall aft of the clamp zone: thin dark grid.
-    nx = -W + 0.03
-    for i in range(6):
-        y = LOWER + 0.3 + i * 0.35
-        box(f'bay_net_h_{i}', (-W + 0.005, y, 12.2), (nx, y + 0.03, 13.8), 'strap')
-    for i in range(5):
-        z = 12.22 + i * 0.38
-        box(f'bay_net_v_{i}', (-W + 0.005, LOWER + 0.25, z), (nx + 0.005, LOWER + 2.15, z + 0.03), 'strap')
     # Tie-down rails on the floor along both sides (flat, lifted), the clamp sits between them.
     for s in (-1, 1):
         x = s * (W - 0.6)
@@ -248,9 +242,6 @@ def cargo_bay():
     # Repair panels on the bay walls (mismatched teal, one darker).
     box('bay_patch_p', (-W + 0.005, LOWER + 2.6, 6.6), (-W + 0.025, LOWER + 4.1, 7.8), 'repair')
     box('bay_patch_s', (W - 0.025, LOWER + 3.9, 11.0), (W - 0.005, LOWER + 5.1, 12.8), 'repair_dark')
-    # Fire extinguisher station by the ramp control (starboard aft): red bottle on a bracket.
-    box('bay_ext_bracket', (W - 0.08, LOWER + 0.7, 12.2), (W - 0.005, LOWER + 1.3, 12.5), 'dark')
-    prism('bay_extinguisher', ngon(W - 0.2, 12.35, 0.1, 8), 'y', LOWER + 0.55, LOWER + 1.25, 'alarm')
 
 
 def clip_poly_x(pts, lo, hi):
@@ -275,32 +266,107 @@ def clip_poly_x(pts, lo, hi):
     return p
 
 
+def strut(name, a, b, r, mat, n=4):
+    """A bar of radius r between any two points (square section for n=4)."""
+    d = [b[i] - a[i] for i in range(3)]
+    L = math.sqrt(sum(v * v for v in d))
+    u = [v / L for v in d]
+    ref = (0.0, 1.0, 0.0) if abs(u[1]) < 0.9 else (1.0, 0.0, 0.0)
+    p = (u[1] * ref[2] - u[2] * ref[1], u[2] * ref[0] - u[0] * ref[2], u[0] * ref[1] - u[1] * ref[0])
+    pl = math.sqrt(sum(v * v for v in p))
+    p = [v / pl for v in p]
+    q = (u[1] * p[2] - u[2] * p[1], u[2] * p[0] - u[0] * p[2], u[0] * p[1] - u[1] * p[0])
+    ring = [(math.cos(2 * math.pi * (i + 0.5) / n), math.sin(2 * math.pi * (i + 0.5) / n)) for i in range(n)]
+    verts = [tuple(e[i] + r * (c * p[i] + s * q[i]) for i in range(3)) for e in (a, b) for c, s in ring]
+    faces = [(i, (i + 1) % n, (i + 1) % n + n, i + n) for i in range(n)] + [tuple(reversed(range(n))), tuple(range(n, 2 * n))]
+    mesh(name, verts, faces, mat)
+
+
+def cable(name, pts, r=0.075, clamp_every=1.3):
+    """A power cable along the points, a knuckle at every bend and pale clamps along the runs."""
+    for i, (a, b) in enumerate(zip(pts, pts[1:])):
+        strut(f'{name}_{i}', a, b, r, 'power', n=8)
+        d = [b[k] - a[k] for k in range(3)]
+        L = math.sqrt(sum(v * v for v in d))
+        u = [v / L for v in d]
+        count = int(L / clamp_every) + (1 if L > 0.45 else 0)
+        for j in range(count):
+            t = L * (j + 0.5) / count
+            c = [a[k] + u[k] * t for k in range(3)]
+            strut(f'{name}_{i}_clamp_{j}', [c[k] - u[k] * 0.04 for k in range(3)], [c[k] + u[k] * 0.04 for k in range(3)], r + 0.022, 'rib', n=8)
+    for i, p in enumerate(pts[1:-1]):
+        box(f'{name}_knee_{i}', tuple(v - r - 0.012 for v in p), tuple(v + r + 0.012 for v in p), 'power')
+
+
+def power():
+    """The power you can follow with your eyes: one colour, from the reactor's port gland up to the
+    lower ceiling, aft through the bulkhead, down into JB-1, and from there along the port wall to the
+    two engine glands at the stern."""
+    W = HW
+    up = LC - 0.16              # under the lower ceiling and its ribs
+    bulk = H.BULK
+    x_gland = H.REACTOR_AT[0] - H.REACTOR_R - 0.07
+    gland = H.polar(H.GLAND_R, H.GLAND_DEG, H.GLAND_Y)
+    y0, z0 = gland[1], gland[2]
+    jx = H.JB_AT[0]
+    top = LOWER + 1.35          # JB-1's top
+    cable('power_feed', [gland, (x_gland, y0, z0), (x_gland, up, z0), (jx, up, z0),
+                         (jx, up, bulk + 0.22), (jx, top - 0.02, bulk + 0.22)], r=0.085)
+    # Bulkhead gland, both faces.
+    for s in (-1, 1):
+        lo, hi = sorted((bulk + s * 0.1, bulk + s * 0.15))
+        box(f'power_gland_{s:+d}', (jx - 0.17, up - 0.17, lo), (jx + 0.17, up + 0.17, hi), 'dark')
+    # Out of JB-1's top to the port wall and aft; one run ends at the port engine, one climbs over the
+    # stern opening to the starboard engine.
+    wx = -W + 0.13
+    end = H.STERN - 0.14
+    over = H.OPEN_TOP + 0.33
+    for k, (dy, dz) in enumerate(((0.0, 0.0), (0.24, 0.16))):
+        y = LOWER + 2.20 + dy
+        start = [(jx - 0.20 - 0.14 * k, top - 0.02, bulk + 0.14 + dz), (jx - 0.20 - 0.14 * k, y, bulk + 0.14 + dz), (wx, y, bulk + 0.14 + dz)]
+        if k == 0:
+            cable('power_port', start + [(wx, y, end), (-3.0, y, end), (-3.0, y, H.STERN - 0.02)], r=0.065, clamp_every=1.6)
+        else:
+            cable('power_stbd', start + [(wx, y, end - 0.3), (wx, over, end - 0.3), (2.6, over, end - 0.3), (2.6, over - 0.55, end - 0.3),
+                                         (2.6, over - 0.55, H.STERN - 0.02)], r=0.065, clamp_every=1.6)
+    for tag, x, y in (('port', -3.0, LOWER + 2.20), ('stbd', 2.6, over - 0.55)):
+        box(f'engine_gland_{tag}', (x - 0.2, y - 0.2, H.STERN - 0.09), (x + 0.2, y + 0.2, H.STERN - 0.005), 'dark')
+        # Port: above its gland, the crate stack hides anything lower.
+        sign(f'sign_engines_{tag}', 'ENGINES', (x, y + (0.42 if tag == 'port' else -0.42), H.STERN - 0.012), (0, 0, -1), h=0.13, plate=(0.86, 0.24), plate_mat='stripe', mat='stripe_dark')
+
+
+def extinguisher():
+    """A fat red bottle on a bracket beside the service door, on the under-stair block's port face."""
+    x, y, z = H.EXT_AT
+    face = H.STAIR_X[0] - 0.1
+    prism('ext_bottle', ngon(x, z, 0.09, 10), 'y', y + 0.68, y + 1.28, 'alarm')
+    prism('ext_shoulder', ngon(x, z, 0.055, 8), 'y', y + 1.28, y + 1.35, 'alarm')
+    prism('ext_valve', ngon(x, z, 0.03, 6), 'y', y + 1.35, y + 1.43, 'dark')
+    box('ext_handle', (x - 0.075, y + 1.41, z - 0.025), (x + 0.04, y + 1.445, z + 0.025), 'dark')
+    box('ext_bracket', (face - 0.045, y + 0.75, z - 0.12), (face - 0.005, y + 1.20, z + 0.12), 'dark')
+    prism('ext_band', ngon(x, z, 0.0905, 10), 'y', y + 0.92, y + 1.00, 'rib')
+    box('ext_foot', (x - 0.07, y + 0.64, z - 0.09), (face - 0.005, y + 0.675, z + 0.09), 'dark')
+    sign('sign_fire', 'FIRE', (face - 0.012, y + 1.72, z), (-1, 0, 0), h=0.13, plate=(0.42, 0.26), plate_mat='alarm', mat='sign_ink')
+
+
 def service_space():
-    """Lower deck forward of the bulkhead: a dead reactor casing (scenic, labelled), paired pipe runs
-    along both walls into the casing, a workbench and lockers. Nothing here pretends to be a live readout."""
+    """Lower deck forward of the bulkhead around the reactor (its own model): pipe runs along both
+    walls, a workbench and lockers."""
     W = HW
     zf = H.LOWER_FWD           # fwd wall inner face, -2.0
-    cz, r = -1.18, 0.85        # casing centre z, radius: the front stays 0.45 m clear of reactor_service
-    prism('reactor_casing', ngon(0.0, cz, r, 8), 'y', LOWER, LC - 0.35, 'dark')
-    for i, y in enumerate((LOWER + 0.25, LOWER + 1.35, LC - 0.55)):
-        prism(f'reactor_collar_{i}', ngon(0.0, cz, r + 0.06, 8), 'y', y, y + 0.14, 'rib')
-    # Hazard band (the casing is not a control: stripes and a stencil, no lights).
-    prism('reactor_band', ngon(0.0, cz, r + 0.02, 8), 'y', LOWER + 0.75, LOWER + 0.95, 'stripe')
-    prism('reactor_cap', ngon(0.0, cz, r * 0.6, 8), 'y', LC - 0.35, LC - 0.05, 'metal')
-    # The casing's collider: a box that fits inside the octagon's corners plus its collars.
-    PARTS.append(dict(name='reactor_casing', collide=True, collider_only=True, mat=None,
-                      centre=(0.0, (LOWER + LC) / 2, (zf + 0.02 + cz + r + 0.06) / 2), size=(2 * r + 0.12, LC - LOWER, cz + r + 0.06 - zf - 0.02), rot=H.IDQ))
-    # Paired pipe runs along both walls (one live blue coolant colour, one pale dead line), into the cap.
+    # Paired pipe runs along both walls (one live blue coolant colour, one pale dead line).
     for s in (-1, 1):
         for j, (dx, y, m) in enumerate(((0.16, LC - 0.32, 'pipe'), (0.38, LC - 0.32, 'rib'))):
             x = s * (W - dx)
             pipe(f'svc_pipe_{s:+d}_{j}', (x, y, zf + 0.02), (x, y, 3.88), 0.09, m, n=8)
-            # Over to the casing cap along the ceiling at the casing's z.
-            pipe(f'svc_pipe_{s:+d}_{j}_cross', (x - s * 0.1, y - 0.2, cz + (j - 0.5) * 0.3), (s * 0.45, y - 0.2, cz + (j - 0.5) * 0.3), 0.07, m)
-            pipe(f'svc_pipe_{s:+d}_{j}_drop', (x, y - 0.27, cz + (j - 0.5) * 0.3), (x, y, cz + (j - 0.5) * 0.3), 0.07, m)
         for z in (-1.6, 0.4, 2.4):
             box(f'svc_bracket_{s:+d}_{z:+.1f}', (min(s * W, s * (W - 0.5)), LC - 0.45, z - 0.04), (max(s * W, s * (W - 0.5)), LC - 0.42, z + 0.04), 'dark')
             box(f'svc_hanger_{s:+d}_{z:+.1f}', (min(s * (W - 0.03), s * (W - 0.06)), LC - 0.44, z - 0.03), (max(s * (W - 0.03), s * (W - 0.06)), LC, z + 0.03), 'dark')
+    # A glowing seam under the shaft's edge, so the opening reads from below as well.
+    edge = H.octagon(-0.06)
+    for i in range(8):
+        a, b = edge[i], edge[(i + 1) % 8]
+        strut(f'shaft_glow_{i}', (a[0], LC - 0.045, a[1]), (b[0], LC - 0.045, b[1]), 0.02 + 0.002 * (i % 2), 'glow_edge')
     # Workbench (starboard, behind the door's swing zone) with a pegboard above.
     wb = (2.8, 1.4, 3.3)       # x0, z0, z1
     box('svc_bench_top', (wb[0], LOWER + 0.85, wb[1]), (W - 0.01, LOWER + 0.92, wb[2]), 'rib')
@@ -310,8 +376,8 @@ def service_space():
     box('svc_pegboard', (W - 0.025, LOWER + 1.2, wb[1] + 0.1), (W - 0.005, LOWER + 2.1, wb[2] - 0.1), 'repair')
     for i, z in enumerate((1.7, 2.05, 2.5, 2.9)):
         box(f'svc_tool_{i}', (W - 0.06, LOWER + 1.35 + 0.1 * (i % 2), z), (W - 0.025, LOWER + 1.85, z + 0.08), 'dark')
-    # Lockers (port), two tall dark boxes with pale handles.
-    for i, z0 in enumerate((1.0, 1.7)):
+    # Lockers (port, forward of the start stand so the aisle past it stays open).
+    for i, z0 in enumerate((-1.9, -1.2)):
         box(f'svc_locker_{i}', (-W + 0.01, LOWER, z0), (-W + 0.55, LOWER + 2.0, z0 + 0.65), 'metal', collide=True)
         box(f'svc_locker_{i}_handle', (-W + 0.55, LOWER + 1.0, z0 + 0.48), (-W + 0.58, LOWER + 1.25, z0 + 0.55), 'rib')
     # A dead gauge panel on the fwd wall: dark glass, no needles lit ("SERVICE" stencil next to it).
@@ -360,8 +426,9 @@ def signs():
     sign('floor_mind_ramp', 'MIND THE RAMP', (0.0, LOWER + 2 * LIFT, H.STERN - 1.25), (0, 1, 0), t=(0, 0, 1), h=0.26, plate=None, mat='stripe')
     # Gallery rail, aft face, seen from the ramp and the whole bay: the way up.
     sign('sign_bridge_up', 'BRIDGE  MESS', (-1.3, MAIN + 0.62, H.MAIN_AFT + 0.015), (0, 0, 1), h=0.2, plate=(2.6, 0.42), arrow='up')
-    # Bulkhead beside the service door (port of it), cargo-bay side: the engine.
-    sign('sign_engine_bay', 'ENGINE', (-2.2, LOWER + 1.75, H.BULK + 0.115), (0, 0, 1), h=0.2, plate=(1.7, 0.42), arrow='right')
+    # Bulkhead between JB-1 and the service door, cargo-bay side: what is in there, and the box's name.
+    sign('sign_engine_bay', 'ENGINE', (-1.9, LOWER + 1.85, H.BULK + 0.115), (0, 0, 1), h=0.17, plate=(1.15, 0.36), arrow='right')
+    sign('sign_jb', 'JB-1', (-1.68, LOWER + 1.30, H.BULK + 0.115), (0, 0, 1), h=0.15, plate=(0.66, 0.3), arrow='left', plate_mat='stripe', mat='stripe_dark')
     # Hanging sign over the stair head on the main deck, both faces.
     sign('sign_hang_down', 'CARGO  ENGINE', (2.35, CEIL - 0.48, H.MAIN_AFT - 1.6 - 0.02), (0, 0, -1), h=0.17, plate=(2.3, 0.4), arrow='down')
     sign('sign_hang_up', 'BRIDGE', (2.35, CEIL - 0.48, H.MAIN_AFT - 1.6 + 0.02), (0, 0, 1), h=0.17, plate=(2.3, 0.4), arrow='up')
@@ -372,11 +439,6 @@ def signs():
     box('sign_mess_rod', (-W + 0.235, CEIL - 0.31, -3.22), (-W + 0.265, CEIL - 0.08, -3.18), 'dark')
     # Over the bridge portal (aft face of the bulkhead, above the frame).
     sign('sign_bridge', 'BRIDGE', (0.0, H.MAIN + H.PORTAL_H + 0.27, H.BRIDGE_AFT + 0.075), (0, 0, 1), h=0.15, plate=(1.2, 0.24))
-    # Reactor casing stencil, on the casing's aft face (an octagon side faces +z at phase 22.5).
-    cz, r = -1.18, 0.85
-    apothem = r * math.cos(math.radians(22.5))
-    sign('sign_reactor', 'SERVICE ONLY', (0.0, LOWER + 1.85, cz + apothem + 0.012), (0, 0, 1), h=0.11, plate=(0.62, 0.2), plate_mat='stripe', mat='stripe_dark')
-    sign('sign_reactor_cold', 'COLD', (0.0, LOWER + 0.5, cz + apothem + 0.012), (0, 0, 1), h=0.12, plate=None, mat='rib')
     sign('sign_service_panel', 'SERVICE', (1.9, LOWER + 2.05, H.LOWER_FWD + 0.035), (0, 0, 1), h=0.11, plate=None, mat='rib')
     # Coffee machine face: the label it deserves.
     sign('sign_coffee', 'COFFEE', (H.MESS_X + 1.05 + 0.035, MAIN + 1.45, -3.0), (1, 0, 0), h=0.1, plate=None, mat='sign_ink')
@@ -395,8 +457,8 @@ def lights():
         ('bay_fwd', (0.0, hang, 7.0), 'warm', 450_000.0, 6.2, False),
         ('bay_aft', (0.0, hang, 11.6), 'warm', 450_000.0, 6.2, True),
         ('bay_door', (0.0, LC - 0.2, 4.4), 'warm', 90_000.0, 3.5, False),
-        ('service', (0.0, LC - 0.25, 1.4), 'warm', 220_000.0, 3.5, False),
-        ('deck_aft', (0.0, hang, 1.0), 'warm', 280_000.0, 5.0, False),
+        ('service', (0.0, LC - 0.25, 2.45), 'warm', 220_000.0, 3.5, False),     # aft of the reactor
+        ('deck_aft', (0.0, hang, 3.0), 'warm', 280_000.0, 5.0, False),           # aft of the shaft
         ('deck_fwd', (0.0, hang, -5.0), 'warm', 280_000.0, 5.0, False),
         ('mess', (-5.3, hang, -6.0), 'warm', 200_000.0, 4.5, False),
         ('bridge', (0.0, hang, -10.8), 'cool', 300_000.0, 5.5, False),
@@ -413,23 +475,36 @@ def lights():
 # ---------------------------------------------------------------- checks (pure python)
 
 def walkways():
-    """Route segments (deck y, (x, z) a, b): 1.2 m wide lanes the dressing must keep clear (0.6 m half
-    width), y band from the deck to 2.1 m above it."""
+    """Route segments (name, deck y, (x, z) a, b, half width): lanes the dressing and the machines
+    must keep clear, y band from the deck to 2.1 m above it. Main routes are 1.2 m wide, the short
+    ways up to one machine 0.8 m."""
     a = H.anchors()
     P = lambda n: (a[n]['at'][0], a[n]['at'][2])  # noqa: E731
     hinge = (0.0, H.STERN_OUT)
     bay_in = (0.0, a['cargo_bay']['at'][2] + 3.0)
-    return [
+    door = (0.0, H.BULK)
+    lanes = [
         ('ramp_in', LOWER, hinge, bay_in),
         ('bay_to_stair', LOWER, bay_in, P('stair_foot')),
-        ('bay_to_door', LOWER, bay_in, (0.0, H.BULK)),
-        ('door_to_reactor', LOWER, (0.0, H.BULK), P('reactor_service')),
+        ('bay_to_door', LOWER, bay_in, door),
+        ('door_to_reactor', LOWER, door, P('reactor_service')),
         ('bay_to_clamp', LOWER, bay_in, (P('clamp')[0] + 1.0, P('clamp')[1])),
-        ('stair_top_to_mess', MAIN, P('stair_top'), P('mess')),
-        ('stair_top_to_portal', MAIN, P('stair_top'), (0.0, H.BRIDGE_AFT)),
+        ('stair_top_to_mess_fwd', MAIN, P('stair_top'), (P('stair_top')[0], H.OPEN_Z[0] - 1.2)),
+        ('fwd_of_shaft_to_mess', MAIN, (P('stair_top')[0], H.OPEN_Z[0] - 1.2), P('mess')),
+        ('stair_top_past_shaft', MAIN, P('stair_top'), (P('stair_top')[0], H.OPEN_Z[0] - 1.2)),
+        ('past_shaft_to_portal', MAIN, (P('stair_top')[0], H.OPEN_Z[0] - 1.2), (0.0, H.BRIDGE_AFT)),
         ('mess_to_portal', MAIN, (-3.2, -5.5), (0.0, H.BRIDGE_AFT)),
         ('portal_to_seat', MAIN, (0.0, H.BRIDGE_AFT), P('seat_stand')),
+        ('port_of_shaft', MAIN, (-2.4, 3.6), (-2.4, H.OPEN_Z[0] - 1.2)),
     ]
+    lanes = [(*lane, 0.6) for lane in lanes]
+    lanes += [(n, LOWER, door, P(f'{n}_use'), 0.4) for n in ('start_stand', 'scram')]
+    # Starboard of the reactor, between it and the SCRAM pedestal: to the canisters and the pump.
+    lanes += [('to_canister', LOWER, P('reactor_service'), (1.05, 1.55), 0.4), ('canister', LOWER, (1.05, 1.55), P('canister_use'), 0.4),
+              ('to_pump', LOWER, P('reactor_service'), (1.3, 1.3), 0.4), ('coolant_pump', LOWER, (1.3, 1.3), P('coolant_pump_use'), 0.4),
+              ('junction_box', LOWER, bay_in, P('junction_box_1_use'), 0.4),
+              ('extinguisher', LOWER, bay_in, (0.35, 4.9), 0.35)]
+    return lanes
 
 
 def clear_zones():
@@ -449,6 +524,7 @@ def clear_zones():
         ('mess_spot', (ms[0] - 0.45, MAIN, ms[2] - 0.45), (ms[0] + 0.45, MAIN + 2.1, ms[2] + 0.45)),
         ('reactor_service_spot', (rs[0] - 0.45, LOWER, rs[2] - 0.35), (rs[0] + 0.45, LOWER + 2.1, rs[2] + 0.45)),
         ('ramp_opening', (-H.OPEN_HW, LOWER + 0.02, H.STERN - 0.5), (H.OPEN_HW, H.OPEN_TOP, H.STERN_OUT + 0.5)),
+        ('doorway', (-H.DOOR_W / 2, LOWER, H.BULK - 0.6), (H.DOOR_W / 2, LOWER + H.DOOR_H, H.BULK + 0.6)),
     ]
 
 
@@ -493,18 +569,23 @@ def check_layout():
     """Lines for the report; PROBLEM lines for real conflicts."""
     out = []
     flat = 0.04   # decals and wall-flat parts thinner than this stand on surfaces, they do not block
-    for p in PARTS + [sign_part(sg) for sg in SIGNS if sg['plate']]:
+    H.build()
+    machines = [p for p in H.PARTS if p['group'] == 'machine' or p['name'].startswith(('shaft_post', 'shaft_handrail'))]
+    for p in PARTS + [sign_part(sg) for sg in SIGNS if sg['plate']] + machines:
         lo, hi = part_aabb(p)
         thin = min(hi[i] - lo[i] for i in range(3)) <= flat and (hi[1] - lo[1] <= flat)
         if thin:
             continue    # floor decals and strips
-        for name, deck, a, b in walkways():
+        for name, deck, a, b, half in walkways():
             if hi[1] <= deck + 0.03 or lo[1] >= deck + 2.1:
                 continue
             d = seg_box_dist2d(a, b, lo, hi)
-            if d < 0.6:
-                out.append(f'PROBLEM: {p["name"]} is {d:.2f} m from walkway {name} (needs 0.60)')
+            if d < half:
+                out.append(f'PROBLEM: {p["name"]} is {d:.2f} m from walkway {name} (needs {half:.2f})')
         for name, zlo, zhi in clear_zones():
+            # The extinguisher hangs beside the door on purpose; the doorway zone still holds for it.
+            if name == 'door_service' and p['name'].startswith(('ext_', 'sign_fire')):
+                continue
             if all(lo[i] < zhi[i] and hi[i] > zlo[i] for i in range(3)):
                 out.append(f'PROBLEM: {p["name"]} intrudes the clear zone {name}')
     return out

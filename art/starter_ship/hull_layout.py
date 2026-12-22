@@ -55,6 +55,47 @@ BOW_SILL = MAIN + 0.05
 CONSOLE_GAP_HW = 0.45
 CONSOLE_HW = 1.0
 
+# ---- the service space (#393): the reactor under an opening in the main deck, and its machines.
+# Machine spots are floor points; their models face the given direction (glTF +Z).
+REACTOR_AT = (0.0, LOWER, 0.2)
+REACTOR_H = 4.8                 # top at y 6.0, 1.9 m above the main deck, 0.9 m under its ceiling
+REACTOR_R = 1.2                 # footprint radius, canister bay included
+OPEN_X = 1.35                   # opening half width
+OPEN_Z = (-1.15, 1.55)          # opening along z, centred on the reactor axis
+OPEN_CHAMFER = 0.5              # its corners, cut for an octagonal look
+RAIL_OUT = 0.03                 # the railing stands this far outside the slab edge
+RAIL_H = 1.05
+START_STAND_AT = (-1.9, LOWER, 1.55)
+SCRAM_AT = (1.45, LOWER, 2.2)   # leaves a 1.1 m way between it and the reactor to the pump
+PUMP_AT = (2.6, LOWER, -0.9)
+JB_AT = (-2.6, LOWER, BULK + 0.1)       # on the bulkhead's cargo face
+EXT_AT = (0.89, LOWER, 4.35)            # beside the service door, on the face of the under-stair block
+GLAND_DEG = -122.0              # the reactor's power gland, port fore; the cable run starts there
+GLAND_R, GLAND_Y = 1.15, 0.92
+# Canister slots on the reactor's starboard-aft flank: angle from +z toward +x, seat radius and
+# height over the lower floor; the slot points out and 45 degrees up, so a seated canister sticks out.
+SLOT_DEG = (50.0, 70.0)
+SLOT_R, SLOT_Y, SLOT_TILT = 0.82, 0.94, 45.0
+
+
+def octagon(off=0.0):
+    """Plan (x, z) corners of the deck opening, grown outward by `off`, starting fore port, clockwise from above."""
+    x, z0, z1 = OPEN_X + off, OPEN_Z[0] - off, OPEN_Z[1] + off
+    c = OPEN_CHAMFER + off * (2 - math.sqrt(2))
+    return [(-x + c, z0), (x - c, z0), (x, z0 + c), (x, z1 - c), (x - c, z1), (-x + c, z1), (-x, z1 - c), (-x, z0 + c)]
+
+
+def in_opening(x, z, pad=0.0):
+    """Is the plan point over the opening (grown by `pad`)?"""
+    pts = octagon(pad)
+    return all((b[0] - a[0]) * (z - a[1]) - (b[1] - a[1]) * (x - a[0]) >= 0 for a, b in zip(pts, pts[1:] + pts[:1]))
+
+
+def polar(r, deg, y=0.0):
+    """A point around the reactor axis: `deg` from +z (aft) toward +x (starboard), y over the lower floor."""
+    a = math.radians(deg)
+    return (REACTOR_AT[0] + r * math.sin(a), LOWER + y, REACTOR_AT[2] + r * math.cos(a))
+
 
 def g2b(p):
     """Game ship frame -> Blender model frame (a proper rotation plus the deck offset)."""
@@ -164,6 +205,73 @@ def stair_top_y(z):
 
 # ---------------------------------------------------------------- build
 
+def main_floor():
+    """The main deck with the opening over the reactor: four strips and four corner pieces."""
+    W, (z0, z1), x, c = HW, OPEN_Z, OPEN_X, OPEN_CHAMFER
+    y0 = MAIN - SLAB
+    # `main_floor` stays the name of the biggest piece: the game's hull test looks it up.
+    box('main_floor', (-W, y0, BOW), (W, MAIN, z0), 'floor', 'floor', draw=False)
+    box('main_floor_aft', (-W, y0, z1), (W, MAIN, MAIN_AFT), 'floor', 'floor', draw=False)
+    box('main_floor_port', (-W, y0, z0), (-x, MAIN, z1), 'floor', 'floor', draw=False)
+    box('main_floor_stbd', (x, y0, z0), (W, MAIN, z1), 'floor', 'floor', draw=False)
+    # A corner piece is a box lying along the chamfer, reaching outward to the corner it cuts.
+    depth = c / math.sqrt(2) + 0.02
+    for sx, sz, tag in ((-1, -1, 'fp'), (1, -1, 'fs'), (-1, 1, 'ap'), (1, 1, 'as')):
+        zc = z0 if sz < 0 else z1
+        mid = (sx * (x - c / 2), zc - sz * c / 2)
+        out = (sx / math.sqrt(2), sz / math.sqrt(2))
+        centre = (mid[0] + out[0] * depth / 2, MAIN - SLAB / 2, mid[1] + out[1] * depth / 2)
+        obox(f'main_floor_corner_{tag}', centre, (c * math.sqrt(2) + 0.7, SLAB, depth), quat_axis('y', 45.0 if sx * sz > 0 else -45.0), 'floor', 'floor', draw=False)
+    fwd = [(-NOSE_HW, BOW), (NOSE_HW, BOW), (W, CHAMFER_Z + 0.1), (W, z0), (-W, z0), (-W, CHAMFER_Z + 0.1)]
+    prism('main_floor_drawn', fwd, 'y', y0, MAIN, 'floor')
+    prism('main_floor_drawn_aft', [(-W, z1), (W, z1), (W, MAIN_AFT), (-W, MAIN_AFT)], 'y', y0, MAIN, 'floor')
+    for s, tag in ((-1, 'port'), (1, 'stbd')):
+        poly = [(s * W, z0), (s * (x - c), z0), (s * x, z0 + c), (s * x, z1 - c), (s * (x - c), z1), (s * W, z1)]
+        prism(f'main_floor_drawn_{tag}', poly, 'y', y0, MAIN, 'floor')
+    # Invisible lid at deck height inside the railing: nobody can walk there, a thrown case rests
+    # there instead of dropping into the reactor, and the game's floor survey finds no hole.
+    box('shaft_catch', (-x, y0, z0), (x, MAIN - 0.01, z1), 'dark', 'furniture', draw=False)
+
+
+def railing():
+    """The shaft's edge: a bright fascia with a kick lip, posts, a mid bar and a yellow handrail."""
+    edge, line = octagon(-0.02), octagon(RAIL_OUT)
+    for i in range(8):
+        a, b = edge[i], edge[(i + 1) % 8]
+        seg(f'shaft_fascia_{i}', a, b, MAIN - SLAB - 0.03, MAIN + 0.12, 0.05 + 0.002 * (i % 2), 'accent', draw=True)
+        a, b = line[i], line[(i + 1) % 8]
+        seg(f'shaft_rail_mid_{i}', a, b, MAIN + 0.55, MAIN + 0.60, 0.04 + 0.002 * (i % 2), 'rib')
+        seg(f'shaft_handrail_{i}', a, b, MAIN + RAIL_H - 0.08, MAIN + RAIL_H + 0.002 * (i % 2), 0.085, 'accent')
+        # One collider per side and chamfer.
+        seg(f'shaft_rail_{i}', a, b, MAIN, MAIN + RAIL_H, 0.08, 'accent', 'rail', draw=False)
+    posts = list(line)
+    for i in (2, 6):      # the long sides get a middle post
+        posts.append(tuple((p + q) / 2 for p, q in zip(line[i], line[(i + 1) % 8])))
+    for i, (x, z) in enumerate(posts):
+        box(f'shaft_post_{i}', (x - 0.025, MAIN, z - 0.025), (x + 0.025, MAIN + RAIL_H - 0.04, z + 0.025), 'dark')
+
+
+def machine_colliders():
+    """Furniture boxes of the machines (their models are separate .glb files at the anchors)."""
+    def solid(name, lo, hi):
+        box(name, lo, hi, 'dark', 'furniture', draw=False, group='machine')
+
+    x, y, z = REACTOR_AT
+    # Two crossed arms and a square between them: an octagon near enough, full height.
+    solid('reactor_arm_x', (x - 1.18, y, z - 0.55), (x + 1.18, y + REACTOR_H, z + 0.55))
+    solid('reactor_arm_z', (x - 0.55, y, z - 1.18), (x + 0.55, y + REACTOR_H, z + 1.18))
+    solid('reactor_core_block', (x - 0.9, y, z - 0.9), (x + 0.9, y + REACTOR_H - 0.01, z + 0.9))
+    x, y, z = START_STAND_AT
+    solid('start_stand', (x - 0.45, y, z - 0.28), (x + 0.45, y + 1.15, z + 0.26))
+    solid('start_stand_column', (x - 0.47, y + 1.15, z - 0.26), (x - 0.21, y + 2.12, z))
+    x, y, z = SCRAM_AT
+    solid('scram_pedestal', (x - 0.24, y, z - 0.22), (x + 0.24, y + 1.15, z + 0.22))
+    x, y, z = PUMP_AT
+    solid('coolant_pump', (x - 0.42, y, z - 0.3), (x + 0.42, y + 1.2, z + 0.3))
+    x, y, z = JB_AT
+    solid('junction_box_1', (x - 0.54, y + 0.3, z), (x + 0.54, y + 1.48, z + 0.38))
+
+
 def build():
     PARTS.clear()
     W = HW
@@ -178,9 +286,7 @@ def build():
     # One collider covers the whole sill (the striped boxes above draw it).
     PARTS[-n]['kind'] = None
     box('ramp_sill', (-OPEN_HW, LOWER - SLAB, STERN), (OPEN_HW, LOWER, STERN_OUT), 'floor', 'floor', draw=False)
-    box('main_floor', (-W, MAIN - SLAB, BOW), (W, MAIN, MAIN_AFT), 'floor', 'floor', draw=False)
-    plan = [(-NOSE_HW, BOW), (NOSE_HW, BOW), (W, CHAMFER_Z + 0.1), (W, MAIN_AFT), (-W, MAIN_AFT), (-W, CHAMFER_Z + 0.1)]
-    prism('main_floor_drawn', plan, 'y', MAIN - SLAB, MAIN, 'floor')
+    main_floor()
     box('mess_floor', (MESS_X, MAIN - SLAB, MESS[0]), (-W, MAIN, MESS[1]), 'floor', 'floor')
 
     # ---- spine side walls (inner grey). Port is open where the mess alcove is.
@@ -360,8 +466,15 @@ def build():
     for z in (-11.0, -6.5, -4.0, -1.5, 2.6):
         box(f'rib_deck_roof_{z:+.1f}', (-W, CEIL - 0.08, z - 0.1), (W, CEIL, z + 0.1), 'rib')
     for z in (-1.0, 1.0, 3.0):
-        box(f'rib_lower_roof_{z:+.0f}', (-W, LC - 0.08, z - 0.1), (W, LC, z + 0.1), 'rib')
+        if not OPEN_Z[0] - 0.1 < z < OPEN_Z[1] + 0.1:
+            box(f'rib_lower_roof_{z:+.0f}', (-W, LC - 0.08, z - 0.1), (W, LC, z + 0.1), 'rib')
+            continue
+        for s, tag in ((-1, 'p'), (1, 's')):
+            lo, hi = sorted((s * (OPEN_X + 0.03), s * W))
+            box(f'rib_lower_roof_{z:+.0f}_{tag}', (lo, LC - 0.08, z - 0.1), (hi, LC, z + 0.1), 'rib')
 
+    railing()
+    machine_colliders()
     build_exterior()
 
 
@@ -628,7 +741,8 @@ def anchors():
         "stair_foot": {"at": [round(sx, 3), LOWER, STAIR_FOOT + 0.8], "forward": [0.0, 0.0, -1.0]},
         "stair_top": {"at": [round(sx, 3), MAIN, MAIN_AFT - 0.8], "forward": [0.0, 0.0, -1.0]},
         "mess": {"at": [-5.0, MAIN, -5.5], "forward": [-1.0, 0.0, 0.0]},
-        "reactor_service": {"at": [0.0, LOWER, 0.5], "forward": [0.0, 0.0, -1.0]},
+        "reactor_service": {"at": [0.0, LOWER, 2.5], "forward": [0.0, 0.0, -1.0]},
+        **machine_anchors(),
         "cargo_bay": {"at": [0.0, LOWER, 9.0], "forward": [0.0, 0.0, -1.0]},
         # Extra anchors for the dressing and mechanism lanes (closed placeholder doors, portal, handholds).
         "bridge_portal": {"at": [0.0, MAIN, BRIDGE_AFT - 0.1], "forward": [0.0, 0.0, -1.0], "size": [2 * PORTAL_HW, PORTAL_H, 0.2]},
@@ -638,6 +752,33 @@ def anchors():
         "airlock_inactive": {"at": [-WING_X - 0.9, MAIN, 5.1], "forward": [-1.0, 0.0, 0.0], "size": [1.5, 2.2, 0.0]},
         "handhold_stair": {"at": [RAIL_X[1], round(stair_top_y((MAIN_AFT + STAIR_FOOT) / 2) + 1.0, 3), (MAIN_AFT + STAIR_FOOT) / 2], "forward": [0.0, round(-math.sin(ang), 4), round(math.cos(ang), 4)], "size": [0.0, 0.0, round(math.hypot(rise, run), 3)]},
     }
+
+
+# Anchors that are a machine's origin (on it, not a place to stand).
+MACHINE_ANCHORS = ('reactor', 'start_stand', 'scram', 'coolant_pump', 'junction_box_1', 'extinguisher', 'canister_1', 'canister_2')
+
+
+def machine_anchors():
+    def a(at, forward=(0.0, 0.0, 1.0)):
+        return {"at": [round(v, 4) for v in at], "forward": [round(v, 4) for v in forward]}
+
+    canister = polar(1.7, sum(SLOT_DEG) / 2)
+    out = {
+        "reactor": a(REACTOR_AT),
+        "start_stand": a(START_STAND_AT),
+        "start_stand_use": a((START_STAND_AT[0], LOWER, 2.35), (0.0, 0.0, -1.0)),
+        "scram": a(SCRAM_AT),
+        "scram_use": a((SCRAM_AT[0], LOWER, 2.9), (0.0, 0.0, -1.0)),
+        "coolant_pump": a(PUMP_AT),
+        "coolant_pump_use": a((PUMP_AT[0], LOWER, -0.1), (0.0, 0.0, -1.0)),
+        "junction_box_1": a(JB_AT),
+        "junction_box_1_use": a((JB_AT[0], LOWER, 5.2), (0.0, 0.0, -1.0)),
+        "extinguisher": a(EXT_AT, (-1.0, 0.0, 0.0)),
+        "canister_use": a(canister, (-math.sin(math.radians(60.0)), 0.0, -math.cos(math.radians(60.0)))),
+    }
+    for i, deg in enumerate(SLOT_DEG, start=1):
+        out[f"canister_{i}"] = a(polar(SLOT_R, deg, SLOT_Y), (math.sin(math.radians(deg)), 0.0, math.cos(math.radians(deg))))
+    return out
 
 
 def collider_boxes():

@@ -59,6 +59,7 @@ MATS = {
     'lamp_warm': ((1.0, 0.70, 0.36), 0.5, 4.0),
     'lamp_cool': ((0.85, 0.92, 1.0), 0.5, 4.0),
     'glow_edge': ((1.0, 0.86, 0.42), 0.5, 2.5),
+    'power': ((0.82, 0.22, 0.92), 0.45, 0.6),     # the one colour of power cables; the game may light it
 }
 MAT_ALIAS = {'stripe': 'accent', 'stripe_dark': 'dark'}
 
@@ -307,7 +308,8 @@ def check_colliders(man, geo):
         c, s = b['centre'], b['size']
         lo = [c[i] - s[i] / 2 for i in range(3)]
         hi = [c[i] + s[i] / 2 for i in range(3)]
-        for name in ('mess', 'stair_top', 'stair_foot', 'cargo_bay', 'reactor_service', 'seat_stand', 'clamp'):
+        spots = [n for n in geo['anchors'] if n.endswith('_use')]
+        for name in ['mess', 'stair_top', 'stair_foot', 'cargo_bay', 'reactor_service', 'seat_stand', 'clamp'] + spots:
             a = geo['anchors'][name]['at']
             if all(lo[i] - 0.35 < a[i] + (0.9 if i == 1 else 0) < hi[i] + 0.35 for i in range(3)):
                 problem(f'collider {b["name"]} within the walker radius of anchor {name}')
@@ -486,4 +488,5 @@ def main():
     print(f'done: {len(PROBLEMS)} PROBLEM lines')
 
 
-main()
+if __name__ == '__main__':      # controls.py imports the sign lettering
+    main()

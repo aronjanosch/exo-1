@@ -55,7 +55,23 @@ spawns them from their anchors.
 | `door_service` | doorway bottom centre (cargo bay to reactor service) | normal, aft | [width, height, thickness] |
 | `clamp` | the #371 one-case clamp's floor point; not mounted since #382 (deck rails, `rails.json`) | case front | |
 | `window_mess`, `window_bridge` | glass centre | outward | [width, height, 0] |
-| `stair_foot`, `stair_top`, `mess`, `reactor_service`, `cargo_bay` | route waypoints on the floor | walking direction | |
+| `stair_foot`, `stair_top`, `mess`, `reactor_service`, `cargo_bay` | route waypoints on the floor (`reactor_service`: aft of the reactor) | walking direction | |
+
+### Machine anchors (#393)
+
+For a machine, `at` is its model's **origin** and `forward` is its front (glTF +Z of the model), so the
+model is placed with a yaw onto `forward` and nothing else. The `_use` spots are where a player stands:
+on a floor, free for a walker (hull.py checks them), `forward` toward the machine.
+
+| Name | at | forward | Model |
+|---|---|---|---|
+| `reactor` | floor point under the axis | aft | `reactor.glb` |
+| `start_stand`, `start_stand_use` | floor point of the stand | aft | `start_stand.glb` |
+| `scram`, `scram_use` | floor point of the pedestal | aft | `scram.glb` |
+| `coolant_pump`, `coolant_pump_use` | floor point of the pump block | aft | `coolant_pump.glb` |
+| `junction_box_1`, `junction_box_1_use` | on the bulkhead's cargo face, at floor height under the centre | aft | `junction_box_1.glb` |
+| `extinguisher` | floor point under the bottle (part of `interior.glb`) | port | |
+| `canister_1`, `canister_2`, `canister_use` | a slot's seat point, as nodes `slot_1`, `slot_2` | horizontal way out of the slot | in `reactor.glb` |
 
 ## Other files
 
@@ -67,5 +83,61 @@ spawns them from their anchors.
 | `helm.glb` | #369 | pilot chair, console, grab rail |
 | `interior.glb` | #370 | dressing, lamps, signs |
 | `interior_colliders.json` | #370 | furniture colliders, same `boxes[]` format |
+| `reactor.glb` | #393 | the reactor, from `art/starter_ship/reactor.py` |
+| `start_stand.glb`, `scram.glb`, `coolant_pump.glb`, `junction_box_1.glb` | #393 | the controls, from `art/starter_ship/controls.py` |
 | `rails.json`, `rail_spot.glb` | #382 | deck rails: restraint spots (`id`, floor point `centre`, footprint `half` x/z), and the model placed on each spot (flush rails, marks, post with the node `latch`), both from `art/starter_ship/rails.py` |
 | `clamp.glb` | #371 | the one-case clamp study; kept, no longer mounted in the trial |
+
+## Service space (#393, greybox)
+
+**The game does not spawn `reactor.glb` or the control models yet.** Their colliders are in
+`geometry.json`, so until the loading code exists the shaft and the machine spots look empty.
+
+An octagonal opening in the main deck (x ±1.35, z -1.15..1.55) sits over the reactor, railed all round.
+The collider `shaft_catch` is an invisible lid at deck height inside the railing: the game's hull test
+wants a floor under every main-deck probe, and a thrown case comes to rest there.
+Power cables (material `starter_int_power`, `interior.glb`) run from the reactor's port gland through
+JB-1 to the two `ENGINES` glands at the stern.
+
+Models: metres, front glTF +Z, origin as in the anchor table. Lamps and glows carry their own
+material. Angles are glTF, about the node's own axis, from the exported rest pose.
+
+### `reactor.glb`
+
+Radius 1.2 m, height 4.8 m (top 1.9 m over the main deck). The rest pose is **running**; the other
+states (`off`, `starting`, `hot`, `scram`) are offsets and glow colours in `reactor.py`, `STATES`.
+
+| Node | What it does |
+|---|---|
+| `reactor_body` | everything static, one mesh |
+| `core_glow` | the heart and its artery, origin at the heart's centre (may beat by scale); material `starter_reactor_core` |
+| `core_glass` | the glass column |
+| `damper` | collar on the glass: up y 0, `off` y -0.95, `scram` y -1.05 and tilted |
+| `ring_1`, `ring_2` | tilted rings, spin about y; emitters `starter_reactor_ring_glow` |
+| `vent_flap_1..3` | hinged on their local x; open x -62° |
+| `vent_glow` | slots under the flaps; material `starter_reactor_vent` |
+| `beacon` | lamp on the crown; material `starter_reactor_beacon` |
+| `slot_1`, `slot_2` | canister sockets, local +y out of the slot; a seated canister takes the node's transform |
+| `lamp_slot_1`, `lamp_slot_2` | ring round each socket, dark until lit |
+
+### Controls
+
+| Model | Moving and lit nodes |
+|---|---|
+| `start_stand.glb` | `toggle_boot_1..3` (x; rest OFF, ON -50°), `lever_start` (x; rest OFF, +35° per detent to PRIME, RUN), `lamp_prime_1..5` (bottom to top) |
+| `scram.glb` | `button_scram` (pressed: 0.04 m down, -y), `cover_scram` (x; rest closed, open -110°) |
+| `coolant_pump.glb` | `lever_pump` (x; T-bar) |
+| `junction_box_1.glb` | as `art/ship/junction_box.md`: `door` (y, open -105°), `toggle_1` ENGINES, `toggle_2` JUMP (unused), `lamp_group_1`, `lamp_group_2`, `lamp_fault`, `spark_point`; `dent` is shown only while damaged |
+
+## Build and review
+
+```sh
+for s in hull interior reactor controls; do
+  extra=; case $s in hull|interior) extra=--no-renders;; esac
+  nice blender -b -t 2 --python-exit-code 1 -P art/starter_ship/$s.py -- --out content/ship/starter_trial $extra
+done
+nice blender -b -t 2 --python-exit-code 1 -P art/starter_ship/service_review.py -- --renders build/starter_ship --stats
+nice blender -b -t 2 --python-exit-code 1 -P art/starter_ship/service_review.py -- --renders build/starter_ship --states --damaged
+```
+
+`interior.py` reads the `geometry.json` that `hull.py` wrote, so keep the order. No `PROBLEM` line may print.

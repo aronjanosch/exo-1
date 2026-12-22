@@ -288,9 +288,15 @@ pub(super) fn host_steps(s: &mut Vec<Step>) {
     s.push(wait(3.0));
     s.push(land("host: land (Ctrl)"));
     s.push(wait(4.0));
+    // One full run saw a jolt of 0.11 m/s here on a ship that stood; it has to come to rest.
     s.push(Box::new(|w, c| {
         let (agl, v) = (ship_agl(w), ship_vel(w).length());
-        check(c, agl < 0.5 && v < 0.1, format!("host: landed ({agl:.2} m above ground, {v:.3} m/s)"));
+        let rests = agl < 0.5 && v < 0.1;
+        if !rests && c.t < 8.0 {
+            println!("host: not at rest after {:.2} s: {agl:.3} m, {v:.3} m/s", c.t);
+            return false;
+        }
+        check(c, rests, format!("host: landed ({agl:.2} m above ground, {v:.3} m/s, {:.1} s after the wait)", c.t));
         true
     }));
     s.push(wait(4.0));

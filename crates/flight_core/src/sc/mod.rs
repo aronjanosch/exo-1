@@ -311,10 +311,15 @@ impl ScShip {
         if self.lift_first {
             let up = f.inv * f.up;
             let mut lift = asked.dot(up);
-            // A fresh press of "up" waits for its spool. The weak lift never wins back what falls
-            // meanwhile, so on batteries the hold carries on unless the pilot pushes down.
-            if self.power < 1.0 && stick.dot(up) > -0.5 {
-                lift = lift.max(lin.hold.dot(up));
+            // "Up" waits for its spool and, at speed, behind the braking that fills the G limit.
+            // The weak lift never wins back what falls meanwhile: on batteries the hold carries on
+            // unless the pilot pushes down, and "up" gets all the lift there is, to its speed cap.
+            let up_stick = stick.dot(up);
+            if self.power < 1.0 && up_stick > -0.5 {
+                let hold = lin.hold.dot(up);
+                let climb = self.tuning.linear.decay * (up_stick * lin.cap - f.v.dot(f.up));
+                let push = if up_stick > 0.0 { climb.min(up_stick * thrust_box.support(up) - hold).max(0.0) } else { 0.0 };
+                lift = lift.max(hold + push);
             }
             if lift > 0.0 {
                 shaped.linear += up * (lift.min(thrust_box.support(up) * self.power) - asked.dot(up) * self.power).max(0.0);
@@ -325,12 +330,14 @@ impl ScShip {
         let linear_world = f.rot * shaped.linear;
         let mut v = f.v + (linear_world + f.gravity + air.accel + air.push) * dt;
         // A push against the velocity on an axis lands on zero there, not one step past it; the
-        // next step the push is aligned and gets its full thrust.
+        // next step the push is aligned and gets its full thrust. Not on batteries: one step of the
+        // weak lift is less than what the turning ship takes back, and the climb stuck at zero.
+        let weak = self.lift_first && self.power < 1.0;
         let (before, mut after) = (f.lv.to_array(), (f.inv * v).to_array());
         let st = stick.to_array();
         let mut landed = false;
         for i in 0..3 {
-            if st[i] * before[i] < 0.0 && after[i] * before[i] < 0.0 {
+            if !weak && st[i] * before[i] < 0.0 && after[i] * before[i] < 0.0 {
                 after[i] = 0.0;
                 landed = true;
             }

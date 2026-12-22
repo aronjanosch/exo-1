@@ -1,0 +1,94 @@
+//! #390: `starter_ship_crew_host` and `_guest` as two app instances in one process over loopback,
+//! and the guest's position error against the deck from the two logs.
+use crate::common;
+use exo_app::net_live::NetConfig;
+use exo_app::scenario::Script;
+use exo_app::walker::WalkStats;
+use exo_app::{build_app, Options};
+use std::path::Path;
+use std::time::{Duration, Instant};
+
+fn app(name: &str, args: &[(&str, String)], out: &Path) -> bevy::app::App {
+    let args: Vec<(String, String)> = args.iter().map(|(k, v)| (k.to_string(), v.clone())).collect();
+    let mut net = NetConfig::parse(&args).expect("net");
+    net.headless = true;
+    let o = Options { scenario: Some(name.into()), trial: Some("starter_ship".into()), headless: true, net: Some(net), out_dir: out.to_path_buf(), ..Default::default() };
+    let mut app = build_app(&o);
+    app.finish();
+    app.cleanup();
+    app
+}
+
+fn rows(path: &Path) -> Vec<Vec<f64>> {
+    let text = std::fs::read_to_string(path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+    text.lines().skip(1).map(|l| l.split(',').map(|v| v.parse().unwrap()).collect()).collect()
+}
+
+/// The guest's own position at time `t`, and whether it walked then (`t,turning,walking,x,y,z`).
+fn truth(g: &[Vec<f64>], t: f64) -> Option<([f64; 3], bool, bool)> {
+    let i = g.partition_point(|r| r[0] < t);
+    let (a, b) = (g.get(i.checked_sub(1)?)?, g.get(i)?);
+    if b[0] - a[0] > 0.1 {
+        return None;
+    }
+    let u = (t - a[0]) / (b[0] - a[0]).max(1e-9);
+    Some((std::array::from_fn(|k| a[3 + k] + (b[3 + k] - a[3 + k]) * u), b[1] > 0.0, b[2] > 0.0))
+}
+
+fn stats(mut v: Vec<f64>) -> (f64, f64, f64, usize) {
+    assert!(!v.is_empty() && v.iter().all(|x| x.is_finite()), "samples: {}", v.len());
+    v.sort_by(f64::total_cmp);
+    let n = v.len();
+    (v.iter().sum::<f64>() / n as f64, v[((n as f64 * 0.95).ceil() as usize).clamp(1, n) - 1], v[n - 1], n)
+}
+
+#[test]
+fn starter_ship_crew_two_instances_board_fly_and_leave() {
+    let port = (28000 + std::process::id() % 400).to_string();
+    let (h_dir, g_dir) = (common::out_dir("starter-crew-host"), common::out_dir("starter-crew-guest"));
+    let mut host = app("starter_ship_crew_host", &[("--net-host", String::new()), ("--port", port.clone())], &h_dir);
+    let mut guest = app("starter_ship_crew_guest", &[("--net-connect", format!("127.0.0.1:{port}")), ("--slot", "2".into())], &g_dir);
+    let t0 = Instant::now();
+    let done = |a: &bevy::app::App| a.world().resource::<Script>().done;
+    let mut next = Instant::now();
+    while !(done(&host) && done(&guest)) {
+        // The network runs on the wall clock and each update is 1/60 s of game time: pace them,
+        // so speeds and playout match. A slower step just goes on.
+        next = (next + Duration::from_secs_f64(1.0 / 60.0)).max(Instant::now());
+        // A finished script stays connected and goes on sending until both are done.
+        host.update();
+        guest.update();
+        std::thread::sleep(next.saturating_duration_since(Instant::now()));
+        assert!(t0.elapsed().as_secs() < 900, "scenario timed out");
+    }
+    for (name, a) in [("host", &host), ("guest", &guest)] {
+        let w = a.world();
+        let (failures, rescues) = (w.resource::<Script>().ctx.failures, w.resource::<WalkStats>().rescues);
+        println!("{name}: {failures} failures, {rescues} rescues, {:.1} s wall", t0.elapsed().as_secs_f64());
+        assert_eq!((failures, rescues), (0, 0), "{name}");
+    }
+
+    let g = rows(&g_dir.join("pose_guest.csv"));
+    // t,shown_t,raw_t,turning,x,y,z,raw_x,raw_y,raw_z
+    let h = rows(&h_dir.join("pose_host.csv"));
+    let dist = |a: [f64; 3], b: &[f64]| (0..3).map(|k| (a[k] - b[k]).powi(2)).sum::<f64>().sqrt();
+    let mut standing_matching = 0.0;
+    println!("guest position against the deck while the ship turns, mm (mean / p95 / max, samples):");
+    for (label, walking) in [("standing", false), ("walking", true)] {
+        for (what, time, at) in [("displayed, matching time", 1, 4), ("displayed, current time", 0, 4), ("raw snapshot, matching time", 2, 7), ("raw snapshot, current time", 0, 7)] {
+            let v: Vec<f64> = h
+                .iter()
+                .filter_map(|r| {
+                    let (p, turning, walks) = truth(&g, r[time])?;
+                    (turning && walks == walking).then(|| dist(p, &r[at..at + 3]))
+                })
+                .collect();
+            let (mean, p95, max, n) = stats(v);
+            println!("  {label:8} {what:28} {:7.1} {:7.1} {:7.1}  {n}", mean * 1e3, p95 * 1e3, max * 1e3);
+            if !walking && time == 1 {
+                standing_matching = max;
+            }
+        }
+    }
+    assert!(standing_matching < 0.05, "the standing guest is drawn {standing_matching:.3} m off its spot");
+}

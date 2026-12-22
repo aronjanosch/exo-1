@@ -9,6 +9,16 @@ const SLACK_M: f64 = 0.3;
 /// A walking asker is covered for this much pose age (s); older poses get no more slack.
 const COVERED_AGE_S: f64 = 0.2;
 
+/// Another player's motion counts as the presser's own intent for this long (s): the prompt the
+/// presser acted on was from before it started.
+pub const SAME_INTENT_S: f64 = 0.4;
+
+/// What a press means: `pressed_open` as the presser's toggle reads it now, unless another player
+/// started the leaf's motion (towards `heading_open`) `other_started_ago` seconds ago.
+pub fn press_intent(pressed_open: bool, heading_open: bool, other_started_ago: Option<f64>) -> bool {
+    if other_started_ago.is_some_and(|s| s < SAME_INTENT_S) { heading_open } else { pressed_open }
+}
+
 /// Metres added to a control's reach for a pose `age_s` old.
 pub fn reach_margin(age_s: f64, walk_speed: f64) -> f64 {
     SLACK_M + walk_speed * age_s.clamp(0.0, COVERED_AGE_S)
@@ -84,6 +94,17 @@ mod tests {
         refused(Ask { landed: false, ..ask(true) }, Denial::Interlock);
         let mut l = Leaf::new(true, 3.0);
         assert_eq!(operate(&mut l, &Ask { landed: false, ..ask(false) }), Ok(Motion::Closing));
+    }
+
+    #[test]
+    fn a_press_just_after_another_players_start_does_not_reverse_it() {
+        let mut l = Leaf::new(false, 3.0);
+        l.command(true, true).unwrap();
+        l.step(0.2, false, true);
+        assert!(!l.toggle_opens(), "a plain toggle would close it now");
+        assert!(press_intent(l.toggle_opens(), l.heading_open(), Some(0.2)), "the other player's intent stands");
+        assert!(!press_intent(l.toggle_opens(), l.heading_open(), Some(SAME_INTENT_S)), "later it reverses");
+        assert!(!press_intent(l.toggle_opens(), l.heading_open(), None), "the one who started it reverses at once");
     }
 
     #[test]

@@ -19,11 +19,17 @@
 //!   walker and outside. A crate this process carries has none (it is a body itself, and the walker
 //!   ignores the one in its hands).
 //! - A holder who leaves frees the crate.
+//! - No request is its own proof (#391): the host checks a take, the carried poses and the release
+//!   against where it knows the asker to be (`grab_core::crew`). A crate released in the host's own
+//!   cabin goes on there under the host's physics. Cases also carry their look, condition and rail
+//!   spot (`crate_rails`).
 //!
 //! Not covered: crates in a client's own cabin (the host cannot simulate another ship's frame:
 //! a crate set down there stays where it was set), and a client holding a crate in another
 //! player's cabin (the grab does not work there anyway).
 use crate::avian_crates::BodyParts;
+use crate::restraint::{CaseKind, CaseLook, Fragile, Secured, ShipRails, Sturdy, SETDOWN_WINDOW_S};
+use crate::starter_ship::cargo::TrialCase;
 use crate::cargo::{crate_bundle, Crate, Crates};
 use crate::env::PlanetRes;
 use crate::grab::Grab;
@@ -33,10 +39,16 @@ use avian3d::prelude::*;
 use crate::net_live::Net;
 use crate::ore_tub::Tub;
 use crate::ship::{RemoteShip, Ship};
+use crate::walker::EYE_HEIGHT;
+use bevy::ecs::system::SystemParam;
+use device_core::operate::{reach_margin, POSE_MAX_AGE_S};
+use grab_core::crew::{self, Denial};
+use grab_core::fragility::ImpactMeter;
 use bevy::math::{DQuat, DVec3};
 use bevy::prelude::*;
 use grab_core::holders::Holders;
-use item_core::cargo_wire::{key, unkey, CrateAsk, CrateNetId, CrateNews, CratePose};
+use grab_core::rails::SpotState;
+use item_core::cargo_wire::{key, unkey, CaseClass, CaseInfo, CrateAsk, CrateNetId, CrateNews, CratePose, SpotWire, TakeNo};
 use item_core::wire::{self, ToClient, ToHost};
 use item_core::{FrameRef, Placement, PlayerId};
 use net_core::loose::{BodyState, Pose};
@@ -52,9 +64,12 @@ pub fn plugin(app: &mut App) {
     app.init_resource::<CrateNet>();
     app.add_systems(FixedUpdate, crate_ids.in_set(Fx::Input));
     app.add_systems(FixedUpdate, crate_net_in.run_if(resource_exists::<Net>).after(crate::items_net::items_net_in).in_set(Fx::Input));
-    app.add_systems(FixedUpdate, crate_holds.run_if(resource_exists::<Net>).before(crate::grab::grab_step).in_set(Fx::Cargo));
+    // Before the restraint: it takes `Grab::set_down`, and the rails must see this tick's holds.
+    app.add_systems(FixedUpdate, crate_holds.run_if(resource_exists::<Net>).before(crate::restraint::restraint_step).before(crate::grab::grab_step).in_set(Fx::Cargo));
     app.add_systems(FixedUpdate, crate_views.run_if(resource_exists::<Net>).in_set(Fx::Cargo));
     app.add_systems(FixedUpdate, view_colliders.run_if(resource_exists::<Net>).after(crate_views).after(crate_holds).after(crate::grab::grab_step).in_set(Fx::Cargo));
+    app.add_systems(FixedUpdate, cabin_solids.run_if(resource_exists::<Net>).in_set(Fx::Effects));
+    crate::crate_rails::plugin(app);
     app.add_systems(FixedLast, crate_net_out.run_if(resource_exists::<Net>).after(crate::avian_crates::avian_post).before(crate::net_live::net_channels));
 }
 
@@ -98,14 +113,26 @@ pub struct CrateNet {
     announced: HashSet<CrateNetId>,
     moving: HashSet<CrateNetId>,
     client_ready: bool,
+    /// Host: the clients' secure and release asks, for `crate_rails`.
+    pub rail_asks: Vec<(PlayerId, CrateAsk)>,
+    /// Client: the host's word on the spots and refusals, for `crate_rails`.
+    pub(crate) spot_news: Vec<CrateNews>,
+    /// Client: the condition the host last said per crate.
+    pub(crate) conditions: HashMap<CrateNetId, f64>,
+    /// Client: hits to emit once the picture is there: (id, speed, frame, pos, host time, condition).
+    /// Host: hits to tell.
+    pub(crate) impacts: Vec<(CrateNetId, f64, FrameRef, [f64; 3], f64, f64)>,
+    /// Host: what was last told about the rail spots and the conditions.
+    told_spots: Vec<SpotWire>,
+    told_condition: HashMap<CrateNetId, f64>,
 }
 
-fn rot_of(q: [f64; 4]) -> DQuat {
+pub(crate) fn rot_of(q: [f64; 4]) -> DQuat {
     let q = DQuat::from_xyzw(q[0], q[1], q[2], q[3]);
     if q.is_finite() && q.length_squared() > 0.5 { q.normalize() } else { DQuat::IDENTITY }
 }
 
-fn pose_of(c: &Crate, frame: FrameRef) -> CratePose {
+pub(crate) fn pose_of(c: &Crate, frame: FrameRef) -> CratePose {
     let r = c.body.rot();
     CratePose { frame, pos: c.body.pos.to_array(), vel: c.body.vel.to_array(), rot: [r.x, r.y, r.z, r.w] }
 }
@@ -116,7 +143,7 @@ fn placement_of(p: &CratePose) -> Placement {
 }
 
 /// The frame a crate of this process is posed in on the wire.
-fn frame_of(c: &Crate, own: u32, planet: &PlanetRes, remotes: &Query<&RemoteShip>) -> FrameRef {
+pub(crate) fn frame_of(c: &Crate, own: u32, planet: &PlanetRes, remotes: &Query<&RemoteShip>) -> FrameRef {
     match c.ship {
         Some(e) => FrameRef::Ship(remotes.get(e).map_or(own, |r| r.owner)),
         None => FrameRef::Planet(planet.id.0 as u32),
@@ -133,37 +160,91 @@ pub fn crate_ids(mut commands: Commands, mut cn: ResMut<CrateNet>, items: Res<It
     }
 }
 
-fn send(net: &mut Net, to: Option<PlayerId>, n: CrateNews) {
+pub(crate) fn send(net: &mut Net, to: Option<PlayerId>, n: CrateNews) {
     net.send_reliable(to, &wire::encode(&ToClient::Crate(n)));
 }
 
 /// Takes a crate back from a client's hold on the host: resumes its physics at `at` on the
-/// planet, or leaves it where it is when it is posed in a client's cabin (the host cannot
-/// simulate that). Returns the pose it now has.
-fn host_let_go(commands: &mut Commands, e: Entity, c: &mut Crate, at: CratePose, planet: &PlanetRes, now: f64, bodies: &mut RemoteBodies, id: CrateNetId, t: f64) -> CratePose {
+/// planet or in the host's own cabin (`own`), or leaves it where it is when it is posed in a
+/// client's cabin (the host cannot simulate that). Returns the pose it now has.
+fn host_let_go(commands: &mut Commands, e: Entity, c: &mut Crate, at: CratePose, planet: &PlanetRes, own: Option<Entity>, now: f64, bodies: &mut RemoteBodies, id: CrateNetId, t: f64) -> CratePose {
     commands.entity(e).remove::<RemoteHeld>();
-    match at.frame {
-        FrameRef::Planet(n) if n == planet.id.0 as u32 => {
-            let rot = rot_of(at.rot);
-            c.ship = None;
-            c.planet = None;
-            c.body.pos = DVec3::from_array(at.pos);
-            c.body.vel = DVec3::from_array(at.vel);
-            c.body.forward = rot * DVec3::NEG_Z;
-            c.body.up = rot * DVec3::Y;
-            c.body.wake();
-            c.touched = Some(now);
-            commands.entity(e).remove::<LooseView>();
-            at
+    let ship = match at.frame {
+        FrameRef::Planet(n) if n == planet.id.0 as u32 => Some(None),
+        FrameRef::Ship(n) if n == HOST => own.map(Some),
+        _ => None,
+    };
+    let Some(ship) = ship else {
+        c.body.vel = DVec3::ZERO;
+        c.body.asleep = true;
+        let rot = c.body.rot();
+        let at = CratePose { vel: [0.0; 3], rot: [rot.x, rot.y, rot.z, rot.w], ..at };
+        bodies.tracks.entry(key(id)).or_default().push(Pose { t, frame: crate::items_net::body_frame(at.frame), pos: DVec3::from_array(at.pos), vel: DVec3::ZERO, rot });
+        return at;
+    };
+    let rot = rot_of(at.rot);
+    c.ship = ship;
+    c.planet = None;
+    c.body.pos = DVec3::from_array(at.pos);
+    c.body.vel = DVec3::from_array(at.vel);
+    c.body.forward = rot * DVec3::NEG_Z;
+    c.body.up = rot * DVec3::Y;
+    c.body.wake();
+    c.touched = Some(now);
+    commands.entity(e).remove::<LooseView>();
+    at
+}
+
+/// The ships of this process, to compare places given in different frames.
+#[derive(SystemParam)]
+pub struct Frames<'w, 's> {
+    planet: Res<'w, PlanetRes>,
+    ships: Query<'w, 's, (Entity, &'static Position, &'static Rotation, Option<&'static RemoteShip>), Or<(With<Ship>, With<RemoteShip>)>>,
+}
+
+impl Frames<'_, '_> {
+    pub fn own(&self) -> Option<Entity> {
+        self.ships.iter().find(|s| s.3.is_none()).map(|s| s.0)
+    }
+
+    /// Host: `pos` of `frame` in the world.
+    fn world(&self, net: &Net, frame: FrameRef, pos: DVec3) -> Option<DVec3> {
+        match frame {
+            FrameRef::Planet(n) => (n == self.planet.id.0 as u32).then_some(pos),
+            FrameRef::Ship(n) => {
+                let e = if n == HOST { self.own() } else { net.proxy_of(n) };
+                e.and_then(|e| self.ships.get(e).ok()).map(|(_, p, r, _)| p.0 + r.0 * pos)
+            }
         }
-        _ => {
-            c.body.vel = DVec3::ZERO;
-            c.body.asleep = true;
-            let rot = c.body.rot();
-            let at = CratePose { vel: [0.0; 3], rot: [rot.x, rot.y, rot.z, rot.w], ..at };
-            bodies.tracks.entry(key(id)).or_default().push(Pose { t, frame: crate::items_net::body_frame(at.frame), pos: DVec3::from_array(at.pos), vel: DVec3::ZERO, rot });
-            at
+    }
+
+    /// Host: the eye of `slot` in the world as the host knows it, and the margin its age is
+    /// worth. None when it does not know.
+    fn eye(&self, net: &Net, slot: PlayerId, walk_speed: f64) -> Option<(DVec3, f64)> {
+        let (ship, p) = net.walker_frame_of(slot)?;
+        if p.age_s > POSE_MAX_AGE_S {
+            return None;
         }
+        let frame = ship.map_or(FrameRef::Planet(self.planet.id.0 as u32), FrameRef::Ship);
+        Some((self.world(net, frame, p.pos + p.up * EYE_HEIGHT)?, reach_margin(p.age_s, walk_speed)))
+    }
+}
+
+pub(crate) fn case_kind(c: CaseClass) -> CaseKind {
+    match c {
+        CaseClass::Instrument => CaseKind::Instrument,
+        CaseClass::Hardware => CaseKind::Hardware,
+    }
+}
+
+fn take_text(why: TakeNo) -> &'static str {
+    match why {
+        TakeNo::Gone => "It is gone",
+        TakeNo::Secured => "Release it first",
+        TakeNo::Taken => "Somebody else has it",
+        TakeNo::HandsFull => "Your hands are full",
+        TakeNo::OutOfReach => "Too far away",
+        TakeNo::Unknown => "The host does not see you there",
     }
 }
 
@@ -178,9 +259,15 @@ pub fn crate_net_in(
     planet: Res<PlanetRes>,
     mut bodies: ResMut<RemoteBodies>,
     mut grab: ResMut<Grab>,
-    mut crates: Query<(Entity, &CrateId, &mut Crate, Option<&Handback>), Without<LooseItem>>,
+    mut crates: Query<(Entity, &CrateId, &mut Crate, Option<&Handback>, Has<Secured>, Option<&mut Fragile>), Without<LooseItem>>,
     remotes: Query<&RemoteShip>,
+    frames: Frames,
+    rails: Query<&ShipRails>,
+    tuning: Res<crate::tuning::Tuning>,
+    mut gp: ResMut<crate::gameplay::Gameplay>,
 ) {
+    let cfg = &tuning.grab;
+    let walk = tuning.walker.walk_speed;
     let now = time.elapsed_secs_f64();
     let cn = &mut *cn;
     match items.role {
@@ -188,7 +275,7 @@ pub fn crate_net_in(
             for slot in std::mem::take(&mut cn.left_peers) {
                 let t = net.server_now();
                 for id in cn.book.player_left(slot) {
-                    let Some((e, _, mut c, _)) = crates.iter_mut().find(|(_, i, ..)| i.0 == id) else { continue };
+                    let Some((e, _, mut c, ..)) = crates.iter_mut().find(|(_, i, ..)| i.0 == id) else { continue };
                     // Where it was, at rest. A crate in the leaver's cabin goes with the ship.
                     let frame = frame_of(&c, HOST, &planet, &remotes);
                     let at = CratePose { vel: [0.0; 3], ..pose_of(&c, frame) };
@@ -196,7 +283,7 @@ pub fn crate_net_in(
                         commands.entity(e).despawn();
                         continue;
                     }
-                    let at = host_let_go(&mut commands, e, &mut c, at, &planet, now, &mut bodies, id, t);
+                    let at = host_let_go(&mut commands, e, &mut c, at, &planet, frames.own(), now, &mut bodies, id, t);
                     send(&mut net, None, CrateNews::Held { id, by: None, at, t });
                 }
             }
@@ -205,42 +292,92 @@ pub fn crate_net_in(
                 // Only the holder's poses count; the stamp is the client's estimate of host time, trusted within reason.
                 let t = if (d.t - server).abs() < 2.0 { d.t } else { server };
                 for s in &d.bodies {
-                    if let Some(id) = unkey(s.id)
-                        && cn.book.holder(id) == Some(slot)
-                    {
+                    let Some(id) = unkey(s.id).filter(|id| cn.book.holder(*id) == Some(slot)) else { continue };
+                    // A carried case is in its holder's reach; a pose elsewhere is not taken.
+                    let Some((_, _, c, ..)) = crates.iter().find(|(_, i, ..)| i.0 == id) else { continue };
+                    let frame = match s.frame {
+                        net_core::loose::BodyFrame::Planet(n) => FrameRef::Planet(n),
+                        net_core::loose::BodyFrame::Ship(n) => FrameRef::Ship(n),
+                    };
+                    let near = frames.eye(&net, slot, walk).zip(frames.world(&net, frame, s.pos)).is_some_and(|((eye, margin), at)| crew::within(Some(eye), at, crew::hold_reach(cfg, c.body.half) + margin));
+                    if near {
                         bodies.tracks.entry(s.id).or_default().push(Pose { t, ..Pose::of(t, s) });
                     }
                 }
             }
+            // A rail ask is decided later in the tick (`crate_rails`): what the same player asked
+            // after it waits for the next one, so their asks are decided in the order made.
+            let mut waiting: HashSet<PlayerId> = HashSet::new();
             for (slot, ask) in std::mem::take(&mut cn.asks) {
+                if waiting.contains(&slot) {
+                    cn.asks.push((slot, ask));
+                    continue;
+                }
                 match ask {
                     CrateAsk::Take { id } => {
-                        let found = crates.iter_mut().find(|(_, i, ..)| i.0 == id);
-                        let ok = found.is_some() && cn.book.ask(id, slot).is_ok();
-                        let Some((e, _, mut c, _)) = found.filter(|_| ok) else {
-                            send(&mut net, Some(slot), CrateNews::Refused { id });
+                        let Some((e, _, mut c, _, secured, _)) = crates.iter_mut().find(|(_, i, ..)| i.0 == id) else {
+                            send(&mut net, Some(slot), CrateNews::Refused { id, why: TakeNo::Gone });
                             continue;
                         };
+                        let secured = secured || rails.iter().any(|r| r.bay.spot_of(e.to_bits()).is_some());
                         let frame = frame_of(&c, HOST, &planet, &remotes);
                         let at = pose_of(&c, frame);
+                        let eye = frames.eye(&net, slot, walk);
+                        let pos = frames.world(&net, frame, c.body.pos);
+                        let reach = crew::take_reach(cfg, c.body.half) + eye.map_or(0.0, |x| x.1);
+                        if let Err(why) = crew::take(&mut cn.book, id, slot, secured, eye.map(|x| x.0).filter(|_| pos.is_some()), pos.unwrap_or(DVec3::ZERO), reach) {
+                            println!("crates: slot {slot} may not take {id}: {why:?}");
+                            let why = match why {
+                                Denial::Gone => TakeNo::Gone,
+                                Denial::Secured => TakeNo::Secured,
+                                Denial::Taken(_) => TakeNo::Taken,
+                                Denial::HandsFull => TakeNo::HandsFull,
+                                Denial::OutOfReach => TakeNo::OutOfReach,
+                                Denial::Unknown => TakeNo::Unknown,
+                            };
+                            send(&mut net, Some(slot), CrateNews::Refused { id, why });
+                            continue;
+                        }
                         c.body.asleep = false;
                         c.touched = Some(now);
+                        // Poses of an earlier carry would show it where it was then.
+                        bodies.tracks.remove(&key(id));
                         commands.entity(e).remove::<BodyParts>().insert((RemoteHeld(slot), LooseView::new(placement_of(&at))));
                         let t = net.server_now();
                         send(&mut net, None, CrateNews::Held { id, by: Some(slot), at, t });
                     }
-                    CrateAsk::Release { id, at } => {
+                    CrateAsk::Release { id, at, set_down } => {
                         if cn.book.holder(id) != Some(slot) {
                             continue;
                         }
                         cn.book.release(id, slot);
-                        let Some((e, _, mut c, _)) = crates.iter_mut().find(|(_, i, ..)| i.0 == id) else { continue };
+                        let Some((e, _, mut c, _, _, frag)) = crates.iter_mut().find(|(_, i, ..)| i.0 == id) else { continue };
                         let t = net.server_now();
-                        let own = frame_of(&c, HOST, &planet, &remotes);
-                        // A pose that cannot be, or one in the host's own cabin (no client is there), is not taken: the crate stays where the stream left it.
-                        let at = if at.sane() && !matches!(at.frame, FrameRef::Ship(n) if n == HOST) { at } else { CratePose { vel: [0.0; 3], ..pose_of(&c, own) } };
-                        let at = host_let_go(&mut commands, e, &mut c, at, &planet, now, &mut bodies, id, t);
+                        // Where the holder's stream left it.
+                        let stream = bodies.tracks.get(&key(id)).and_then(|tr| tr.last()).map(|p| {
+                            let frame = match p.frame {
+                                net_core::loose::BodyFrame::Planet(n) => FrameRef::Planet(n),
+                                net_core::loose::BodyFrame::Ship(n) => FrameRef::Ship(n),
+                            };
+                            CratePose { frame, pos: p.pos.to_array(), vel: [0.0; 3], rot: [p.rot.x, p.rot.y, p.rot.z, p.rot.w] }
+                        });
+                        let last = stream.unwrap_or_else(|| CratePose { vel: [0.0; 3], ..pose_of(&c, frame_of(&c, HOST, &planet, &remotes)) });
+                        let believed = at.sane()
+                            && frames.eye(&net, slot, walk).zip(frames.world(&net, at.frame, DVec3::from_array(at.pos))).zip(frames.world(&net, last.frame, DVec3::from_array(last.pos)))
+                                .is_some_and(|(((eye, margin), p), l)| crew::release_ok(Some(eye), p, l, crew::hold_reach(cfg, c.body.half) + margin));
+                        if !believed {
+                            println!("crates: slot {slot}'s release pose of {id} is not believed");
+                        }
+                        let at = if believed { at } else { last };
+                        if set_down && let Some(mut f) = frag {
+                            f.0.arm_setdown(SETDOWN_WINDOW_S);
+                        }
+                        let at = host_let_go(&mut commands, e, &mut c, at, &planet, frames.own(), now, &mut bodies, id, t);
                         send(&mut net, None, CrateNews::Held { id, by: None, at, t });
+                    }
+                    ask @ (CrateAsk::Secure { .. } | CrateAsk::Unsecure { .. }) => {
+                        waiting.insert(slot);
+                        cn.rail_asks.push((slot, ask));
                     }
                 }
             }
@@ -259,8 +396,9 @@ pub fn crate_net_in(
             let mut have: HashMap<CrateNetId, Entity> = crates.iter().map(|(e, i, ..)| (i.0, e)).collect();
             for n in std::mem::take(&mut cn.news) {
                 match n {
-                    CrateNews::Spawn { id, size, rack, at, by } => {
+                    CrateNews::Spawn { id, size, rack, at, by, condition, case } => {
                         cn.book.learn(id, by);
+                        cn.conditions.insert(id, condition);
                         if have.contains_key(&id) || table.0.get(&size).is_none() {
                             continue; // told twice (a rejoin), or a crate kind this build does not know
                         }
@@ -269,10 +407,22 @@ pub fn crate_net_in(
                         if let Some(rack) = rack {
                             e.insert(Tub { rack });
                         }
+                        if let Some(case) = case {
+                            e.insert(CaseLook { kind: case_kind(case.class) });
+                            if case.fragile {
+                                e.insert(Fragile(ImpactMeter::new(cfg.fragile)));
+                            } else {
+                                e.insert(Sturdy);
+                            }
+                            if let Some(name) = ["case_small", "case_medium"].into_iter().find(|n| *n == case.name) {
+                                e.insert(TrialCase(name));
+                            }
+                        }
                         have.insert(id, e.id());
                     }
                     CrateNews::Despawn { id } => {
                         cn.book.forget(id);
+                        cn.conditions.remove(&id);
                         bodies.tracks.remove(&key(id));
                         if let Some(e) = have.remove(&id) {
                             commands.entity(e).despawn();
@@ -302,25 +452,41 @@ pub fn crate_net_in(
                             None => {
                                 bodies.tracks.entry(key(id)).or_default().push(Pose { t, frame: body_frame(at.frame), pos: DVec3::from_array(at.pos), vel: DVec3::from_array(at.vel), rot: rot_of(at.rot) });
                                 if let Some(e) = have.get(&id)
-                                    && let Ok((_, _, _, Some(h))) = crates.get(*e)
+                                    && let Ok((_, _, _, Some(h), ..)) = crates.get(*e)
                                 {
                                     commands.entity(*e).insert(Handback { until: Some(t), since: h.since });
                                 }
                             }
                         }
                     }
-                    CrateNews::Refused { id } => {
+                    CrateNews::Refused { id, why } => {
                         cn.refused.push(id);
+                        crate::starter_ship::mechanisms::toast(&mut gp, "crates.refused", take_text(why).into());
                         if cn.mine.is_some_and(|m| m.id == id) {
                             rollback(&mut commands, &mut cn.mine, &mut grab, &crates, me, &planet, &remotes);
                         }
+                    }
+                    CrateNews::Spot { state, at, t, spot } => {
+                        // A secured or released case is shown where the host has it from then on.
+                        if let (SpotWire::Secured(id) | SpotWire::Released(id), Some(at)) = (state, at) {
+                            bodies.tracks.entry(key(id)).or_default().push(Pose { t, frame: body_frame(at.frame), pos: DVec3::from_array(at.pos), vel: DVec3::ZERO, rot: rot_of(at.rot) });
+                        }
+                        cn.spot_news.push(CrateNews::Spot { spot, state, at, t });
+                    }
+                    n @ CrateNews::RailRefused { .. } => cn.spot_news.push(n),
+                    CrateNews::Impact { id, speed, frame, pos, t, condition } => {
+                        cn.conditions.insert(id, condition);
+                        cn.impacts.push((id, speed, frame, pos, t, condition));
+                    }
+                    CrateNews::Condition { id, condition } => {
+                        cn.conditions.insert(id, condition);
                     }
                 }
             }
             // The handback is over once the host's word is past the playout time (or it never came).
             if net.connected() {
                 let playout = net.playout_time();
-                for (e, _, _, h) in &crates {
+                for (e, _, _, h, ..) in &crates {
                     if let Some(h) = h
                         && (h.until.is_some_and(|t| playout >= t) || now - h.since > HANDBACK_TIMEOUT)
                     {
@@ -338,12 +504,12 @@ pub fn crate_net_in(
 
 /// The host did not give the crate: the client lets go and shows the host's picture again.
 #[allow(clippy::type_complexity)]
-fn rollback(commands: &mut Commands, mine: &mut Option<Mine>, grab: &mut Grab, crates: &Query<(Entity, &CrateId, &mut Crate, Option<&Handback>), Without<LooseItem>>, me: u32, planet: &PlanetRes, remotes: &Query<&RemoteShip>) {
+fn rollback(commands: &mut Commands, mine: &mut Option<Mine>, grab: &mut Grab, crates: &Query<(Entity, &CrateId, &mut Crate, Option<&Handback>, Has<Secured>, Option<&mut Fragile>), Without<LooseItem>>, me: u32, planet: &PlanetRes, remotes: &Query<&RemoteShip>) {
     let Some(m) = mine.take() else { return };
     if grab.held.is_some_and(|h| h.crate_e == m.entity) {
         grab.release();
     }
-    if let Ok((_, _, c, _)) = crates.get(m.entity) {
+    if let Ok((_, _, c, ..)) = crates.get(m.entity) {
         let at = pose_of(c, frame_of(c, me, planet, remotes));
         commands.entity(m.entity).remove::<BodyParts>().insert(LooseView::new(placement_of(&at)));
     }
@@ -417,7 +583,8 @@ pub fn crate_holds(
                     cn.mine = None;
                     let Ok((_, _, c)) = crates.get(m.entity) else { return };
                     let at = pose_of(c, frame_of(c, me, &planet, &remotes));
-                    net.send_reliable(None, &wire::encode(&ToHost::Crate(CrateAsk::Release { id: m.id, at })));
+                    let set_down = grab.set_down.contains(&m.entity);
+                    net.send_reliable(None, &wire::encode(&ToHost::Crate(CrateAsk::Release { id: m.id, at, set_down })));
                     // The physics body goes with the hold: from here the host's word poses it.
                     commands.entity(m.entity).remove::<BodyParts>().insert((LooseView::new(placement_of(&at)), Handback { until: None, since: now }));
                 }
@@ -436,7 +603,7 @@ pub fn crate_views(
     items: Res<Items>,
     bodies: Res<RemoteBodies>,
     ships: Query<Entity, (With<Ship>, Without<RemoteShip>)>,
-    mut q: Query<(&CrateId, &mut LooseView, &mut Crate, &mut Visibility, Option<&RemoteHeld>, Option<&Handback>), Without<LooseItem>>,
+    mut q: Query<(&CrateId, &mut LooseView, &mut Crate, &mut Visibility, Option<&RemoteHeld>, Option<&Handback>, Has<Secured>), Without<LooseItem>>,
 ) {
     if items.role == Role::Local || !net.connected() {
         return;
@@ -444,9 +611,13 @@ pub fn crate_views(
     // A guest aboard the host's starter ship has no own one; its crates are still posed.
     let own = ships.iter().next();
     let (t, extrapolate, me) = (net.playout_time(), net.extrapolation(), items.me());
-    for (id, mut view, mut c, mut vis, held, handback) in &mut q {
+    for (id, mut view, mut c, mut vis, held, handback, secured) in &mut q {
         if handback.is_some() {
             continue; // stays where it was let go until the host's word is past
+        }
+        if secured && items.role == Role::Client {
+            view.placed = true;
+            continue; // fixed to the ship where `crate_rails` locked it
         }
         let pose = bodies.tracks.get(&key(id.0)).and_then(|tr| tr.sample_extrapolated(t, extrapolate)).map(|(p, _)| p);
         let (frame, pos, vel, rot) = match pose {
@@ -532,6 +703,41 @@ pub fn view_colliders(
     }
 }
 
+/// The solid stand-in of a crate in the shared cabin, which has no collider of its own: for the
+/// walkers only (it touches no body).
+#[derive(Component)]
+pub struct CabinSolid(pub Entity);
+
+/// On a co-op starter ship both players meet the cabin's cases. Kinematic bodies posed in the
+/// ship's body pose, which is where the walker finds the cabin's own colliders next tick.
+#[allow(clippy::type_complexity)]
+pub fn cabin_solids(
+    mut commands: Commands,
+    grab: Res<Grab>,
+    ships: Query<(Entity, &Position, &Rotation), (With<Ship>, With<crate::cargo::CargoHull>)>,
+    crates: Query<(Entity, &Crate), (With<CrateId>, Without<LooseItem>)>,
+    mut solids: Query<(Entity, &CabinSolid, &mut Position, &mut Rotation), (Without<Ship>, Without<Crate>)>,
+) {
+    let Some((ship_e, sp, sr)) = ships.iter().next() else { return };
+    let held = grab.held.map(|h| h.crate_e);
+    let live = |e: Entity, c: &Crate| c.ship == Some(ship_e) && !c.item && held != Some(e);
+    let pose = |c: &Crate| (sp.0 + sr.0 * c.body.pos, sr.0 * c.body.rot());
+    let mut have: HashSet<Entity> = HashSet::new();
+    for (e, solid, mut p, mut r) in &mut solids {
+        match crates.get(solid.0).ok().filter(|(ce, c)| live(*ce, c)) {
+            Some((_, c)) => {
+                have.insert(solid.0);
+                (p.0, r.0) = pose(c);
+            }
+            None => commands.entity(e).despawn(),
+        }
+    }
+    for (e, c) in crates.iter().filter(|(e, c)| live(*e, c) && !have.contains(e)) {
+        let (p, r) = pose(c);
+        commands.spawn((CabinSolid(e), RigidBody::Kinematic, c.collider(), Position(p), Rotation(r), CollisionLayers::new(crate::Layer::Crate, LayerMask::NONE)));
+    }
+}
+
 #[allow(clippy::too_many_arguments, clippy::type_complexity)]
 pub fn crate_net_out(
     time: Res<Time>,
@@ -540,8 +746,9 @@ pub fn crate_net_out(
     items: Res<Items>,
     table: Res<Crates>,
     planet: Res<PlanetRes>,
-    crates: Query<(&CrateId, &Crate, Option<&Tub>), Without<LooseItem>>,
+    crates: Query<(&CrateId, &Crate, Option<&Tub>, Option<&CaseLook>, Option<&TrialCase>, Has<Fragile>, Entity), Without<LooseItem>>,
     remotes: Query<&RemoteShip>,
+    rails: Query<&ShipRails>,
     mut accum: Local<f64>,
 ) {
     if !net.connected() || items.role == Role::Local {
@@ -558,36 +765,78 @@ pub fn crate_net_out(
     match items.role {
         Role::Host => {
             let own = HOST;
-            let spawn = |id: CrateNetId, c: &Crate, tub: Option<&Tub>, by: Option<PlayerId>| CrateNews::Spawn {
+            let pose = |c: &Crate| pose_of(c, frame_of(c, own, &planet, &remotes));
+            let spawn = |id: CrateNetId, c: &Crate, tub: Option<&Tub>, look: Option<&CaseLook>, name: Option<&TrialCase>, fragile: bool, by: Option<PlayerId>| CrateNews::Spawn {
                 id,
                 size: table.0.sizes[c.size].name.clone(),
                 rack: tub.map(|t| t.rack),
-                at: pose_of(c, frame_of(c, own, &planet, &remotes)),
+                at: pose(c),
                 by,
+                condition: c.condition,
+                // Only the starter trial's cargo: other modes' crates stay plain on a guest.
+                case: look.zip(name).map(|(l, n)| CaseInfo { class: if l.kind == CaseKind::Instrument { CaseClass::Instrument } else { CaseClass::Hardware }, fragile, name: n.0.into() }),
             };
-            // A client that joined gets every crate where it is.
+            // What each rail spot holds now, and where that case lies.
+            let spots: Vec<(SpotWire, Option<CratePose>)> = rails.iter().next().map_or_else(Vec::new, |r| {
+                r.bay.state.iter().map(|s| {
+                    let (k, secured) = match *s {
+                        SpotState::Free => return (SpotWire::Free, None),
+                        SpotState::Secured(k) => (k, true),
+                        SpotState::Released(k) => (k, false),
+                    };
+                    match crates.get(Entity::from_bits(k)) {
+                        Ok((id, c, ..)) => (if secured { SpotWire::Secured(id.0) } else { SpotWire::Released(id.0) }, Some(pose(c))),
+                        Err(_) => (SpotWire::Free, None),
+                    }
+                }).collect()
+            });
+            cn.told_spots.resize(spots.len(), SpotWire::Free);
+            // A client that joined gets every crate where it is, and what the spots hold.
             for slot in std::mem::take(&mut cn.new_peers) {
-                for (id, c, tub) in &crates {
-                    send(&mut net, Some(slot), spawn(id.0, c, tub, cn.book.holder(id.0)));
+                for (id, c, tub, look, name, fragile, _) in &crates {
+                    send(&mut net, Some(slot), spawn(id.0, c, tub, look, name, fragile, cn.book.holder(id.0)));
+                }
+                for (i, (state, at)) in spots.iter().enumerate() {
+                    if *state != SpotWire::Free {
+                        send(&mut net, Some(slot), CrateNews::Spot { spot: i as u8, state: *state, at: *at, t });
+                    }
                 }
             }
             let mut seen: HashSet<CrateNetId> = HashSet::new();
-            for (id, c, tub) in &crates {
+            for (id, c, tub, look, name, fragile, _) in &crates {
                 seen.insert(id.0);
                 if cn.announced.insert(id.0) {
-                    send(&mut net, None, spawn(id.0, c, tub, cn.book.holder(id.0)));
+                    cn.told_condition.insert(id.0, c.condition);
+                    send(&mut net, None, spawn(id.0, c, tub, look, name, fragile, cn.book.holder(id.0)));
                 }
             }
             let gone: Vec<CrateNetId> = cn.announced.iter().copied().filter(|id| !seen.contains(id)).collect();
             for id in gone {
                 cn.announced.remove(&id);
                 cn.moving.remove(&id);
+                cn.told_condition.remove(&id);
                 cn.book.forget(id);
                 send(&mut net, None, CrateNews::Despawn { id });
             }
+            for (i, (state, at)) in spots.iter().enumerate() {
+                if cn.told_spots[i] != *state {
+                    cn.told_spots[i] = *state;
+                    send(&mut net, None, CrateNews::Spot { spot: i as u8, state: *state, at: *at, t });
+                }
+            }
+            for (id, speed, frame, pos, t, condition) in std::mem::take(&mut cn.impacts) {
+                cn.told_condition.insert(id, condition);
+                send(&mut net, None, CrateNews::Impact { id, speed, frame, pos, t, condition });
+            }
+            for (id, c, ..) in &crates {
+                if cn.told_condition.get(&id.0).is_some_and(|told| *told != c.condition) {
+                    cn.told_condition.insert(id.0, c.condition);
+                    send(&mut net, None, CrateNews::Condition { id: id.0, condition: c.condition });
+                }
+            }
             if due {
                 let mut states: Vec<BodyState> = Vec::new();
-                for (id, c, _) in &crates {
+                for (id, c, ..) in &crates {
                     let at = pose_of(c, frame_of(c, own, &planet, &remotes));
                     if !c.body.asleep {
                         states.push(BodyState { id: key(id.0), frame: body_frame(at.frame), pos: c.body.pos, vel: c.body.vel, rot: c.body.rot() });
@@ -601,7 +850,7 @@ pub fn crate_net_out(
         }
         Role::Client => {
             if due && let Some(m) = cn.mine {
-                if let Some((_, c, _)) = crates.iter().find(|(id, ..)| id.0 == m.id) {
+                if let Some((_, c, ..)) = crates.iter().find(|(id, ..)| id.0 == m.id) {
                     let at = pose_of(c, frame_of(c, items.me(), &planet, &remotes));
                     net.send_bodies_to_host(t, vec![BodyState { id: key(m.id), frame: body_frame(at.frame), pos: c.body.pos, vel: c.body.vel, rot: c.body.rot() }]);
                 }

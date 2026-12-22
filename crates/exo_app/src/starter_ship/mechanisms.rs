@@ -448,6 +448,7 @@ fn use_controls(
     handles: Res<Mechanisms>,
 ) {
     let guest = is_guest(net.as_deref());
+    let now = time.elapsed_secs_f64();
     for UseRequest(e) in uses.read() {
         let Ok(ctl) = controls.get(*e) else { continue };
         let Ok(mut m) = mechs.get_mut(ctl.mech) else { continue };
@@ -456,12 +457,16 @@ fn use_controls(
         }
         if guest {
             if let Some(net) = net.as_deref_mut() {
-                shared::predict(&mut shared, net, &handles, *e, &mut m, time.elapsed_secs_f64());
+                shared::predict(&mut shared, net, &handles, *e, &mut m, now);
             }
             continue;
         }
         let may_open = !m.interlocked || support.landed();
-        let line = match m.leaf.toggle(may_open) {
+        let open = shared.intent(crate::items::LOCAL, m.which, &m.leaf, m.leaf.toggle_opens(), now);
+        let before = (m.leaf.moving(), m.leaf.heading_open());
+        let result = m.leaf.command(open, may_open);
+        shared.note_start(crate::items::LOCAL, m.which, before, &m.leaf, now);
+        let line = match result {
             Ok(motion) => format!("{} -> {motion:?} at {:.2}", m.name(), m.leaf.pos()),
             Err(Refusal::Interlock) => {
                 toast(&mut gp, "starter_ship.interlock", format!("{}: {INTERLOCK_TEXT}", m.name()));
@@ -475,7 +480,7 @@ fn use_controls(
     }
 }
 
-pub(super) fn toast(gp: &mut crate::gameplay::Gameplay, key: &str, text: String) {
+pub(crate) fn toast(gp: &mut crate::gameplay::Gameplay, key: &str, text: String) {
     println!("starter_ship: notice '{text}'");
     let at = gp.clock();
     gp.shown.push(crate::gameplay::ShownLine { kind: NoticeKind::Warning, key: key.into(), text, banner: false, seconds: 3.0, money: None, at });

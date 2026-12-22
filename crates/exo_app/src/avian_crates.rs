@@ -1,7 +1,7 @@
 //! The hull is a solid obstacle for bodies; the ramp counts as ship: a crate on or over it stays a `CrateBody`.
 use crate::cargo::{bottom_world, CargoHull, CargoStats, Crate};
 use crate::env::PlanetRes;
-use crate::restraint::{apply_impact, Fragile, FragileLog, Sturdy};
+use crate::restraint::{Fragile, Impacts, Sturdy};
 use crate::ring::Ring;
 use crate::ship::{in_cabin, CabinShape, Ship};
 use crate::walker::{cabin_frame, CabinFloor, Player};
@@ -160,7 +160,7 @@ pub fn avian_post(
     ships: Query<(Entity, &Position, &Rotation, &LinearVelocity, Option<&CabinShape>), With<Ship>>,
     floors: Query<(&ChildOf, &Position, &Rotation, &ColliderTransform), With<CabinFloor>>,
     time: Res<Time>,
-    mut fragile_log: Option<ResMut<FragileLog>>,
+    mut impacts: Impacts,
     grab: Res<crate::grab::Grab>,
     mut crates: Query<(Entity, &mut Crate, &mut AvianCrate, &Position, &Rotation, &LinearVelocity, Has<Sleeping>, Option<&mut Fragile>, Has<Sturdy>)>,
 ) {
@@ -194,7 +194,7 @@ pub fn avian_post(
             }
             None => {}
         }
-        apply_impact(e, &mut *c, held, fragile.as_deref_mut(), sturdy, &tuning.grab, time.delta_secs_f64(), time.elapsed_secs_f64(), fragile_log.as_deref_mut());
+        impacts.apply(e, &mut c, held, fragile.as_deref_mut(), sturdy, &tuning.grab, time.delta_secs_f64(), time.elapsed_secs_f64());
         // Count sinking below the CPU height (no patch, tunnelling).
         stats.worst_sink = stats.worst_sink.max(-(planet.above_ground(p.0) - c.body.half.y * 0.5));
         if in_cabin(shape, bottom_world(&ship, &c.body), -0.2) {

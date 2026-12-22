@@ -22,20 +22,20 @@ use item_core::cargo_wire::{key, CrateAsk};
 use net_core::loose::{BodyFrame, Pose};
 use std::time::{Duration, Instant};
 
-struct Crew {
-    host: App,
-    guest: App,
-    port: u16,
+pub(crate) struct Crew {
+    pub(crate) host: App,
+    pub(crate) guest: App,
+    pub(crate) port: u16,
 }
 
 impl Crew {
-    fn step(&mut self) {
+    pub(crate) fn step(&mut self) {
         self.host.update();
         self.guest.update();
         std::thread::sleep(Duration::from_millis(2));
     }
 
-    fn until(&mut self, secs: f64, what: &str, mut done: impl FnMut(&mut Crew) -> bool) {
+    pub(crate) fn until(&mut self, secs: f64, what: &str, mut done: impl FnMut(&mut Crew) -> bool) {
         let t0 = Instant::now();
         while !done(self) {
             assert!(t0.elapsed().as_secs_f64() < secs, "timed out after {secs} s: {what}");
@@ -45,7 +45,7 @@ impl Crew {
     }
 }
 
-fn app() -> App {
+pub(crate) fn app() -> App {
     let o = Options { headless: true, trial: Some("starter_ship".into()), ..Default::default() };
     let mut app = build_app(&o);
     app.finish();
@@ -54,18 +54,18 @@ fn app() -> App {
     app
 }
 
-fn host(port_base: u16) -> (App, u16) {
+pub(crate) fn host(port_base: u16) -> (App, u16) {
     let port = port_base + (std::process::id() % 400) as u16;
     let mut host = app();
     start_session_with(host.world_mut(), &Session::Host { port }, &[]).expect("host");
     (host, port)
 }
 
-fn join(app: &mut App, port: u16) {
+pub(crate) fn join(app: &mut App, port: u16) {
     start_session_with(app.world_mut(), &Session::Join { address: format!("127.0.0.1:{port}"), slot: 2 }, &[]).expect("join");
 }
 
-fn crew(host: App, port: u16) -> Crew {
+pub(crate) fn crew(host: App, port: u16) -> Crew {
     let mut guest = app();
     join(&mut guest, port);
     Crew { host, guest, port }
@@ -81,27 +81,27 @@ fn remote_ships(app: &mut App) -> Vec<Entity> {
     w.query_filtered::<Entity, With<RemoteShip>>().iter(w).collect()
 }
 
-fn trial_ship(app: &App) -> Entity {
+pub(crate) fn trial_ship(app: &App) -> Entity {
     app.world().resource::<StarterShip>().ship.expect("trial ship")
 }
 
-fn player<R>(app: &mut App, f: impl FnOnce(&mut Player) -> R) -> R {
+pub(crate) fn player<R>(app: &mut App, f: impl FnOnce(&mut Player) -> R) -> R {
     let w = app.world_mut();
     let mut pl = w.query::<&mut Player>().single_mut(w).unwrap();
     f(&mut pl)
 }
 
-fn walker_of(app: &mut App, owner: u32) -> Option<DVec3> {
+pub(crate) fn walker_of(app: &mut App, owner: u32) -> Option<DVec3> {
     let w = app.world_mut();
     w.query::<(&RemoteWalker, &WorldPose)>().iter(w).find(|(r, _)| r.owner == owner).map(|(_, p)| p.pos)
 }
 
 /// Both walkers are known to the other side.
-fn connected(c: &mut Crew) {
+pub(crate) fn connected(c: &mut Crew) {
     c.until(30.0, "connected, both see each other", |c| walker_of(&mut c.host, 2).is_some() && walker_of(&mut c.guest, 1).is_some());
 }
 
-fn anchor(app: &App, name: &str) -> DVec3 {
+pub(crate) fn anchor(app: &App, name: &str) -> DVec3 {
     app.world().resource::<StarterShip>().geo.anchor(name).at
 }
 
@@ -109,8 +109,19 @@ fn shape(app: &App) -> CabinShape {
     app.world().get::<CabinShape>(trial_ship(app)).expect("the starter cabin").clone()
 }
 
+/// Stands the guest on the apron at the case: the host gives one only within reach (#391).
+fn stand_at_case(c: &mut Crew, id: u32) {
+    let w = c.host.world_mut();
+    let at = w.query::<(&CrateId, &exo_app::cargo::Crate)>().iter(w).find(|(i, _)| i.0 == id).unwrap().1.body.pos;
+    let ship = trial_ship(&c.host);
+    let (p, r) = (c.host.world().get::<Position>(ship).unwrap().0, c.host.world().get::<Rotation>(ship).unwrap().0);
+    let local = r.inverse() * (at - p);
+    stand(&mut c.guest, DVec3::new(local.x, 0.1, local.z + 1.3), false);
+    heard(c);
+}
+
 /// Puts the host's ship `up` metres above its parking spot, flying at `vel`.
-fn fly_host(host: &mut App, up: f64, vel: DVec3) {
+pub(crate) fn fly_host(host: &mut App, up: f64, vel: DVec3) {
     let e = trial_ship(host);
     let w = host.world_mut();
     let p = w.get::<Position>(e).unwrap().0;
@@ -216,6 +227,7 @@ fn a_rejoin_on_the_same_slot_leaves_before_it_joins() {
     // guest then vanishes without a word.
     c.until(10.0, "the host has numbered its cases", |c| c.host.world_mut().query::<&CrateId>().iter(c.host.world()).count() == 2);
     let id = c.host.world_mut().query::<&CrateId>().iter(c.host.world()).next().unwrap().0;
+    stand_at_case(&mut c, id);
     c.host.world_mut().resource_mut::<CrateNet>().asks.push((2, CrateAsk::Take { id }));
     c.host.update();
     c.host.world_mut().resource_mut::<Items>().note_refill(2, true);
@@ -255,20 +267,20 @@ fn a_guest_aboard_in_space_keeps_their_health() {
     assert_eq!(player(&mut c.guest, |p| p.ship), Some(ship));
 }
 
-fn mech(app: &mut App, which: Which) -> Mechanism {
+pub(crate) fn mech(app: &mut App, which: Which) -> Mechanism {
     let m = *app.world().resource::<Mechanisms>();
     let e = if which == Which::Ramp { m.ramp } else { m.door };
     app.world().get::<Mechanism>(e.unwrap()).unwrap().clone()
 }
 
 /// F on a control, without the aim: what `interaction` sends.
-fn use_control(app: &mut App, pick: fn(&Mechanisms) -> Option<Entity>) {
+pub(crate) fn use_control(app: &mut App, pick: fn(&Mechanisms) -> Option<Entity>) {
     let e = pick(app.world().resource::<Mechanisms>()).unwrap();
     app.world_mut().write_message(UseRequest(e));
 }
 
 /// Stands the player at a ship-frame spot: aboard (feet, ship-local) or outside.
-fn stand(app: &mut App, at: DVec3, aboard: bool) {
+pub(crate) fn stand(app: &mut App, at: DVec3, aboard: bool) {
     let ship = trial_ship(app);
     let (p, r) = (app.world().get::<Position>(ship).unwrap().0, app.world().get::<Rotation>(ship).unwrap().0);
     let world = p + r * at;
@@ -295,24 +307,24 @@ fn at_inside_panel(app: &mut App) {
     stand(app, DVec3::new(at.x, anchor(app, "cargo_bay").y + 0.02, at.z), true);
 }
 
-fn run_for(c: &mut Crew, ticks: usize) {
+pub(crate) fn run_for(c: &mut Crew, ticks: usize) {
     for _ in 0..ticks {
         c.step();
     }
 }
 
 /// Connected, and the guest has heard the host's state (the ship stands).
-fn with_state(c: &mut Crew) {
+pub(crate) fn with_state(c: &mut Crew) {
     connected(c);
     c.until(20.0, "the guest hears the host's parts", |c| c.guest.world().resource::<ShipSupport>().landed());
 }
 
 /// The host hears the guest where it was put.
-fn heard(c: &mut Crew) {
+pub(crate) fn heard(c: &mut Crew) {
     run_for(c, 30);
 }
 
-fn both_at(c: &mut Crew, which: Which, motion: Motion) -> bool {
+pub(crate) fn both_at(c: &mut Crew, which: Which, motion: Motion) -> bool {
     let (h, g) = (mech(&mut c.host, which), mech(&mut c.guest, which));
     h.leaf.motion() == motion && g.leaf.motion() == motion && (h.shown_pos() - g.shown_pos()).abs() < 0.02
 }
@@ -447,11 +459,15 @@ fn the_door_does_not_close_on_a_guest_in_the_doorway_or_on_its_crate() {
     assert!(both_at(&mut c, Which::Door, Motion::Open), "it turned back on both sides: {:?}", mech(&mut c.host, Which::Door).leaf);
 
     // The guest steps aside and holds a case in the doorway instead.
-    stand(&mut c.guest, door + DVec3::Z * 3.0, true);
-    heard(&mut c);
+
     c.until(10.0, "the host has numbered its cases", |c| c.host.world_mut().query::<&CrateId>().iter(c.host.world()).count() == 2);
     let id = c.host.world_mut().query::<&CrateId>().iter(c.host.world()).next().unwrap().0;
+    stand_at_case(&mut c, id);
     c.host.world_mut().resource_mut::<CrateNet>().asks.push((2, CrateAsk::Take { id }));
+    c.host.update();
+    assert_eq!(c.host.world().resource::<CrateNet>().book.holder(id), Some(2));
+    stand(&mut c.guest, door + DVec3::Z * 3.0, true);
+    heard(&mut c);
     let at = door + DVec3::Y * 0.8;
     let t = c.host.world().resource::<Net>().server_now();
     c.host.world_mut().resource_mut::<RemoteBodies>().tracks.entry(key(id)).or_default().push(Pose { t, frame: BodyFrame::Ship(1), pos: at, vel: DVec3::ZERO, rot: DQuat::IDENTITY });

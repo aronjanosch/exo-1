@@ -113,6 +113,13 @@ impl Pose {
 }
 
 pub const MAX_HISTORY: usize = 64;
+/// A body slower than this (m/s) lies still: nothing is sent about it until it moves again.
+const RESTING_MPS: f64 = 0.05;
+/// A gap after a resting pose longer than this (s) is that silence, not a few lost datagrams.
+const REST_GAP_S: f64 = 0.25;
+/// Where such a silence ends, the move started about this long (s) before the first moving pose:
+/// one send interval at the usual 30 Hz, and a little.
+const REST_LEAD_S: f64 = 0.05;
 
 /// The history of one body: poses ordered by time, interpolated at a playout time. No
 /// extrapolation beyond `sample_extrapolated`'s cap. Between two poses in different frames the
@@ -174,8 +181,15 @@ impl Track {
 }
 
 fn between(a: &Pose, b: &Pose, t: f64) -> (Pose, Mode) {
-    let span = b.t - a.t;
-    let u = ((t - a.t) / span.max(1e-6)).clamp(0.0, 1.0);
+    let mut from = a.t;
+    if a.vel.length() < RESTING_MPS && b.t - a.t > REST_GAP_S && a.frame == b.frame {
+        from = b.t - REST_LEAD_S;
+        if t <= from {
+            return (Pose { t, ..*a }, Mode::Hold);
+        }
+    }
+    let span = b.t - from;
+    let u = ((t - from) / span.max(1e-6)).clamp(0.0, 1.0);
     if a.frame != b.frame {
         return if u >= 1.0 { (*b, Mode::Transition) } else { (Pose { t, ..*a }, Mode::Transition) };
     }
@@ -279,6 +293,36 @@ mod tests {
             tr.push(pose(i as f64, 0.0, 0.0));
         }
         assert!(tr.history.len() <= MAX_HISTORY);
+    }
+
+    #[test]
+    fn a_resting_body_stays_until_just_before_it_moves() {
+        let mut tr = Track::new();
+        tr.push(pose(0.0, 1.0, 0.0));
+        tr.push(pose(100.0, 1.5, 3.0));
+        for t in [1.0, 50.0, 99.9] {
+            let (p, _) = tr.sample(t).unwrap();
+            assert_eq!(p.pos.x, 1.0, "not moved at {t}");
+            assert_eq!(tr.sample_extrapolated(t, 0.1).unwrap().0.pos.x, 1.0);
+        }
+        let (p, m) = tr.sample(99.98).unwrap();
+        assert_eq!(m, Mode::Interpolate);
+        assert!(p.pos.x > 1.0 && p.pos.x < 1.5, "{}", p.pos.x);
+        assert_eq!(tr.sample(100.0).unwrap().0.pos.x, 1.5);
+    }
+
+    #[test]
+    fn moving_poses_interpolate_with_and_without_lost_datagrams() {
+        let step = 1.0 / 30.0;
+        for lost in 0..=2u32 {
+            let mut tr = Track::new();
+            let gap = step * (lost + 1) as f64;
+            tr.push(pose(0.0, 0.0, 3.0));
+            tr.push(pose(gap, 3.0 * gap, 3.0));
+            let (p, m) = tr.sample(gap * 0.5).unwrap();
+            assert_eq!(m, Mode::Interpolate, "{lost} lost");
+            assert!((p.pos.x - 1.5 * gap).abs() < 1e-9, "{lost} lost: {}", p.pos.x);
+        }
     }
 
     #[test]

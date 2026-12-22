@@ -12,7 +12,7 @@ use avian3d::character_controller::move_and_slide::DepenetrationConfig;
 use avian3d::prelude::*;
 use bevy::math::{DQuat, DVec3};
 use bevy::prelude::*;
-use crate::restraint::{apply_impact, CaseLook, Fragile, FragileLog, Secured, Sturdy};
+use crate::restraint::{CaseLook, Fragile, Impacts, Secured, Sturdy};
 use grab_core::{BoxWorld, CrateBody, CrateSize, CrateTable};
 use walker_core::{Frame, Hit};
 
@@ -332,7 +332,7 @@ pub fn crate_step(
     mut last_grounded: Local<Option<f64>>,
     grab: Res<crate::grab::Grab>,
     mut crates: Query<(Entity, &mut Crate, Option<&mut Fragile>, Has<Sturdy>, Has<Secured>), (Without<crate::avian_crates::AvianCrate>, Without<crate::items_net::LooseView>)>,
-    mut fragile_log: Option<ResMut<FragileLog>>,
+    mut impacts: Impacts,
     ships: Query<(Entity, &Ship, &Position, &Rotation, &LinearVelocity, Option<&CabinShape>, Option<&CargoHull>)>,
     floors: Query<(&ChildOf, &Position, &Rotation, &ColliderTransform), With<CabinFloor>>,
 ) {
@@ -416,7 +416,7 @@ pub fn crate_step(
         };
         c.g = g;
         c.body.step(cfg, &frame, up, g, push + felt, turn, &world, dt);
-        apply_impact(e, c, grab.held.is_some_and(|h| h.crate_e == e), fragile.as_deref_mut(), sturdy, cfg, dt, time.elapsed_secs_f64(), fragile_log.as_deref_mut());
+        impacts.apply(e, c, grab.held.is_some_and(|h| h.crate_e == e), fragile.as_deref_mut(), sturdy, cfg, dt, time.elapsed_secs_f64());
 
         match c.ship {
             None => {

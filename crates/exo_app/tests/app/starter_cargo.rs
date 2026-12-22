@@ -1,0 +1,671 @@
+//! Cases and deck rails in co-op on the starter ship (#391): two app instances over loopback.
+//! Every wait polls for an outcome with a time limit.
+use crate::starter_crew::*;
+use avian3d::prelude::*;
+use bevy::ecs::message::{MessageCursor, Messages};
+use bevy::math::DVec3;
+use bevy::prelude::*;
+use exo_app::cargo::{Crate, Crates};
+use exo_app::controls::Controls;
+use exo_app::crate_net::{CrateId, CrateNet, RemoteHeld};
+use exo_app::grab::Grab;
+use exo_app::items_net::LooseView;
+use exo_app::net_live::Net;
+use exo_app::restraint::{CaseImpact, SecureRequest, Secured, SecuredAt, ShipRails};
+use exo_app::walker::{Player, EYE_HEIGHT};
+use device_core::leaf::Motion;
+use exo_app::starter_ship::mechanisms::Which;
+use grab_core::rails::SpotState;
+use grab_core::Reach;
+use item_core::cargo_wire::CrateAsk;
+use item_core::wire::{self, ToHost};
+use walker_core::Frame;
+
+/// A case as a process has it.
+#[derive(Clone, Copy, Debug)]
+struct Case {
+    e: Entity,
+    id: u32,
+    aboard: bool,
+    pos: DVec3,
+    half: DVec3,
+    asleep: bool,
+    view: bool,
+    remote_held: bool,
+    secured: bool,
+    condition: f64,
+    size: usize,
+}
+
+fn cases(app: &mut App) -> Vec<Case> {
+    let ship = trial_ship(app);
+    let w = app.world_mut();
+    let mut q = w.query::<(Entity, &CrateId, &Crate, Has<LooseView>, Has<RemoteHeld>, Has<Secured>)>();
+    let mut v: Vec<Case> = q.iter(w).map(|(e, i, c, view, remote_held, secured)| Case { e, id: i.0, aboard: c.ship == Some(ship), pos: c.body.pos, half: c.body.half, asleep: c.body.asleep, view, remote_held, secured, condition: c.condition, size: c.size }).collect();
+    v.sort_by_key(|c| c.id);
+    v
+}
+
+fn case(app: &mut App, id: u32) -> Case {
+    cases(app).into_iter().find(|c| c.id == id).expect("the case")
+}
+
+/// The id of the small (fragile) or medium (sturdy) case on the host.
+fn id_of(app: &mut App, size: &str) -> u32 {
+    let row = app.world().resource::<Crates>().0.sizes.iter().position(|s| s.name == size).unwrap();
+    cases(app).into_iter().find(|c| c.size == row).expect("the trial's case").id
+}
+
+/// Connected, the guest has the host's two cases and their parts' state.
+fn with_cases(c: &mut Crew) {
+    with_state(c);
+    c.until(20.0, "the guest has both cases", |c| {
+        let g = cases(&mut c.guest);
+        g.len() == 2 && g.iter().all(|x| x.view) && cases(&mut c.host).len() == 2
+    });
+}
+
+fn book(app: &App, id: u32) -> Option<u32> {
+    app.world().resource::<CrateNet>().book.holder(id)
+}
+
+fn holds(app: &App) -> bool {
+    app.world().resource::<Grab>().held.is_some()
+}
+
+fn shown(app: &App, text: &str) -> bool {
+    app.world().resource::<exo_app::gameplay::Gameplay>().shown.iter().any(|l| l.text == text)
+}
+
+fn rails(app: &mut App) -> Vec<SpotState> {
+    let ship = trial_ship(app);
+    app.world().get::<ShipRails>(ship).expect("rails").bay.state.clone()
+}
+
+fn spot_floor(app: &mut App, i: usize) -> DVec3 {
+    let ship = trial_ship(app);
+    app.world().get::<ShipRails>(ship).unwrap().bay.spots[i].floor()
+}
+
+/// Puts a case of the host's into its cabin at `at` (ship frame, floor point), at rest.
+fn put_aboard(host: &mut App, id: u32, at: DVec3) {
+    let ship = trial_ship(host);
+    let w = host.world_mut();
+    let mut q = w.query::<(&CrateId, &mut Crate)>();
+    let (_, mut c) = q.iter_mut(w).find(|(i, _)| i.0 == id).expect("case");
+    c.ship = Some(ship);
+    c.planet = None;
+    c.body.pos = at + DVec3::Y * (c.body.half.y + 0.006);
+    c.body.vel = DVec3::ZERO;
+    c.body.forward = DVec3::NEG_Z;
+    c.body.up = DVec3::Y;
+    c.body.wake();
+}
+
+/// Both sides have the case in the cabin at the same place, at rest on the host.
+fn agreed(c: &mut Crew, id: u32) -> Option<f64> {
+    let (h, g) = (case(&mut c.host, id), case(&mut c.guest, id));
+    (h.aboard && g.aboard && h.asleep && g.view).then(|| h.pos.distance(g.pos)).filter(|d| *d < 0.02)
+}
+
+/// The grab, as F in front of the case starts it.
+fn take(app: &mut App, id: u32) {
+    let e = case(app, id).e;
+    let ship = trial_ship(app);
+    let w = app.world_mut();
+    let cfg = w.resource::<exo_app::tuning::Tuning>().grab;
+    let table = w.resource::<Crates>().0.clone();
+    let (p, r) = (w.get::<Position>(ship).unwrap().0, w.get::<Rotation>(ship).unwrap().0);
+    let frame = Frame { origin: p, rot: r };
+    let (eye, look) = {
+        let pl = w.query::<&Player>().single(w).unwrap();
+        let f = if pl.ship.is_some() { frame } else { Frame::IDENTITY };
+        (pl.world_pos(f) + pl.world_up(f) * EYE_HEIGHT, f.rot * pl.w.forward)
+    };
+    w.resource_scope(|w, mut grab: Mut<Grab>| {
+        let c = w.get::<Crate>(e).unwrap();
+        grab.start(&cfg, e, c, &table.sizes[c.size], Reach::Hands, eye, look, &frame);
+    });
+}
+
+/// F with the case in the hands: a deliberate set-down.
+fn set_down(app: &mut App) {
+    let mut grab = app.world_mut().resource_mut::<Grab>();
+    let e = grab.held.expect("holding").crate_e;
+    grab.set_down.push(e);
+    grab.release();
+}
+
+/// Walker position in the ship frame.
+fn local_walker(app: &mut App) -> DVec3 {
+    let ship = trial_ship(app);
+    let (p, r) = (app.world().get::<Position>(ship).unwrap().0, app.world().get::<Rotation>(ship).unwrap().0);
+    let (aboard, at) = player(app, |pl| (pl.ship.is_some(), pl.w.pos));
+    if aboard { at } else { r.inverse() * (at - p) }
+}
+
+/// Turns the guest towards a ship-frame point.
+fn face(app: &mut App, to: DVec3) {
+    let ship = trial_ship(app);
+    let (p, r) = (app.world().get::<Position>(ship).unwrap().0, app.world().get::<Rotation>(ship).unwrap().0);
+    player(app, |pl| {
+        let dir = if pl.ship.is_some() {
+            let d = to - pl.w.pos;
+            DVec3::new(d.x, 0.0, d.z)
+        } else {
+            let up = pl.up;
+            let d = p + r * to - pl.w.pos;
+            d - up * d.dot(up)
+        };
+        if dir.length() > 1e-3 {
+            pl.w.forward = dir.normalize();
+        }
+    });
+}
+
+/// The guest walks with its own keys until it is within `near` of `to` (horizontally).
+fn walk_to(c: &mut Crew, to: DVec3, near: f64) {
+    c.guest.world_mut().resource_mut::<Controls>().held.insert(KeyCode::KeyW);
+    c.until(30.0, "the guest walks there", |c| {
+        face(&mut c.guest, to);
+        let d = local_walker(&mut c.guest) - to;
+        d.x.hypot(d.z) < near
+    });
+    c.guest.world_mut().resource_mut::<Controls>().held.remove(&KeyCode::KeyW);
+}
+
+/// Sends an ask of the guest's past its own checks.
+fn ask(guest: &mut App, a: CrateAsk) {
+    assert!(guest.world_mut().resource_mut::<Net>().send_reliable(None, &wire::encode(&ToHost::Crate(a))));
+}
+
+fn secure(app: &mut App, id: u32) {
+    let e = case(app, id).e;
+    app.world_mut().write_message(SecureRequest::Secure(e));
+}
+
+fn release(app: &mut App, id: u32) {
+    let e = case(app, id).e;
+    app.world_mut().write_message(SecureRequest::Release(e));
+}
+
+fn ramp_down(c: &mut Crew) {
+    use_control(&mut c.host, |m| m.ramp_inside);
+    c.until(20.0, "both ramps are down", |c| both_at(c, Which::Ramp, Motion::Open));
+}
+
+#[test]
+fn the_guest_carries_a_case_from_the_apron_into_the_bay_and_sets_it_down() {
+    let (h, port) = host(31000);
+    let mut c = crew(h, port);
+    with_cases(&mut c);
+    ramp_down(&mut c);
+    let id = id_of(&mut c.host, "medium");
+    let at = case(&mut c.guest, id).pos;
+    // The case lies on the apron, in the planet frame: find it in the ship's.
+    let ship = trial_ship(&c.guest);
+    let (p, r) = (c.guest.world().get::<Position>(ship).unwrap().0, c.guest.world().get::<Rotation>(ship).unwrap().0);
+    let local = r.inverse() * (at - p);
+    stand(&mut c.guest, DVec3::new(local.x, 0.1, local.z + 1.3), false);
+    face(&mut c.guest, local);
+    heard(&mut c);
+    take(&mut c.guest, id);
+    c.until(10.0, "the host books the case to the guest", |c| book(&c.host, id) == Some(2) && case(&mut c.host, id).remote_held);
+
+    let hinge = c.guest.world().resource::<exo_app::starter_ship::StarterShip>().geo.anchor("ramp_hinge");
+    let foot = DVec3::new(0.0, 0.0, hinge.at.z + hinge.size.y + 1.5);
+    walk_to(&mut c, DVec3::new(local.x, 0.0, foot.z), 0.5);
+    walk_to(&mut c, foot, 0.4);
+    let bay = anchor(&c.guest, "cargo_bay");
+    walk_to(&mut c, DVec3::new(0.0, bay.y, bay.z + 1.0), 0.5);
+    assert!(holds(&c.guest), "carried all the way, breaks {}", c.guest.world().resource::<Grab>().breaks);
+    assert_eq!(player(&mut c.guest, |p| p.ship), Some(ship), "aboard");
+    let carried = case(&mut c.guest, id);
+    assert!(carried.aboard && !carried.view, "{carried:?}");
+    assert!(case(&mut c.host, id).aboard && case(&mut c.host, id).remote_held);
+    set_down(&mut c.guest);
+    let mut gap = 0.0;
+    c.until(20.0, "both agree where it stands in the bay", |c| agreed(c, id).is_some_and(|d| {
+        gap = d;
+        true
+    }));
+    run_for(&mut c, 60);
+    let (hc, gc) = (case(&mut c.host, id), case(&mut c.guest, id));
+    println!("set down: host {:?}, guest {:?}, apart {:.4} m (first agreement {gap:.4})", hc.pos, gc.pos, hc.pos.distance(gc.pos));
+    assert!(hc.aboard && !hc.view && !hc.remote_held && hc.pos.distance(gc.pos) < 0.02);
+    assert!((hc.pos.y - hc.half.y - bay.y).abs() < 0.05, "on the deck: {}", hc.pos.y);
+    assert_eq!((cases(&mut c.host).len(), cases(&mut c.guest).len()), (2, 2));
+    assert_eq!(book(&c.host, id), None);
+    assert_eq!((hc.condition, gc.condition), (1.0, 1.0));
+    // And a throw in the cabin goes on under the host's physics, with the guest's velocity.
+    face(&mut c.guest, gc.pos);
+    heard(&mut c);
+    take(&mut c.guest, id);
+    c.until(10.0, "picked up again", |c| book(&c.host, id) == Some(2));
+    run_for(&mut c, 40);
+    let stair = anchor(&c.guest, "stair_foot");
+    face(&mut c.guest, stair);
+    run_for(&mut c, 40);
+    let before = case(&mut c.guest, id).pos;
+    let e = case(&mut c.guest, id).e;
+    c.guest.world_mut().get_mut::<Crate>(e).unwrap().body.vel = DVec3::new(0.0, 1.0, -4.0);
+    c.guest.world_mut().resource_mut::<Grab>().release();
+    c.until(20.0, "it flew on and lies where both see it", |c| agreed(c, id).is_some() && case(&mut c.host, id).pos.distance(before) > 0.5);
+    println!("thrown {:.2} m", case(&mut c.host, id).pos.distance(before));
+}
+
+#[test]
+fn guest_and_host_secure_and_release_each_others_cases() {
+    let (h, port) = host(31400);
+    let mut c = crew(h, port);
+    with_cases(&mut c);
+    let (small, medium) = (id_of(&mut c.host, "small"), id_of(&mut c.host, "medium"));
+    let fore = spot_floor(&mut c.host, 0);
+    put_aboard(&mut c.host, small, fore + DVec3::new(0.1, 0.0, 0.1));
+    let bay = anchor(&c.guest, "cargo_bay");
+    stand(&mut c.guest, DVec3::new(fore.x + 1.3, bay.y + 0.02, fore.z), true);
+    c.until(20.0, "the case stands on the fore spot on both", |c| agreed(c, small).is_some());
+    heard(&mut c);
+
+    // The guest secures: at once on its side, then on the host.
+    secure(&mut c.guest, small);
+    c.guest.update();
+    assert!(case(&mut c.guest, small).secured, "the guest's latch moves at once");
+    assert!(matches!(rails(&mut c.guest)[0], SpotState::Secured(_)));
+    c.until(10.0, "the host has it secured", |c| case(&mut c.host, small).secured && matches!(rails(&mut c.host)[0], SpotState::Secured(_)));
+    run_for(&mut c, 60);
+    let (hc, gc) = (case(&mut c.host, small), case(&mut c.guest, small));
+    assert!(gc.secured && hc.pos.distance(gc.pos) < 0.02, "{hc:?} {gc:?}");
+    let ship = trial_ship(&c.guest);
+    let e = case(&mut c.guest, small).e;
+    assert_eq!(c.guest.world().get::<SecuredAt>(e).map(|s| s.id.clone()), Some("fore".into()), "{ship:?}");
+
+    // The guest releases.
+    release(&mut c.guest, small);
+    c.until(10.0, "released on both", |c| !case(&mut c.host, small).secured && !case(&mut c.guest, small).secured && matches!(rails(&mut c.host)[0], SpotState::Released(_)) && matches!(rails(&mut c.guest)[0], SpotState::Released(_)));
+    run_for(&mut c, 60);
+    assert!(case(&mut c.host, small).pos.distance(case(&mut c.guest, small).pos) < 0.02);
+
+    // The host secures the other one on the aft spot; the guest sees it and releases it.
+    let aft = spot_floor(&mut c.host, 1);
+    put_aboard(&mut c.host, medium, aft);
+    stand(&mut c.host, DVec3::new(aft.x + 1.3, bay.y + 0.02, aft.z), true);
+    c.until(20.0, "the second case stands on the aft spot", |c| agreed(c, medium).is_some());
+    secure(&mut c.host, medium);
+    c.until(10.0, "the guest sees the host's secure", |c| case(&mut c.guest, medium).secured && matches!(rails(&mut c.guest)[1], SpotState::Secured(_)));
+    assert!(case(&mut c.host, medium).secured);
+    stand(&mut c.guest, DVec3::new(aft.x + 1.3, bay.y + 0.02, aft.z + 0.9), true);
+    heard(&mut c);
+    release(&mut c.guest, medium);
+    c.until(10.0, "the host has the guest's release", |c| !case(&mut c.host, medium).secured && !case(&mut c.guest, medium).secured);
+    // And the host releases what the guest secured.
+    heard(&mut c);
+    stand(&mut c.guest, DVec3::new(fore.x + 1.3, bay.y + 0.02, fore.z), true);
+    heard(&mut c);
+    // Lift it out of the just-released state, so F secures it again.
+    put_aboard(&mut c.host, small, fore + DVec3::X * 1.5);
+    run_for(&mut c, 30);
+    put_aboard(&mut c.host, small, fore);
+    c.until(20.0, "back on the fore spot", |c| agreed(c, small).is_some());
+    // The case's solid copy pushed the guest aside on its way.
+    stand(&mut c.guest, DVec3::new(fore.x + 1.3, bay.y + 0.02, fore.z), true);
+    heard(&mut c);
+    secure(&mut c.guest, small);
+    c.until(10.0, "secured again", |c| case(&mut c.host, small).secured);
+    stand(&mut c.host, DVec3::new(fore.x + 1.3, bay.y + 0.02, fore.z), true);
+    run_for(&mut c, 10);
+    release(&mut c.host, small);
+    c.until(10.0, "the guest sees the host's release", |c| !case(&mut c.guest, small).secured && matches!(rails(&mut c.guest)[0], SpotState::Released(_)));
+}
+
+#[test]
+fn reach_taken_and_secured_are_refused_and_of_two_at_once_one_wins() {
+    let (h, port) = host(31800);
+    let mut c = crew(h, port);
+    with_cases(&mut c);
+    let (small, medium) = (id_of(&mut c.host, "small"), id_of(&mut c.host, "medium"));
+    let bay = anchor(&c.guest, "cargo_bay");
+    let (fore, aft) = (spot_floor(&mut c.host, 0), spot_floor(&mut c.host, 1));
+    put_aboard(&mut c.host, small, fore);
+    put_aboard(&mut c.host, medium, aft);
+    c.until(20.0, "both cases stand in the bay", |c| agreed(c, small).is_some() && agreed(c, medium).is_some());
+
+    // Out of reach: the asks prove nothing.
+    stand(&mut c.guest, DVec3::new(2.5, bay.y + 0.02, fore.z + 1.5), true);
+    heard(&mut c);
+    ask(&mut c.guest, CrateAsk::Take { id: small });
+    c.until(10.0, "the far take is refused", |c| c.guest.world().resource::<CrateNet>().refused.contains(&small));
+    assert_eq!(book(&c.host, small), None);
+    ask(&mut c.guest, CrateAsk::Secure { id: small });
+    c.until(10.0, "the far secure is refused with the text", |c| shown(&c.guest, "Too far away"));
+    assert!(!case(&mut c.host, small).secured);
+
+    // Secured blocks a take.
+    stand(&mut c.host, DVec3::new(fore.x + 1.3, bay.y + 0.02, fore.z), true);
+    run_for(&mut c, 10);
+    secure(&mut c.host, small);
+    c.until(10.0, "the host secured it", |c| case(&mut c.guest, small).secured);
+    stand(&mut c.guest, DVec3::new(fore.x + 1.3, bay.y + 0.02, fore.z + 0.8), true);
+    heard(&mut c);
+    c.guest.world_mut().resource_mut::<CrateNet>().refused.clear();
+    ask(&mut c.guest, CrateAsk::Take { id: small });
+    c.until(10.0, "a secured case is not given", |c| c.guest.world().resource::<CrateNet>().refused.contains(&small));
+    assert!(shown(&c.guest, "Release it first") && book(&c.host, small).is_none() && case(&mut c.host, small).secured);
+
+    // The host secures while the guest holds: refused, the guest keeps the case.
+    stand(&mut c.guest, DVec3::new(aft.x + 1.3, bay.y + 0.02, aft.z), true);
+    face(&mut c.guest, aft);
+    heard(&mut c);
+    take(&mut c.guest, medium);
+    c.until(10.0, "the guest holds the medium case", |c| book(&c.host, medium) == Some(2));
+    stand(&mut c.host, DVec3::new(aft.x + 1.3, bay.y + 0.02, aft.z - 0.8), true);
+    run_for(&mut c, 30);
+    secure(&mut c.host, medium);
+    run_for(&mut c, 30);
+    assert!(!case(&mut c.host, medium).secured && book(&c.host, medium) == Some(2) && holds(&c.guest));
+    // The host takes what the guest holds: refused.
+    face(&mut c.host, aft);
+    take(&mut c.host, medium);
+    run_for(&mut c, 30);
+    assert!(!holds(&c.host) && book(&c.host, medium) == Some(2) && holds(&c.guest));
+    set_down(&mut c.guest);
+    put_aboard_after_release(&mut c, medium, aft);
+
+    // The guest secures while the host grabs: the hold wins, the guest's latch goes back.
+    face(&mut c.host, aft);
+    take(&mut c.host, medium);
+    c.host.update();
+    assert_eq!(book(&c.host, medium), Some(1));
+    secure(&mut c.guest, medium);
+    c.guest.update();
+    c.until(10.0, "the guest's secure is undone", |c| !case(&mut c.guest, medium).secured && matches!(rails(&mut c.guest)[1], SpotState::Free));
+    assert!(!case(&mut c.host, medium).secured && holds(&c.host));
+    set_down(&mut c.host);
+    put_aboard_after_release(&mut c, medium, aft);
+
+    // Both grab in the same tick: exactly one holds it.
+    face(&mut c.host, aft);
+    face(&mut c.guest, aft);
+    heard(&mut c);
+    take(&mut c.host, medium);
+    take(&mut c.guest, medium);
+    c.until(10.0, "one holder, agreed", |c| match book(&c.host, medium) {
+        Some(1) => holds(&c.host) && !holds(&c.guest),
+        Some(2) => holds(&c.guest) && !holds(&c.host),
+        _ => false,
+    });
+    run_for(&mut c, 60);
+    assert!(holds(&c.host) != holds(&c.guest), "it stays that way");
+    let winner = if holds(&c.host) { &mut c.host } else { &mut c.guest };
+    winner.world_mut().resource_mut::<Grab>().release();
+    c.until(10.0, "free again", |c| book(&c.host, medium).is_none());
+    assert_eq!((cases(&mut c.host).len(), cases(&mut c.guest).len()), (2, 2), "no case lost or doubled");
+
+    // The host takes the case the guest has just thrown.
+    put_aboard_after_release(&mut c, medium, aft);
+    face(&mut c.guest, aft);
+    heard(&mut c);
+    take(&mut c.guest, medium);
+    c.until(10.0, "the guest holds it", |c| book(&c.host, medium) == Some(2));
+    run_for(&mut c, 20);
+    c.guest.world_mut().resource_mut::<Grab>().release();
+    c.until(10.0, "let go", |c| book(&c.host, medium).is_none());
+    let at = case(&mut c.host, medium).pos;
+    face(&mut c.host, at);
+    take(&mut c.host, medium);
+    c.until(10.0, "the host has it, the guest sees so", |c| holds(&c.host) && book(&c.guest, medium) == Some(1) && case(&mut c.guest, medium).view);
+
+    // Despawned while held by the guest.
+    set_down(&mut c.host);
+    put_aboard_after_release(&mut c, medium, aft);
+    face(&mut c.guest, aft);
+    heard(&mut c);
+    take(&mut c.guest, medium);
+    c.until(10.0, "the guest holds it", |c| book(&c.host, medium) == Some(2));
+    let e = case(&mut c.host, medium).e;
+    c.host.world_mut().despawn(e);
+    c.until(10.0, "gone on both, the guest's hands are free", |c| cases(&mut c.guest).len() == 1 && !holds(&c.guest));
+    assert_eq!(book(&c.host, medium), None);
+}
+
+fn put_aboard_after_release(c: &mut Crew, id: u32, at: DVec3) {
+    c.until(10.0, "free", |c| book(&c.host, id).is_none());
+    run_for(c, 5);
+    put_aboard(&mut c.host, id, at);
+    c.until(20.0, "back on its place on both", |c| agreed(c, id).is_some());
+}
+
+#[test]
+fn a_guest_who_drops_while_holding_in_the_flying_ship_leaves_the_case_aboard() {
+    let (h, port) = host(32200);
+    let mut c = crew(h, port);
+    with_cases(&mut c);
+    let id = id_of(&mut c.host, "medium");
+    let aft = spot_floor(&mut c.host, 1);
+    put_aboard(&mut c.host, id, aft);
+    let bay = anchor(&c.guest, "cargo_bay");
+    stand(&mut c.guest, DVec3::new(aft.x + 1.3, bay.y + 0.02, aft.z), true);
+    c.until(20.0, "the case stands in the bay", |c| agreed(c, id).is_some());
+    fly_host(&mut c.host, 60.0, DVec3::new(30.0, 0.0, 0.0));
+    face(&mut c.guest, aft);
+    heard(&mut c);
+    take(&mut c.guest, id);
+    c.until(10.0, "the guest holds it in flight", |c| book(&c.host, id) == Some(2) && case(&mut c.host, id).remote_held);
+    run_for(&mut c, 60);
+    let held = case(&mut c.host, id);
+    assert!(held.aboard, "{held:?}");
+    c.guest.world_mut().resource_mut::<Net>().say_bye();
+    c.guest = app();
+    let mut woke = false;
+    for _ in 0..20 {
+        c.host.update();
+        let k = case(&mut c.host, id);
+        woke |= !k.view && !k.asleep;
+    }
+    let after = case(&mut c.host, id);
+    assert!(woke, "it falls to the deck under the host's physics: {after:?}");
+    assert!(after.aboard && !after.view && !after.remote_held, "{after:?}");
+    assert!(after.pos.distance(held.pos) < 1.5, "{:?} -> {:?}", held.pos, after.pos);
+    assert_eq!(book(&c.host, id), None);
+    assert_eq!(cases(&mut c.host).len(), 2, "once");
+
+    // A second guest on the slot gets it where it is.
+    let t0 = std::time::Instant::now();
+    while t0.elapsed().as_millis() < 1300 {
+        c.host.update();
+        std::thread::sleep(std::time::Duration::from_millis(2));
+    }
+    join(&mut c.guest, c.port);
+    c.until(30.0, "the rejoined guest has it", |c| cases(&mut c.guest).len() == 2 && agreed(c, id).is_some());
+}
+
+#[test]
+fn a_late_joiner_gets_the_secured_and_the_damaged_case() {
+    let (mut h, port) = host(32600);
+    for _ in 0..30 {
+        h.update();
+    }
+    let (small, medium) = (id_of(&mut h, "small"), id_of(&mut h, "medium"));
+    let fore = spot_floor(&mut h, 0);
+    put_aboard(&mut h, medium, fore);
+    let bay = anchor(&h, "cargo_bay");
+    stand(&mut h, DVec3::new(fore.x + 1.3, bay.y + 0.02, fore.z), true);
+    for _ in 0..90 {
+        h.update();
+    }
+    secure(&mut h, medium);
+    let e = case(&mut h, small).e;
+    h.world_mut().get_mut::<Crate>(e).unwrap().condition = 0.4;
+    for _ in 0..30 {
+        h.update();
+    }
+    assert!(case(&mut h, medium).secured);
+    let mut c = crew(h, port);
+    with_state(&mut c);
+    c.until(20.0, "the guest has both", |c| cases(&mut c.guest).len() == 2 && case(&mut c.guest, medium).secured);
+    run_for(&mut c, 30);
+    let (hm, gm) = (case(&mut c.host, medium), case(&mut c.guest, medium));
+    assert!(gm.aboard && hm.pos.distance(gm.pos) < 0.02, "{hm:?} {gm:?}");
+    assert!(matches!(rails(&mut c.guest)[0], SpotState::Secured(k) if k == gm.e.to_bits()));
+    assert_eq!(c.guest.world().get::<SecuredAt>(gm.e).map(|s| s.id.clone()), Some("fore".into()));
+    assert_eq!((case(&mut c.host, small).condition, case(&mut c.guest, small).condition), (0.4, 0.4));
+    let e = case(&mut c.guest, small).e;
+    assert!(c.guest.world().get::<exo_app::restraint::Fragile>(e).is_some());
+    assert!(c.guest.world().get::<exo_app::restraint::Sturdy>(gm.e).is_some());
+    assert_eq!(c.guest.world().get::<exo_app::starter_ship::cargo::TrialCase>(gm.e).map(|t| t.0), Some("case_medium"));
+}
+
+struct Hits {
+    cursor: MessageCursor<CaseImpact>,
+    seen: Vec<CaseImpact>,
+}
+
+impl Hits {
+    fn new() -> Hits {
+        Hits { cursor: MessageCursor::default(), seen: Vec::new() }
+    }
+    fn read(&mut self, app: &App) {
+        self.seen.extend(self.cursor.read(app.world().resource::<Messages<CaseImpact>>()).copied());
+    }
+}
+
+#[test]
+fn a_loose_case_in_flight_slides_alike_on_both_and_its_hits_are_told_once() {
+    let (h, port) = host(33000);
+    let mut c = crew(h, port);
+    with_cases(&mut c);
+    let id = id_of(&mut c.host, "small");
+    let bay = anchor(&c.guest, "cargo_bay");
+    put_aboard(&mut c.host, id, DVec3::new(0.0, bay.y, bay.z));
+    let mess = anchor(&c.guest, "mess");
+    stand(&mut c.guest, mess + DVec3::Y * 0.02, true);
+    c.until(20.0, "the case lies in the bay", |c| agreed(c, id).is_some());
+    fly_host(&mut c.host, 80.0, DVec3::new(20.0, 0.0, 0.0));
+    run_for(&mut c, 120);
+    let (mut hh, mut gh) = (Hits::new(), Hits::new());
+    hh.read(&c.host);
+    gh.read(&c.guest);
+    hh.seen.clear();
+    gh.seen.clear();
+    // (host time, place in the ship)
+    let mut host_path: Vec<(f64, DVec3)> = Vec::new();
+    let mut guest_path: Vec<(f64, DVec3)> = Vec::new();
+    let kicks = [DVec3::new(6.0, 0.0, 0.0), DVec3::new(-6.0, 0.0, 0.0), DVec3::new(0.0, 1.0, -5.0), DVec3::new(0.0, 0.0, 5.0)];
+    let mut travelled = 0.0;
+    let mut last = case(&mut c.host, id).pos;
+    for kick in kicks {
+        let e = case(&mut c.host, id).e;
+        let mut k = c.host.world_mut().get_mut::<Crate>(e).unwrap();
+        k.body.vel = kick;
+        k.body.wake();
+        for _ in 0..120 {
+            c.step();
+            hh.read(&c.host);
+            gh.read(&c.guest);
+            let at = case(&mut c.host, id);
+            assert!(at.aboard, "{at:?}");
+            travelled += at.pos.distance(last);
+            last = at.pos;
+            host_path.push((c.host.world().resource::<Net>().server_now(), at.pos));
+            let g = case(&mut c.guest, id);
+            assert!(g.aboard, "the guest's copy stays in the cabin: {g:?}");
+            guest_path.push((c.guest.world().resource::<Net>().playout_time(), g.pos));
+        }
+    }
+    run_for(&mut c, 60);
+    hh.read(&c.host);
+    gh.read(&c.guest);
+    let mut errors: Vec<f64> = guest_path
+        .iter()
+        .filter_map(|&(t, p)| {
+            let i = host_path.iter().position(|h| h.0 >= t)?;
+            if i == 0 {
+                return None;
+            }
+            let (a, b) = (host_path[i - 1], host_path[i]);
+            Some(p.distance(a.1.lerp(b.1, ((t - a.0) / (b.0 - a.0).max(1e-9)).clamp(0.0, 1.0))))
+        })
+        .collect();
+    errors.sort_by(f64::total_cmp);
+    let mean = errors.iter().sum::<f64>() / errors.len() as f64;
+    let p95 = errors[errors.len() * 95 / 100];
+    let max = *errors.last().unwrap();
+    println!("loose case in flight: slid {travelled:.1} m; guest against host at the same time, mm: mean {:.1}, p95 {:.1}, max {:.1} ({} samples)", mean * 1e3, p95 * 1e3, max * 1e3, errors.len());
+    assert!(travelled > 3.0, "it did slide: {travelled}");
+    assert!(p95 < 0.1 && max < 0.3, "p95 {p95} max {max}");
+    let told = |h: &Hits| h.seen.iter().map(|x| (x.id, (x.condition * 1e6).round() as i64, (x.speed * 1e3).round() as i64)).collect::<Vec<_>>();
+    println!("hits host {:?}\nhits guest {:?}", told(&hh), told(&gh));
+    assert!(!hh.seen.is_empty());
+    assert_eq!(told(&hh), told(&gh));
+    assert!(hh.seen.iter().all(|x| x.id == Some(id) && x.mass > 0.0 && x.speed >= 1.0));
+    assert_eq!(case(&mut c.host, id).condition, case(&mut c.guest, id).condition);
+}
+
+#[test]
+fn the_guest_cannot_walk_through_a_case_in_the_cabin_and_can_stand_on_it() {
+    let (h, port) = host(33400);
+    let mut c = crew(h, port);
+    with_cases(&mut c);
+    let id = id_of(&mut c.host, "medium");
+    let bay = anchor(&c.guest, "cargo_bay");
+    let spot = DVec3::new(0.0, bay.y, bay.z);
+    put_aboard(&mut c.host, id, spot);
+    stand(&mut c.guest, spot + DVec3::new(0.0, 0.02, 2.0), true);
+    c.until(20.0, "the case stands in the bay", |c| agreed(c, id).is_some());
+    for flying in [false, true] {
+        if flying {
+            fly_host(&mut c.host, 60.0, DVec3::new(30.0, 0.0, 0.0));
+            run_for(&mut c, 120);
+        }
+        stand(&mut c.guest, spot + DVec3::new(0.0, 0.02, 2.0), true);
+        heard(&mut c);
+        let at = case(&mut c.guest, id);
+        c.guest.world_mut().resource_mut::<Controls>().held.insert(KeyCode::KeyW);
+        let mut closest = f64::MAX;
+        for _ in 0..120 {
+            face(&mut c.guest, spot - DVec3::Z * 3.0);
+            c.step();
+            let p = local_walker(&mut c.guest);
+            if (p.y - spot.y).abs() < 0.2 {
+                closest = closest.min(p.z - at.pos.z);
+            }
+        }
+        c.guest.world_mut().resource_mut::<Controls>().held.remove(&KeyCode::KeyW);
+        println!("flying {flying}: the guest stopped {closest:.3} m short of the case's middle (half {:.2})", at.half.z);
+        assert!(closest > at.half.z, "walked into it: {closest}");
+
+        // On top of it.
+        stand(&mut c.guest, at.pos + DVec3::Y * (at.half.y + 0.15), true);
+        run_for(&mut c, 90);
+        let (p, grounded) = (local_walker(&mut c.guest), player(&mut c.guest, |p| p.w.grounded));
+        let top = case(&mut c.guest, id).pos.y + at.half.y;
+        println!("flying {flying}: standing {:.3} m above the case's top", p.y - top);
+        assert!(grounded && (p.y - top).abs() < 0.05, "stands on it: {p:?}, top {top}");
+    }
+    // A case sliding into the standing guest pushes, but neither throws nor squeezes it out.
+    // Towards port, where the deck is clear (starboard of the case a fixture stops it).
+    let port_of = case(&mut c.host, id).pos.x - 1.5;
+    stand(&mut c.guest, DVec3::new(port_of, spot.y + 0.02, spot.z), true);
+    heard(&mut c);
+    let e = case(&mut c.host, id).e;
+    let (from, mut nearest) = (case(&mut c.host, id).pos, f64::MAX);
+    let mut k = c.host.world_mut().get_mut::<Crate>(e).unwrap();
+    k.body.vel = DVec3::new(-5.0, 0.0, 0.0);
+    k.body.wake();
+    let start = local_walker(&mut c.guest);
+    let (mut last, mut worst) = (start, 0.0_f64);
+    for _ in 0..180 {
+        c.step();
+        let p = local_walker(&mut c.guest);
+        assert_eq!(player(&mut c.guest, |p| p.ship), Some(trial_ship(&c.guest)), "still aboard");
+        worst = worst.max(p.distance(last));
+        last = p;
+        let at = case(&mut c.guest, id).pos;
+        nearest = nearest.min((p.x - at.x).hypot(p.z - at.z));
+    }
+    let slid = case(&mut c.host, id).pos.distance(from);
+    println!("a case slid {slid:.2} m at the guest, down to {nearest:.2} m between their middles");
+    assert!(slid > 0.4 && nearest < 1.0, "it reached the guest: slid {slid}, nearest {nearest}");
+    println!("a case slid at the guest: it moved {:.2} m in all, at most {worst:.3} m in a step", last.distance(start));
+    assert!(worst < 0.3 && last.distance(start) < 2.0, "{worst} {}", last.distance(start));
+}

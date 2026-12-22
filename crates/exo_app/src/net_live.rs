@@ -508,17 +508,23 @@ impl Net {
     /// Host: a joined peer's walker from its latest snapshot (unchecked, not interpolated).
     /// `None` when it is not connected or aboard another ship.
     pub fn walker_pose_of(&self, slot: u32) -> Option<PeerPose> {
+        let (ship, pose) = self.walker_frame_of(slot)?;
+        ship.is_none_or(|owner| owner == self.cfg.slot).then_some(pose)
+    }
+
+    /// As `walker_pose_of`, aboard any ship: the owner of the ship whose frame the pose is in,
+    /// `None` for the world.
+    pub fn walker_frame_of(&self, slot: u32) -> Option<(Option<u32>, PeerPose)> {
         if !self.cfg.host || !self.peers.contains_key(&slot) {
             return None;
         }
         let s = self.hist.get(&slot)?.history.back()?;
-        let (aboard, pos) = match s.frame {
-            FrameKind::Ship if s.frame_id == self.cfg.slot => (true, s.wp),
-            FrameKind::Planet => (false, self.centres[0] + s.wp),
-            FrameKind::Ship => return None,
+        let (ship, pos) = match s.frame {
+            FrameKind::Ship => (Some(s.frame_id), s.wp),
+            FrameKind::Planet => (None, self.centres[0] + s.wp),
         };
         let age_s = self.now() - self.seen.get(&slot).copied()?;
-        (s.owner == slot).then(|| PeerPose { aboard, pos, vel: s.wv, up: s.wq * DVec3::Y, age_s })
+        (s.owner == slot).then(|| (ship, PeerPose { aboard: ship.is_some(), pos, vel: s.wv, up: s.wq * DVec3::Y, age_s }))
     }
 
     /// The ship pose (world) in `owner`'s latest snapshot, not interpolated. A guest without a

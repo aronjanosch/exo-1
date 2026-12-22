@@ -107,6 +107,17 @@ fn put_crate(app: &mut App, anchor: (DVec3, DVec3, DVec3), size: &str, ahead: f6
     }
 }
 
+/// Stands the client's walker at the crate: the host gives one only within reach (#391).
+fn stand_at(p: &mut Pair, id: u32) {
+    let at = crate_of(&mut p.host, id).unwrap().pos;
+    let (_, up, fwd) = walker(&mut p.client);
+    let w = p.client.world_mut();
+    let mut pl = w.query::<&mut Player>().single_mut(w).unwrap();
+    pl.w.pos = at - fwd * 1.4 - up * 0.2;
+    pl.w.vel = DVec3::ZERO;
+    p.run_secs(0.5);
+}
+
 fn host_holder(p: &Pair, id: u32) -> Option<u32> {
     p.host.world().resource::<CrateNet>().book.holder(id)
 }
@@ -303,6 +314,7 @@ fn the_wire_carries_crates_and_tubs(sim: bool) {
         h.pos.distance(c.pos) < 0.05
     });
     // The client holds the small crate first (the book says so); the host's later ask is refused.
+    stand_at(&mut p, small);
     take(&mut p.client, small);
     p.until(walk_secs, "the book gives the small crate to player 2", |p| host_holder(p, small) == Some(2));
     take(&mut p.host, small);
@@ -335,6 +347,7 @@ fn a_holder_who_leaves_lets_the_crate_go() {
     let (mut p, _) = session(false, true);
     let small = p.host.world_mut().query::<(&CrateId, &Crate)>().iter(p.host.world()).find(|(_, c)| c.size == 0).unwrap().0 .0;
     p.until(30.0, "the client has the crates", |p| crates(&mut p.client).len() == 3 && crate_of(&mut p.client, small).is_some_and(|c| c.view));
+    stand_at(&mut p, small);
     take(&mut p.client, small);
     p.until(30.0, "the client holds the small crate", |p| host_holder(p, small) == Some(2));
     p.until(30.0, "the host shows it held", |p| crate_of(&mut p.host, small).is_some_and(|c| c.remote_held));

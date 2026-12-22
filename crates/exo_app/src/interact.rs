@@ -234,7 +234,7 @@ pub fn interaction(
     remotes: Query<(&Position, &Rotation), With<crate::ship::RemoteShip>>,
     crates: Query<(Entity, &Crate), Without<LooseItem>>,
     mut gp: ResMut<crate::gameplay::Gameplay>,
-    (mut active, displays, spatial, restraints, case_q, mut secure_out, flow, mut flow_out, usables, mut use_out): (ResMut<ActiveDisplay>, Query<(Entity, &DisplayPanel), Without<crate::displays::ReadOnly>>, SpatialQuery, Query<&ShipRestraint>, Query<(Option<&CaseLook>, Has<Secured>)>, MessageWriter<SecureRequest>, Option<Res<Flow>>, MessageWriter<FlowRequest>, Query<(Entity, &Usable)>, MessageWriter<UseRequest>),
+    (mut active, displays, spatial, restraints, case_q, mut secure_out, flow, mut flow_out, usables, mut use_out): (ResMut<ActiveDisplay>, Query<(Entity, &DisplayPanel), Without<crate::displays::ReadOnly>>, SpatialQuery, Query<&ShipRestraint>, Query<(Option<&CaseLook>, Has<Secured>, Has<crate::crate_net::RemoteHeld>)>, MessageWriter<SecureRequest>, Option<Res<Flow>>, MessageWriter<FlowRequest>, Query<(Entity, &Usable)>, MessageWriter<UseRequest>),
     (time, mut items, loose, door, doors, bridge_door, bridge_doors, rails): (Res<Time>, ResMut<Items>, Query<(Entity, &Crate, &LooseItem)>, Option<Res<EngineDoor>>, Query<&Position, With<Slab>>, Option<Res<BridgeDoor>>, Query<&BridgeSlab>, Query<&ShipRails>),
     (boxes, supply, airlock_doors, equip_door, equip_doors, mut cw, mut ui, specs, reactor_rooms, junction_rooms, fab_machines, tubs, dispatch_machines): (Query<(&DevBox, &Position)>, Option<Res<crate::dev_area::fire::extinguisher::Supply>>, Query<(&crate::dev_area::hull::airlock::AirlockSlab, &Position)>, Option<Res<EquipDoor>>, Query<&Position, With<EquipSlab>>, ResMut<crate::container_window::ContainerWindow>, ResMut<crate::items::InventoryUi>, Res<crate::container_window::ContainerSpecs>, Query<(&crate::dev_area::engineering::reactor_room::ReactorRoom, &crate::controls_kit::Machine)>, Query<&crate::dev_area::engineering::junction_boxes::JunctionRoom>, Query<&crate::dev_area::fabricator::FabMachine>, Res<crate::ore_tub::TubSpots>, Query<&crate::dev_area::dispatch::DispatchMachine>),
 ) {
@@ -288,7 +288,7 @@ pub fn interaction(
         Some(restraint::secure_verdict(r, ship_e, h.crate_e, c, true, actor_local, clear))
     });
     let release_err = restraints.iter().next().and_then(|r| restraint::release_verdict(r, actor_local).err());
-    let is_secured = |e: Entity| case_q.get(e).is_ok_and(|(_, s)| s);
+    let is_secured = |e: Entity| case_q.get(e).is_ok_and(|(_, s, _)| s);
     // Deck rails (#382): what F would do with a set-down case (secure where it rests) or a secured
     // one (release), by the pure rules.
     let rails = rails.get(ship_e).ok();
@@ -297,7 +297,7 @@ pub fn interaction(
         let r = rails?;
         case_q.get(e).ok()?.0?;
         let (_, c) = crates.get(e).ok()?;
-        Some(restraint::rail_verdict(r, ship_e, e, c, grab.held.is_some_and(|h| h.crate_e == e), actor_local, walker_local, crates.iter()))
+        Some(restraint::rail_verdict(r, ship_e, e, c, grab.held.is_some_and(|h| h.crate_e == e) || case_q.get(e).is_ok_and(|(.., remote)| remote), actor_local, walker_local, crates.iter()))
     };
     let rail_release_err = |e: Entity| rails.zip(crates.get(e).ok()).and_then(|(r, (_, c))| restraint::rail_release_verdict(r, e, c, actor_local).err());
     let crate_or_release = |e: Entity, r: Reach| {
@@ -319,7 +319,7 @@ pub fn interaction(
         let eye = pl.world_pos(Frame::IDENTITY) + pl.world_up(Frame::IDENTITY) * EYE_HEIGHT;
         let look = pl.world_look(Frame::IDENTITY);
         let half = cfg.cone_half_angle_deg.to_radians();
-        crates.iter().any(|(e, c)| case_q.get(e).is_ok_and(|(l, _)| l.is_some()) && in_cone(eye, look, crate_world(c, &frame).0, half, cfg.hand_range + c.body.half.max_element()).is_some())
+        crates.iter().any(|(e, c)| case_q.get(e).is_ok_and(|(l, ..)| l.is_some()) && in_cone(eye, look, crate_world(c, &frame).0, half, cfg.hand_range + c.body.half.max_element()).is_some())
     };
     let flow_target = flow.as_deref().filter(|_| on_foot && grab.held.is_none()).and_then(|f| {
         if !aiming_at_case && f.receiver_at.is_some_and(|r| here.distance(r) <= RECEIVER_REACH) {
@@ -522,7 +522,7 @@ pub fn interaction(
                 _ => String::new(),
             };
             let case = match t {
-                Target::Crate(e, _) | Target::Drop(e) => case_q.get(*e).ok().and_then(|(l, _)| l).map(|l| restraint::name_of(l.kind)),
+                Target::Crate(e, _) | Target::Drop(e) => case_q.get(*e).ok().and_then(|(l, ..)| l).map(|l| restraint::name_of(l.kind)),
                 _ => None,
             };
             let mut p = format!("[{}] {}", key_label(&bindings, Tap::Interact), verb(t, &size, case));
@@ -598,7 +598,7 @@ pub fn interaction(
                 v.verb = verb.into();
                 v.name = name;
             };
-            let case_name = |e: Entity| case_q.get(e).ok().and_then(|(l, _)| l).map_or("case", |l| restraint::name_of(l.kind)).to_string();
+            let case_name = |e: Entity| case_q.get(e).ok().and_then(|(l, ..)| l).map_or("case", |l| restraint::name_of(l.kind)).to_string();
             let mut note = (String::new(), Tone::Normal);
             match t {
                 Target::Seat => set("Sit", "Pilot seat".into()),
@@ -617,7 +617,7 @@ pub fn interaction(
                     }
                 }
                 Target::Crate(e, Reach::Hands) => {
-                    set("Pick up", if case_q.get(*e).is_ok_and(|(l, _)| l.is_some()) { case_name(*e) } else { format!("{size} crate") });
+                    set("Pick up", if case_q.get(*e).is_ok_and(|(l, ..)| l.is_some()) { case_name(*e) } else { format!("{size} crate") });
                     if !hands_free(&items, &crates, &table, *e) {
                         note = (format!("▲ Hands full · {drop_key} drop"), Tone::Warn);
                     } else if let Some(Err(r)) = rail_secure(*e)
@@ -628,11 +628,11 @@ pub fn interaction(
                     }
                 }
                 Target::Crate(e, Reach::Tool) => {
-                    set("Pull", if case_q.get(*e).is_ok_and(|(l, _)| l.is_some()) { case_name(*e) } else { format!("{size} crate") });
+                    set("Pull", if case_q.get(*e).is_ok_and(|(l, ..)| l.is_some()) { case_name(*e) } else { format!("{size} crate") });
                     note = ("Grab tool".into(), Tone::Normal);
                 }
                 Target::Drop(e) => {
-                    set("Set down", if case_q.get(*e).is_ok_and(|(l, _)| l.is_some()) { case_name(*e) } else { format!("{size} crate") });
+                    set("Set down", if case_q.get(*e).is_ok_and(|(l, ..)| l.is_some()) { case_name(*e) } else { format!("{size} crate") });
                     note = (format!("{throw_key} throw"), Tone::Normal);
                     // Held case, restraint not usable: say why (F still sets it down).
                     if let Some(Err(r)) = verdict_held

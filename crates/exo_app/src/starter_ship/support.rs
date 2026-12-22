@@ -228,7 +228,10 @@ pub fn update(
             ship.grounded,
             ship.parked
         );
-        sup.log(now, &line);
+        // A guest's ship stands when the host says so: its own feet are not the answer.
+        if sup.host.is_none() {
+            sup.log(now, &line);
+        }
         sup.note(now, line);
     }
     if legacy != sup.legacy {

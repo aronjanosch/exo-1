@@ -38,6 +38,7 @@ pub mod health;
 pub mod health_view;
 pub mod items_net;
 pub mod crate_net;
+pub mod crate_rails;
 pub mod ore_tub;
 pub mod notices;
 pub mod origin;

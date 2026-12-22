@@ -183,7 +183,7 @@ cargo run -p exo_app -- --net-connect=127.0.0.1:17441 --slot=2 --sim-delay=150 -
 
 (The table stands in both worlds, but its items are the host's: they reach the client as events. Walk to the table and press F on an item in both windows, G drops, R throws, Tab opens the inventory.) `cargo ts items_net` plays the same with two app instances in one process on loopback.
 
-Two players on one starter ship (#390): the host flies it, the guest has no ship of its own and starts beside the host on the apron (#391: both work the same ramp and service door, the host owns their state).
+Two players on one starter ship (#390): the host flies it, the guest has no ship of its own and starts beside the host on the apron (#391: both work the same ramp, service door, cases and deck rails, the host owns their state).
 
 ```sh
 cargo dev --trial=starter_ship --net-host

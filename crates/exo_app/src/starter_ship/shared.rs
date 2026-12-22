@@ -12,7 +12,7 @@ use crate::walker::{cabin_frame, CabinFloor, EYE_HEIGHT};
 use avian3d::prelude::*;
 use bevy::prelude::*;
 use device_core::leaf::{Leaf, Motion};
-use device_core::operate::{operate, reach_margin, Ask, Denial};
+use device_core::operate::{operate, press_intent, reach_margin, Ask, Denial};
 use item_core::ship_wire::{Control, LeafMotion, LeafState, Part, RefuseReason, ShipAsk, ShipNews};
 use item_core::wire::{self, ToClient, ToHost};
 use std::collections::HashMap;
@@ -35,6 +35,23 @@ pub struct SharedMechs {
     told: Option<[(LeafMotion, bool, bool, bool); 2]>,
     landed_told: bool,
     tell: bool,
+    /// Per part who last set it moving and when. A guest only knows "somebody else" (slot 0).
+    started: [Option<(u32, f64)>; 2],
+}
+
+impl SharedMechs {
+    /// The direction `slot`'s press means (`device_core::operate::press_intent`).
+    pub(super) fn intent(&self, slot: u32, which: Which, leaf: &Leaf, pressed_open: bool, now: f64) -> bool {
+        let other = self.started[part_of(which) as usize].filter(|(by, _)| *by != slot).map(|(_, t)| now - t);
+        press_intent(pressed_open, leaf.heading_open(), other)
+    }
+
+    /// `slot`'s command may have set the leaf moving; `before` is (moving, heading open).
+    pub(super) fn note_start(&mut self, slot: u32, which: Which, before: (bool, bool), leaf: &Leaf, now: f64) {
+        if leaf.moving() && (!before.0 || before.1 != leaf.heading_open()) {
+            self.started[part_of(which) as usize] = Some((slot, now));
+        }
+    }
 }
 
 pub(super) fn is_guest(net: Option<&Net>) -> bool {
@@ -96,9 +113,12 @@ fn refusal_text(reason: RefuseReason) -> &'static str {
 pub(super) fn predict(shared: &mut SharedMechs, net: &mut Net, handles: &Mechanisms, e: Entity, m: &mut Mechanism, now: f64) {
     let all = [Control::Outside, Control::Inside, Control::DoorAft, Control::DoorForward, Control::Release];
     let Some(control) = all.into_iter().find(|&c| entity_of(handles, c) == Some(e)) else { return };
-    let (part, open) = (part_of(m.which), m.leaf.toggle_opens());
+    let part = part_of(m.which);
+    let open = shared.intent(net.cfg.slot, m.which, &m.leaf, m.leaf.toggle_opens(), now);
+    let before = (m.leaf.moving(), m.leaf.heading_open());
     // The interlock is the host's to judge.
     let _ = m.leaf.command(open, true);
+    shared.note_start(net.cfg.slot, m.which, before, &m.leaf, now);
     shared.seq += 1;
     shared.pending[part as usize] = Some((shared.seq, now));
     net.send_reliable(None, &wire::encode(&ToHost::Ship(ShipAsk { seq: shared.seq, part, control, open })));
@@ -151,7 +171,8 @@ pub(super) fn guest_news(
                     if shared.pending[i].is_some_and(|(s, _)| ack < s) {
                         continue;
                     }
-                    shared.pending[i] = None;
+                    let own = shared.pending[i].take().is_some();
+                    let before = (m.leaf.moving(), m.leaf.heading_open());
                     let s = if part == Part::Ramp { ramp } else { door };
                     let was = m.shown_pos();
                     m.powered = s.powered;
@@ -163,6 +184,9 @@ pub(super) fn guest_news(
                     let off = was - m.leaf.pos();
                     // A refused prediction is seen going back, however far it got.
                     let back = std::mem::take(&mut shared.refused[i]);
+                    if !own && shared.seen {
+                        shared.note_start(0, m.which, before, &m.leaf, now);
+                    }
                     m.ease = if shared.seen && (back || off.abs() <= SNAP) { off } else { 0.0 };
                 }
                 shared.seen = true;
@@ -216,7 +240,11 @@ pub(super) fn host_asks(
                     interlocked: m.interlocked,
                     landed,
                 };
+                let now = time.elapsed_secs_f64();
+                let request = Ask { open: shared.intent(slot, m.which, &m.leaf, request.open, now), ..request };
+                let before = (m.leaf.moving(), m.leaf.heading_open());
                 let result = operate(&mut m.leaf, &request);
+                shared.note_start(slot, m.which, before, &m.leaf, now);
                 let line = format!("slot {slot}: {} {} -> {result:?} at {:.2}", if ask.open { "open" } else { "close" }, m.name(), m.leaf.pos());
                 println!("starter_ship: {line}");
                 if m.which == Which::Ramp {

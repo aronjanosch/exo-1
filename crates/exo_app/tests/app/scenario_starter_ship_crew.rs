@@ -9,7 +9,7 @@ use exo_app::{build_app, Options};
 use std::path::Path;
 use std::time::{Duration, Instant};
 
-fn app(name: &str, args: &[(&str, String)], out: &Path) -> bevy::app::App {
+pub(crate) fn app(name: &str, args: &[(&str, String)], out: &Path) -> bevy::app::App {
     let args: Vec<(String, String)> = args.iter().map(|(k, v)| (k.to_string(), v.clone())).collect();
     let mut net = NetConfig::parse(&args).expect("net");
     net.headless = true;
@@ -45,7 +45,7 @@ fn stats(mut v: Vec<f64>) -> (f64, f64, f64, usize) {
 
 /// Both scripts to their end, paced to real tick time: the network runs on the wall clock and each
 /// update is 1/60 s of game time, so speeds and playout match. A slower step just goes on.
-fn run(host: &mut bevy::app::App, guest: &mut bevy::app::App, limit_s: u64) {
+pub(crate) fn run(host: &mut bevy::app::App, guest: &mut bevy::app::App, limit_s: u64) {
     let t0 = Instant::now();
     let done = |a: &bevy::app::App| a.world().resource::<Script>().done;
     let mut next = Instant::now();

@@ -70,7 +70,7 @@ fn sees(name: &'static str, limit: f64, which: Which, want: Motion) -> Step {
 }
 
 /// Wait until `done`, at most `limit` s of game time, and check that it happened.
-fn until(name: &'static str, limit: f64, mut done: impl FnMut(&mut World, &mut Ctx) -> bool + Send + Sync + 'static) -> Step {
+pub(super) fn until(name: &'static str, limit: f64, mut done: impl FnMut(&mut World, &mut Ctx) -> bool + Send + Sync + 'static) -> Step {
     Box::new(move |w, c| {
         if c.t == 0.0 {
             begin(w, c, name);
@@ -86,7 +86,7 @@ fn until(name: &'static str, limit: f64, mut done: impl FnMut(&mut World, &mut C
 }
 
 /// Where `owner`'s walker is drawn, in the frame the ship is drawn in (what a player sees).
-fn drawn_local(w: &mut World, owner: u32) -> Option<DVec3> {
+pub(super) fn drawn_local(w: &mut World, owner: u32) -> Option<DVec3> {
     let e = ship_e(w);
     let walker = w.query::<(&RemoteWalker, &Transform)>().iter(w).find(|(r, _)| r.owner == owner).map(|(_, t)| *t)?;
     let ship = w.get::<Transform>(e)?;
@@ -112,7 +112,7 @@ fn ship_rate(w: &mut World) -> f64 {
 }
 
 /// Turn the view onto a ship-frame point.
-fn look_at_local(w: &mut World, at: DVec3) {
+pub(super) fn look_at_local(w: &mut World, at: DVec3) {
     let f = ship_frame_of(w);
     let target = f.to_world(at);
     face_towards(w, target);
@@ -544,7 +544,7 @@ pub(super) fn guest_steps(s: &mut Vec<Step>, out_dir: &std::path::Path, windowed
 }
 
 /// The apron case `name` as this process has it, and its network id.
-fn apron_case(w: &mut World, name: &str) -> Option<(Entity, u32)> {
+pub(super) fn apron_case(w: &mut World, name: &str) -> Option<(Entity, u32)> {
     w.query::<(Entity, &ApronCase, &CrateId)>().iter(w).find(|(_, t, _)| t.0 == name).map(|(e, _, id)| (e, id.0))
 }
 
@@ -554,7 +554,7 @@ fn holder(w: &mut World, name: &str) -> Option<u32> {
     w.query::<&CrateId>().iter(w).find(|i| i.0 == id).and_then(|i| w.resource::<CrateNet>().book.holder(i.0))
 }
 
-fn secured(w: &mut World, name: &str) -> bool {
+pub(super) fn secured(w: &mut World, name: &str) -> bool {
     apron_case(w, name).is_some_and(|(e, _)| w.get::<Secured>(e).is_some())
 }
 
@@ -664,6 +664,11 @@ pub(super) fn delivery_host_steps(s: &mut Vec<Step>) {
 fn guest_load(s: &mut Vec<Step>, name: &'static str, spot: &'static str) {
     s.push(delivery::walk_ship("carry: to the ramp foot", delivery::ramp_foot, 0.6, 25.0));
     s.push(delivery::walk_ship("carry: up the ramp into the bay", |w| anchor(w, "cargo_bay") + DVec3::Z * 3.0, 0.6, 25.0));
+    guest_secure(s, name, spot);
+}
+
+/// The second half of `guest_load`: from in the bay, to the spot, set down and secure.
+pub(super) fn guest_secure(s: &mut Vec<Step>, name: &'static str, spot: &'static str) {
     s.push(delivery::walk_ship("carry: to the spot", move |w| delivery::approach(w, spot), 0.3, 20.0));
     s.push(Box::new(move |w, _| {
         let r = delivery::rails(w);

@@ -122,6 +122,8 @@ pub struct CrateNet {
     /// Client: hits to emit once the picture is there: (id, speed, frame, pos, host time, condition).
     /// Host: hits to tell.
     pub(crate) impacts: Vec<(CrateNetId, f64, FrameRef, [f64; 3], f64, f64)>,
+    /// Cases somebody else set down, not yet shown: (id, host time).
+    pub(crate) set_downs: Vec<(CrateNetId, f64)>,
     /// Client: touchdowns of the host's ship not yet shown: (sink m/s, host time).
     pub(crate) touchdowns: Vec<(f64, f64)>,
     /// Host: what was last told about the rail spots and the conditions.
@@ -288,7 +290,7 @@ pub fn crate_net_in(
                         continue;
                     }
                     let at = host_let_go(&mut commands, e, &mut c, at, &planet, frames.own(), now, &mut bodies, id, t);
-                    send(&mut net, None, CrateNews::Held { id, by: None, at, t });
+                    send(&mut net, None, CrateNews::Held { id, by: None, at, t, set_down: false });
                 }
             }
             for (slot, d) in net.take_peer_bodies() {
@@ -349,7 +351,7 @@ pub fn crate_net_in(
                         bodies.tracks.remove(&key(id));
                         commands.entity(e).remove::<BodyParts>().insert((RemoteHeld(slot), LooseView::new(placement_of(&at))));
                         let t = net.server_now();
-                        send(&mut net, None, CrateNews::Held { id, by: Some(slot), at, t });
+                        send(&mut net, None, CrateNews::Held { id, by: Some(slot), at, t, set_down: false });
                     }
                     CrateAsk::Release { id, at, set_down } => {
                         if cn.book.holder(id) != Some(slot) {
@@ -378,7 +380,10 @@ pub fn crate_net_in(
                             f.0.arm_setdown(SETDOWN_WINDOW_S);
                         }
                         let at = host_let_go(&mut commands, e, &mut c, at, &planet, frames.own(), now, &mut bodies, id, t);
-                        send(&mut net, None, CrateNews::Held { id, by: None, at, t });
+                        send(&mut net, None, CrateNews::Held { id, by: None, at, t, set_down });
+                        if set_down {
+                            cn.set_downs.push((id, t));
+                        }
                     }
                     ask @ (CrateAsk::Secure { .. } | CrateAsk::Unsecure { .. }) => {
                         waiting.insert(slot);
@@ -440,7 +445,11 @@ pub fn crate_net_in(
                     CrateNews::Rest { id, at, t } => {
                         bodies.tracks.entry(key(id)).or_default().push(Pose { t, frame: body_frame(at.frame), pos: DVec3::from_array(at.pos), vel: DVec3::ZERO, rot: rot_of(at.rot) });
                     }
-                    CrateNews::Held { id, by, at, t } => {
+                    CrateNews::Held { id, by, at, t, set_down } => {
+                        // The own one was told when F was pressed.
+                        if by.is_none() && set_down && cn.book.holder(id) != Some(me) {
+                            cn.set_downs.push((id, t));
+                        }
                         cn.book.learn(id, by);
                         match by {
                             Some(p) if p == me => {
@@ -552,9 +561,9 @@ pub fn crate_holds(
             let t = net.server_now();
             if let Some(id) = in_book {
                 cn.book.release(id, HOST);
-                if let Some((_, _, c)) = crates.iter().find(|(_, i, _)| i.0 == id) {
+                if let Some((e, _, c)) = crates.iter().find(|(_, i, _)| i.0 == id) {
                     let at = pose_of(c, frame_of(c, HOST, &planet, &remotes));
-                    send(&mut net, None, CrateNews::Held { id, by: None, at, t });
+                    send(&mut net, None, CrateNews::Held { id, by: None, at, t, set_down: grab.set_down.contains(&e) });
                 }
             }
             if let Some((e, id)) = held {
@@ -562,7 +571,7 @@ pub fn crate_holds(
                     Ok(()) => {
                         let (_, _, c) = crates.get(e).unwrap();
                         let at = pose_of(c, frame_of(c, HOST, &planet, &remotes));
-                        send(&mut net, None, CrateNews::Held { id, by: Some(HOST), at, t });
+                        send(&mut net, None, CrateNews::Held { id, by: Some(HOST), at, t, set_down: false });
                     }
                     Err(_) => grab.release(),
                 }

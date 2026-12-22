@@ -120,7 +120,8 @@ pub enum CrateNews {
     /// The crate came to rest at `at` (host time `t`); nothing more until it moves again.
     Rest { id: CrateNetId, at: CratePose, t: f64 },
     /// The holder changed: `by` holds it now, or nobody does (let go at `at`, host time `t`).
-    Held { id: CrateNetId, by: Option<PlayerId>, at: CratePose, t: f64 },
+    /// `set_down`: nobody holds it because it was put down on purpose, not thrown, dropped or lost.
+    Held { id: CrateNetId, by: Option<PlayerId>, at: CratePose, t: f64, set_down: bool },
     /// The host did not give the asker the crate (somebody else holds it, or it is gone).
     Refused { id: CrateNetId, why: TakeNo },
     /// A rail spot changed (also what a late joiner is told for each one that is not free). `at`
@@ -159,8 +160,8 @@ mod tests {
             CrateNews::Spawn { id: 2, size: "small".into(), rack: None, at: pose(), by: Some(3), condition: 0.5, case: Some(CaseInfo { class: CaseClass::Instrument, fragile: true, name: "case_small".into() }) },
             CrateNews::Despawn { id: 2 },
             CrateNews::Rest { id: 1, at: pose(), t: 12.5 },
-            CrateNews::Held { id: 1, by: Some(2), at: pose(), t: 13.0 },
-            CrateNews::Held { id: 1, by: None, at: pose(), t: 14.0 },
+            CrateNews::Held { id: 1, by: Some(2), at: pose(), t: 13.0, set_down: false },
+            CrateNews::Held { id: 1, by: None, at: pose(), t: 14.0, set_down: true },
             CrateNews::Refused { id: 1, why: TakeNo::OutOfReach },
             CrateNews::Spot { spot: 1, state: SpotWire::Secured(2), at: Some(pose()), t: 15.0 },
             CrateNews::Spot { spot: 0, state: SpotWire::Free, at: None, t: 16.0 },

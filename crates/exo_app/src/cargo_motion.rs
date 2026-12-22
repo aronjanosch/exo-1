@@ -60,6 +60,14 @@ pub struct ShipTouchdown {
     pub sink: f64,
 }
 
+/// Somebody in the crew put this case down on purpose (F), not thrown, dropped or lost. Told once
+/// on every side, before the case touches the deck.
+#[derive(Message, Clone, Copy, Debug, PartialEq)]
+pub struct CaseSetDown {
+    pub case: Entity,
+    pub id: Option<u32>,
+}
+
 /// How hard the ship of this crew is being flown, at the middle of the hold: 0 the cabin field
 /// swallows it, 1 the field's cap is reached. 0 while the ship rests, is parked or the warp
 /// drive holds it.
@@ -102,11 +110,11 @@ struct Track {
 struct Tracks(HashMap<Entity, Track>);
 
 pub fn plugin(app: &mut App) {
-    app.add_message::<CaseSlide>().add_message::<ShipTouchdown>();
+    app.add_message::<CaseSlide>().add_message::<ShipTouchdown>().add_message::<CaseSetDown>();
     app.init_resource::<SlidingCases>().init_resource::<HullStress>().init_resource::<ShipMotion>().init_resource::<Tracks>();
     // After every system that moves or poses a case in this tick.
     app.add_systems(FixedLast, slides.after(crate::avian_crates::avian_post));
-    app.add_systems(FixedLast, (tell_touchdowns.before(crate::net_live::net_channels), hear_touchdowns).run_if(resource_exists::<Net>));
+    app.add_systems(FixedLast, (tell_touchdowns.before(crate::net_live::net_channels), hear_touchdowns, others_set_downs).run_if(resource_exists::<Net>));
 }
 
 #[allow(clippy::type_complexity, clippy::too_many_arguments)]
@@ -189,6 +197,25 @@ fn hear_touchdowns(net: Res<Net>, items: Res<Items>, mut cn: ResMut<CrateNet>, s
         }
         if let Some((ship, _)) = ships.iter().find(|(_, r)| r.owner == 1) {
             out.write(ShipTouchdown { ship, sink });
+        }
+        false
+    });
+}
+
+/// The set-downs of the others: on the host at once, on a guest when the picture gets there. The
+/// own ones come from `restraint_step`.
+fn others_set_downs(net: Res<Net>, items: Res<Items>, mut cn: ResMut<CrateNet>, crates: Query<(Entity, &CrateId)>, mut out: MessageWriter<CaseSetDown>) {
+    if !net.connected() {
+        cn.set_downs.clear();
+        return;
+    }
+    let shown = if items.role == Role::Client { net.playout_time() } else { f64::INFINITY };
+    cn.set_downs.retain(|&(id, t)| {
+        if shown < t {
+            return true;
+        }
+        if let Some((case, _)) = crates.iter().find(|(_, i)| i.0 == id) {
+            out.write(CaseSetDown { case, id: Some(id) });
         }
         false
     });

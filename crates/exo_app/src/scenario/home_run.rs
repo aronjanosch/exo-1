@@ -1119,17 +1119,12 @@ pub fn home_run_steps(s: &mut Vec<Step>, out_dir: &std::path::Path, windowed: bo
     s.push(Box::new(move |w, c| {
         let e = hr(w).stray.unwrap();
         let mut q = w.query::<(&bevy::prelude::ChildOf, &crate::home_run::cases::CaseScene)>();
-        let (mut intact, mut damaged) = (0, 0);
-        for (p, sc) in q.iter(w) {
-            if p.parent() == e {
-                if sc.damaged { damaged += 1 } else { intact += 1 }
-            }
-        }
+        let shown: Vec<_> = q.iter(w).filter(|(p, _)| p.parent() == e).map(|(_, sc)| sc.state).collect();
         if c.t < c.v["swap_t"] + 1.0 {
             return false;
         }
         // Only the window app draws the cases (headless runs have no scene child).
-        check(c, !windowed || (damaged == 1 && intact == 0), format!("damaged swap: one damaged model replaces the intact one ({damaged} damaged, {intact} intact)"));
+        check(c, !windowed || shown == [grab_core::CaseState::Battered], format!("damaged look: the one model shows the battered state ({shown:?})"));
         true
     }));
     s.push(Box::new(|w, c| {

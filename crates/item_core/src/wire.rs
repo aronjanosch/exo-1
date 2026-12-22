@@ -40,6 +40,8 @@ pub enum ToHost {
     Ship(crate::ship_wire::ShipAsk),
     /// A crewmate at the dispatch counter or the receiver (#391): the host decides.
     Order(crate::order_wire::OrderAsk),
+    /// A crewmate works the reactor's controls (#394): the host decides.
+    Machine(crate::machine_wire::MachineAsk),
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -74,6 +76,8 @@ pub enum ToClient {
     Ship(crate::ship_wire::ShipNews),
     /// The delivery order as the host has it, or a refusal (#391).
     Order(crate::order_wire::OrderNews),
+    /// The reactor aboard as the host has it, or a refusal (#394).
+    Machine(crate::machine_wire::MachineNews),
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]

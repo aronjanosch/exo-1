@@ -51,15 +51,167 @@
    "centre": [
     0.0,
     3.975,
-    -4.7
+    -7.575
    ],
    "size": [
     7.2,
     0.25,
-    18.6
+    12.85
    ],
    "kind": "floor",
    "colour": "floor",
+   "draw": false
+  },
+  {
+   "name": "main_floor_aft",
+   "centre": [
+    0.0,
+    3.975,
+    3.075
+   ],
+   "size": [
+    7.2,
+    0.25,
+    3.05
+   ],
+   "kind": "floor",
+   "colour": "floor",
+   "draw": false
+  },
+  {
+   "name": "main_floor_port",
+   "centre": [
+    -2.475,
+    3.975,
+    0.2
+   ],
+   "size": [
+    2.25,
+    0.25,
+    2.7
+   ],
+   "kind": "floor",
+   "colour": "floor",
+   "draw": false
+  },
+  {
+   "name": "main_floor_stbd",
+   "centre": [
+    2.475,
+    3.975,
+    0.2
+   ],
+   "size": [
+    2.25,
+    0.25,
+    2.7
+   ],
+   "kind": "floor",
+   "colour": "floor",
+   "draw": false
+  },
+  {
+   "name": "main_floor_corner_fp",
+   "centre": [
+    -1.2321,
+    3.975,
+    -1.0321
+   ],
+   "size": [
+    1.4071,
+    0.25,
+    0.3736
+   ],
+   "kind": "floor",
+   "colour": "floor",
+   "draw": false,
+   "rot": [
+    0.0,
+    0.382683,
+    0.0,
+    0.92388
+   ]
+  },
+  {
+   "name": "main_floor_corner_fs",
+   "centre": [
+    1.2321,
+    3.975,
+    -1.0321
+   ],
+   "size": [
+    1.4071,
+    0.25,
+    0.3736
+   ],
+   "kind": "floor",
+   "colour": "floor",
+   "draw": false,
+   "rot": [
+    0.0,
+    -0.382683,
+    0.0,
+    0.92388
+   ]
+  },
+  {
+   "name": "main_floor_corner_ap",
+   "centre": [
+    -1.2321,
+    3.975,
+    1.4321
+   ],
+   "size": [
+    1.4071,
+    0.25,
+    0.3736
+   ],
+   "kind": "floor",
+   "colour": "floor",
+   "draw": false,
+   "rot": [
+    0.0,
+    -0.382683,
+    0.0,
+    0.92388
+   ]
+  },
+  {
+   "name": "main_floor_corner_as",
+   "centre": [
+    1.2321,
+    3.975,
+    1.4321
+   ],
+   "size": [
+    1.4071,
+    0.25,
+    0.3736
+   ],
+   "kind": "floor",
+   "colour": "floor",
+   "draw": false,
+   "rot": [
+    0.0,
+    0.382683,
+    0.0,
+    0.92388
+   ]
+  },
+  {
+   "name": "shaft_catch",
+   "centre": [
+    0.0,
+    3.97,
+    0.2
+   ],
+   "size": [
+    2.7,
+    0.24,
+    2.7
+   ],
+   "kind": "furniture",
+   "colour": "dark",
    "draw": false
   },
   {
@@ -991,6 +1143,432 @@
    "draw": false
   },
   {
+   "name": "shaft_rail_0",
+   "centre": [
+    0.0,
+    4.625,
+    -1.18
+   ],
+   "size": [
+    1.7249,
+    1.05,
+    0.08
+   ],
+   "kind": "rail",
+   "colour": "accent",
+   "draw": false
+  },
+  {
+   "name": "shaft_rail_1",
+   "centre": [
+    1.1212,
+    4.625,
+    -0.9212
+   ],
+   "size": [
+    0.732,
+    1.05,
+    0.08
+   ],
+   "kind": "rail",
+   "colour": "accent",
+   "draw": false,
+   "rot": [
+    0.0,
+    -0.382683,
+    0.0,
+    0.92388
+   ]
+  },
+  {
+   "name": "shaft_rail_2",
+   "centre": [
+    1.38,
+    4.625,
+    0.2
+   ],
+   "size": [
+    1.7249,
+    1.05,
+    0.08
+   ],
+   "kind": "rail",
+   "colour": "accent",
+   "draw": false,
+   "rot": [
+    0.0,
+    -0.707107,
+    0.0,
+    0.707107
+   ]
+  },
+  {
+   "name": "shaft_rail_3",
+   "centre": [
+    1.1212,
+    4.625,
+    1.3212
+   ],
+   "size": [
+    0.732,
+    1.05,
+    0.08
+   ],
+   "kind": "rail",
+   "colour": "accent",
+   "draw": false,
+   "rot": [
+    0.0,
+    -0.92388,
+    0.0,
+    0.382683
+   ]
+  },
+  {
+   "name": "shaft_rail_4",
+   "centre": [
+    0.0,
+    4.625,
+    1.58
+   ],
+   "size": [
+    1.7249,
+    1.05,
+    0.08
+   ],
+   "kind": "rail",
+   "colour": "accent",
+   "draw": false,
+   "rot": [
+    0.0,
+    -1.0,
+    0.0,
+    0.0
+   ]
+  },
+  {
+   "name": "shaft_rail_5",
+   "centre": [
+    -1.1212,
+    4.625,
+    1.3212
+   ],
+   "size": [
+    0.732,
+    1.05,
+    0.08
+   ],
+   "kind": "rail",
+   "colour": "accent",
+   "draw": false,
+   "rot": [
+    0.0,
+    0.92388,
+    0.0,
+    0.382683
+   ]
+  },
+  {
+   "name": "shaft_rail_6",
+   "centre": [
+    -1.38,
+    4.625,
+    0.2
+   ],
+   "size": [
+    1.7249,
+    1.05,
+    0.08
+   ],
+   "kind": "rail",
+   "colour": "accent",
+   "draw": false,
+   "rot": [
+    0.0,
+    0.707107,
+    0.0,
+    0.707107
+   ]
+  },
+  {
+   "name": "shaft_rail_7",
+   "centre": [
+    -1.1212,
+    4.625,
+    -0.9212
+   ],
+   "size": [
+    0.732,
+    1.05,
+    0.08
+   ],
+   "kind": "rail",
+   "colour": "accent",
+   "draw": false,
+   "rot": [
+    0.0,
+    0.382683,
+    0.0,
+    0.92388
+   ]
+  },
+  {
+   "name": "reactor_base_x",
+   "centre": [
+    0.0,
+    1.74,
+    0.2
+   ],
+   "size": [
+    2.36,
+    1.08,
+    1.1
+   ],
+   "kind": "furniture",
+   "colour": "dark",
+   "draw": false
+  },
+  {
+   "name": "reactor_base_z",
+   "centre": [
+    0.0,
+    1.74,
+    0.2
+   ],
+   "size": [
+    1.1,
+    1.08,
+    2.36
+   ],
+   "kind": "furniture",
+   "colour": "dark",
+   "draw": false
+  },
+  {
+   "name": "reactor_base_block",
+   "centre": [
+    0.0,
+    1.7375,
+    0.2
+   ],
+   "size": [
+    1.8,
+    1.075,
+    1.8
+   ],
+   "kind": "furniture",
+   "colour": "dark",
+   "draw": false
+  },
+  {
+   "name": "reactor_column_x",
+   "centre": [
+    0.0,
+    3.79,
+    0.2
+   ],
+   "size": [
+    1.72,
+    3.02,
+    0.72
+   ],
+   "kind": "furniture",
+   "colour": "dark",
+   "draw": false
+  },
+  {
+   "name": "reactor_column_z",
+   "centre": [
+    0.0,
+    3.79,
+    0.2
+   ],
+   "size": [
+    0.72,
+    3.02,
+    1.72
+   ],
+   "kind": "furniture",
+   "colour": "dark",
+   "draw": false
+  },
+  {
+   "name": "reactor_column_block",
+   "centre": [
+    0.0,
+    3.7875,
+    0.2
+   ],
+   "size": [
+    1.26,
+    3.015,
+    1.26
+   ],
+   "kind": "furniture",
+   "colour": "dark",
+   "draw": false
+  },
+  {
+   "name": "reactor_crown_x",
+   "centre": [
+    0.0,
+    5.775,
+    0.2
+   ],
+   "size": [
+    2.2,
+    0.95,
+    1.0
+   ],
+   "kind": "furniture",
+   "colour": "dark",
+   "draw": false
+  },
+  {
+   "name": "reactor_crown_z",
+   "centre": [
+    0.0,
+    5.775,
+    0.2
+   ],
+   "size": [
+    1.0,
+    0.95,
+    2.2
+   ],
+   "kind": "furniture",
+   "colour": "dark",
+   "draw": false
+  },
+  {
+   "name": "reactor_crown_block",
+   "centre": [
+    0.0,
+    5.7725,
+    0.2
+   ],
+   "size": [
+    1.64,
+    0.945,
+    1.64
+   ],
+   "kind": "furniture",
+   "colour": "dark",
+   "draw": false
+  },
+  {
+   "name": "start_stand",
+   "centre": [
+    -1.9,
+    1.66,
+    1.54
+   ],
+   "size": [
+    0.9,
+    0.92,
+    0.54
+   ],
+   "kind": "furniture",
+   "colour": "dark",
+   "draw": false
+  },
+  {
+   "name": "start_stand_desk",
+   "centre": [
+    -1.9,
+    2.21,
+    1.385
+   ],
+   "size": [
+    0.9,
+    0.18,
+    0.23
+   ],
+   "kind": "furniture",
+   "colour": "dark",
+   "draw": false
+  },
+  {
+   "name": "start_stand_column",
+   "centre": [
+    -2.24,
+    2.835,
+    1.42
+   ],
+   "size": [
+    0.26,
+    0.97,
+    0.26
+   ],
+   "kind": "furniture",
+   "colour": "dark",
+   "draw": false
+  },
+  {
+   "name": "scram_pedestal",
+   "centre": [
+    1.45,
+    1.7,
+    2.2
+   ],
+   "size": [
+    0.48,
+    1.0,
+    0.44
+   ],
+   "kind": "furniture",
+   "colour": "dark",
+   "draw": false
+  },
+  {
+   "name": "coolant_pump",
+   "centre": [
+    2.6,
+    1.8,
+    -0.9
+   ],
+   "size": [
+    0.84,
+    1.2,
+    0.6
+   ],
+   "kind": "furniture",
+   "colour": "dark",
+   "draw": false
+  },
+  {
+   "name": "junction_box_1",
+   "centre": [
+    -2.6,
+    2.05,
+    4.22
+   ],
+   "size": [
+    0.9,
+    1.0,
+    0.24
+   ],
+   "kind": "furniture",
+   "colour": "dark",
+   "draw": false
+  },
+  {
+   "name": "junction_box_1_foot",
+   "centre": [
+    -2.6,
+    1.385,
+    4.245
+   ],
+   "size": [
+    0.66,
+    0.37,
+    0.29
+   ],
+   "kind": "furniture",
+   "colour": "dark",
+   "draw": false
+  },
+  {
    "name": "keel_lower",
    "centre": [
     0.0,
@@ -1477,12 +2055,288 @@
    "at": [
     0.0,
     1.2,
-    0.5
+    2.5
    ],
    "forward": [
     0.0,
     0.0,
     -1.0
+   ]
+  },
+  "reactor": {
+   "at": [
+    0.0,
+    1.2,
+    0.2
+   ],
+   "forward": [
+    0.0,
+    0.0,
+    1.0
+   ]
+  },
+  "start_stand": {
+   "at": [
+    -1.9,
+    1.2,
+    1.55
+   ],
+   "forward": [
+    0.0,
+    0.0,
+    1.0
+   ]
+  },
+  "start_stand_use": {
+   "at": [
+    -1.9,
+    1.2,
+    2.35
+   ],
+   "forward": [
+    0.0,
+    0.0,
+    -1.0
+   ]
+  },
+  "scram": {
+   "at": [
+    1.45,
+    1.2,
+    2.2
+   ],
+   "forward": [
+    0.0,
+    0.0,
+    1.0
+   ]
+  },
+  "scram_use": {
+   "at": [
+    1.45,
+    1.2,
+    2.9
+   ],
+   "forward": [
+    0.0,
+    0.0,
+    -1.0
+   ]
+  },
+  "coolant_pump": {
+   "at": [
+    2.6,
+    1.2,
+    -0.9
+   ],
+   "forward": [
+    0.0,
+    0.0,
+    1.0
+   ]
+  },
+  "coolant_pump_use": {
+   "at": [
+    2.6,
+    1.2,
+    -0.1
+   ],
+   "forward": [
+    0.0,
+    0.0,
+    -1.0
+   ]
+  },
+  "junction_box_1": {
+   "at": [
+    -2.6,
+    1.2,
+    4.1
+   ],
+   "forward": [
+    0.0,
+    0.0,
+    1.0
+   ]
+  },
+  "junction_box_1_use": {
+   "at": [
+    -2.6,
+    1.2,
+    5.2
+   ],
+   "forward": [
+    0.0,
+    0.0,
+    -1.0
+   ]
+  },
+  "extinguisher": {
+   "at": [
+    0.89,
+    1.2,
+    4.35
+   ],
+   "forward": [
+    -1.0,
+    0.0,
+    0.0
+   ]
+  },
+  "extinguisher_use": {
+   "at": [
+    0.1,
+    1.2,
+    4.75
+   ],
+   "forward": [
+    1.0,
+    0.0,
+    0.0
+   ]
+  },
+  "canister_use": {
+   "at": [
+    1.4722,
+    1.2,
+    1.05
+   ],
+   "forward": [
+    -0.866,
+    0.0,
+    -0.5
+   ]
+  },
+  "canister_1": {
+   "at": [
+    0.7907,
+    2.3521,
+    0.8634
+   ],
+   "forward": [
+    0.766,
+    0.0,
+    0.6428
+   ]
+  },
+  "canister_2": {
+   "at": [
+    0.9699,
+    2.3521,
+    0.553
+   ],
+   "forward": [
+    0.9397,
+    0.0,
+    0.342
+   ]
+  },
+  "start_lever_grip": {
+   "at": [
+    -1.57,
+    2.624,
+    1.518
+   ],
+   "forward": [
+    -0.3687,
+    0.0,
+    0.9296
+   ]
+  },
+  "toggle_boot_1": {
+   "at": [
+    -2.01,
+    2.247,
+    1.792
+   ],
+   "forward": [
+    0.1934,
+    0.0,
+    0.9811
+   ]
+  },
+  "toggle_boot_2": {
+   "at": [
+    -1.88,
+    2.247,
+    1.792
+   ],
+   "forward": [
+    -0.0358,
+    0.0,
+    0.9994
+   ]
+  },
+  "toggle_boot_3": {
+   "at": [
+    -1.75,
+    2.247,
+    1.792
+   ],
+   "forward": [
+    -0.2596,
+    0.0,
+    0.9657
+   ]
+  },
+  "scram_button": {
+   "at": [
+    1.45,
+    2.37,
+    2.2
+   ],
+   "forward": [
+    0.0,
+    0.0,
+    1.0
+   ]
+  },
+  "pump_lever_grip": {
+   "at": [
+    2.87,
+    2.244,
+    -0.519
+   ],
+   "forward": [
+    -0.5417,
+    0.0,
+    0.8406
+   ]
+  },
+  "junction_box_1_toggle_1": {
+   "at": [
+    -2.84,
+    1.738,
+    4.423
+   ],
+   "forward": [
+    0.2951,
+    0.0,
+    0.9555
+   ]
+  },
+  "junction_box_1_toggle_2": {
+   "at": [
+    -2.36,
+    1.738,
+    4.423
+   ],
+   "forward": [
+    -0.2951,
+    0.0,
+    0.9555
+   ]
+  },
+  "extinguisher_grip": {
+   "at": [
+    0.815,
+    2.63,
+    4.35
+   ],
+   "forward": [
+    -0.8727,
+    0.0,
+    0.4882
    ]
   },
   "cargo_bay": {

@@ -44,7 +44,7 @@ use bevy::ecs::system::SystemParam;
 use device_core::operate::{reach_margin, POSE_MAX_AGE_S};
 use grab_core::crew::{self, Denial};
 use grab_core::fragility::ImpactMeter;
-use bevy::math::{DQuat, DVec3};
+use bevy::math::{DQuat, DVec2, DVec3};
 use bevy::prelude::*;
 use grab_core::holders::Holders;
 use grab_core::rails::SpotState;
@@ -727,12 +727,22 @@ pub fn view_colliders(
 #[derive(Component)]
 pub struct CabinSolid(pub Entity);
 
+/// Does a player with these feet (ship frame, upright) stand in the case?
+fn stands_in(feet: DVec3, cfg: &walker_core::WalkerConfig, c: &Crate) -> bool {
+    let (b, d) = (&c.body, c.body.rot().inverse() * (feet - c.body.pos));
+    let out = DVec2::new((d.x.abs() - b.half.x).max(0.0), (d.z.abs() - b.half.z).max(0.0));
+    out.length() < cfg.radius && d.y < b.half.y && d.y + cfg.height > -b.half.y
+}
+
 /// On the starter ship players meet the cabin's cases, alone as in co-op. Kinematic bodies posed in the
-/// ship's body pose, which is where the walker finds the cabin's own colliders next tick.
+/// ship's body pose, which is where the walker finds the cabin's own colliders next tick. A case that
+/// leaves the hands inside the player gets solid once the player is clear of it: solid at once it
+/// would throw them half a metre in one tick.
 #[allow(clippy::type_complexity)]
 pub fn cabin_solids(
     mut commands: Commands,
     grab: Res<Grab>,
+    players: Query<&crate::walker::Player>,
     ships: Query<(Entity, &Position, &Rotation), (With<Ship>, With<crate::cargo::CargoHull>)>,
     crates: Query<(Entity, &Crate), (With<CrateId>, Without<LooseItem>)>,
     mut solids: Query<(Entity, &CabinSolid, &mut Position, &mut Rotation), (Without<Ship>, Without<Crate>)>,
@@ -751,7 +761,9 @@ pub fn cabin_solids(
             None => commands.entity(e).despawn(),
         }
     }
-    for (e, c) in crates.iter().filter(|(e, c)| live(*e, c) && !have.contains(e)) {
+    let own = players.single().ok().filter(|p| p.ship == Some(ship_e));
+    let clear = |c: &Crate| own.is_none_or(|p| !stands_in(p.w.pos, &p.w.cfg, c));
+    for (e, c) in crates.iter().filter(|(e, c)| live(*e, c) && !have.contains(e) && clear(c)) {
         let (p, r) = pose(c);
         commands.spawn((CabinSolid(e), RigidBody::Kinematic, c.collider(), Position(p), Rotation(r), CollisionLayers::new(crate::Layer::Crate, LayerMask::NONE)));
     }

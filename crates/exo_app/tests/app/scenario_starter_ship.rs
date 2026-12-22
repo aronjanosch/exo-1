@@ -98,6 +98,12 @@ fn starter_ship_table_model_lands_with_the_ship() {
     let _ = common::run_scenario(&starter("starter_ship_table", "starter-ship-table"));
 }
 
+/// #399: a hard landing jams a corner of the terrain table, a gentle one does not, F at the frame frees it.
+#[test]
+fn starter_ship_table_jam_and_the_thump_that_frees_it() {
+    let _ = common::run_scenario(&starter("starter_ship_table_jam", "starter-ship-table-jam"));
+}
+
 /// #378: scripted approach from the parked start to the nearest pad, the three views over it, touchdown.
 #[test]
 fn starter_ship_approach_to_the_pad_and_touchdown() {

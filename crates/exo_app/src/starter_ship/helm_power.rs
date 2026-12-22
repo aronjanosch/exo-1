@@ -10,6 +10,7 @@ use bevy::prelude::*;
 /// Seconds the pins lie dead after a STOP, and then take to climb back.
 const DEAD_S: f32 = 1.0;
 const CLIMB_S: f32 = 1.4;
+const HOP_S: f32 = 0.18;
 /// The cabin's share of light on batteries, as in `machines_view.rs`.
 const CABIN_ON_BATTERIES: f32 = 0.10;
 
@@ -28,6 +29,8 @@ pub struct HelmPower {
     pub drop: f32,
     /// The jammed corner of the table, 0 for none (`flight_core::terrain_table::hit_corner`).
     pub jam: u8,
+    /// The hop of all pins under a thump, 1 at the blow and gone soon after.
+    pub hop: f32,
     /// STOPs seen so far; None before the first look, so a cold start is not taken for one.
     stops: Option<u32>,
     since_stop: f32,
@@ -35,7 +38,7 @@ pub struct HelmPower {
 
 impl Default for HelmPower {
     fn default() -> Self {
-        HelmPower { mains: 1.0, engines: 1.0, drop: 0.0, jam: 0, stops: None, since_stop: f32::INFINITY }
+        HelmPower { mains: 1.0, engines: 1.0, drop: 0.0, jam: 0, hop: 0.0, stops: None, since_stop: f32::INFINITY }
     }
 }
 
@@ -93,6 +96,8 @@ fn follow(time: Res<Time>, machines: Option<Res<ShipMachines>>, mut power: ResMu
     } else {
         power.since_stop += dt;
     }
+    power.hop = if power.jam != 0 && machines.table_jam == 0 { 1.0 } else { (power.hop - dt / HOP_S).max(0.0) };
+    power.jam = machines.table_jam;
     let mains = match machines.mains {
         Mains::On => 1.0,
         Mains::Off => 0.0,

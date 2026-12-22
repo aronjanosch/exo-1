@@ -870,6 +870,11 @@ pub const FIGURE_PARTS: [(Vec3, Vec3, u8); 12] = [
 #[derive(Component)]
 pub struct NameTag(pub Entity);
 
+/// What the crew reads over the head of the player with this number.
+pub fn crew_name(player: u32) -> String {
+    format!("Pilot {player}")
+}
+
 pub fn add_remote_walker_visuals(
     mut commands: Commands,
     q: Query<(Entity, &crate::net_live::RemoteWalker), Added<crate::net_live::RemoteWalker>>,
@@ -892,7 +897,7 @@ pub fn add_remote_walker_visuals(
         }
         commands.spawn((
             NameTag(e),
-            Text::new(format!("Pilot {}", rw.owner)),
+            Text::new(crew_name(rw.owner)),
             TextFont { font_size: FontSize::Px(15.0), ..default() },
             TextColor(colours[0].lighter(0.25)),
             Node { position_type: PositionType::Absolute, ..default() },
@@ -1028,6 +1033,7 @@ pub fn update_camera(
     tuning: Res<crate::tuning::Tuning>,
     settings: Res<crate::settings::Settings>,
     sun: Res<crate::daynight::Sun>,
+    mut jolt: ResMut<crate::cargo_motion::CatchJolt>,
 ) {
     let f = fixed.overstep_fraction_f64();
     let Ok((pl, pi)) = players.single() else { return };
@@ -1129,6 +1135,11 @@ pub fn update_camera(
         let offset = rot * shake.shake_offset;
         pose.pos += offset;
         pose.rot = rot * DQuat::from_rotation_y(shake.shake_angle.y) * DQuat::from_rotation_x(shake.shake_angle.x);
+    }
+    // The catch of a sliding case (#398) pushes the view, not where the player looks.
+    jolt.0.step(time.delta_secs_f64());
+    if fx.0.enabled && !view.orbit && view.look.is_none() && !pl.seated {
+        pose.pos += sr * jolt.0.offset() * settings.camera_shake;
     }
     origin.view = pose.pos;
     // The sky is the planet's atmosphere (sky.rs); the clear colour is space or the night sky's

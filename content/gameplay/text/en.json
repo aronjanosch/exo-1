@@ -4,6 +4,7 @@
   "location.drip_rock.name": "Drip Rock",
   "location.bent_spoon.name": "Bent Spoon",
   "track.wallet.name": "credits",
+  "delivery.receipt.saved": "{case} CASE  caught in flight by {who}",
   "track.freight_xp.name": "freight XP",
   "unlock.bent_spoon_permit.name": "Bent Spoon landing permit",
   "job.first_haul.title": "First haul",

@@ -6,7 +6,7 @@ use bevy::ecs::message::{MessageCursor, Messages};
 use bevy::math::DVec3;
 use bevy::prelude::*;
 use exo_app::cargo::{Crate, Crates};
-use exo_app::cargo_motion::{CaseSetDown, CaseSlide, HullStress, ShipTouchdown, SlidePhase, SlidingCases};
+use exo_app::cargo_motion::{CaseCaught, CaseSetDown, CaseSlide, HullStress, ShipTouchdown, SlidePhase, SlidingCases};
 use exo_app::controls::Controls;
 use exo_app::crate_net::{CrateId, CrateNet, RemoteHeld};
 use exo_app::grab::Grab;
@@ -90,7 +90,7 @@ fn spot_floor(app: &mut App, i: usize) -> DVec3 {
 }
 
 /// Puts a case of the host's into its cabin at `at` (ship frame, floor point), at rest.
-fn put_aboard(host: &mut App, id: u32, at: DVec3) {
+pub(crate) fn put_aboard(host: &mut App, id: u32, at: DVec3) {
     let ship = trial_ship(host);
     let w = host.world_mut();
     let mut q = w.query::<(&CrateId, &mut Crate)>();
@@ -105,7 +105,7 @@ fn put_aboard(host: &mut App, id: u32, at: DVec3) {
 }
 
 /// Both sides have the case in the cabin at the same place, at rest on the host.
-fn agreed(c: &mut Crew, id: u32) -> Option<f64> {
+pub(crate) fn agreed(c: &mut Crew, id: u32) -> Option<f64> {
     let (h, g) = (case(&mut c.host, id), case(&mut c.guest, id));
     (h.aboard && g.aboard && h.asleep && g.view).then(|| h.pos.distance(g.pos)).filter(|d| *d < 0.02)
 }
@@ -757,6 +757,8 @@ struct Told {
     slides: MessageCursor<CaseSlide>,
     landings: MessageCursor<ShipTouchdown>,
     events: Vec<CaseSlide>,
+    catches: MessageCursor<CaseCaught>,
+    caught: Vec<CaseCaught>,
     sinks: Vec<f64>,
     stress_max: f32,
     /// (host time this side shows, speed of the sliding case).
@@ -767,6 +769,7 @@ impl Told {
     fn read(&mut self, app: &App, at: f64, id: u32) {
         let w = app.world();
         self.events.extend(self.slides.read(w.resource::<Messages<CaseSlide>>()).copied());
+        self.caught.extend(self.catches.read(w.resource::<Messages<CaseCaught>>()).copied());
         self.sinks.extend(self.landings.read(w.resource::<Messages<ShipTouchdown>>()).map(|l| l.sink));
         self.stress_max = self.stress_max.max(w.resource::<HullStress>().0);
         let speed = w.resource::<SlidingCases>().0.iter().find(|c| c.id == Some(id)).map_or(0.0, |c| c.speed);
@@ -988,6 +991,7 @@ fn a_crewmate_in_the_hold_catches_a_sliding_case_before_it_hits() {
         let (mut ht, mut gt) = (Told::default(), Told::default());
         paced(&mut c, 30, id, &mut ht, &mut gt);
         (ht.events, gt.events) = (Vec::new(), Vec::new());
+        (ht.caught, gt.caught) = (Vec::new(), Vec::new());
         let (mut seen, mut pressed, mut caught, mut hurt) = (None, None, None, None);
         for tick in 0..360 {
             let t = tick as f64 / 60.0;
@@ -1031,6 +1035,13 @@ fn a_crewmate_in_the_hold_catches_a_sliding_case_before_it_hits() {
         assert_eq!(ends[0], ends[1]);
         assert!(!shown(&c.guest, "Too far away"), "the host refused a catch the guest saw");
         saved.push(caught.is_some() && ends[0] == 1.0);
+        let told = [&ht, &gt].map(|t| t.caught.iter().map(|x| (x.by, x.id, x.speed >= 1.0)).collect::<Vec<_>>());
+        println!("CATCH told host and guest {told:?}");
+        assert_eq!(told[0], told[1], "the same on both sides");
+        assert!(told[0].len() <= caught.is_some() as usize, "once, and only with the case in the hands: {told:?}");
+        if reaction < 0.7 {
+            assert_eq!(told[0], [(2, Some(id), true)], "an early F catches it in flight");
+        }
         if holds(&c.guest) {
             set_down(&mut c.guest);
             c.until(10.0, "let go", |c| book(&c.host, id).is_none());
@@ -1038,6 +1049,27 @@ fn a_crewmate_in_the_hold_catches_a_sliding_case_before_it_hits() {
     }
     println!("CATCH saved by reaction time: {saved:?}");
     assert!(saved[0] && saved[1], "an attentive crewmate can save it: {saved:?}");
+
+    // A case that rests is only picked up, by either of them.
+    for by_guest in [true, false] {
+        put_aboard(&mut c.host, id, lies);
+        stand(&mut c.guest, lies + DVec3::new(0.0, 0.02, 1.3), true);
+        stand(&mut c.host, lies + DVec3::new(1.3, 0.02, 0.0), true);
+        // The pilot has left the helm: seated hands hold nothing.
+        player(&mut c.host, |p| p.seated = false);
+        c.until(20.0, "the case rests", |c| agreed(c, id).is_some());
+        let (mut ht, mut gt) = (Told::default(), Told::default());
+        paced(&mut c, 60, id, &mut ht, &mut gt);
+        (ht.caught, gt.caught) = (Vec::new(), Vec::new());
+        let who = if by_guest { &mut c.guest } else { &mut c.host };
+        face(who, lies);
+        take(who, id);
+        paced(&mut c, 60, id, &mut ht, &mut gt);
+        assert_eq!(book(&c.host, id), Some(if by_guest { 2 } else { 1 }));
+        assert!(ht.caught.is_empty() && gt.caught.is_empty(), "host {:?} guest {:?}", ht.caught, gt.caught);
+        set_down(if by_guest { &mut c.guest } else { &mut c.host });
+        c.until(10.0, "let go", |c| book(&c.host, id).is_none());
+    }
 }
 
 /// A set-down is told once on each side, whoever did it; letting go in another way is not one.

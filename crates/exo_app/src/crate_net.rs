@@ -124,6 +124,10 @@ pub struct CrateNet {
     pub(crate) impacts: Vec<(CrateNetId, f64, FrameRef, [f64; 3], f64, f64)>,
     /// Cases somebody else set down, not yet shown: (id, host time).
     pub(crate) set_downs: Vec<(CrateNetId, f64)>,
+    /// Client: the host's catches (`CrateNews::CaseCaught`) not yet shown.
+    pub(crate) catches: Vec<CrateNews>,
+    /// Client: own catches told with the key press, whose news from the host is still to come.
+    pub(crate) own_caught: Vec<CrateNetId>,
     /// Client: touchdowns of the host's ship not yet shown: (sink m/s, host time).
     pub(crate) touchdowns: Vec<(f64, f64)>,
     /// Host: what was last told about the rail spots and the conditions.
@@ -495,6 +499,7 @@ pub fn crate_net_in(
                     CrateNews::Condition { id, condition } => {
                         cn.conditions.insert(id, condition);
                     }
+                    n @ CrateNews::CaseCaught { .. } => cn.catches.push(n),
                     CrateNews::Touchdown { sink, t } => {
                         if sink.is_finite() && t.is_finite() {
                             cn.touchdowns.push((sink, t));

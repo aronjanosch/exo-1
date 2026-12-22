@@ -84,6 +84,7 @@ mod starter_cargo;
 mod starter_crew;
 mod starter_fire;
 mod starter_sound;
+mod starter_spray;
 mod starter_order;
 mod session;
 

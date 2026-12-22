@@ -16,6 +16,7 @@ pub mod hold_fire;
 mod hold_fire_view;
 pub mod hold_spray;
 pub mod hull;
+pub mod hung;
 pub mod junction_box;
 mod junction_box_view;
 pub mod landing_aid;
@@ -91,6 +92,7 @@ impl Plugin for StarterShipPlugin {
         box_blows::plugin(app);
         junction_box::plugin(app);
         hold_spray::plugin(app);
+        hung::plugin(app);
         hold_fire::plugin(app);
         app.add_plugins((sound::plugin, shove::plugin));
         if self.delivery {

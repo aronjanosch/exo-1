@@ -2,17 +2,21 @@
 //! wrench, alone and in co-op. The load is set as the flight would have written it.
 use crate::starter_cargo::face;
 use crate::starter_crew::*;
+use avian3d::prelude::*;
 use bevy::ecs::message::{MessageCursor, Messages};
 use bevy::math::DVec3;
 use bevy::prelude::*;
 use exo_app::controls::Controls;
 use exo_app::crew_trial::TrialPower;
-use exo_app::interact::UseRequest;
+use exo_app::interact::{Usable, UseRequest};
 use exo_app::items::{Items, LooseItem};
 use exo_app::net_live::Net;
+use exo_app::ship::Ship;
+use exo_app::starter_ship::mechanisms::Mechanisms;
+use exo_app::starter_ship::StarterShip;
 use exo_app::starter_ship::box_blows::BoxBlow;
 use exo_app::starter_ship::junction_box::{BoxChanged, BoxEventKind, BoxPass, BoxSwitch, JunctionBox, RepairTuning};
-use exo_app::walker::EYE_HEIGHT;
+use exo_app::walker::{Player, EYE_HEIGHT};
 use item_core::box_wire::BoxAsk;
 use item_core::wire::{self, ToHost};
 use reactor_core::box_damage::{Blow, BoxTuning};
@@ -58,7 +62,7 @@ fn loaded(c: &mut Crew, secs: f64, host: &mut Events, guest: &mut Events) {
 }
 
 /// Turns and tilts the walker towards a ship-frame point.
-fn look(app: &mut App, to: DVec3) {
+pub(crate) fn look(app: &mut App, to: DVec3) {
     face(app, to);
     player(app, |p| {
         let d = to - (p.w.pos + DVec3::Y * EYE_HEIGHT);
@@ -73,7 +77,7 @@ fn at_box(app: &mut App) {
     look(app, DVec3::new(-2.6, 2.05, 4.22));
 }
 
-fn button(app: &mut App, on: bool) {
+pub(crate) fn button(app: &mut App, on: bool) {
     let mut c = app.world_mut().resource_mut::<Controls>();
     c.primary_held = on;
     c.click = on;
@@ -89,10 +93,11 @@ fn has_wrench(app: &App) -> bool {
     v.slot(v.selected).is_some_and(|s| s.item.kind.as_str() == "wrench")
 }
 
-/// F on the wrench beside the box; the switch next to it stays as it is.
+/// F on the wrench on its hook; the switch stays as it is.
 fn take_wrench(app: &mut App) {
     let at = wrenches(app)[0];
-    stand(app, DVec3::new(at.x, anchor(app, "cargo_bay").y + 0.02, at.z + 0.8), true);
+    let spot = anchor(app, "wrench_hook_use");
+    stand(app, spot + DVec3::Y * 0.02, true);
     look(app, at);
     app.world_mut().resource_mut::<Controls>().taps.push(KeyCode::KeyF);
 }
@@ -107,7 +112,7 @@ fn ask(guest: &mut App, a: BoxAsk) {
     assert!(guest.world_mut().resource_mut::<Net>().send_reliable(None, &wire::encode(&ToHost::Box(a))));
 }
 
-fn joined(port_base: u16) -> Crew {
+pub(crate) fn joined(port_base: u16) -> Crew {
     let (h, port) = host(port_base);
     let mut c = crew(h, port);
     with_state(&mut c);
@@ -244,6 +249,65 @@ fn the_guest_takes_the_wrench_and_repairs_the_box() {
     println!("repaired: {damaged:.3} -> {partly:.3} -> 1, the rest in {:.1} s", ticks as f64 / 60.0);
     assert_eq!((seen(&c.host).0, seen(&c.host).2, seen(&c.guest).2), (1.0, 1.0, 1.0));
     assert_eq!((host.count(BoxEventKind::Repaired), guest.count(BoxEventKind::Repaired)), (1, 1));
+}
+
+/// Every wrench is on the hook, turned as the anchor says.
+fn on_hook(app: &mut App) -> bool {
+    let a = app.world().resource::<StarterShip>().geo.anchor("wrench_hook");
+    let w = app.world_mut();
+    let all: Vec<_> = w.query::<(&LooseItem, &exo_app::cargo::Crate)>().iter(w).filter(|(l, _)| l.def == "wrench").map(|(_, c)| (c.body.pos, c.body.rot())).collect();
+    all.len() == 1 && all.iter().all(|(p, r)| p.distance(a.at) < 0.01 && (*r * DVec3::Y).dot(a.forward) > 0.999 && (*r * DVec3::NEG_Z).dot(DVec3::Y) > 0.999)
+}
+
+#[test]
+fn the_wrench_hangs_through_a_hard_flight_until_the_guest_takes_it() {
+    let mut c = joined(41600);
+    c.until(10.0, "both see it on the hook", |c| on_hook(&mut c.host) && on_hook(&mut c.guest));
+    let ship = trial_ship(&c.host);
+    let parked = (*c.host.world().get::<Position>(ship).unwrap(), *c.host.world().get::<Rotation>(ship).unwrap(), *c.host.world().get::<RigidBody>(ship).unwrap());
+    fly_host(&mut c.host, 300.0, DVec3::ZERO);
+    let ahead = parked.1.0 * DVec3::NEG_Z;
+    for speed in [80.0, 0.0] {
+        c.host.world_mut().get_mut::<LinearVelocity>(ship).unwrap().0 = ahead * speed;
+        for i in 0..60 {
+            c.step();
+            assert!(on_hook(&mut c.host) && on_hook(&mut c.guest), "tick {i} at {speed} m/s");
+        }
+    }
+    let w = c.host.world_mut();
+    w.entity_mut(ship).insert((parked.0, parked.1, parked.2, LinearVelocity::ZERO, AngularVelocity::ZERO));
+    w.get_mut::<Ship>(ship).unwrap().parked = true;
+
+    // F on the door's release below the hook is not the wrench's.
+    let release = c.guest.world().resource::<Mechanisms>().door_release.unwrap();
+    let release = c.guest.world().get::<Usable>(release).unwrap().at;
+    let spot = anchor(&c.guest, "wrench_hook_use");
+    stand(&mut c.guest, spot + DVec3::Y * 0.02, true);
+    look(&mut c.guest, release);
+    run_for(&mut c, 5);
+    c.guest.world_mut().resource_mut::<Controls>().taps.push(KeyCode::KeyF);
+    run_for(&mut c, 30);
+    assert!(on_hook(&mut c.host) && !has_wrench(&c.guest));
+
+    // Nor does a hand reach it through the bulkhead, from the service room.
+    let hook = anchor(&c.guest, "wrench_hook");
+    let behind = DVec3::new(hook.x, spot.y + 0.02, hook.z - 0.9);
+    stand(&mut c.guest, behind, true);
+    look(&mut c.guest, hook);
+    run_for(&mut c, 5);
+    let feet = c.guest.world_mut().query::<&Player>().single(c.guest.world()).unwrap().w.pos;
+    assert!(feet.distance(behind) < 0.3, "stands behind the wall: {feet} for {behind}");
+    look(&mut c.guest, hook);
+    c.guest.world_mut().resource_mut::<Controls>().taps.push(KeyCode::KeyF);
+    run_for(&mut c, 30);
+    assert!(on_hook(&mut c.host) && !has_wrench(&c.guest), "taken through the wall");
+
+    take_wrench(&mut c.guest);
+    c.until(10.0, "gone from the hook on both", |c| has_wrench(&c.guest) && wrenches(&mut c.host).is_empty() && wrenches(&mut c.guest).is_empty());
+    c.guest.world_mut().resource_mut::<Controls>().taps.push(KeyCode::KeyG);
+    let deck = anchor(&c.host, "cargo_bay").y;
+    let lies = |app: &mut App| wrenches(app).first().is_some_and(|p| p.y < deck + 0.2);
+    c.until(10.0, "put down, it lies on the deck on both", |c| lies(&mut c.host) && lies(&mut c.guest));
 }
 
 #[test]

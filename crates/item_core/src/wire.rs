@@ -435,6 +435,8 @@ pub enum ReactorFault {
 pub enum SprayAsk {
     /// Spraying along this aim now: the nozzle's point and the look direction (world metres, the
     /// direction a unit vector). Sent when the aim moves, about 10 times a second at most.
+    /// Aboard the starter ship both are in the SHIP frame, so they hold while the ship moves and
+    /// turns; its host takes only the direction.
     Aim { eye: [f64; 3], dir: [f64; 3] },
     Stop,
 }

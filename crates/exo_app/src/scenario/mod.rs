@@ -75,6 +75,7 @@ mod starter_ship_helm;
 mod starter_ship_cargo;
 mod starter_ship_delivery;
 mod starter_ship_cost;
+mod starter_ship_crew;
 mod starter_ship_look;
 mod starter_ship_map;
 mod starter_ship_mech;
@@ -730,6 +731,10 @@ pub fn build(name: &str, out_dir: &std::path::Path, windowed: bool, swap_rounds:
         "crew_approach" => crew_approach::crew_approach_steps(&mut s, out_dir, windowed),
         "crew_lan_host" => crew_lan::host_steps(&mut s, out_dir, windowed),
         "crew_lan_guest" => crew_lan::guest_steps(&mut s, out_dir, windowed),
+        "starter_ship_crew_host" => starter_ship_crew::host_steps(&mut s, out_dir, windowed),
+        "starter_ship_crew_guest" => starter_ship_crew::guest_steps(&mut s, out_dir, windowed),
+        "starter_ship_crew_delivery_host" => starter_ship_crew::delivery_host_steps(&mut s),
+        "starter_ship_crew_delivery_guest" => starter_ship_crew::delivery_guest_steps(&mut s),
         "savefile" => savefile::savefile_steps(&mut s),
         "licence" => licence::licence_steps(&mut s),
         "map" => mapview::map_steps(&mut s, out_dir, windowed),

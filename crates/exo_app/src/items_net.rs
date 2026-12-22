@@ -13,14 +13,34 @@ use crate::repair::RepairSessions;
 use crate::ship::Ship;
 use bevy::math::{DQuat, DVec3};
 use bevy::prelude::*;
+use item_core::order_wire::{OrderAsk, OrderNews};
+use item_core::ship_wire::{ShipAsk, ShipNews};
 use item_core::wire::{self, ToClient, ToHost};
 use item_core::{Event, FrameRef, LooseId, Placement};
 use net_core::loose::{BodyFrame, BodyState, Pose, Track};
 use std::collections::{HashMap, HashSet};
 
+/// The messages of the ship's shared parts (#391). A session whose ship has none leaves them.
+#[derive(Resource, Default)]
+pub struct ShipLink {
+    /// Host: this tick's asks and the peers that joined or left.
+    pub asks: Vec<(u32, ShipAsk)>,
+    pub new_peers: Vec<u32>,
+    pub left_peers: Vec<u32>,
+    /// Client: the host's news not yet taken.
+    pub news: Vec<ShipNews>,
+    /// The delivery order's messages: the host's asks of this tick, the client's untaken news.
+    pub order_asks: Vec<(u32, OrderAsk)>,
+    pub order_news: Vec<OrderNews>,
+}
+
+/// More unread news than this is dropped, oldest first: nobody reads them.
+const SHIP_NEWS_CAP: usize = 64;
+
 pub fn plugin(app: &mut App) {
     use crate::phases::Fx;
     app.init_resource::<RemoteBodies>();
+    app.init_resource::<ShipLink>();
     app.add_systems(FixedUpdate, items_net_in.run_if(resource_exists::<Net>).after(crate::net_live::net_pre).in_set(Fx::Input));
     app.add_systems(FixedUpdate, loose_views.run_if(resource_exists::<Net>).in_set(Fx::Cargo));
     app.add_systems(
@@ -81,7 +101,7 @@ impl RemoteBodies {
 }
 
 #[allow(clippy::too_many_arguments)]
-pub fn items_net_in(mut commands: Commands, time: Res<Time>, mut net: ResMut<Net>, mut crate_net: ResMut<crate::crate_net::CrateNet>, mut items: ResMut<Items>, mut bodies: ResMut<RemoteBodies>, loose: Query<Entity, With<LooseItem>>, mut repairs: Option<ResMut<RepairSessions>>, mut sprays: Option<ResMut<Sprays>>, mut health: Option<ResMut<HealthState>>, mut gate: crate::crew_trial::rig::GuestGate) {
+pub fn items_net_in(mut commands: Commands, time: Res<Time>, mut net: ResMut<Net>, mut crate_net: ResMut<crate::crate_net::CrateNet>, mut items: ResMut<Items>, mut bodies: ResMut<RemoteBodies>, loose: Query<Entity, With<LooseItem>>, mut repairs: Option<ResMut<RepairSessions>>, mut sprays: Option<ResMut<Sprays>>, mut health: Option<ResMut<HealthState>>, mut gate: crate::crew_trial::rig::GuestGate, mut ship: ResMut<ShipLink>) {
     let now = time.elapsed_secs_f64();
     if items.role == Role::Local {
         items.role = if net.cfg.host { Role::Host } else { Role::Client };
@@ -99,9 +119,15 @@ pub fn items_net_in(mut commands: Commands, time: Res<Time>, mut net: ResMut<Net
     }
     match items.role {
         Role::Host => {
+            ship.asks.clear();
+            ship.order_asks.clear();
+            ship.new_peers.clear();
+            ship.left_peers.clear();
             for slot in net.take_left_peers() {
+                ship.left_peers.push(slot);
                 crate_net.left_peers.push(slot);
                 items.note_using(slot, None);
+                items.note_refill(slot, false);
                 items.release_locks(now, slot);
                 items.dig.asks.push((slot, item_core::wire::CutAsk::Stop));
                 items.dig.tap_asks.push((slot, item_core::wire::TapAsk::Stop));
@@ -117,6 +143,7 @@ pub fn items_net_in(mut commands: Commands, time: Res<Time>, mut net: ResMut<Net
             }
             for slot in net.take_new_peers() {
                 crate_net.new_peers.push(slot);
+                ship.new_peers.push(slot);
                 items.send_state(slot);
                 let r = items.room;
                 items.net_out.push(NetOut::Room { to: Some(slot), r });
@@ -171,6 +198,14 @@ pub fn items_net_in(mut commands: Commands, time: Res<Time>, mut net: ResMut<Net
                     }
                     Some(ToHost::Crate(a)) => {
                         crate_net.asks.push((slot, a));
+                        true
+                    }
+                    Some(ToHost::Order(a)) => {
+                        ship.order_asks.push((slot, a));
+                        true
+                    }
+                    Some(ToHost::Ship(a)) => {
+                        ship.asks.push((slot, a));
                         true
                     }
                     Some(ToHost::Fab(a)) => {
@@ -231,6 +266,18 @@ pub fn items_net_in(mut commands: Commands, time: Res<Time>, mut net: ResMut<Net
                     Some(ToClient::Fab(n)) => items.fab.news = Some(n),
                     Some(ToClient::Crate(n)) => crate_net.news.push(n),
                     Some(ToClient::Dispatch(n)) => items.dispatch.news = Some(n),
+                    Some(ToClient::Order(n)) => {
+                        if ship.order_news.len() >= SHIP_NEWS_CAP {
+                            ship.order_news.remove(0);
+                        }
+                        ship.order_news.push(n);
+                    }
+                    Some(ToClient::Ship(n)) => {
+                        if ship.news.len() >= SHIP_NEWS_CAP {
+                            ship.news.remove(0);
+                        }
+                        ship.news.push(n);
+                    }
                     Some(ToClient::RepairDone) | Some(ToClient::RepairRefused) => items.repair_done = true,
                     Some(ToClient::Status(s)) => items.public = s,
                     Some(ToClient::GameOver) => items.game_over_seen = true,

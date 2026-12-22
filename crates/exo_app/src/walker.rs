@@ -246,7 +246,7 @@ pub fn walker_step(
     };
 
     // G: cabin gravity by hand, in the own cabin (the ship allows it only while landed).
-    if pl.ship == Some(ship_e) && actions.take_tap(Tap::Lag) {
+    if pl.ship == Some(ship_e) && !remotes.contains(ship_e) && actions.take_tap(Tap::Lag) {
         ships.get_mut(ship_e).unwrap().1.lag.toggle();
     }
     if actions.take_tap(Tap::DebugFly) && !pl.seated {

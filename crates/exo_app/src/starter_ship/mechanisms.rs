@@ -14,16 +14,21 @@
 //! (#376: mounted on the hull, clear of the leaf's sweep, no pedestal). Each shows the leaf state on
 //! its lamp and lever and the support decision on a second lamp.
 //!
+//! Co-op (#391, `shared`): the host owns both leaves; a guest's is a copy that predicts its own
+//! F and follows the host's news.
+//!
 //! Obstruction: the walker is no Avian body, so the look-ahead tests the leaf's next pose against
 //! spheres along the walker's capsule and points on every crate box, in ship space. Only a pose
 //! that closes in on a body counts, so a leaf moving away from someone standing on it is free.
 use super::geometry::{Anchor, Geometry};
+use super::shared::{self, is_guest, SharedMechs};
 use super::support::ShipSupport;
 use super::StarterShip;
 use crate::cargo::{crate_world, Crate};
 use crate::env::PlanetRes;
 use crate::interact::{Usable, UseRequest};
-use crate::ship::{LaunchHold, Ship, ShipPart};
+use crate::net_live::Net;
+use crate::ship::{LaunchHold, RemoteShip, Ship, ShipPart};
 use crate::walker::{cabin_frame, CabinFloor, Player};
 use crate::Layer;
 use avian3d::prelude::*;
@@ -45,6 +50,11 @@ const LOOK_AHEAD_S: f64 = 0.06;
 const SKIN: f64 = 0.04;
 /// Reach of the controls from the eye (m).
 const CONTROL_REACH: f64 = 2.2;
+/// Time constant of a guest's correction towards the host's leaf (s).
+const EASE_S: f64 = 0.1;
+/// A peer's walker is also tested this far ahead of its last pose at most (s): it walks on while
+/// the snapshot travels.
+const PEER_AHEAD_S: f64 = 0.25;
 /// The outside panel's face stands this far off the hull (m): the anchor is the face, the box sits
 /// behind it on the plating.
 const OUTSIDE_DEPTH: f64 = 0.12;
@@ -182,10 +192,16 @@ pub struct Mechanism {
     pub powered: bool,
     /// What the last step reported (for scenarios and the log).
     pub last: Option<Event>,
+    /// Guest: what is left of a correction, shown on top of the leaf's position and fading.
+    pub ease: f64,
 }
 
 impl Mechanism {
-    fn name(&self) -> &'static str {
+    /// The position the leaf and the lever are drawn at.
+    pub fn shown_pos(&self) -> f64 {
+        (self.leaf.pos() + self.ease).clamp(0.0, 1.0)
+    }
+    pub(super) fn name(&self) -> &'static str {
         match self.which {
             Which::Ramp => "Cargo ramp",
             Which::Door => "Service door",
@@ -246,10 +262,12 @@ pub struct Mechanisms {
 
 pub fn plugin(app: &mut App) {
     app.init_resource::<Mechanisms>();
+    app.init_resource::<SharedMechs>();
     app.add_systems(PostStartup, (spawn, add_support_lamps).chain());
     app.add_systems(
         FixedUpdate,
-        (super::support::update, use_controls, step_leaves, sync_controls)
+        // The host's own F is decided before the asks: two "lower" at once lower, not reverse.
+        (super::support::update, shared::guest_news, use_controls, shared::host_asks, step_leaves, sync_controls, shared::host_news)
             .chain()
             .after(crate::interact::interaction)
             .before(crate::walker::walker_step)
@@ -314,8 +332,8 @@ fn spawn(mut commands: Commands, trial: Res<StarterShip>, mut mechs: ResMut<Mech
     let geo = &trial.geo;
     let ramp_geom = LeafGeom::ramp(&geo.anchor("ramp_hinge"), geo.anchor("ramp_lowered_deg").at.x);
     let door_geom = LeafGeom::door(&geo.anchor("door_service"));
-    let ramp = Mechanism { which: Which::Ramp, leaf: Leaf::new(false, RAMP_TRAVEL_S), geom: ramp_geom, interlocked: true, powered: true, last: None };
-    let door = Mechanism { which: Which::Door, leaf: Leaf::new(false, DOOR_TRAVEL_S), geom: door_geom, interlocked: false, powered: true, last: None };
+    let ramp = Mechanism { which: Which::Ramp, leaf: Leaf::new(false, RAMP_TRAVEL_S), geom: ramp_geom, interlocked: true, powered: true, last: None, ease: 0.0 };
+    let door = Mechanism { which: Which::Door, leaf: Leaf::new(false, DOOR_TRAVEL_S), geom: door_geom, interlocked: false, powered: true, last: None, ease: 0.0 };
     let ramp_e = spawn_leaf(&mut commands, ship, ramp, super::hull::colour("hull"));
     let door_e = spawn_leaf(&mut commands, ship, door, super::hull::colour("inner"));
     mechs.ramp = Some(ramp_e);
@@ -425,15 +443,30 @@ fn use_controls(
     mut mechs: Query<&mut Mechanism>,
     mut support: ResMut<ShipSupport>,
     mut gp: ResMut<crate::gameplay::Gameplay>,
+    mut net: Option<ResMut<Net>>,
+    mut shared: ResMut<SharedMechs>,
+    handles: Res<Mechanisms>,
 ) {
+    let guest = is_guest(net.as_deref());
+    let now = time.elapsed_secs_f64();
     for UseRequest(e) in uses.read() {
         let Ok(ctl) = controls.get(*e) else { continue };
         let Ok(mut m) = mechs.get_mut(ctl.mech) else { continue };
         if !m.powered && !ctl.manual {
             continue;
         }
+        if guest {
+            if let Some(net) = net.as_deref_mut() {
+                shared::predict(&mut shared, net, &handles, *e, &mut m, now);
+            }
+            continue;
+        }
         let may_open = !m.interlocked || support.landed();
-        let line = match m.leaf.toggle(may_open) {
+        let open = shared.intent(crate::items::LOCAL, m.which, &m.leaf, m.leaf.toggle_opens(), now);
+        let before = (m.leaf.moving(), m.leaf.heading_open());
+        let result = m.leaf.command(open, may_open);
+        shared.note_start(crate::items::LOCAL, m.which, before, &m.leaf, now);
+        let line = match result {
             Ok(motion) => format!("{} -> {motion:?} at {:.2}", m.name(), m.leaf.pos()),
             Err(Refusal::Interlock) => {
                 toast(&mut gp, "starter_ship.interlock", format!("{}: {INTERLOCK_TEXT}", m.name()));
@@ -447,7 +480,7 @@ fn use_controls(
     }
 }
 
-fn toast(gp: &mut crate::gameplay::Gameplay, key: &str, text: String) {
+pub(crate) fn toast(gp: &mut crate::gameplay::Gameplay, key: &str, text: String) {
     println!("starter_ship: notice '{text}'");
     let at = gp.clock();
     gp.shown.push(crate::gameplay::ShownLine { kind: NoticeKind::Warning, key: key.into(), text, banner: false, seconds: 3.0, money: None, at });
@@ -464,8 +497,10 @@ fn step_leaves(
     crates: Query<&Crate>,
     mut support: ResMut<ShipSupport>,
     mut mechs: Query<(&mut Mechanism, &mut Transform)>,
+    net: Option<Res<Net>>,
 ) {
     let dt = time.delta_secs_f64();
+    let guest = is_guest(net.as_deref());
     let Some((ship_e, sp, sr)) = ships.iter().next() else { return };
     let frame = cabin_frame(ship_e, (sp, sr), &floors);
     let may_open_ship = support.landed();
@@ -483,6 +518,19 @@ fn step_leaves(
         };
         bodies.extend(walker_spheres(feet, up, cfg.radius, cfg.height));
     }
+    // Host: the crew's walkers, aboard or outside (none on a guest).
+    if let Some(net) = net.as_deref() {
+        let cfg = &tuning.walker;
+        for p in net.peer_slots().into_iter().filter_map(|s| net.walker_pose_of(s)) {
+            let (feet, up, vel) = if p.aboard { (p.pos, p.up, p.vel) } else { (frame.to_local(p.pos), frame.rot.inverse() * p.up, frame.rot.inverse() * p.vel) };
+            if !(feet.is_finite() && up.is_finite() && vel.is_finite()) {
+                continue;
+            }
+            for at in [feet, feet + vel * p.age_s.min(PEER_AHEAD_S)] {
+                bodies.extend(walker_spheres(at, up, cfg.radius, cfg.height));
+            }
+        }
+    }
     for c in &crates {
         if c.ship.is_some_and(|s| s != ship_e) {
             continue;
@@ -491,25 +539,27 @@ fn step_leaves(
         bodies.extend(box_points(frame.to_local(p), frame.rot.inverse() * r, c.body.half));
     }
     for (mut m, mut t) in &mut mechs {
-        let may_open = !m.interlocked || may_open_ship;
+        // A guest decides neither interlock nor obstruction: the host's news do.
+        let may_open = guest || !m.interlocked || may_open_ship;
         let from = m.leaf.pos();
         // The lowered ramp follows the terrain under its foot: a ship resting a few tenths up
         // (or on a slope) still gets a foot on the ground, not a lip.
-        let mut moved = false;
+        // A guest computes the same angle: same terrain, same resting pose of the ship.
         if let LeafKind::Hinge { closed, open } = m.geom.kind
             && !m.leaf.is_closed()
         {
             let a = m.geom.ground_angle(|p| planet.above_ground(frame.to_world(p)));
             if (a - open).abs() > 0.002 {
                 m.geom.kind = LeafKind::Hinge { closed, open: a };
-                moved = true;
             }
         }
         let obstructed = m.leaf.moving() && {
             let to = m.leaf.pos_ahead(LOOK_AHEAD_S.max(dt * 2.0));
             m.geom.closes_in(from, to, &bodies)
         };
-        if let Some(ev) = m.leaf.step(dt, obstructed, may_open) {
+        // A guest's predicted leaf only waits where it would push the guest; it does not turn back.
+        let ev = if guest && obstructed { None } else { m.leaf.step(dt, obstructed, may_open) };
+        if let Some(ev) = ev {
             let line = format!("{} {ev:?} at {:.2}", m.name(), m.leaf.pos());
             println!("starter_ship: {line}");
             if m.which == Which::Ramp {
@@ -517,10 +567,17 @@ fn step_leaves(
             }
             m.last = Some(ev);
         }
-        if moved || m.leaf.pos() != from || t.is_added() {
-            let (c, r) = m.geom.pose(m.leaf.pos());
-            t.translation = c.as_vec3();
-            t.rotation = r.as_quat();
+        if m.ease != 0.0 {
+            m.ease *= (-dt / EASE_S).exp();
+            if m.ease.abs() < 1e-3 {
+                m.ease = 0.0;
+            }
+        }
+        let (c, r) = m.geom.pose(m.shown_pos());
+        let (c, r) = (c.as_vec3(), r.as_quat());
+        if t.translation != c || t.rotation != r {
+            t.translation = c;
+            t.rotation = r;
         }
     }
 }
@@ -532,14 +589,14 @@ fn sync_controls(
     actions: Res<crate::controls::Actions>,
     players: Query<&Player>,
     mut commands: Commands,
-    mut ships: Query<(Entity, &Ship, &Position, Option<&mut LaunchHold>)>,
+    mut ships: Query<(Entity, &Ship, &Position, Option<&mut LaunchHold>, Has<RemoteShip>)>,
     mechs: Query<&Mechanism>,
     mut controls: Query<(&MechControl, &mut Usable)>,
     support: Res<ShipSupport>,
     mut gp: ResMut<crate::gameplay::Gameplay>,
     mut last_notice: Local<Option<f64>>,
 ) {
-    let Some((ship_e, ship, sp, hold)) = ships.iter_mut().next() else { return };
+    let Some((ship_e, ship, sp, hold, copy)) = ships.iter_mut().next() else { return };
     let clearance = ship.ground.clearance_at(planet.as_ref(), sp.0);
     let is_landed = support.landed();
     for (ctl, mut u) in &mut controls {
@@ -563,6 +620,8 @@ fn sync_controls(
     let ramp_open = mechs.iter().any(|m| m.which == Which::Ramp && !m.leaf.is_closed());
     let held = ramp_open && clearance < HOLD_CLEARANCE;
     match hold {
+        // A guest's copy flies nowhere by itself: the hold is the host's.
+        _ if copy => {}
         Some(mut h) => {
             if h.0 != held {
                 h.0 = held;
@@ -606,7 +665,7 @@ fn colour_support_lamps(support: Res<ShipSupport>, lamps: Query<&MeshMaterial3d<
 fn tilt_levers(mechs: Query<&Mechanism>, mut levers: Query<(&ControlLever, &mut Transform)>) {
     for (l, mut t) in &mut levers {
         let Ok(m) = mechs.get(l.mech) else { continue };
-        let r = Quat::from_rotation_x(LEVER_CLOSED + (LEVER_OPEN - LEVER_CLOSED) * m.leaf.pos() as f32);
+        let r = Quat::from_rotation_x(LEVER_CLOSED + (LEVER_OPEN - LEVER_CLOSED) * m.shown_pos() as f32);
         if t.rotation != r {
             t.rotation = r;
         }

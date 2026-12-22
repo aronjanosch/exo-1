@@ -118,6 +118,8 @@ Scenarios (`--scenario=<name>`), reports and screenshots go to `--out=<dir>` (de
 | `home_run` | The whole home-run trial through the controls: accept at the desk (F), carry two cases aboard, secure one, set the parked ship down at the relay (travel shortcut, the flight is not flown), hand both in at the receiver, receipt and wallet, replay, a stray crate, a far trip, abandon, a second payout. Run with `--trial=home_run`. |
 | `home_run_look` | Fixed camera views over the home-run port (`content/home_run/views.json`, with dusk variants), shots `shot-NN-<id>.png` in `--out`; run with `--trial=home_run`. Headless: checks the views convert. |
 | `starter_ship` | The starter-ship trial route: lower the ramp, board, both decks, sit, stand, back out; board again, fly to 40 m, walk around the cabin in flight, reseat, land, walk out. Its name selects `--trial=starter_ship`. `starter_ship_turned`: the same with the ship parked at 135°. |
+| `starter_ship_crew_host`, `starter_ship_crew_guest` | #390, two processes: the guest boards over the ramp and walks both decks, the host meets them, flies two half turns with rolls and lands, the guest walks out; each writes the guest's position per tick (compare: `scripts/crew_pose_error.py <host>/pose_host.csv <guest>/pose_guest.csv`). `cargo ts scenario_starter_ship_crew` runs both in one process. The guest lowers the ramp and works the service door at the panels, the host raises the ramp before flying, the guest lowers it after landing. |
+| `starter_ship_crew_delivery_host`, `starter_ship_crew_delivery_guest` | #391, two processes with `--delivery`: the guest accepts the order and lowers the ramp, both carry a case aboard and secure it, the host flies to the relay, both release, carry and hand in; each log ends with cases, condition, order state and receipt. `cargo ts scenario_starter_ship_crew` runs it in one process. |
 | `starter_ship_physics` | The trial hull's colliders and cabin volumes probed with rays, rolls to 93° with the walker aboard, four landings in a row, stepping off the ramp. |
 | `starter_ship_mech` | Ramp and service door: spam, reversal, obstruction, the interlock (no lowering in flight, no lift-off with the ramp open), boarding over the ramp foot after a landing. `_shots` adds screenshots, `_refusal` the refused cases. |
 | `starter_ship_helm` | Sit, fly, stand up in flight and reseat; the safe stand-up spot (refused when cargo blocks every spot); no thrust left after standing up. |
@@ -150,7 +152,7 @@ If a baseline exists, every phase whose step p95 exceeds the baseline's by more 
 
 `--profile=<dir>` keeps a player run's saves in `<dir>/saves` and its settings in `<dir>/settings` (an isolated tester profile; the same command again is the returning profile); a real `saves/` folder is not touched. `--frame-meter` shows the frame meter from the start (`.` or F2 toggles it); every run writes a bounded `frame-report.txt` at exit (save folder for player runs, `--out` for scripted ones) with cold start and warm play apart, worst frames by stage, and each distinct warning once. `--spike-ms=<ms>` sets the threshold for spike lines (coalesced: the first few in full, then counts every 30 s).
 
-`--delivery` (only with `--trial=starter_ship`) adds the opt-in delivery (#384): a shed counter beside the parked ship offers one order to Ridge Relay, 4.5 km away; the two real cases travel in the hold, the map shows the route with pad, freighter apron, receiver and ramp side, and the receiver pays once with the condition breakdown. Its save lives in `saves/trial-starter_ship-delivery`. `--handling=freighter` (only with the starter trial) swaps in slower, more damped turn rates for the trial hull for an A/B against the default `stock` (#381).
+`--delivery` (only with `--trial=starter_ship`) adds the opt-in delivery (#384): a shed counter beside the parked ship offers one order to Ridge Relay, 4.5 km away; the two real cases travel in the hold, the map shows the route with pad, freighter apron, receiver and ramp side, and the receiver pays once with the condition breakdown. Its save lives in `saves/trial-starter_ship-delivery`. `--handling=freighter` (only with the starter trial) swaps in slower, more damped turn rates for the trial hull for an A/B against the default `stock` (#381). Two players: `cargo dev --trial=starter_ship --delivery --net-host` and `cargo dev --trial=starter_ship --delivery --net-connect=<host-ip>:17441 --slot=2`; either one accepts, carries and hands in, the host pays itself once, and a guest without `--delivery` (or with it against a host without) is refused.
 
 ## Co-op (LAN)
 
@@ -181,6 +183,13 @@ cargo run -p exo_app -- --net-connect=127.0.0.1:17441 --slot=2 --sim-delay=150 -
 ```
 
 (The table stands in both worlds, but its items are the host's: they reach the client as events. Walk to the table and press F on an item in both windows, G drops, R throws, Tab opens the inventory.) `cargo ts items_net` plays the same with two app instances in one process on loopback.
+
+Two players on one starter ship (#390): the host flies it, the guest has no ship of its own and starts beside the host on the apron (#391: both work the same ramp, service door, cases and deck rails, the host owns their state).
+
+```sh
+cargo dev --trial=starter_ship --net-host
+cargo dev --trial=starter_ship --net-connect=<host-ip>:17441 --slot=2
+```
 
 ### Crew flight trial (`--crew-approach`)
 

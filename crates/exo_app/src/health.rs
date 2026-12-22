@@ -204,13 +204,17 @@ pub(crate) fn walker_points(players: &Query<&Player>, remotes: &Query<(&RemoteWa
 
 /// burn on a body (`FireHeat`, set by the fire step before this one) is its rate per second.
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn health_step(time: Res<Time>, planet: Res<PlanetRes>, area: Option<Res<DevArea>>, air: Option<Res<ShipAir>>, items: Res<Items>, mut st: ResMut<HealthState>, players: Query<&Player>, remotes: Query<(&RemoteWalker, &WorldPose)>, net: Option<Res<Net>>, heat: Option<Res<FireHeat>>, masks: Option<Res<crate::dev_area::gear::MaskAir>>, suits: Option<Res<crate::dev_area::gear::SuitWorn>>, god: Option<Res<GodMode>>) {
+pub(crate) fn health_step(time: Res<Time>, planet: Res<PlanetRes>, area: Option<Res<DevArea>>, air: Option<Res<ShipAir>>, items: Res<Items>, mut st: ResMut<HealthState>, players: Query<&Player>, remotes: Query<(&RemoteWalker, &WorldPose)>, net: Option<Res<Net>>, heat: Option<Res<FireHeat>>, masks: Option<Res<crate::dev_area::gear::MaskAir>>, suits: Option<Res<crate::dev_area::gear::SuitWorn>>, god: Option<Res<GodMode>>, aboard: Query<&RemoteWalker, With<crate::net_live::Aboard>>) {
     let god = god.is_some();
     if items.role == Role::Client {
         return;
     }
     let dt = time.delta_secs_f64();
-    let at = walker_points(&players, &remotes);
+    let mut at = walker_points(&players, &remotes);
+    // A crewmate in a cabin is out of the world's air and zones, like the host's own walker there.
+    for rw in &aboard {
+        at.remove(&rw.owner);
+    }
     let bodies: Vec<(PlayerId, DVec3)> = at.iter().map(|(id, p)| (*id, *p)).collect();
     let spots = spicy_spots(&items, &planet, &at, area.as_deref());
     let irradiated = spicy_irradiated(&spots, &bodies, SPICY_RADIUS_M);

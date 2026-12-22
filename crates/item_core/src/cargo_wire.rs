@@ -40,13 +40,74 @@ impl CratePose {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum CaseClass {
+    Instrument,
+    Hardware,
+}
+
+/// What makes a crate a case: its look, its impact rule and the game's name for it.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct CaseInfo {
+    pub class: CaseClass,
+    /// Fragile cases lose condition on hard hits; the others never do.
+    pub fragile: bool,
+    pub name: String,
+}
+
+/// Why the host did not give a crate.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum TakeNo {
+    Gone,
+    Secured,
+    Taken,
+    HandsFull,
+    OutOfReach,
+    /// The host has no fresh pose of the asker.
+    Unknown,
+}
+
+/// Why the host did not secure or release a case (`grab_core::rails`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum RailNo {
+    NotInThisShip,
+    InHands,
+    AlreadySecured,
+    Moving,
+    NotOnDeck,
+    NoSpot,
+    Occupied,
+    JustReleased,
+    TooBig,
+    TooFarOff,
+    OutOfReach,
+    Blocked,
+    NotSecured,
+    /// The host does not know the case, or has no fresh pose of the asker.
+    Unknown,
+}
+
+/// What a rail spot holds (`grab_core::rails::SpotState`, with the host's crate id).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub enum SpotWire {
+    #[default]
+    Free,
+    Secured(CrateNetId),
+    Released(CrateNetId),
+}
+
 /// Client to host.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum CrateAsk {
     /// Ask to hold the crate. The client carries it at once and rolls back on `Refused`.
     Take { id: CrateNetId },
     /// Let go, at this pose and velocity (set down or thrown): the host's physics takes over.
-    Release { id: CrateNetId, at: CratePose },
+    /// `set_down`: put down on purpose, not thrown or dropped.
+    Release { id: CrateNetId, at: CratePose, set_down: bool },
+    /// Lock the case in the rail spot it rests on.
+    Secure { id: CrateNetId },
+    /// Unlock the case from its spot.
+    Unsecure { id: CrateNetId },
 }
 
 /// Host to clients.
@@ -54,14 +115,23 @@ pub enum CrateAsk {
 pub enum CrateNews {
     /// A crate exists (also what a late joiner is told for each one). `size` is the row of the
     /// crate table, `rack` the container of an ore tub, `by` who holds it now.
-    Spawn { id: CrateNetId, size: String, rack: Option<RackId>, at: CratePose, by: Option<PlayerId> },
+    Spawn { id: CrateNetId, size: String, rack: Option<RackId>, at: CratePose, by: Option<PlayerId>, condition: f64, case: Option<CaseInfo> },
     Despawn { id: CrateNetId },
     /// The crate came to rest at `at` (host time `t`); nothing more until it moves again.
     Rest { id: CrateNetId, at: CratePose, t: f64 },
     /// The holder changed: `by` holds it now, or nobody does (let go at `at`, host time `t`).
     Held { id: CrateNetId, by: Option<PlayerId>, at: CratePose, t: f64 },
     /// The host did not give the asker the crate (somebody else holds it, or it is gone).
-    Refused { id: CrateNetId },
+    Refused { id: CrateNetId, why: TakeNo },
+    /// A rail spot changed (also what a late joiner is told for each one that is not free). `at`
+    /// is where the case it names lies.
+    Spot { spot: u8, state: SpotWire, at: Option<CratePose>, t: f64 },
+    /// The host did not do the asker's secure or release.
+    RailRefused { id: CrateNetId, why: RailNo },
+    /// A case hit something at `speed` (m/s) at `pos` in `frame`; `condition` is what is left.
+    Impact { id: CrateNetId, speed: f64, frame: FrameRef, pos: [f64; 3], t: f64, condition: f64 },
+    /// The condition changed without a hit to tell (a second sample of the same hit).
+    Condition { id: CrateNetId, condition: f64 },
 }
 
 #[cfg(test)]
@@ -75,7 +145,7 @@ mod tests {
 
     #[test]
     fn every_crate_ask_travels_as_it_is() {
-        for ask in [CrateAsk::Take { id: 7 }, CrateAsk::Release { id: 7, at: pose() }] {
+        for ask in [CrateAsk::Take { id: 7 }, CrateAsk::Release { id: 7, at: pose(), set_down: true }, CrateAsk::Secure { id: 7 }, CrateAsk::Unsecure { id: 7 }] {
             assert_eq!(decode::<ToHost>(&encode(&ToHost::Crate(ask.clone()))), Some(ToHost::Crate(ask)));
         }
     }
@@ -83,13 +153,18 @@ mod tests {
     #[test]
     fn every_crate_news_travels_as_it_is() {
         let news = [
-            CrateNews::Spawn { id: 1, size: "tub".into(), rack: Some(107), at: pose(), by: None },
-            CrateNews::Spawn { id: 2, size: "small".into(), rack: None, at: pose(), by: Some(3) },
+            CrateNews::Spawn { id: 1, size: "tub".into(), rack: Some(107), at: pose(), by: None, condition: 1.0, case: None },
+            CrateNews::Spawn { id: 2, size: "small".into(), rack: None, at: pose(), by: Some(3), condition: 0.5, case: Some(CaseInfo { class: CaseClass::Instrument, fragile: true, name: "case_small".into() }) },
             CrateNews::Despawn { id: 2 },
             CrateNews::Rest { id: 1, at: pose(), t: 12.5 },
             CrateNews::Held { id: 1, by: Some(2), at: pose(), t: 13.0 },
             CrateNews::Held { id: 1, by: None, at: pose(), t: 14.0 },
-            CrateNews::Refused { id: 1 },
+            CrateNews::Refused { id: 1, why: TakeNo::OutOfReach },
+            CrateNews::Spot { spot: 1, state: SpotWire::Secured(2), at: Some(pose()), t: 15.0 },
+            CrateNews::Spot { spot: 0, state: SpotWire::Free, at: None, t: 16.0 },
+            CrateNews::RailRefused { id: 2, why: RailNo::Occupied },
+            CrateNews::Impact { id: 2, speed: 3.5, frame: FrameRef::Ship(1), pos: [0.0, 1.0, 2.0], t: 17.0, condition: 0.75 },
+            CrateNews::Condition { id: 2, condition: 0.7 },
         ];
         for n in news {
             assert_eq!(decode::<ToClient>(&encode(&ToClient::Crate(n.clone()))), Some(ToClient::Crate(n)));

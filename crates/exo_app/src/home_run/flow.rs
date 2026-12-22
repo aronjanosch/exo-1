@@ -9,6 +9,8 @@ use super::relay::{RelayWorld, RECEIVER_PANEL};
 use super::anchors::{PlaceFrame, SitePose};
 use super::{PORT_PLACE, RELAY_PLACE};
 use crate::cargo::Crate;
+use crate::crate_net::RemoteHeld;
+use item_core::order_wire::{OnOffer, OrderAsk};
 use crate::displays::{DisplayAction, Panels};
 use crate::env::PlanetRes;
 use crate::gameplay::{Gameplay, Goods, HOST};
@@ -16,6 +18,7 @@ use crate::grab::Grab;
 use bevy::math::DVec3;
 use bevy::prelude::*;
 use display_core::home_run as view;
+pub use display_core::home_run::{Bay, DeskAction};
 use display_core::home_run::{CaseRow, CaseState, DispatchView, ReceiptView, ReceiverView, RejectReason};
 use gameplay_core::{CommodityId, CrateId, LocationId, WorldEvent};
 use grab_core::restraint::RestraintState;
@@ -40,24 +43,12 @@ pub enum FlowRequest {
     Receiver,
 }
 
-/// What F does at the desk right now.
-#[derive(Clone, Debug, PartialEq, Default)]
-pub enum DeskAction {
-    #[default]
-    None,
-    Accept(JobId),
-    /// After a payout: show the next offer.
-    Next,
-    Running { received: u32, asked: u32 },
-}
-
-/// Counts for the receiver's prompt.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
-pub struct Bay {
-    pub valid: usize,
-    pub rejected: usize,
-    /// A trial job is running.
-    pub job: bool,
+/// The asks of crewmates this tick, reach already checked by the host (`starter_ship::order_net`),
+/// and the slots whose step was not on offer any more.
+#[derive(Resource, Default)]
+pub struct CrewAsks {
+    pub asks: Vec<(u32, OrderAsk)>,
+    pub outdated: Vec<u32>,
 }
 
 #[derive(Resource, Default)]
@@ -151,10 +142,10 @@ fn desk_action(gp: &Gameplay, flow: &Flow) -> DeskAction {
     if flow.paid.is_some() {
         return DeskAction::Next;
     }
-    trial_offer(gp).map_or(DeskAction::None, DeskAction::Accept)
+    trial_offer(gp).map_or(DeskAction::None, |j| DeskAction::Accept(j.0))
 }
 
-type CaseData<'a> = (Entity, &'a Crate, Option<&'a Goods>, Option<&'a CaseLook>, Option<&'a TrialCase>, Has<Secured>);
+type CaseData<'a> = (Entity, &'a Crate, Option<&'a Goods>, Option<&'a CaseLook>, Option<&'a TrialCase>, Has<Secured>, Has<RemoteHeld>);
 
 /// One crate resting in the receiver bay.
 struct BayItem {
@@ -183,12 +174,12 @@ fn refusal(r: DeliveryRefusal) -> RejectReason {
 
 /// Every loose crate resting in the bay, with the verdict the jobs rules give it. The jobs' own
 /// check decides; held and secured cases are turned away first (they are not handed in yet).
-fn bay_items<'a>(rw: &RelayWorld, gp: &Gameplay, held: Option<Entity>, crates: impl Iterator<Item = (Entity, &'a Crate, Option<&'a Goods>, Option<&'a CaseLook>, Option<&'a TrialCase>, bool)>) -> Vec<BayItem> {
+fn bay_items<'a>(rw: &RelayWorld, gp: &Gameplay, held: Option<Entity>, crates: impl Iterator<Item = (Entity, &'a Crate, Option<&'a Goods>, Option<&'a CaseLook>, Option<&'a TrialCase>, bool, bool)>) -> Vec<BayItem> {
     let dest = LocationId::new(RELAY_PLACE);
     crates
         .filter(|(_, c, ..)| !c.item && c.ship.is_none() && (c.body.asleep || c.body.grounded) && in_bay(rw, c.body.pos))
-        .map(|(entity, c, goods, look, case, secured)| {
-            let verdict = if held == Some(entity) {
+        .map(|(entity, c, goods, look, case, secured, remote_held)| {
+            let verdict = if held == Some(entity) || remote_held {
                 Err(RejectReason::StillHeld)
             } else if secured {
                 Err(RejectReason::StillSecured)
@@ -213,20 +204,45 @@ pub(crate) fn flow_requests(
     grab: Res<Grab>,
     relay: Option<Res<RelayWorld>>,
     crates: Query<CaseData>,
+    mut crew: Option<ResMut<CrewAsks>>,
 ) {
-    let mut asks: Vec<FlowRequest> = requests.read().copied().collect();
+    let mut own: Vec<FlowRequest> = requests.read().copied().collect();
     // The screen's buttons do what F does.
-    asks.extend(clicks.read().filter(|c| c.panel == DISPATCH_PANEL && (c.action == view::ACCEPT || c.action == view::NEXT)).map(|_| FlowRequest::Desk));
-    for ask in asks {
+    own.extend(clicks.read().filter(|c| c.panel == DISPATCH_PANEL && (c.action == view::ACCEPT || c.action == view::NEXT)).map(|_| FlowRequest::Desk));
+    let desk = desk_action(&gp, &flow);
+    let paid = flow.paid.map(|j| j.0);
+    let running = trial_active(&gp).map(|j| j.0);
+    let mut offer = OnOffer {
+        accept: match desk {
+            DeskAction::Accept(job) => Some(job),
+            _ => None,
+        },
+        next: paid.filter(|_| desk == DeskAction::Next),
+        hand_in: running,
+    };
+    // This process's own presses come first, then the crewmates'.
+    let mut asks: Vec<(Option<u32>, OrderAsk)> = own
+        .into_iter()
+        .filter_map(|r| match r {
+            FlowRequest::Desk => offer.accept.map(|job| OrderAsk::Accept { job }).or(offer.next.map(|job| OrderAsk::Next { job })),
+            FlowRequest::Receiver => running.map(|job| OrderAsk::HandIn { job }),
+        })
+        .map(|a| (None, a))
+        .collect();
+    if let Some(c) = crew.as_mut() {
+        asks.extend(std::mem::take(&mut c.asks).into_iter().map(|(slot, a)| (Some(slot), a)));
+    }
+    for (slot, ask) in asks {
+        if !offer.admit(ask) {
+            if let (Some(slot), Some(c)) = (slot, crew.as_mut()) {
+                c.outdated.push(slot);
+            }
+            continue;
+        }
         match ask {
-            FlowRequest::Desk => match desk_action(&gp, &flow) {
-                DeskAction::Accept(job) => {
-                    gp.push_job(HOST, JobEvent::OfferAccepted { job });
-                }
-                DeskAction::Next => flow.paid = None,
-                DeskAction::Running { .. } | DeskAction::None => {}
-            },
-            FlowRequest::Receiver => {
+            OrderAsk::Accept { job } => gp.push_job(HOST, JobEvent::OfferAccepted { job: JobId(job) }),
+            OrderAsk::Next { .. } => flow.paid = None,
+            OrderAsk::HandIn { .. } => {
                 let Some(rw) = relay.as_deref() else { continue };
                 let held = grab.held.map(|h| h.crate_e);
                 flow.refused.clear();
@@ -254,15 +270,14 @@ pub(crate) fn flow_events(
     mut gp: ResMut<Gameplay>,
     mut flow: ResMut<Flow>,
     grab: Res<Grab>,
-    mut cases: Query<(Entity, Option<&Goods>, &mut TrialCase)>,
+    mut cases: Query<(Entity, Option<&Goods>, &mut TrialCase, Has<RemoteHeld>)>,
     goods: Query<&Goods>,
     mut restraints: Query<&mut ShipRestraint>,
 ) {
-    // The first grab of a case is the pickup.
-    if let Some(h) = grab.held
-        && let Ok((_, Some(g), mut tc)) = cases.get_mut(h.crate_e)
-        && !tc.picked
-    {
+    // The first grab of a case is the pickup, in this player's hands or a crewmate's.
+    let own = grab.held.map(|h| h.crate_e);
+    for (e, g, mut tc, remote_held) in &mut cases {
+        let Some(g) = g.filter(|_| !tc.picked && (remote_held || own == Some(e))) else { continue };
         tc.picked = true;
         let at = gp.jobs.get(g.job).and_then(|j| j.legs.first()).map_or_else(|| LocationId::new(PORT_PLACE), |l| l.from.clone());
         gp.push_world(HOST, WorldEvent::CratePickedUp { crate_id: g.id, at });
@@ -270,7 +285,7 @@ pub(crate) fn flow_events(
     // A job that ended takes its outstanding cases and the restraint's hold with it; a finished
     // one leaves its receipt on the desk.
     for (job, state) in std::mem::take(&mut gp.trial_ended) {
-        let gone: Vec<u64> = cases.iter().filter(|(_, _, c)| c.job == job).map(|(e, ..)| e.to_bits()).collect();
+        let gone: Vec<u64> = cases.iter().filter(|(_, _, c, _)| c.job == job).map(|(e, ..)| e.to_bits()).collect();
         for e in &gone {
             commands.entity(Entity::from_bits(*e)).despawn();
         }
@@ -327,7 +342,7 @@ pub(crate) fn flow_views(
     // The physical state of one manifest row.
     let row = |id: CrateId, commodity: &CommodityId, fragile: bool, mark: CrateMark| -> CaseRow {
         let kind = if fragile { CaseKind::Instrument } else { CaseKind::Hardware };
-        let found = crates.iter().find(|(_, _, g, _, case, _)| case.is_some() && g.is_some_and(|g| g.id == id));
+        let found = crates.iter().find(|(_, _, g, _, case, ..)| case.is_some() && g.is_some_and(|g| g.id == id));
         let condition = match (mark, found) {
             (CrateMark::Delivered { condition }, _) => Some(condition),
             (_, Some((_, c, ..))) => Some(c.condition),
@@ -335,8 +350,8 @@ pub(crate) fn flow_views(
         };
         let state = match (mark, found) {
             (CrateMark::Delivered { .. }, _) => CaseState::Received,
-            (_, Some((e, .., secured))) => {
-                if held == Some(e) {
+            (_, Some((e, .., secured, remote_held))) => {
+                if held == Some(e) || remote_held {
                     CaseState::Carried
                 } else if secured {
                     CaseState::Secured
@@ -392,24 +407,33 @@ pub(crate) fn flow_views(
         ReceiverView::Idle
     };
 
-    if flow.last_dispatch.as_ref() != Some(&dispatch) {
-        panels.set(DISPATCH_PANEL, view::dispatch_panel(&dispatch));
-        flow.last_dispatch = Some(dispatch);
-    }
-    if flow.last_receiver.as_ref() != Some(&receiver) {
-        panels.set(RECEIVER_PANEL, view::receiver_panel(&receiver));
-        flow.last_receiver = Some(receiver);
-    }
+    flow.show(&mut panels, dispatch, receiver);
 }
 
-/// The two views, for the scenario's checks.
+/// The two views, for the scenario's checks and for the crewmates' copies.
 impl Flow {
+    /// Puts the views on the screens; an unchanged one is not drawn again.
+    pub fn show(&mut self, panels: &mut Panels, dispatch: DispatchView, receiver: ReceiverView) {
+        if self.last_dispatch.as_ref() != Some(&dispatch) {
+            panels.set(DISPATCH_PANEL, view::dispatch_panel(&dispatch));
+            self.last_dispatch = Some(dispatch);
+        }
+        if self.last_receiver.as_ref() != Some(&receiver) {
+            panels.set(RECEIVER_PANEL, view::receiver_panel(&receiver));
+            self.last_receiver = Some(receiver);
+        }
+    }
     pub fn dispatch(&self) -> Option<&DispatchView> {
         self.last_dispatch.as_ref()
     }
     pub fn receiver(&self) -> Option<&ReceiverView> {
         self.last_receiver.as_ref()
     }
+}
+
+/// The job the screens are about: the running one, else the one whose receipt is shown.
+pub fn order_job(gp: &Gameplay, flow: &Flow) -> Option<u64> {
+    trial_active(gp).or(flow.paid).map(|j| j.0)
 }
 
 /// The restraint's key of a case entity, for checks.

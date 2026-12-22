@@ -6,8 +6,17 @@ use crate::cargo::{Crate, CrateInterp};
 use crate::grab::Grab;
 use crate::ship::Ship;
 use crate::walker::Player;
+use crate::crate_net::{CrateId, CrateNet};
+use crate::env::PlanetRes;
+use crate::items::{Items, Role};
+use crate::net_live::Net;
+use crate::ship::RemoteShip;
+use bevy::ecs::system::SystemParam;
 use bevy::math::DVec3;
 use bevy::prelude::*;
+use grab_core::crew::hit_due;
+use item_core::FrameRef;
+use std::collections::HashMap;
 use bevy::world_serialization::WorldAssetRoot;
 use grab_core::fragility::{apply_loss, ImpactMeter};
 use grab_core::rails::{DeckCase, Obstacle, RailBay, RailRefusal, RailRelease, RailSecure, SpotState, UnlatchRefusal};
@@ -134,6 +143,79 @@ pub fn apply_impact(e: Entity, c: &mut Crate, held: bool, fragile: Option<&mut F
     }
 }
 
+/// A case hit something: for the sound. Once per impact, on the host from the step that decides
+/// the damage, on a guest from the host's news.
+#[derive(Message, Clone, Copy, Debug, PartialEq)]
+pub struct CaseImpact {
+    pub case: Entity,
+    pub id: Option<u32>,
+    /// Speed into what it hit (m/s).
+    pub speed: f64,
+    pub mass: f64,
+    /// The frame `pos` is in.
+    pub frame: FrameRef,
+    pub pos: DVec3,
+    /// Condition after the hit.
+    pub condition: f64,
+}
+
+/// This tick's hits of cases, before the rate cap: (case, speed, condition lost).
+#[derive(Resource, Default)]
+pub struct CaseHits(Vec<(Entity, f64, f64)>);
+
+/// What `crate_step` and `avian_post` hand a step's impact to.
+#[derive(SystemParam)]
+pub struct Impacts<'w> {
+    items: Res<'w, Items>,
+    log: Option<ResMut<'w, FragileLog>>,
+    hits: ResMut<'w, CaseHits>,
+}
+
+impl Impacts<'_> {
+    #[allow(clippy::too_many_arguments)]
+    pub fn apply(&mut self, e: Entity, c: &mut Crate, held: bool, fragile: Option<&mut Fragile>, sturdy: bool, cfg: &GrabConfig, dt: f64, t: f64) {
+        // A guest never damages anything, its carried case included: the condition is the host's.
+        if self.items.role == Role::Client {
+            return;
+        }
+        let case = fragile.is_some() || sturdy;
+        let before = c.condition;
+        apply_impact(e, c, held, fragile, sturdy, cfg, dt, t, self.log.as_deref_mut());
+        if case && (c.body.impact > 0.0 || c.condition < before) {
+            self.hits.0.push((e, c.body.impact, before - c.condition));
+        }
+    }
+}
+
+/// Caps the hits per case, emits `CaseImpact` and queues the host's news.
+fn report_impacts(
+    time: Res<Time>,
+    items: Res<Items>,
+    planet: Res<PlanetRes>,
+    mut hits: ResMut<CaseHits>,
+    mut told: Local<HashMap<Entity, f64>>,
+    crates: Query<(&Crate, Option<&CrateId>)>,
+    remotes: Query<&RemoteShip>,
+    net: Option<Res<Net>>,
+    mut cn: ResMut<CrateNet>,
+    mut out: MessageWriter<CaseImpact>,
+) {
+    let now = time.elapsed_secs_f64();
+    for (e, speed, loss) in std::mem::take(&mut hits.0) {
+        let Ok((c, id)) = crates.get(e) else { continue };
+        if !hit_due(told.get(&e).copied(), now, speed, loss) {
+            continue;
+        }
+        told.insert(e, now);
+        let frame = crate::crate_net::frame_of(c, items.me(), &planet, &remotes);
+        let hit = CaseImpact { case: e, id: id.map(|i| i.0), speed, mass: c.body.mass, frame, pos: c.body.pos, condition: c.condition };
+        if let (Some(net), Some(id)) = (net.as_deref().filter(|n| n.cfg.host), hit.id) {
+            cn.impacts.push((id, speed, frame, c.body.pos.to_array(), net.server_now(), c.condition));
+        }
+        out.write(hit);
+    }
+}
+
 /// Cabin crates (and the walker) in the pocket's footprint keep the case from going in.
 pub fn pose_clear<'a>(def: &Restraint, case: Entity, ship: Entity, walker_local: Option<DVec3>, others: impl Iterator<Item = (Entity, &'a Crate)>) -> bool {
     let crate_in = others.into_iter().any(|(o, c)| o != case && c.ship == Some(ship) && (c.body.pos - def.pose).abs().max_element() < 0.5);
@@ -152,7 +234,9 @@ pub fn release_verdict(r: &ShipRestraint, actor_local: DVec3) -> Result<(), Rele
 }
 
 pub fn plugin(app: &mut App) {
-    app.add_message::<SecureRequest>().add_message::<SecureResult>();
+    app.add_message::<SecureRequest>().add_message::<SecureResult>().add_message::<CaseImpact>();
+    app.init_resource::<CaseHits>();
+    app.add_systems(FixedLast, report_impacts.after(crate::avian_crates::avian_post).before(crate::crate_net::crate_net_out));
     app.add_systems(FixedUpdate, (restraint_step, rails_step).chain().before(crate::grab::grab_step).in_set(crate::phases::Fx::Cargo));
 }
 
@@ -165,6 +249,7 @@ pub fn restraint_step(
     players: Query<&Player>,
     mut ships: Query<(Entity, &mut ShipRestraint), With<Ship>>,
     mut crates: Query<(Entity, &mut Crate, &mut CrateInterp, Option<&mut Fragile>)>,
+    remote_held: Query<(), With<crate::crate_net::RemoteHeld>>,
 ) {
     for e in std::mem::take(&mut grab.set_down) {
         if let Ok((.., Some(mut f))) = crates.get_mut(e) {
@@ -178,6 +263,10 @@ pub fn restraint_step(
     for req in requests.read().copied().collect::<Vec<_>>() {
         match req {
             SecureRequest::Secure(e) => {
+                if remote_held.contains(e) {
+                    results.write(SecureResult::Refused(e, SecureRefusal::CaseHeld));
+                    continue;
+                }
                 let clear = pose_clear(&rest.def, e, ship_e, walker, crates.iter().map(|(o, c, ..)| (o, &*c)));
                 let Ok((_, mut c, mut interp, frag)) = crates.get_mut(e) else { continue };
                 let held = grab.held.is_some_and(|h| h.crate_e == e);
@@ -262,12 +351,14 @@ pub struct SecuredAt {
 const WALKER_HALF: f64 = 0.35;
 const WALKER_HEIGHT: f64 = 1.8;
 
-/// Everything the squared-up case must not touch: the other cabin crates of this ship and the walker.
-pub fn rail_obstacles<'a>(ship: Entity, case: Entity, walker_local: Option<DVec3>, others: impl Iterator<Item = (Entity, &'a Crate)>) -> Vec<Obstacle> {
+fn walker_box(w: DVec3) -> Obstacle {
+    Obstacle { min: w - DVec3::new(WALKER_HALF, 0.0, WALKER_HALF), max: w + DVec3::new(WALKER_HALF, WALKER_HEIGHT, WALKER_HALF) }
+}
+
+/// Everything the squared-up case must not touch: the other cabin crates of this ship and the walkers aboard.
+pub fn rail_obstacles<'a>(ship: Entity, case: Entity, walkers: &[DVec3], others: impl Iterator<Item = (Entity, &'a Crate)>) -> Vec<Obstacle> {
     let mut v: Vec<Obstacle> = others.filter(|(o, c)| *o != case && c.ship == Some(ship) && !c.item).map(|(_, c)| Obstacle::of_box(c.body.pos, c.body.forward, c.body.up, c.body.half)).collect();
-    if let Some(w) = walker_local {
-        v.push(Obstacle { min: w - DVec3::new(WALKER_HALF, 0.0, WALKER_HALF), max: w + DVec3::new(WALKER_HALF, WALKER_HEIGHT, WALKER_HALF) });
-    }
+    v.extend(walkers.iter().map(|w| walker_box(*w)));
     v
 }
 
@@ -275,7 +366,7 @@ pub fn rail_obstacles<'a>(ship: Entity, case: Entity, walker_local: Option<DVec3
 #[allow(clippy::too_many_arguments)]
 pub fn rail_verdict<'a>(r: &ShipRails, ship: Entity, e: Entity, c: &Crate, held: bool, actor_local: DVec3, walker_local: Option<DVec3>, others: impl Iterator<Item = (Entity, &'a Crate)>) -> Result<RailSecure, RailRefusal> {
     let case = DeckCase { key: e.to_bits(), in_ship: c.ship == Some(ship), held, pos: c.body.pos, forward: c.body.forward, up: c.body.up, half: c.body.half, vel: c.body.vel };
-    r.bay.try_secure(case, actor_local, &rail_obstacles(ship, e, walker_local, others))
+    r.bay.try_secure(case, actor_local, &rail_obstacles(ship, e, walker_local.as_slice(), others))
 }
 
 pub fn rail_release_verdict(r: &ShipRails, e: Entity, c: &Crate, actor_local: DVec3) -> Result<RailRelease, UnlatchRefusal> {
@@ -305,7 +396,38 @@ pub fn rail_refusal_in_spot(r: RailRefusal) -> bool {
     matches!(r, RailRefusal::Occupied | RailRefusal::TooBig | RailRefusal::TooFarOff | RailRefusal::Blocked | RailRefusal::NotOnDeck)
 }
 
-#[allow(clippy::type_complexity)]
+/// The body of a granted secure: squared up, at rest and locked.
+pub fn lock_case(c: &mut Crate, interp: &mut CrateInterp, frag: Option<Mut<Fragile>>, pos: DVec3, forward: DVec3) {
+    c.body.pos = pos;
+    c.body.forward = forward;
+    c.body.up = DVec3::Y;
+    c.body.vel = DVec3::ZERO;
+    c.body.impact = 0.0;
+    c.body.asleep = true;
+    c.push = DVec3::ZERO;
+    c.turn = 0.0;
+    c.locked = true;
+    // The squaring-up is a small, deliberate move: no interpolation across it.
+    let pose = (c.body.pos, c.body.rot());
+    interp.prev = pose;
+    interp.curr = pose;
+    if let Some(mut f) = frag {
+        f.0.note_frame_change();
+    }
+}
+
+/// The body of a granted release: where it is, at rest against the deck.
+pub fn unlock_case(c: &mut Crate, frag: Option<Mut<Fragile>>) {
+    c.body.vel = DVec3::ZERO;
+    c.body.asleep = true;
+    c.locked = false;
+    if let Some(mut f) = frag {
+        f.0.note_frame_change();
+    }
+}
+
+/// F on the rails of this process's own ship. A guest's F goes to the host (`crate_rails`).
+#[allow(clippy::type_complexity, clippy::too_many_arguments)]
 pub fn rails_step(
     mut commands: Commands,
     mut requests: MessageReader<SecureRequest>,
@@ -313,19 +435,33 @@ pub fn rails_step(
     grab: Res<Grab>,
     players: Query<&Player>,
     mut ships: Query<(Entity, &mut ShipRails), With<Ship>>,
-    mut crates: Query<(Entity, &mut Crate, &mut CrateInterp, Option<&mut Fragile>)>,
+    mut crates: Query<(Entity, &mut Crate, &mut CrateInterp, Option<&mut Fragile>, Option<&CrateId>)>,
+    items: Res<Items>,
+    net: Option<Res<Net>>,
+    cn: Res<CrateNet>,
 ) {
+    if items.role == Role::Client {
+        requests.clear();
+        return;
+    }
     let Some((ship_e, mut rails)) = ships.iter_mut().next() else { return };
     let Ok(pl) = players.single() else { return };
     let walker = (pl.ship == Some(ship_e)).then_some(pl.w.pos);
     let actor = walker.unwrap_or(DVec3::splat(f64::INFINITY));
-    let held = grab.held.map(|h| h.crate_e);
+    // Crewmates aboard are in the way too, and what one of them holds is held.
+    let mut walkers: Vec<DVec3> = walker.into_iter().collect();
+    if let Some(net) = net.as_deref() {
+        walkers.extend(net.peer_slots().into_iter().filter_map(|s| net.walker_pose_of(s)).filter(|p| p.aboard).map(|p| p.pos));
+    }
+    let own_held = grab.held.map(|h| h.crate_e);
+    let held = |e: Entity, id: Option<&CrateId>| own_held == Some(e) || id.is_some_and(|i| cn.book.holder(i.0).is_some());
     for req in requests.read().copied().collect::<Vec<_>>() {
         match req {
             SecureRequest::Secure(e) => {
                 let verdict = {
-                    let Ok((_, c, ..)) = crates.get(e) else { continue };
-                    rail_verdict(&rails, ship_e, e, c, held == Some(e), actor, walker, crates.iter().map(|(o, c, ..)| (o, c)))
+                    let Ok((_, c, .., id)) = crates.get(e) else { continue };
+                    let case = DeckCase { key: e.to_bits(), in_ship: c.ship == Some(ship_e), held: held(e, id), pos: c.body.pos, forward: c.body.forward, up: c.body.up, half: c.body.half, vel: c.body.vel };
+                    rails.bay.try_secure(case, actor, &rail_obstacles(ship_e, e, &walkers, crates.iter().map(|(o, c, ..)| (o, c))))
                 };
                 let a = match verdict {
                     Err(r) => {
@@ -337,23 +473,8 @@ pub fn rails_step(
                 if !rails.bay.apply_secure(&a) {
                     continue;
                 }
-                let Ok((_, mut c, mut interp, frag)) = crates.get_mut(e) else { continue };
-                c.body.pos = a.pos;
-                c.body.forward = a.forward;
-                c.body.up = DVec3::Y;
-                c.body.vel = a.vel_local;
-                c.body.impact = 0.0;
-                c.body.asleep = true;
-                c.push = DVec3::ZERO;
-                c.turn = 0.0;
-                c.locked = true;
-                // The squaring-up is a small, deliberate move: no interpolation across it.
-                let pose = (c.body.pos, c.body.rot());
-                interp.prev = pose;
-                interp.curr = pose;
-                if let Some(mut f) = frag {
-                    f.0.note_frame_change();
-                }
+                let Ok((_, mut c, mut interp, frag, _)) = crates.get_mut(e) else { continue };
+                lock_case(&mut c, &mut interp, frag, a.pos, a.forward);
                 let id = rails.bay.spots[a.spot].id.clone();
                 commands.entity(e).insert((Secured, SecuredAt { spot: a.spot, id }));
                 results.write(SecureResult::Secured(e));
@@ -373,13 +494,8 @@ pub fn rails_step(
                 if !rails.bay.apply_release(&r) {
                     continue;
                 }
-                let Ok((_, mut c, _, frag)) = crates.get_mut(e) else { continue };
-                c.body.vel = r.vel_local;
-                c.body.asleep = true;
-                c.locked = false;
-                if let Some(mut f) = frag {
-                    f.0.note_frame_change();
-                }
+                let Ok((_, mut c, _, frag, _)) = crates.get_mut(e) else { continue };
+                unlock_case(&mut c, frag);
                 commands.entity(e).remove::<(Secured, SecuredAt)>();
                 results.write(SecureResult::Released(e));
             }
@@ -391,7 +507,7 @@ pub fn rails_step(
         match rails.bay.state[i] {
             SpotState::Released(k) => {
                 let e = Entity::from_bits(k);
-                let moved = held == Some(e) || crates.get(e).map_or(true, |(_, c, ..)| c.ship != Some(ship_e) || !rails.bay.spots[i].contains(c.body.pos));
+                let moved = crates.get(e).map_or(true, |(_, c, .., id)| held(e, id) || c.ship != Some(ship_e) || !rails.bay.spots[i].contains(c.body.pos));
                 if moved {
                     rails.bay.note_moved(k);
                 }

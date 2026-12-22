@@ -210,7 +210,7 @@ pub fn warp_input(
     sys: Res<SystemRes>,
     mut wd: ResMut<WarpDrive>,
     mut actions: ResMut<Actions>,
-    ships: Query<(Entity, &Ship, &Position, &Rotation, &LinearVelocity)>,
+    ships: Query<(Entity, &Ship, &Position, &Rotation, &LinearVelocity), Without<RemoteShip>>,
     remotes: Query<&Position, (With<RemoteShip>, Without<Ship>)>,
     players: Query<&Player>,
     tel: Option<Res<WarpTelemetry>>,
@@ -261,7 +261,7 @@ pub fn warp_drive(
     sys: Res<SystemRes>,
     mut wd: ResMut<WarpDrive>,
     mut ring: ResMut<Ring>,
-    mut ships: Query<(Entity, &mut Ship, &mut Position, &mut Rotation, &mut LinearVelocity, &mut AngularVelocity)>,
+    mut ships: Query<(Entity, &mut Ship, &mut Position, &mut Rotation, &mut LinearVelocity, &mut AngularVelocity), Without<RemoteShip>>,
     remotes: Query<&Position, (With<RemoteShip>, Without<Ship>)>,
     tel: Option<Res<WarpTelemetry>>,
 ) {

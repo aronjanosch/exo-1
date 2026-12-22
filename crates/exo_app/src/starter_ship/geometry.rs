@@ -179,9 +179,15 @@ impl Geometry {
     }
 
     pub fn load() -> Geometry {
+        Geometry::load_with_text().0
+    }
+
+    /// The manifest and the text it was read from (its fingerprint names the hull to other players).
+    pub fn load_with_text() -> (Geometry, String) {
         let path = std::path::Path::new(&crate::content_dir()).join(PATH);
         let text = std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
-        Geometry::parse(&text).unwrap_or_else(|e| panic!("{}: {e}", path.display()))
+        let geo = Geometry::parse(&text).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+        (geo, text)
     }
 
     pub fn anchor(&self, name: &str) -> Anchor {

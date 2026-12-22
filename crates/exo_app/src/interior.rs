@@ -49,10 +49,11 @@ pub fn window_plugin(app: &mut App) {
     app.add_systems(Update, update_interior.after(crate::view::update_camera).in_set(crate::phases::Frame::Camera));
 }
 
-fn update_interior(time: Res<Time>, origin: Res<RenderOrigin>, planet: Res<PlanetRes>, area: Res<DevArea>, mut interior: ResMut<Interior>, mut ambient: ResMut<GlobalAmbientLight>) {
+fn update_interior(time: Res<Time>, origin: Res<RenderOrigin>, planet: Res<PlanetRes>, area: Option<Res<DevArea>>, mut interior: ResMut<Interior>, mut ambient: ResMut<GlobalAmbientLight>) {
     let mut inside = false;
     let mut level = interior.level;
-    if let Some(frame) = area.frame {
+    // A trial has no dev area.
+    if let Some(frame) = area.and_then(|a| a.frame) {
         let p = crate::dev_area::area_of(&frame, &planet, origin.view);
         if room_at(p) {
             let (ground, up) = frame.ground(&planet, p[0], p[1], 0.0);

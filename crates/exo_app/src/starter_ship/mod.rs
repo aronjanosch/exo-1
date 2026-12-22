@@ -3,8 +3,10 @@
 //! Geometry and anchors come from `content/ship/starter_trial/geometry.json` (ship body frame,
 //! README there).
 pub mod cargo;
+pub mod crew;
 pub mod delivery;
 pub mod delivery_site;
+mod order_net;
 pub mod dressing;
 pub mod geometry;
 pub mod handling;
@@ -12,6 +14,7 @@ pub mod helm;
 pub mod hull;
 pub mod landing_aid;
 pub mod mechanisms;
+pub mod shared;
 pub mod support;
 
 use crate::cargo::{crate_bundle, Crates};
@@ -61,7 +64,8 @@ pub struct StarterShipPlugin {
 
 impl Plugin for StarterShipPlugin {
     fn build(&self, app: &mut App) {
-        let geo = Geometry::load();
+        let (geo, text) = Geometry::load_with_text();
+        crew::plugin(app, &text, self.delivery);
         println!("starter_ship: geometry '{}' with {} boxes, {} volumes, {} anchors", geo.source, geo.boxes.len(), geo.volumes.len(), geo.anchors.len());
         app.insert_resource(StarterShip { geo, airborne: self.airborne, ship: None, heading_deg: self.heading_deg, park: None });
         app.add_systems(Startup, (spawn, enter_trial));

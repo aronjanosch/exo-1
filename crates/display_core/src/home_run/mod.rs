@@ -7,6 +7,7 @@
 //! `Received` state says so.
 use crate::canvas::{Ink, Shape, TextFace};
 use crate::{button, canvas, column, ctl, font, label, micro, readout, row, space, Item, Panel, Tier, Tone};
+use serde::{Deserialize, Serialize};
 
 pub mod fixtures;
 pub mod icons;
@@ -23,14 +24,14 @@ pub const NEXT: &str = "next";
 pub const DISPATCH_TITLE: &str = "RIDGE RELAY";
 pub const RECEIVER_TITLE: &str = "RECEIVER";
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum CaseKind {
     /// The fragile one: its condition scales the bonus.
     Instrument,
     Hardware,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum RejectReason {
     WrongJob,
     AlreadyReceived,
@@ -65,7 +66,7 @@ impl RejectReason {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub enum CaseState {
     Waiting,
     /// In somebody's hands: not delivered.
@@ -76,7 +77,7 @@ pub enum CaseState {
     Rejected(RejectReason),
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct CaseRow {
     pub kind: CaseKind,
     pub label: String,
@@ -86,7 +87,7 @@ pub struct CaseRow {
 }
 
 /// The payout, filled from the authoritative receipt (whole credits).
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct ReceiptView {
     pub base: i64,
     pub bonus: i64,
@@ -98,7 +99,7 @@ pub struct ReceiptView {
     pub return_to: String,
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum DispatchView {
     Offer { title: String, destination: String, distance_m: f64, rows: Vec<CaseRow>, base: i64, bonus_max: i64, total_max: i64 },
     Active { title: String, destination: String, rows: Vec<CaseRow> },
@@ -106,11 +107,45 @@ pub enum DispatchView {
     Empty,
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum ReceiverView {
     Idle,
     Preview { accepted: Vec<CaseRow>, rejected: Vec<(CaseRow, RejectReason)>, received_count: usize, needed: usize },
     Receipt(ReceiptView),
+}
+
+/// What F does at the desk right now.
+#[derive(Clone, Debug, PartialEq, Default, Serialize, Deserialize)]
+pub enum DeskAction {
+    #[default]
+    None,
+    /// Take the offered job with this id.
+    Accept(u64),
+    /// After a payout: show the next offer.
+    Next,
+    Running { received: u32, asked: u32 },
+}
+
+/// Counts for the receiver's prompt.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct Bay {
+    pub valid: usize,
+    pub rejected: usize,
+    /// A trial job is running.
+    pub job: bool,
+}
+
+/// Everything a crewmate's screens, prompts and map need of the host's order (#391).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct OrderState {
+    /// The running job, else the one whose receipt is shown.
+    pub job: Option<u64>,
+    pub desk: DeskAction,
+    pub bay: Bay,
+    /// The map shows the way to the receiver.
+    pub route: bool,
+    pub dispatch: DispatchView,
+    pub receiver: ReceiverView,
 }
 
 /// `870 cr`.

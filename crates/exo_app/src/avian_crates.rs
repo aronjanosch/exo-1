@@ -1,7 +1,7 @@
 //! The hull is a solid obstacle for bodies; the ramp counts as ship: a crate on or over it stays a `CrateBody`.
 use crate::cargo::{bottom_world, CargoHull, CargoStats, Crate};
 use crate::env::PlanetRes;
-use crate::restraint::{apply_impact, Fragile, FragileLog, Sturdy};
+use crate::restraint::{Fragile, Impacts, Sturdy};
 use crate::ring::Ring;
 use crate::ship::{in_cabin, CabinShape, Ship};
 use crate::walker::{cabin_frame, CabinFloor, Player};
@@ -75,6 +75,7 @@ pub fn avian_pre(
     ring: Res<Ring>,
     mut stats: ResMut<AvianStats>,
     players: Query<&Player>,
+    net: Option<Res<crate::net_live::Net>>,
     ships: Query<(Entity, &Position, &Rotation, Option<&CargoHull>), With<Ship>>,
     floors: Query<(&ChildOf, &Position, &Rotation, &ColliderTransform), With<CabinFloor>>,
     mut crates: Query<(Entity, &mut Crate, Option<&mut AvianCrate>, Option<Forces>), Without<crate::items_net::LooseView>>,
@@ -84,10 +85,12 @@ pub fn avian_pre(
     let ship = cabin_frame(ship_e, (sp, sr), &floors);
     let wf = if pl.ship.is_some() { ship } else { Frame::IDENTITY };
     let walker = pl.world_pos(wf);
+    // The host simulates for its crew too: a case set down far from this walker still falls.
+    let crew: Vec<DVec3> = net.iter().flat_map(|n| n.peer_slots().into_iter().filter_map(|s| n.walker_pose_of(s))).map(|p| if p.aboard { ship.to_world(p.pos) } else { p.pos }).collect();
     stats.bodies = 0;
     for (e, mut c, marker, forces) in &mut crates {
         let outside = c.ship.is_none() && c.planet.is_none_or(|p| p == planet.id) && !c.locked;
-        let near = c.body.pos.distance(walker) < WAKE_RADIUS;
+        let near = std::iter::once(&walker).chain(&crew).any(|w| c.body.pos.distance(*w) < WAKE_RADIUS);
         let patch = ring.has_patch_near(c.body.pos);
         let r = c.body.half.max_element();
         let at_ramp = |margin| over_ramp(hull, ship.to_local(c.body.pos), r, margin);
@@ -160,7 +163,7 @@ pub fn avian_post(
     ships: Query<(Entity, &Position, &Rotation, &LinearVelocity, Option<&CabinShape>), With<Ship>>,
     floors: Query<(&ChildOf, &Position, &Rotation, &ColliderTransform), With<CabinFloor>>,
     time: Res<Time>,
-    mut fragile_log: Option<ResMut<FragileLog>>,
+    mut impacts: Impacts,
     grab: Res<crate::grab::Grab>,
     mut crates: Query<(Entity, &mut Crate, &mut AvianCrate, &Position, &Rotation, &LinearVelocity, Has<Sleeping>, Option<&mut Fragile>, Has<Sturdy>)>,
 ) {
@@ -194,7 +197,7 @@ pub fn avian_post(
             }
             None => {}
         }
-        apply_impact(e, &mut *c, held, fragile.as_deref_mut(), sturdy, &tuning.grab, time.delta_secs_f64(), time.elapsed_secs_f64(), fragile_log.as_deref_mut());
+        impacts.apply(e, &mut c, held, fragile.as_deref_mut(), sturdy, &tuning.grab, time.delta_secs_f64(), time.elapsed_secs_f64());
         // Count sinking below the CPU height (no patch, tunnelling).
         stats.worst_sink = stats.worst_sink.max(-(planet.above_ground(p.0) - c.body.half.y * 0.5));
         if in_cabin(shape, bottom_world(&ship, &c.body), -0.2) {

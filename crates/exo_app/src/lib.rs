@@ -38,6 +38,7 @@ pub mod health;
 pub mod health_view;
 pub mod items_net;
 pub mod crate_net;
+pub mod crate_rails;
 pub mod ore_tub;
 pub mod notices;
 pub mod origin;
@@ -275,7 +276,7 @@ impl Options {
         if o.scenario.as_deref().is_some_and(|n| n.starts_with(starter_ship::TRIAL)) && o.trial.is_none() {
             o.trial = Some(starter_ship::TRIAL.into());
         }
-        o.delivery |= o.scenario.as_deref().is_some_and(|n| n.starts_with("starter_ship_delivery"));
+        o.delivery |= o.scenario.as_deref().is_some_and(|n| n.starts_with("starter_ship_delivery") || n.starts_with("starter_ship_crew_delivery"));
         if o.delivery && o.trial.as_deref() != Some(starter_ship::TRIAL) {
             panic!("--delivery: only with --trial={}", starter_ship::TRIAL);
         }

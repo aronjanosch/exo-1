@@ -20,8 +20,8 @@ use grab_core::rails::SpotState;
 
 /// Start poses on the deck (ship frame, x and z; yaw in degrees): inside the two spots, the small
 /// one a little crooked so securing squares it up.
-const SMALL_AT: (f64, f64, f64) = (-2.45, 7.1, 8.0);
-const MEDIUM_AT: (f64, f64, f64) = (-2.6, 9.85, 0.0);
+pub(super) const SMALL_AT: (f64, f64, f64) = (-2.45, 7.1, 8.0);
+pub(super) const MEDIUM_AT: (f64, f64, f64) = (-2.6, 9.85, 0.0);
 /// Rough touchdown: hover assist goes off this high (m above the ground).
 const DROP_FROM_M: f64 = 10.0;
 
@@ -46,17 +46,17 @@ fn eb(c: &Ctx, k: &'static str) -> Entity {
     Entity::from_bits(c.v[k] as u64)
 }
 
-fn floor_y(w: &World) -> f64 {
+pub(super) fn floor_y(w: &World) -> f64 {
     w.resource::<crate::starter_ship::StarterShip>().geo.lower_deck
 }
 
-fn deck_pose(w: &World, size: &str, (x, z, yaw): (f64, f64, f64)) -> (DVec3, DVec3) {
+pub(super) fn deck_pose(w: &World, size: &str, (x, z, yaw): (f64, f64, f64)) -> (DVec3, DVec3) {
     let h = w.resource::<Crates>().0.get(size).unwrap().extents[1] * 0.5;
     let y = yaw.to_radians();
     (DVec3::new(x, floor_y(w) + h + 0.006, z), DVec3::new(y.sin(), 0.0, -y.cos()))
 }
 
-fn spawn(w: &mut World, size: &str, kind: CaseKind, at: (f64, f64, f64)) -> Entity {
+pub(super) fn spawn(w: &mut World, size: &str, kind: CaseKind, at: (f64, f64, f64)) -> Entity {
     let ship = ship_e(w);
     let t = w.resource::<Crates>().0.clone();
     let cfg = w.resource::<crate::tuning::Tuning>().grab;
@@ -70,7 +70,7 @@ fn spawn(w: &mut World, size: &str, kind: CaseKind, at: (f64, f64, f64)) -> Enti
 }
 
 /// Direct: back to the start pose, at rest, full condition.
-fn reset(w: &mut World, e: Entity, size: &str, at: (f64, f64, f64)) {
+pub(super) fn reset(w: &mut World, e: Entity, size: &str, at: (f64, f64, f64)) {
     let (pos, fwd) = deck_pose(w, size, at);
     let mut c = w.get_mut::<Crate>(e).unwrap();
     c.condition = 1.0;
@@ -82,7 +82,7 @@ fn reset(w: &mut World, e: Entity, size: &str, at: (f64, f64, f64)) {
     c.body.wake();
 }
 
-fn cases(c: &Ctx) -> [Entity; 2] {
+pub(super) fn cases(c: &Ctx) -> [Entity; 2] {
     [eb(c, "small"), eb(c, "medium")]
 }
 
@@ -178,7 +178,7 @@ fn grounded(w: &mut World) -> bool {
 }
 
 /// Direct: the walker beside the seat, then F (Controls).
-fn to_seat(s: &mut Vec<Step>, run: &'static str) {
+pub(super) fn to_seat(s: &mut Vec<Step>, run: &'static str) {
     s.push(Box::new(|w, _| {
         let at = anchor(w, "seat_stand");
         super::cargo::walker_in_cabin(w, at + DVec3::Y * 0.02);
@@ -266,7 +266,7 @@ fn beside(w: &mut World, e: Entity) {
 }
 
 /// F at case `k` (Controls), polled until `done` or 3 s.
-fn f_at(s: &mut Vec<Step>, k: &'static str, what: &'static str, done: fn(&World, Entity) -> bool) {
+pub(super) fn f_at(s: &mut Vec<Step>, k: &'static str, what: &'static str, done: fn(&World, Entity) -> bool) {
     s.push(Box::new(move |w, c| {
         let e = eb(c, k);
         beside(w, e);
@@ -291,7 +291,7 @@ fn f_at(s: &mut Vec<Step>, k: &'static str, what: &'static str, done: fn(&World,
     }));
 }
 
-fn spot_of(w: &World, e: Entity) -> Option<String> {
+pub(super) fn spot_of(w: &World, e: Entity) -> Option<String> {
     w.get::<SecuredAt>(e).map(|s| s.id.clone())
 }
 

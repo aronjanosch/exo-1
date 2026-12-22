@@ -356,9 +356,14 @@ pub(super) fn guest_steps(s: &mut Vec<Step>, dir: &Path, windowed: bool) {
     s.push(picture("after-across-the-hold", between, dir, windowed));
     s.push(delivery::walk_ship("guest: to the small case", |w| aft_of_small(w, 1.1), 0.3, 20.0));
     s.push(picture("after-small-case", |w| state(w, NAMES[0]).0, dir, windowed));
+    // A host in a slow window judges reach by where it last heard the guest: stand a moment before
+    // each F (the second one after `guest_secure`'s first step, the walk to the spot).
+    s.push(wait(3.0));
     s.extend(delivery::f_case("guest: F picks up the small case", NAMES[0], delivery::is_held));
     s.push(wait(0.4));
+    let walk = s.len();
     guest_secure(s, NAMES[0], "aft");
+    s.insert(walk + 1, wait(3.0));
     s.push(picture("secured-on-the-rail", |w| state(w, NAMES[0]).0, dir, windowed));
     s.push(go_to("guest: stands clear again", |w| deck_point(w, STAND), 0.3));
     s.push(Box::new(|w, _| {

@@ -6,7 +6,7 @@ use bevy::ecs::message::{MessageCursor, Messages};
 use bevy::math::DVec3;
 use bevy::prelude::*;
 use exo_app::cargo::{Crate, Crates};
-use exo_app::cargo_motion::{CaseSlide, HullStress, ShipTouchdown, SlidePhase, SlidingCases};
+use exo_app::cargo_motion::{CaseSetDown, CaseSlide, HullStress, ShipTouchdown, SlidePhase, SlidingCases};
 use exo_app::controls::Controls;
 use exo_app::crate_net::{CrateId, CrateNet, RemoteHeld};
 use exo_app::grab::Grab;
@@ -1038,4 +1038,42 @@ fn a_crewmate_in_the_hold_catches_a_sliding_case_before_it_hits() {
     }
     println!("CATCH saved by reaction time: {saved:?}");
     assert!(saved[0] && saved[1], "an attentive crewmate can save it: {saved:?}");
+}
+
+/// A set-down is told once on each side, whoever did it; letting go in another way is not one.
+#[test]
+fn a_set_down_is_told_once_on_both_and_a_drop_is_none() {
+    let (h, port) = host(35200);
+    let mut c = crew(h, port);
+    with_cases(&mut c);
+    let id = id_of(&mut c.host, "small");
+    let bay = anchor(&c.guest, "cargo_bay");
+    let lies = DVec3::new(0.0, bay.y, bay.z);
+    let mut cursors = [MessageCursor::<CaseSetDown>::default(), MessageCursor::<CaseSetDown>::default()];
+    for (by_guest, on_purpose) in [(true, true), (false, true), (true, false), (false, false)] {
+        put_aboard(&mut c.host, id, lies);
+        stand(&mut c.guest, lies + DVec3::new(0.0, 0.02, 1.3), true);
+        stand(&mut c.host, lies + DVec3::new(1.3, 0.02, 0.0), true);
+        c.until(20.0, "the case lies in the bay", |c| agreed(c, id).is_some());
+        heard(&mut c);
+        let who = if by_guest { &mut c.guest } else { &mut c.host };
+        face(who, lies);
+        take(who, id);
+        c.until(10.0, "in the hands, known to both", |c| book(&c.host, id).is_some() && book(&c.guest, id) == book(&c.host, id));
+        let who = if by_guest { &mut c.guest } else { &mut c.host };
+        if on_purpose {
+            set_down(who);
+        } else {
+            who.world_mut().resource_mut::<Grab>().release();
+        }
+        let mut told = [0, 0];
+        for _ in 0..120 {
+            c.step();
+            for (k, app) in [&c.host, &c.guest].into_iter().enumerate() {
+                told[k] += cursors[k].read(app.world().resource::<Messages<CaseSetDown>>()).filter(|m| m.id == Some(id)).count();
+            }
+        }
+        println!("by guest {by_guest}, on purpose {on_purpose}: told host and guest {told:?}");
+        assert_eq!(told, [on_purpose as usize; 2], "by guest {by_guest}");
+    }
 }

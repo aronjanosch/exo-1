@@ -8,6 +8,7 @@ use exo_app::dev::DevMenu;
 use exo_app::grab::Grab;
 use exo_app::restraint::ShipRails;
 use exo_app::cargo_motion::CaseCaught;
+use exo_app::starter_ship::machines::{ShipMachines, Want};
 use exo_app::starter_ship::sound::CueLog;
 use exo_app::walker::EYE_HEIGHT;
 use item_core::FrameRef;
@@ -227,4 +228,42 @@ fn a_caught_case_is_heard_once() {
     steps(&mut app, 30);
     assert_eq!(app.world().resource::<CueLog>().count("caught case"), 1, "{:#?}", cues(&app));
     println!("catch: {:#?}", cues(&app));
+}
+
+fn ask(app: &mut App, want: Want) {
+    app.world_mut().resource_mut::<ShipMachines>().direct(want).unwrap();
+}
+
+fn stops(app: &App) -> usize {
+    app.world().resource::<CueLog>().count("reactor STOP")
+}
+
+#[test]
+fn a_stop_is_heard_once_each_time() {
+    let mut app = app();
+    steps(&mut app, 60);
+    for n in 1..=2 {
+        ask(&mut app, Want::LiftCover);
+        ask(&mut app, Want::Stop);
+        steps(&mut app, 120);
+        assert_eq!(stops(&app), n, "{:#?}", cues(&app));
+        // Back on by hand: switches, PRIME, the trap's five seconds, RUN.
+        for i in 0..3 {
+            ask(&mut app, Want::Switch(i, true));
+        }
+        steps(&mut app, 30);
+        ask(&mut app, Want::Lever(1));
+        steps(&mut app, 420);
+        ask(&mut app, Want::Lever(2));
+        steps(&mut app, 180);
+        assert_eq!(stops(&app), n, "the restart is no STOP: {:#?}", cues(&app));
+    }
+}
+
+#[test]
+fn a_cold_start_is_no_stop() {
+    let mut app = app();
+    app.world_mut().resource_mut::<ShipMachines>().renew(true);
+    steps(&mut app, 180);
+    assert_eq!(stops(&app), 0, "{:#?}", cues(&app));
 }

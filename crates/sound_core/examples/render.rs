@@ -69,7 +69,7 @@ fn once(seconds: f32, event: Event) -> Vec<f32> {
 
 fn engines(effort: f32, jets: f32) -> Vec<f32> {
     let hear = Hear::new(3.0, Barrier::Clear);
-    scene(9.0, |s, t| s.set_state(&loud(|st| st.engines = Engines { on: (0.3..6.3).contains(&t), effort, jets, hear })))
+    scene(9.0, |s, t| s.set_state(&loud(|st| st.engines = Engines { on: (0.3..6.3).contains(&t), effort, jets, hear, ..Default::default() })))
 }
 
 fn bridge() -> Vec<f32> {
@@ -98,7 +98,7 @@ fn slam(speed_mps: f32, mass_kg: f32, hear: Hear) -> Vec<f32> {
 }
 
 fn engines_full(hear: Hear) -> impl FnMut(&mut ShipState) {
-    move |st| st.engines = Engines { on: true, effort: 1.0, jets: 0.5, hear }
+    move |st| st.engines = Engines { on: true, effort: 1.0, jets: 0.5, hear, ..Default::default() }
 }
 
 /// Full power, a case breaks loose slowly, gathers speed and hits.
@@ -190,7 +190,7 @@ fn hull(stress: f32) -> Vec<f32> {
 }
 
 fn reactor(load: f32, hear: Hear) -> Vec<f32> {
-    scene(10.0, |s, t| s.set_state(&loud(|st| st.reactor = Reactor { running: (0.3..5.5).contains(&t), load, hear })))
+    scene(10.0, |s, t| s.set_state(&loud(|st| st.reactor = Reactor { running: (0.3..5.5).contains(&t), load, hear, ..Default::default() })))
 }
 
 fn junction(damage: f32, load: f32, heat: f32, hear: Hear) -> Vec<f32> {
@@ -207,7 +207,7 @@ fn reactor_start() -> Vec<f32> {
                 s.event(Event::ReactorStart { hear });
                 sent = true;
             }
-            s.set_state(&loud(|st| st.reactor = Reactor { running: true, load: 0.3, hear }));
+            s.set_state(&loud(|st| st.reactor = Reactor { running: true, load: 0.3, hear, ..Default::default() }));
         }
     })
 }
@@ -222,8 +222,8 @@ fn reactor_scram() -> Vec<f32> {
             sent = true;
         }
         s.set_state(&loud(|st| {
-            st.engines = Engines { on: true, effort: 0.5, jets: 0.0, hear };
-            st.reactor = Reactor { running: t < 3.0, load: 0.6, hear };
+            st.engines = Engines { on: true, effort: 0.5, jets: 0.0, hear, ..Default::default() };
+            st.reactor = Reactor { running: t < 3.0, load: 0.6, hear, ..Default::default() };
         }))
     })
 }
@@ -302,9 +302,9 @@ fn key_scene(l: Listener) -> Vec<f32> {
         let turn = ramp(t, 15.0, 15.8) - ramp(t, 27.5, 30.0);
         let effort = 0.2 + 0.8 * turn;
         s.set_state(&loud(|st| {
-            st.engines = Engines { on: true, effort, jets: 0.05 + 0.95 * turn, hear: l.engines };
+            st.engines = Engines { on: true, effort, jets: 0.05 + 0.95 * turn, hear: l.engines, ..Default::default() };
             st.hull = Hull { stress: 0.8 * (ramp(t, 15.0, 18.0) - ramp(t, 27.5, 30.0)), hear: l.hull };
-            st.reactor = Reactor { running: true, load: 0.3 + 0.4 * turn, hear: l.reactor };
+            st.reactor = Reactor { running: true, load: 0.3 + 0.4 * turn, hear: l.reactor, ..Default::default() };
             let damage = if (20.15..45.0).contains(&t) { 0.6 } else { 0.0 };
             st.junction = Junction { damage, load: effort, heat: 0.0, hear: l.junction };
             let speed = if (17.0..20.0).contains(&t) {
@@ -397,10 +397,10 @@ fn write_wav(path: &Path, samples: &[f32]) -> std::io::Result<()> {
 /// Seconds it takes to render 10 s with every implemented voice busy.
 fn speed() -> f64 {
     let state = loud(|st| {
-        st.engines = Engines { on: true, effort: 1.0, jets: 1.0, hear: Hear::HERE };
+        st.engines = Engines { on: true, effort: 1.0, jets: 1.0, hear: Hear::HERE, ..Default::default() };
         st.slides = (0..4).map(|case| Slide { case, speed_mps: 8.0, mass_kg: 240.0, hear: Hear::HERE }).collect();
         st.hull = Hull { stress: 1.0, hear: Hear::HERE };
-        st.reactor = Reactor { running: true, load: 1.0, hear: Hear::HERE };
+        st.reactor = Reactor { running: true, load: 1.0, hear: Hear::HERE, ..Default::default() };
         st.junction = Junction { damage: 1.0, load: 1.0, heat: 1.0, hear: Hear::HERE };
         st.ramp = Motor { moving: true, hear: Hear::HERE };
         st.door = Motor { moving: true, hear: Hear::HERE };

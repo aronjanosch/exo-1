@@ -171,7 +171,7 @@ pub fn render(dir: &Path) -> std::io::Result<()> {
                 for i in 0..300 {
                     s.set_state(&ShipState {
                         volume: 1.0,
-                        engines: Engines { on: true, effort: 1.0, jets: 1.0, hear: hear(i / 60) },
+                        engines: Engines { on: true, effort: 1.0, jets: 1.0, hear: hear(i / 60), ..Default::default() },
                         slides: (0..4).map(|case| Slide { case, speed_mps: 6.0, mass_kg: 60.0, hear: hear(case as usize) }).collect(),
                         ..Default::default()
                     });

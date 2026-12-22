@@ -1,43 +1,42 @@
-//! The big breaker slams; afterwards the reactor ticks as it cools.
+//! STOP: the big relay bangs open and the hum is torn out of the frame, sinking as it goes. What
+//! is left after it belongs to the reactor's fans and the dark ship.
+use super::layers::{Layer, Layers};
 use crate::Hear;
-use crate::dsp::{Stereo, Band, Bank, Rng, Strike, decay, samples, soft_limit};
+use crate::dsp::{Rng, Stereo, samples, soft_limit};
 use crate::hear::{Carry, Path};
 
-const LEVEL: f32 = 0.3;
-const LEN_S: f32 = 7.0;
+const LEVEL: f32 = 0.34;
+const LEN_S: f32 = 2.0;
 
 pub struct Scram {
     rng: Rng,
     path: Path,
+    layers: Layers<16>,
     n: u32,
-    blades: [Strike; 2],
-    breaker: Bank<5>,
-    spit: Band,
-    spit_env: f32,
-    tick: Strike,
-    tick_body: Bank<2>,
-    tick_at: u32,
 }
 
 impl Scram {
     pub fn new(hear: Hear, seed: u64) -> Scram {
         let mut rng = Rng::new(seed);
-        Scram {
-            path: Path::new(hear, Carry::Deck),
-            n: 0,
-            blades: [Strike::new(0.0, 0.0025, 1.0), Strike::new(0.035, 0.004, 0.6)],
-            breaker: Bank::struck([(63.0, 0.11, 0.8), (147.0, 0.09, 0.6), (338.0, 0.06, 0.55), (815.0, 0.04, 0.4), (2040.0, 0.02, 0.3)]),
-            spit: Band::new(1500.0, 6000.0),
-            spit_env: 1.0,
-            tick: Strike::default(),
-            tick_body: Bank::struck([(1730.0, 0.012, 0.5), (3120.0, 0.008, 0.3)]),
-            tick_at: samples(rng.range(0.5, 0.9)),
-            rng,
+        let mut l = Layers::new();
+        let tune = rng.range(0.9, 1.12);
+        // Blades part, then the second set.
+        let second = rng.range(0.05, 0.09);
+        for (at, amp) in [(0.0, 1.0), (second, 0.6)] {
+            l.push(Layer::noise(at, 500.0, 7000.0, 0.012, 2.4 * amp));
+            l.push(Layer::sine(at, rng.range(130.0, 160.0) * tune, 0.07, amp).bend(48.0, 0.03).heavy());
+            for (f, a) in [(338.0, 0.45), (815.0, 0.3), (2040.0, 0.2)] {
+                l.push(Layer::sine(at, f * tune * rng.range(0.95, 1.05), 0.05, a * amp));
+            }
         }
+        // The hum dying.
+        l.push(Layer::sine(0.04, 165.0 * tune, 0.4, 0.5).bend(34.0, 0.45).swell(0.02));
+        l.push(Layer::sine(0.04, 110.0 * tune, 0.45, 0.6).bend(24.0, 0.5).swell(0.02));
+        Scram { rng, path: Path::new(hear, Carry::Knock).with_wet(0.5), layers: l, n: 0 }
     }
 
     pub fn level(&self) -> f32 {
-        if self.n < samples(0.5) { 1.0 } else { 0.01 }
+        2.0 * (1.0 - self.n as f32 / samples(LEN_S) as f32)
     }
 
     pub fn place(&mut self, hear: Hear) {
@@ -48,21 +47,10 @@ impl Scram {
         if self.n >= samples(LEN_S) {
             return None;
         }
-        let mut hit = 0.0;
-        for s in &mut self.blades {
-            hit += s.next(&mut self.rng);
-        }
-        self.spit_env *= decay(0.012);
-        let spit = self.spit.process(self.rng.noise()) * self.spit_env;
-        if self.n == self.tick_at {
-            self.tick = Strike::new(0.0, 0.0006, self.rng.range(0.15, 0.45));
-            // Ever rarer as it cools.
-            self.tick_at += samples(self.rng.range(0.25, 0.8) * (1.0 + self.n as f32 / samples(2.5) as f32));
-        }
-        let tick = self.tick.next(&mut self.rng);
-        let x = self.breaker.process(hit) + 0.5 * spit + 0.35 * self.tick_body.process(tick);
-        let left = (samples(LEN_S) - self.n) as f32 / samples(0.5) as f32;
+        let left = ((samples(LEN_S) - self.n) as f32 / samples(0.3) as f32).min(1.0);
         self.n += 1;
-        Some(self.path.process(soft_limit(LEVEL * x * left.min(1.0), 0.4, 0.65)))
+        let (heavy, rest) = self.layers.next(&mut self.rng);
+        let x = 0.8 * (2.2 * heavy).tanh() + rest;
+        Some(self.path.process(soft_limit(LEVEL * x * left, 0.45, 0.75)))
     }
 }

@@ -13,7 +13,7 @@ use exo_app::grab::Grab;
 use exo_app::items_net::LooseView;
 use exo_app::net_live::Net;
 use exo_app::ship::Ship;
-use exo_app::restraint::{CaseImpact, SecureRequest, Secured, SecuredAt, ShipRails};
+use exo_app::restraint::{CaseImpact, CaseStruck, SecureRequest, Secured, SecuredAt, ShipRails};
 use exo_app::walker::{Player, EYE_HEIGHT};
 use device_core::leaf::Motion;
 use exo_app::starter_ship::mechanisms::Which;
@@ -1076,4 +1076,36 @@ fn a_set_down_is_told_once_on_both_and_a_drop_is_none() {
         println!("by guest {by_guest}, on purpose {on_purpose}: told host and guest {told:?}");
         assert_eq!(told, [on_purpose as usize; 2], "by guest {by_guest}");
     }
+}
+
+/// What a flying case hits is known where damage is decided, with the wall and the place; held or
+/// secured it hits nothing.
+#[test]
+fn a_case_thrown_forward_strikes_the_bulkhead_and_the_guest_decides_nothing() {
+    let (h, port) = host(35600);
+    let mut c = crew(h, port);
+    with_cases(&mut c);
+    let id = id_of(&mut c.host, "medium");
+    let bay = anchor(&c.guest, "cargo_bay");
+    let lies = DVec3::new(-2.2, bay.y, 7.0);
+    put_aboard(&mut c.host, id, lies);
+    c.until(20.0, "the case lies in the bay", |c| agreed(c, id).is_some());
+    let e = case(&mut c.host, id).e;
+    let (mut host, mut guest) = (MessageCursor::<CaseStruck>::default(), MessageCursor::<CaseStruck>::default());
+    host.clear(c.host.world().resource::<Messages<CaseStruck>>());
+    let mut k = c.host.world_mut().get_mut::<Crate>(e).unwrap();
+    k.body.vel = DVec3::new(0.0, 0.0, -7.0);
+    k.body.wake();
+    let (mut seen, mut on_guest) = (Vec::new(), 0);
+    for _ in 0..180 {
+        c.step();
+        seen.extend(host.read(c.host.world().resource::<Messages<CaseStruck>>()).copied());
+        on_guest += guest.read(c.guest.world().resource::<Messages<CaseStruck>>()).count();
+    }
+    println!("struck: {seen:?}");
+    let wall: Vec<_> = seen.iter().filter(|s| s.normal.z > 0.9).collect();
+    assert_eq!(wall.len(), 1, "one hit on something ahead: {seen:?}");
+    let (w, rests) = (wall[0], case(&mut c.host, id));
+    assert!(w.case == e && w.speed > 1.0 && w.mass > 50.0 && w.at.z < lies.z - 0.5 && (w.at.x - lies.x).abs() < 0.3, "{w:?} rests {rests:?}");
+    assert_eq!(on_guest, 0);
 }

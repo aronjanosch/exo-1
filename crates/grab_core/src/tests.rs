@@ -913,6 +913,9 @@ mod cabin {
             step(&mut b, &room, push);
             if b.impact > 0.0 {
                 hits.push((i, b.impact, b.pos.x));
+                // Which wall, and where on it.
+                assert!(b.impact_normal.distance(DVec3::NEG_X) < 1e-6, "{:?}", b.impact_normal);
+                assert!((b.side_against(b.impact_normal).x - 1.95).abs() < 0.01, "{:?}", b.side_against(b.impact_normal));
             }
         }
         // One real hit, at the wall.

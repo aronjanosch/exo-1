@@ -115,34 +115,82 @@ impl Room {
     }
 }
 
+fn sweep_planes(planes: &[(DVec3, f64)], center: DVec3, half: DVec3, rot: DQuat, motion: DVec3) -> Option<walker_core::Hit> {
+    let len = motion.length();
+    let dir = motion / len;
+    let mut best: Option<walker_core::Hit> = None;
+    for &(n, off) in planes {
+        let gap = center.dot(n) - support(half, rot, n) - off;
+        let closing = -dir.dot(n);
+        if closing <= 1e-12 {
+            continue;
+        }
+        let d = (gap / closing).max(0.0);
+        if d <= len && best.is_none_or(|b| d < b.distance) {
+            best = Some(walker_core::Hit { distance: d, normal: n, velocity: DVec3::ZERO });
+        }
+    }
+    best
+}
+
+fn depenetrate_planes(planes: &[(DVec3, f64)], center: DVec3, half: DVec3, rot: DQuat) -> DVec3 {
+    let mut push = DVec3::ZERO;
+    for &(n, off) in planes {
+        let gap = (center + push).dot(n) - support(half, rot, n) - off;
+        if gap < 0.0 {
+            push += n * -gap;
+        }
+    }
+    push
+}
+
 impl BoxWorld for Room {
     fn sweep(&self, center: DVec3, half: DVec3, rot: DQuat, motion: DVec3) -> Option<walker_core::Hit> {
-        let len = motion.length();
-        let dir = motion / len;
-        let mut best: Option<walker_core::Hit> = None;
-        for (n, off) in self.planes() {
-            let gap = center.dot(n) - support(half, rot, n) - off;
-            let closing = -dir.dot(n);
-            if closing <= 1e-12 {
-                continue;
-            }
-            let d = (gap / closing).max(0.0);
-            if d <= len && best.is_none_or(|b| d < b.distance) {
-                best = Some(walker_core::Hit { distance: d, normal: n, velocity: DVec3::ZERO });
-            }
-        }
-        best
+        sweep_planes(&self.planes(), center, half, rot, motion)
     }
+
     fn depenetrate(&self, center: DVec3, half: DVec3, rot: DQuat) -> DVec3 {
-        let mut push = DVec3::ZERO;
-        for (n, off) in self.planes() {
-            let gap = (center + push).dot(n) - support(half, rot, n) - off;
-            if gap < 0.0 {
-                push += n * -gap;
-            }
-        }
-        push
+        depenetrate_planes(&self.planes(), center, half, rot)
     }
+}
+
+/// A flat deck and a stair of 28 degrees that rises towards +x from x = 0 (the starter ship's).
+struct DeckAndStair;
+
+impl DeckAndStair {
+    fn planes() -> [(DVec3, f64); 2] {
+        let (s, c) = 28.2f64.to_radians().sin_cos();
+        [(DVec3::Y, 0.0), (DVec3::new(-s, c, 0.0), 0.0)]
+    }
+}
+
+impl BoxWorld for DeckAndStair {
+    fn sweep(&self, center: DVec3, half: DVec3, rot: DQuat, motion: DVec3) -> Option<walker_core::Hit> {
+        sweep_planes(&DeckAndStair::planes(), center, half, rot, motion)
+    }
+
+    fn depenetrate(&self, center: DVec3, half: DVec3, rot: DQuat) -> DVec3 {
+        depenetrate_planes(&DeckAndStair::planes(), center, half, rot)
+    }
+}
+
+/// #395: a case that had slid for a second struck the stair's foot with the speed it had stored up
+/// into the deck, 13 m/s instead of its own 5.
+#[test]
+fn a_case_strikes_the_stair_foot_only_as_fast_as_it_slides() {
+    let c = cfg();
+    let mut b = small_body();
+    b.pos = DVec3::new(-5.0, b.half.y + 0.006, 0.0);
+    let (mut fastest, mut hits) = (0.0f64, Vec::new());
+    for i in 0..180 {
+        b.step(&c, &walker_core::Frame::IDENTITY, DVec3::Y, G, DVec3::X * 10.0, 0.0, &DeckAndStair, 1.0 / 60.0);
+        if b.impact > 0.0 && i > 5 {
+            hits.push((i, b.impact, fastest));
+        }
+        fastest = fastest.max(b.moving_vel().length());
+    }
+    assert!(hits.first().is_some_and(|h| h.0 > 45), "it slides a while first: {hits:?}");
+    assert!(hits.iter().all(|h| h.1 <= h.2), "{hits:?}");
 }
 
 fn small_body() -> CrateBody {

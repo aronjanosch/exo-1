@@ -1,5 +1,5 @@
 use crate::dsp::{Rng, SR, Smooth, samples, sane, soft_limit};
-use crate::voices::{break_loose::BreakLoose, engines::Engines, hull::Hull, impact::Impact, junction::Junction, landing::Landing, latch::LatchShot, pool::{Pool, Shot}, reactor::Reactor, reactor_start::ReactorStart, scram::Scram, slide::Slides, sparks::Sparks};
+use crate::voices::{alarm::Alarm, break_loose::BreakLoose, coffee::Coffee, door::Door, extinguisher::Extinguisher, fire::Fire, ramp::Ramp, engines::Engines, hull::Hull, impact::Impact, junction::Junction, landing::Landing, latch::LatchShot, pool::{Pool, Shot}, reactor::Reactor, reactor_start::ReactorStart, scram::Scram, slide::Slides, sparks::Sparks};
 use crate::{Event, ShipState};
 
 /// How long a SCRAM holds the drones down, and ignores `reactor.running`.
@@ -29,6 +29,13 @@ pub struct ShipSound {
     hull: Hull,
     slides: Slides,
     shots: Pool,
+    ramp: Ramp,
+    door: Door,
+    extinguisher: Extinguisher,
+    fire: Fire,
+    alarm: Alarm,
+    /// Its own place: quiet and long, it would be the first the pool drops.
+    coffee: Coffee,
 }
 
 impl ShipSound {
@@ -48,6 +55,12 @@ impl ShipSound {
             hull: Hull::new(seed ^ 0x0048_0117),
             slides: Slides::new(),
             shots: Pool::new(),
+            ramp: Ramp::new(seed ^ 0x0000_4A3B),
+            door: Door::new(seed ^ 0x0000_D002),
+            extinguisher: Extinguisher::new(seed ^ 0x00F0_A111),
+            fire: Fire::new(seed ^ 0x00F1_4E00),
+            alarm: Alarm::new(seed ^ 0x000A_1A43),
+            coffee: Coffee::default(),
             rng,
         }
     }
@@ -70,7 +83,11 @@ impl ShipSound {
         for (i, s) in loose.iter().flatten().enumerate() {
             self.shots.add(Shot::BreakLoose(BreakLoose::new(s.mass_kg, s.hear, 0.07 * i as f32, self.rng.u32().into())));
         }
-        // Next voices plug in here: ramp, door, extinguisher, fire, alarm.
+        self.ramp.set(&s.ramp, self.adopted);
+        self.door.set(&s.door, self.adopted);
+        self.extinguisher.set(&s.extinguisher, self.adopted);
+        self.fire.set(&s.fire, self.adopted);
+        self.alarm.set(&s.alarm);
         self.adopted = true;
     }
 
@@ -104,8 +121,7 @@ impl ShipSound {
                     self.shots.add(Shot::Sparks(v));
                 }
             }
-            // Next voice plugs in here.
-            Event::Coffee { .. } => {}
+            Event::Coffee { hear } => self.coffee.brew(hear, self.rng.u32().into()),
         }
     }
 
@@ -119,7 +135,8 @@ impl ShipSound {
                 (self.duck + 1.0 / (0.5 * SR)).min(1.0)
             };
             let drones = self.engines.next() + self.reactor.next() + self.junction.next();
-            let happenings = self.hull.next() + self.slides.next() + self.shots.next();
+            let machines = self.ramp.next() + self.door.next() + self.extinguisher.next() + self.coffee.next();
+            let happenings = self.hull.next() + self.slides.next() + self.shots.next() + machines + self.fire.next() + self.alarm.next();
             // Volume after the limiter, so it scales the whole mix linearly.
             *x = soft_limit(drones * self.duck + happenings, 0.7, 0.98) * self.volume.next();
         }
@@ -134,5 +151,6 @@ impl ShipSound {
 
     pub fn active_voices(&self) -> usize {
         self.engines.active() as usize + self.reactor.active() as usize + self.junction.active() as usize + self.hull.active() + self.slides.active() + self.shots.active()
+            + [self.ramp.active(), self.door.active(), self.extinguisher.active(), self.fire.active(), self.alarm.active(), self.coffee.active()].iter().filter(|&&a| a).count()
     }
 }

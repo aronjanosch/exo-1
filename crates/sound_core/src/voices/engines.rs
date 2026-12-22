@@ -4,7 +4,8 @@ use crate::dsp::{Band, Bank, Lp, Mode, Rng, SR, Smooth, sane};
 use crate::hear::{Carry, Path};
 use std::f32::consts::PI;
 
-const LEVEL: f32 = 0.062;
+/// The drive shakes the whole frame, so the bridge hears how hard it works.
+const LEVEL: f32 = 0.054;
 
 pub struct Engines {
     seed: u64,
@@ -38,7 +39,7 @@ impl Engines {
         Engines {
             seed,
             rng: Rng::new(seed),
-            path: Path::new(Default::default(), Carry::Air),
+            path: Path::new(Default::default(), Carry::Deck),
             run: Smooth::new(0.0, 0.6, 0.45),
             effort: Smooth::new(0.0, 0.4, 0.7),
             jets: Smooth::new(0.0, 0.08, 0.25),
@@ -63,7 +64,7 @@ impl Engines {
 
     pub fn set(&mut self, s: &crate::Engines) {
         if s.on && !self.active() {
-            self.path = Path::new(s.hear, Carry::Air);
+            self.path = Path::new(s.hear, Carry::Deck);
         }
         self.path.set(s.hear);
         self.run.target = if s.on { 1.0 } else { 0.0 };

@@ -217,6 +217,134 @@ fn reactor_scram() -> Vec<f32> {
     })
 }
 
+/// Start, run, stop.
+fn motor(hear: Hear, ramp: bool) -> Vec<f32> {
+    let run = if ramp { 4.0 } else { 1.6 };
+    scene(run + 2.0, |s, t| {
+        s.set_state(&loud(|st| {
+            let m = Motor { moving: (0.3..0.3 + run).contains(&t), hear };
+            if ramp { st.ramp = m } else { st.door = m }
+        }))
+    })
+}
+
+fn extinguisher(on_fire: bool, dry: bool) -> Vec<f32> {
+    let hear = Hear::new(2.0, Barrier::Clear);
+    scene(4.0, |s, t| {
+        s.set_state(&loud(|st| {
+            let held = (0.3..3.0).contains(&t);
+            st.extinguisher = Extinguisher { spraying: held, dry: held && dry, on_fire, hear };
+        }))
+    })
+}
+
+fn fire(intensity: f32) -> Vec<f32> {
+    let hear = Hear::new(2.0, Barrier::Clear);
+    scene(7.0, |s, t| s.set_state(&loud(|st| st.fire = Fire { intensity: if (0.3..5.5).contains(&t) { intensity } else { 0.0 }, hear })))
+}
+
+fn alarm(level: AlarmLevel, hear: Hear) -> Vec<f32> {
+    scene(7.0, |s, t| s.set_state(&loud(|st| st.alarm = Alarm { level: if (0.3..5.9).contains(&t) { level } else { AlarmLevel::Off }, hear })))
+}
+
+fn coffee(hear: Hear) -> Vec<f32> {
+    once(9.2, Event::Coffee { hear })
+}
+
+/// Who stands where in the key scene.
+struct Listener {
+    engines: Hear,
+    hull: Hear,
+    reactor: Hear,
+    junction: Hear,
+    cargo: Hear,
+    mess: Hear,
+}
+
+fn pilot() -> Listener {
+    let through = |m| Hear::new(m, Barrier::Hull);
+    Listener { engines: through(20.0), hull: Hear::new(4.0, Barrier::Clear), reactor: through(18.0), junction: through(14.0), cargo: through(20.0), mess: Hear::new(8.0, Barrier::Door { open: 0.5 }) }
+}
+
+fn below_deck() -> Listener {
+    let near = |m| Hear::new(m, Barrier::Clear);
+    Listener { engines: near(9.0), hull: near(3.0), reactor: near(7.0), junction: near(5.0), cargo: near(4.0), mess: Hear::new(14.0, Barrier::Hull) }
+}
+
+/// The round's key scene: calm, a hard turn, a case loose, the slam, the fault, the catch, coffee.
+fn key_scene(l: Listener) -> Vec<f32> {
+    let events = [
+        (20.0, Event::Impact { speed_mps: 6.0, mass_kg: 60.0, hear: l.cargo }),
+        (20.15, Event::Sparks { strength: 0.9, hear: l.junction }),
+        (22.0, Event::Latch { latch: Latch::Refused, hear: l.cargo }),
+        (27.0, Event::Latch { latch: Latch::Secure, hear: l.cargo }),
+        (48.0, Event::Coffee { hear: l.mess }),
+    ];
+    let mut next = 0;
+    let ramp = |t: f32, from: f32, to: f32| ((t - from) / (to - from)).clamp(0.0, 1.0);
+    scene(60.0, |s, t| {
+        while events.get(next).is_some_and(|e| t >= e.0) {
+            s.event(events[next].1);
+            next += 1;
+        }
+        // Into the turn at 15 s, eased off from 27.5 s.
+        let turn = ramp(t, 15.0, 15.8) - ramp(t, 27.5, 30.0);
+        let effort = 0.2 + 0.8 * turn;
+        s.set_state(&loud(|st| {
+            st.engines = Engines { on: true, effort, jets: 0.05 + 0.95 * turn, hear: l.engines };
+            st.hull = Hull { stress: 0.8 * (ramp(t, 15.0, 18.0) - ramp(t, 27.5, 30.0)), hear: l.hull };
+            st.reactor = Reactor { running: true, load: 0.3 + 0.4 * turn, hear: l.reactor };
+            let damage = if (20.15..45.0).contains(&t) { 0.6 } else { 0.0 };
+            st.junction = Junction { damage, load: effort, heat: 0.0, hear: l.junction };
+            let speed = if (17.0..20.0).contains(&t) {
+                Some(0.3 + 3.7 * ramp(t, 17.0, 19.6))
+            } else if (23.0..24.6).contains(&t) {
+                // It slides back a bit.
+                Some(0.9)
+            } else {
+                None
+            };
+            if let Some(speed_mps) = speed {
+                st.slides.push(Slide { case: 1, speed_mps, mass_kg: 60.0, hear: l.cargo });
+            }
+        }))
+    })
+}
+
+/// Levels of a key scene over time.
+fn timeline(md: &mut impl Write, name: &str, x: &[f32]) -> std::io::Result<()> {
+    writeln!(md, "\n## {name}\n\n| s | loudest 400 ms | peak |\n|---|---|---|")?;
+    for (i, w) in x.chunks(5 * RATE).enumerate() {
+        let (peak, loud) = levels(w);
+        writeln!(md, "| {}-{} | {loud:.1} | {peak:.1} |", i * 5, i * 5 + 5)?;
+    }
+    writeln!(md, "\nSamples at or above 0.99: {}.", measure::measure(x).clipped)
+}
+
+/// The slam has to tower over the knock of the same case. The mixer's seed varies by the events
+/// before, so this takes several.
+fn slam_over_knock(md: &mut impl Write) -> std::io::Result<()> {
+    let bridge = Hear::new(20.0, Barrier::Hull);
+    writeln!(md, "\n## Slam over break-loose knock (bridge, 60 kg, 6 m/s)\n\n| take | knock peak | slam peak | above |\n|---|---|---|---|")?;
+    for take in 0..6 {
+        let one = |knock: bool| {
+            let mut s = ShipSound::new(1000 + take);
+            s.set_state(&ShipState { volume: 1.0, ..Default::default() });
+            if knock {
+                s.set_state(&loud(|st| st.slides.push(Slide { case: 1, speed_mps: 0.0, mass_kg: 60.0, hear: bridge })));
+            } else {
+                s.event(Event::Impact { speed_mps: 6.0, mass_kg: 60.0, hear: bridge });
+            }
+            let mut out = vec![0.0; RATE];
+            s.render(&mut out);
+            levels(&out).0
+        };
+        let (k, i) = (one(true), one(false));
+        writeln!(md, "| {take} | {k:.1} | {i:.1} | {:+.1} |", i - k)?;
+    }
+    Ok(())
+}
+
 /// The issue asks that these can be told apart.
 fn spectra(md: &mut impl Write) -> std::io::Result<()> {
     let near = Hear::new(3.0, Barrier::Clear);
@@ -261,12 +389,18 @@ fn speed() -> f64 {
         st.hull = Hull { stress: 1.0, hear: Hear::HERE };
         st.reactor = Reactor { running: true, load: 1.0, hear: Hear::HERE };
         st.junction = Junction { damage: 1.0, load: 1.0, heat: 1.0, hear: Hear::HERE };
+        st.ramp = Motor { moving: true, hear: Hear::HERE };
+        st.door = Motor { moving: true, hear: Hear::HERE };
+        st.extinguisher = Extinguisher { spraying: true, dry: false, on_fire: true, hear: Hear::HERE };
+        st.fire = Fire { intensity: 1.0, hear: Hear::HERE };
+        st.alarm = Alarm { level: AlarmLevel::Danger, hear: Hear::HERE };
     });
     let mut s = ShipSound::new(1);
     let mut chunk = [0.0; FRAME];
     let start = std::time::Instant::now();
     for i in 0..600 {
         s.set_state(&state);
+        s.event(Event::Coffee { hear: Hear::HERE });
         // Keeps the one-shot pool full.
         s.event(Event::Impact { speed_mps: 12.0, mass_kg: 240.0, hear: Hear::HERE });
         s.event(Event::Latch { latch: [Latch::Secure, Latch::Release, Latch::Refused][i % 3], hear: Hear::HERE });
@@ -320,6 +454,26 @@ fn main() -> std::io::Result<()> {
         ("sparks_weak", once(1.8, Event::Sparks { strength: 0.2, hear: room })),
         ("sparks_medium", once(1.8, Event::Sparks { strength: 0.5, hear: room })),
         ("sparks_hard", once(1.8, Event::Sparks { strength: 1.0, hear: room })),
+        ("ramp", motor(near, true)),
+        ("ramp_door_shut", motor(Hear::new(10.0, Barrier::Door { open: 0.0 }), true)),
+        ("ramp_bridge", motor(Hear::new(20.0, Barrier::Hull), true)),
+        ("door", motor(near, false)),
+        ("door_door_shut", motor(Hear::new(10.0, Barrier::Door { open: 0.0 }), false)),
+        ("door_bridge", motor(Hear::new(20.0, Barrier::Hull), false)),
+        ("extinguisher_spray", extinguisher(false, false)),
+        ("extinguisher_on_fire", extinguisher(true, false)),
+        ("extinguisher_dry", extinguisher(false, true)),
+        ("fire_low", fire(0.15)),
+        ("fire_mid", fire(0.5)),
+        ("fire_high", fire(1.0)),
+        ("alarm_warn", alarm(AlarmLevel::Warn, near)),
+        ("alarm_danger", alarm(AlarmLevel::Danger, near)),
+        ("alarm_danger_door_shut", alarm(AlarmLevel::Danger, Hear::new(8.0, Barrier::Door { open: 0.0 }))),
+        ("coffee_near", coffee(near)),
+        ("coffee_mess_door", coffee(Hear::new(8.0, Barrier::Door { open: 0.0 }))),
+        ("coffee_bridge", coffee(pilot().mess)),
+        ("key_scene_bridge", key_scene(pilot())),
+        ("key_scene_hold", key_scene(below_deck())),
     ];
 
     let mut md = std::fs::File::create(dir.join("metrics.md"))?;
@@ -328,6 +482,7 @@ fn main() -> std::io::Result<()> {
     writeln!(md, "|---|---|---|---|---|---|---|---|---|---|---|---|---|")?;
     let mut overview = image::Image::new(3 * 520, 4 * 248);
     let mut overview2 = image::Image::new(3 * 520, 6 * 248);
+    let mut overview3 = image::Image::new(3 * 520, 6 * 248);
     for (name, samples) in &files {
         write_wav(&dir.join(format!("{name}.wav")), samples)?;
         spectrogram::spectrogram(&format!("{name}.wav"), samples, 800, 360).save(&dir.join(format!("{name}.png")))?;
@@ -338,6 +493,10 @@ fn main() -> std::io::Result<()> {
         let grid2 = ["hull_low", "hull_mid", "hull_high", "landing_soft", "landing_medium", "landing_hard", "reactor_idle", "reactor_cruise", "reactor_full", "junction_light", "junction_bad", "junction_burning", "sparks_weak", "sparks_medium", "sparks_hard", "reactor_start", "reactor_scram"];
         if let Some(i) = grid2.iter().position(|g| g == name) {
             overview2.paste(&spectrogram::spectrogram(name, samples, 420, 200), i % 3 * 520, i / 3 * 248);
+        }
+        let grid3 = ["ramp", "ramp_door_shut", "ramp_bridge", "door", "door_door_shut", "door_bridge", "extinguisher_spray", "extinguisher_on_fire", "extinguisher_dry", "fire_low", "fire_mid", "fire_high", "alarm_warn", "alarm_danger", "alarm_danger_door_shut", "coffee_near", "coffee_mess_door", "coffee_bridge"];
+        if let Some(i) = grid3.iter().position(|g| g == name) {
+            overview3.paste(&spectrogram::spectrogram(name, samples, 420, 200), i % 3 * 520, i / 3 * 248);
         }
         let m = measure::measure(samples);
         let [a, b, c, d] = m.bands.map(|x| x * 100.0);
@@ -350,6 +509,11 @@ fn main() -> std::io::Result<()> {
     comparisons(&mut md)?;
     spectra(&mut md)?;
     over_engines(&mut md)?;
+    slam_over_knock(&mut md)?;
+    for (name, x) in files.iter().filter(|f| f.0.starts_with("key_scene")) {
+        timeline(&mut md, name, x)?;
+    }
+    overview3.save(&dir.join("overview3.png"))?;
     overview2.save(&dir.join("overview2.png"))?;
     overview.save(&dir.join("overview.png"))?;
     writeln!(md, "\nRender speed: 10 s with every lasting voice, 4 slides and a full one-shot pool: {:.0}x real time.", 10.0 / speed())?;

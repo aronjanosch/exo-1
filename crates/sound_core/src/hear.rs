@@ -12,6 +12,8 @@ pub enum Carry {
     Conduit,
     /// A hard knock on the deck plates rings through the whole frame, hardly dulled.
     Knock,
+    /// A crate into a bulkhead: the same frame takes it, and it has to tower over that knock.
+    Slam,
 }
 
 /// Gain and low-pass cut-off.
@@ -21,6 +23,7 @@ fn route(hear: Hear, carry: Carry) -> (f32, f32) {
         Carry::Deck => (40.0, 0.75, 550.0),
         Carry::Conduit => (20.0, 0.45, 850.0),
         Carry::Knock => (80.0, 0.9, 1800.0),
+        Carry::Slam => (80.0, 0.95, 900.0),
     };
     let far = 1.0 / (1.0 + (sane(hear.distance_m, 0.0, 10_000.0) - 1.5).max(0.0) / half_at_m);
     let (gain, cutoff) = match hear.barrier {

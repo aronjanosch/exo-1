@@ -51,7 +51,7 @@ pub fn spectrogram(title: &str, x: &[f32], width: usize, height: usize) -> Image
         img.text(LEFT - 8 - label.len() * 6, y.saturating_sub(3), 1, label);
     }
     img.text(4, 6, 1, "HZ");
-    let step = if seconds > 5.0 { 1.0 } else if seconds > 2.0 { 0.5 } else { 0.2 };
+    let step = if seconds > 20.0 { 5.0 } else if seconds > 5.0 { 1.0 } else if seconds > 2.0 { 0.5 } else { 0.2 };
     for i in 0..=(seconds / step) as usize {
         let t = i as f64 * step;
         let x = LEFT + (t / seconds * width as f64) as usize;

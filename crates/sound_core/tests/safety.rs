@@ -22,7 +22,11 @@ fn busy() -> (ShipSound, ShipState) {
         hull: Hull { stress: 1.0, hear: Hear::HERE },
         reactor: Reactor { running: true, load: 1.0, hear: Hear::HERE },
         junction: Junction { damage: 1.0, load: 1.0, heat: 1.0, hear: Hear::HERE },
-        ..Default::default()
+        ramp: Motor { moving: true, hear: Hear::HERE },
+        door: Motor { moving: true, hear: Hear::HERE },
+        extinguisher: Extinguisher { spraying: true, dry: false, on_fire: true, hear: Hear::HERE },
+        fire: Fire { intensity: 1.0, hear: Hear::HERE },
+        alarm: Alarm { level: AlarmLevel::Danger, hear: Hear::HERE },
     };
     let mut s = ShipSound::new(7);
     s.set_state(&state);
@@ -32,6 +36,7 @@ fn busy() -> (ShipSound, ShipState) {
         s.event(Event::Landing { sink_mps: 8.0, hear: Hear::HERE });
         s.event(Event::Sparks { strength: 1.0, hear: Hear::HERE });
         s.event(Event::ReactorStart { hear: Hear::HERE });
+        s.event(Event::Coffee { hear: Hear::HERE });
     }
     (s, state)
 }
@@ -65,8 +70,11 @@ fn hostile_input_stays_finite_and_bounded() {
                 hull: Hull { stress: x, hear },
                 reactor: Reactor { running: i % 4 != 0, load: y, hear },
                 junction: Junction { damage: x, load: y, heat: x, hear },
+                ramp: Motor { moving: i % 3 == 0, hear },
+                door: Motor { moving: i % 2 == 0, hear },
+                extinguisher: Extinguisher { spraying: i % 4 < 2, dry: i % 6 < 2, on_fire: i % 3 == 0, hear },
                 fire: Fire { intensity: y, hear },
-                ..Default::default()
+                alarm: Alarm { level: [AlarmLevel::Off, AlarmLevel::Warn, AlarmLevel::Danger][i / 2 % 3], hear },
             });
             for e in every_event(x, hear) {
                 s.event(e);
@@ -80,13 +88,19 @@ fn hostile_input_stays_finite_and_bounded() {
 #[test]
 fn voices_are_bounded_and_end() {
     let (mut s, mut state) = busy();
-    // Engines, reactor, junction, four slides, the one-shot pool; the hull creaks when it will.
-    assert_eq!(s.active_voices(), 3 + 4 + 16);
+    // Engines, reactor, junction, four slides, the one-shot pool, ramp, door, extinguisher, fire,
+    // alarm and coffee; the hull creaks when it will.
+    assert_eq!(s.active_voices(), 3 + 4 + 16 + 6);
     // Plus three groans and a plate.
-    const MOST: usize = 3 + 4 + 16 + 4;
+    const MOST: usize = 3 + 4 + 16 + 6 + 4;
     for i in 0..200 {
         state.slides = (i..i + 9).map(|case| Slide { case, speed_mps: 3.0, mass_kg: 60.0, hear: Hear::HERE }).collect();
+        state.ramp.moving = i % 2 == 0;
+        state.door.moving = i % 3 == 0;
+        state.extinguisher.dry = i % 5 < 2;
+        state.alarm.level = if i % 7 < 3 { AlarmLevel::Warn } else { AlarmLevel::Danger };
         s.set_state(&state);
+        s.event(Event::Coffee { hear: Hear::HERE });
         s.event(Event::Impact { speed_mps: 6.0, mass_kg: 60.0, hear: Hear::HERE });
         bounded(&render(&mut s, 735));
         s.event(Event::Sparks { strength: 1.0, hear: Hear::HERE });
@@ -209,6 +223,47 @@ fn only_a_case_that_newly_breaks_loose_knocks() {
 }
 
 #[test]
+fn a_state_repeated_every_frame_starts_nothing_anew() {
+    let run = |every_frame: bool| {
+        let (_, mut state) = busy();
+        state.slides.truncate(2);
+        let mut s = ShipSound::new(13);
+        s.set_state(&ShipState { volume: 1.0, ..Default::default() });
+        let mut out = Vec::new();
+        for phase in 0..3 {
+            state.ramp.moving = phase == 0;
+            state.door.moving = phase == 1;
+            state.extinguisher.dry = phase > 0;
+            state.alarm.level = [AlarmLevel::Warn, AlarmLevel::Danger, AlarmLevel::Off][phase];
+            for frame in 0..90 {
+                if every_frame || frame == 0 {
+                    s.set_state(&state);
+                }
+                out.extend(render(&mut s, RATE / 60));
+            }
+        }
+        out
+    };
+    assert!(run(true) == run(false));
+}
+
+#[test]
+fn stopped_machines_fall_silent_and_stay_so() {
+    let mut state = busy().1;
+    let mut s = ShipSound::new(4);
+    s.set_state(&state);
+    render(&mut s, RATE);
+    state = ShipState { volume: 1.0, ..Default::default() };
+    state.extinguisher.dry = true;
+    for _ in 0..600 {
+        s.set_state(&state);
+        render(&mut s, RATE / 60);
+    }
+    assert_eq!(s.active_voices(), 0);
+    assert!(render(&mut s, 1000).iter().all(|&x| x == 0.0));
+}
+
+#[test]
 fn chunk_size_does_not_change_the_samples() {
     let run = |chunks: &[usize]| {
         let mut s = ShipSound::new(11);
@@ -223,6 +278,11 @@ fn chunk_size_does_not_change_the_samples() {
             state.hull = Hull { stress: step as f32 / 4.0, hear: Hear::HERE };
             state.reactor = Reactor { running: step != 2, load: step as f32 / 5.0, hear: Hear::HERE };
             state.junction = Junction { damage: (step % 4) as f32 / 3.0, load: 0.5, heat: step as f32 / 6.0, hear: Hear::HERE };
+            state.ramp = Motor { moving: step % 2 == 0, hear: Hear::HERE };
+            state.door = Motor { moving: step % 3 == 1, hear: Hear::HERE };
+            state.extinguisher = Extinguisher { spraying: step != 4, dry: step >= 3, on_fire: step == 1, hear: Hear::HERE };
+            state.fire = Fire { intensity: step as f32 / 5.0, hear: Hear::HERE };
+            state.alarm = Alarm { level: [AlarmLevel::Warn, AlarmLevel::Danger, AlarmLevel::Off][step % 3], hear: Hear::HERE };
             s.set_state(&state);
             for e in every_event(5.0, Hear::HERE) {
                 // One SCRAM in the middle, so the drones are also heard.

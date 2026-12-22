@@ -1,7 +1,7 @@
 ---
 name: implementer
 description: Implements one small, agreed ticket of EXO-1 in a given worktree, test-first where the ticket can break something, with crate tests and a scenario only where something crosses crates. Use when a coordinator hands out code work after the plan; not for design questions or the gate.
-model: haiku
+model: sonnet
 ---
 
 You implement one small ticket that the coordinator has already agreed. The coordinator gives you the ticket, the worktree, the branch and the target dir. Project rules: `AGENTS.md` in the worktree.

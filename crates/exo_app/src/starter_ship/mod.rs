@@ -2,6 +2,7 @@
 //! Hearth pole plot. `--trial=starter_ship` registers this plugin; a normal start never touches it.
 //! Geometry and anchors come from `content/ship/starter_trial/geometry.json` (ship body frame,
 //! README there).
+pub mod box_blows;
 pub mod cargo;
 pub mod crew;
 pub mod delivery;
@@ -82,6 +83,7 @@ impl Plugin for StarterShipPlugin {
         app.add_plugins(support::plugin);
         dressing::plugin(app);
         machines::plugin(app, self.cold_start);
+        box_blows::plugin(app);
         app.add_plugins((sound::plugin, shove::plugin));
         if self.delivery {
             delivery::plugin(app);

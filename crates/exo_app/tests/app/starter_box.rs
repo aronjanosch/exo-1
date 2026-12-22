@@ -132,7 +132,8 @@ fn a_hit_box_weakens_both_sides_and_burns_once_under_full_load() {
     let (h, g) = (seen(&c.host), seen(&c.guest));
     println!("host {h:?} guest {g:?}");
     assert!(h.0 < 1.0 && h.2 < 1.0 && h.1 == 1.0);
-    assert_eq!(h, g);
+    // The fire takes the condition on and on: the guest is a few ticks behind.
+    assert!((h.0 - g.0).abs() < 0.01 && (h.2 - g.2).abs() < 0.01 && (h.1, h.3) == (g.1, g.3));
     assert!(c.guest.world().resource::<JunctionBox>().burnt);
     for e in [&host, &guest] {
         assert_eq!(e.1, [BoxEventKind::Damaged, BoxEventKind::Smoking, BoxEventKind::Ignited]);

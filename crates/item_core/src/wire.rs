@@ -82,6 +82,8 @@ pub enum ToClient {
     Machine(crate::machine_wire::MachineNews),
     /// The junction box in the hold as the host has it, an event of it, or a refusal (#395).
     Box(crate::box_wire::BoxNews),
+    /// The fire in the hold as the host has it (#395).
+    Hold(crate::hold_wire::HoldNews),
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]

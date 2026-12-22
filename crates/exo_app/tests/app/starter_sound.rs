@@ -18,8 +18,12 @@ fn steps(app: &mut App, n: u32) {
     }
 }
 
-/// The first case, standing loose in the hold beside the player, who faces it from port.
+/// The light case (15 kg), standing loose in the hold beside the player, who faces it from port.
 fn case_in_the_hold(app: &mut App) -> Entity {
+    case_of(app, 15.0)
+}
+
+fn case_of(app: &mut App, kg: f64) -> Entity {
     let ship = trial_ship(app);
     let bay = anchor(app, "cargo_bay");
     let at = DVec3::new(bay.x, bay.y, bay.z + 3.0);
@@ -32,7 +36,7 @@ fn case_in_the_hold(app: &mut App) -> Entity {
         p.pitch = -0.5;
     });
     let w = app.world_mut();
-    let (e, mut c) = w.query::<(Entity, &mut Crate)>().iter_mut(w).find(|(_, c)| !c.item).expect("a case");
+    let (e, mut c) = w.query::<(Entity, &mut Crate)>().iter_mut(w).find(|(_, c)| !c.item && c.body.mass == kg).expect("a case of that mass");
     let y = bay.y + c.body.half.y + 0.01;
     c.ship = Some(ship);
     c.planet = None;
@@ -169,10 +173,20 @@ fn an_f_set_down_on_the_deck_is_only_a_set_down() {
 
 #[test]
 fn an_f_set_down_onto_a_rail_spot_is_only_a_set_down() {
+    onto_the_fore_spot(15.0);
+}
+
+/// Held this low the big case is as good as on the floor: nothing touches, and it must still sound.
+#[test]
+fn a_big_case_put_down_without_a_touch_still_sounds_once() {
+    onto_the_fore_spot(60.0);
+}
+
+fn onto_the_fore_spot(kg: f64) {
     let mut app = app();
     app.world_mut().resource_mut::<Controls>().scripted = true;
     steps(&mut app, 30);
-    let case = case_in_the_hold(&mut app);
+    let case = case_of(&mut app, kg);
     let ship = trial_ship(&app);
     let (floor, half) = {
         let s = app.world().get::<ShipRails>(ship).expect("rails").bay.spots.iter().find(|s| s.id == "fore").expect("the fore spot");

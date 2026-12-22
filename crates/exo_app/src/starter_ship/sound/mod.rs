@@ -18,6 +18,7 @@ use crate::cargo_motion::{CaseCaught, CaseSetDown};
 use crate::crate_net::{CrateId, CrateNet};
 use crate::env::PlanetRes;
 use crate::interact::UseRequest;
+use crate::items::Items;
 use crate::origin::{BodyInterp, WorldPose};
 use crate::grab::Grab;
 use crate::net_live::Net;
@@ -248,6 +249,7 @@ struct Game<'w, 's> {
     support: Res<'w, ShipSupport>,
     planet: Res<'w, PlanetRes>,
     grab: Res<'w, Grab>,
+    items: Res<'w, Items>,
     net: Option<Res<'w, Net>>,
     cargo_net: Option<Res<'w, CrateNet>>,
     buttons: Query<'w, 's, (), With<coffee::CoffeeButton>>,
@@ -330,8 +332,9 @@ fn watch(
         // The book says who holds it: on the host also the guests, on a guest the host.
         let held = w.grab.held.is_some_and(|h| h.crate_e == e) || id.is_some_and(|i| w.cargo_net.as_deref().is_some_and(|n| n.book.holder(i.0).is_some()));
         let was = track.motion.sliding;
-        // Back in the own hands before it came down.
-        if w.grab.held.is_some_and(|h| h.crate_e == e) {
+        // Back in somebody's hands. (A guest's book may still name itself just after its own F.)
+        let other = id.and_then(|i| w.cargo_net.as_deref().and_then(|n| n.book.holder(i.0))).is_some_and(|p| p != w.items.me());
+        if other || w.grab.held.is_some_and(|h| h.crate_e == e) {
             track.put_down = None;
         }
         let speed = if c.ship != Some(ship_e) || c.locked || secured || held {
@@ -434,6 +437,17 @@ fn watch(
         }
         let text = format!("impact case {number} {:.2} m/s {:.0} kg{}", hit.speed, hit.mass, if aboard { "" } else { " outside" });
         say(heard, text, Some(inside(p, aboard)), Some(Noise::Impact { speed: hit.speed as f32, mass: hit.mass as f32 }));
+    }
+
+    // Set down without a touch.
+    for (&e, track) in &mut m.cases {
+        if !track.put_down.as_mut().is_some_and(|p| p.untouched(tick, dt)) {
+            continue;
+        }
+        let Ok((_, c, id, ..)) = w.crates.get(e) else { continue };
+        let p = if c.ship.is_some() { c.body.pos } else { frame.to_local(c.body.pos) };
+        let number = id.map_or(e.index_u32(), |i| i.0);
+        say(heard, format!("set down case {number} without a touch {:.0} kg", c.body.mass), Some(inside(p, c.ship.is_some())), Some(Noise::SetDown { mass: c.body.mass as f32 }));
     }
 
     // The coffee machine.

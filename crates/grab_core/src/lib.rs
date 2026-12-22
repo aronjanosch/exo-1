@@ -365,6 +365,8 @@ pub struct CrateBody {
     pub asleep: bool,
     /// Largest impact speed (m/s into a surface) in the last step; 0 without one.
     pub impact: f64,
+    /// Out of the surface of that impact (frame space); only meaningful with an impact.
+    pub impact_normal: DVec3,
     rest_t: f64,
 }
 
@@ -373,7 +375,15 @@ const SLIDES: usize = 4;
 
 impl CrateBody {
     pub fn new(size: &CrateSize, pos: DVec3, forward: DVec3) -> CrateBody {
-        CrateBody { half: size.half(), mass: size.mass, pos, vel: DVec3::ZERO, forward, up: DVec3::Y, grounded: false, floor_normal: DVec3::Y, contact: false, asleep: false, impact: 0.0, rest_t: 0.0 }
+        CrateBody { half: size.half(), mass: size.mass, pos, vel: DVec3::ZERO, forward, up: DVec3::Y, grounded: false, floor_normal: DVec3::Y, contact: false, asleep: false, impact: 0.0, impact_normal: DVec3::ZERO, rest_t: 0.0 }
+    }
+
+    /// The middle of the side that faces against `normal` (frame space): where a surface with that
+    /// normal touches.
+    pub fn side_against(&self, normal: DVec3) -> DVec3 {
+        let r = self.rot();
+        let reach: f64 = (0..3).map(|k| (r * DVec3::AXES[k]).dot(normal).abs() * self.half[k]).sum();
+        self.pos - normal * reach
     }
 
     /// Orientation in the frame: -z along `forward`, +y along `up`.
@@ -431,6 +441,7 @@ impl CrateBody {
     pub fn step(&mut self, cfg: &GrabConfig, frame: &Frame, up: DVec3, gravity: f64, accel: DVec3, turn: f64, world: &impl BoxWorld, dt: f64) {
         self.up = up;
         self.impact = 0.0;
+        self.impact_normal = DVec3::ZERO;
         if self.asleep {
             if turn == 0.0 && CrateBody::stays_asleep(cfg, up, gravity, accel) {
                 return;
@@ -496,14 +507,20 @@ impl CrateBody {
             motion = rest - n * rest.dot(n).min(0.0);
             // The impact stops the motion into the surface, and Coulomb friction as an impulse
             // takes friction x impact speed off the slide along it (never reverses it).
-            let v_in = -self.vel.dot(n);
             let same_floor = resting_on.is_some_and(|f| f.dot(n) > 0.999);
+            // From a floor onto another one (the stair's foot): the speed gathered into the old
+            // floor while sliding (`moving_vel`) was no motion, so it is no part of the hit (#401).
+            if let Some(f) = resting_on.filter(|_| !same_floor && n.dot(up) > 0.64) {
+                self.vel += f * (-self.vel.dot(f)).max(0.0);
+            }
+            let v_in = -self.vel.dot(n);
             if v_in > 0.0 && !same_floor {
                 // Speed this step's own acceleration put into the surface is pressing, not a hit:
                 // a crate held against a wall would report one every tick. Two steps' worth,
                 // because a sliding crate falls through the sweep skin one tick and lands the next.
-                if v_in > 2.0 * (-a.dot(n)).max(0.0) * dt + 0.02 {
-                    self.impact = self.impact.max(v_in);
+                if v_in > 2.0 * (-a.dot(n)).max(0.0) * dt + 0.02 && v_in > self.impact {
+                    self.impact = v_in;
+                    self.impact_normal = n;
                 }
                 let v_t = self.vel + n * v_in;
                 let s = v_t.length();

@@ -68,7 +68,7 @@ pub fn plugin(app: &mut App) {
     app.add_systems(FixedUpdate, crate_holds.run_if(resource_exists::<Net>).before(crate::restraint::restraint_step).before(crate::grab::grab_step).in_set(Fx::Cargo));
     app.add_systems(FixedUpdate, crate_views.run_if(resource_exists::<Net>).in_set(Fx::Cargo));
     app.add_systems(FixedUpdate, view_colliders.run_if(resource_exists::<Net>).after(crate_views).after(crate_holds).after(crate::grab::grab_step).in_set(Fx::Cargo));
-    app.add_systems(FixedUpdate, cabin_solids.run_if(resource_exists::<Net>).in_set(Fx::Effects));
+    app.add_systems(FixedUpdate, cabin_solids.in_set(Fx::Effects));
     crate::crate_rails::plugin(app);
     app.add_systems(FixedLast, crate_net_out.run_if(resource_exists::<Net>).after(crate::avian_crates::avian_post).before(crate::net_live::net_channels));
 }
@@ -727,7 +727,7 @@ pub fn view_colliders(
 #[derive(Component)]
 pub struct CabinSolid(pub Entity);
 
-/// On a co-op starter ship both players meet the cabin's cases. Kinematic bodies posed in the
+/// On the starter ship players meet the cabin's cases, alone as in co-op. Kinematic bodies posed in the
 /// ship's body pose, which is where the walker finds the cabin's own colliders next tick.
 #[allow(clippy::type_complexity)]
 pub fn cabin_solids(

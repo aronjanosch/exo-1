@@ -923,9 +923,14 @@ mod cabin {
 
 #[test]
 fn case_look_follows_the_condition() {
-    let look = cfg().look;
+    let c = cfg();
+    let look = c.look;
     assert_eq!([1.0, look.battered_below, look.wrecked_below].map(|c| look.state(c)), [CaseState::Intact, CaseState::Intact, CaseState::Battered]);
     assert_eq!([look.battered_below - 1e-9, look.wrecked_below - 1e-9, 0.0].map(|c| look.state(c)), [CaseState::Battered, CaseState::Wrecked, CaseState::Wrecked]);
-    // The hardest single hit on a new fragile case shows.
-    assert_ne!(look.state(1.0 - cfg().fragile.max_loss_per_hit), CaseState::Intact);
+    // One hit into a wall shows on either case: 3.3 m/s (a burst across the hold) on the fragile
+    // one, 5.6 m/s (a hard brake from cruise) on the bolts.
+    let mut meter = fragility::ImpactMeter::new(c.fragile);
+    let lost = meter.observe(3.3, 1.0 / 60.0).unwrap_or(0.0);
+    assert_eq!(look.state(1.0 - lost), CaseState::Battered, "{lost}");
+    assert_eq!(c.look_bolts.state(1.0 - impact_loss(&c, 5.6)), CaseState::Battered);
 }

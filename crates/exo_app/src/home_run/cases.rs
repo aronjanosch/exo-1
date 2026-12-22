@@ -75,7 +75,11 @@ fn find_state_models(mut commands: Commands, named: Query<(Entity, &Name), Added
 fn show_state(tuning: Res<crate::tuning::Tuning>, crates: Query<&Crate>, mut scenes: Query<(&ChildOf, &mut CaseScene)>, mut models: Query<(&StateModel, &mut Visibility)>) {
     for (parent, mut s) in &mut scenes {
         let Ok(c) = crates.get(parent.parent()) else { continue };
-        let state = tuning.grab.look.state(c.condition);
+        let look = match s.kind {
+            CaseKind::Instrument => tuning.grab.look,
+            CaseKind::Hardware => tuning.grab.look_bolts,
+        };
+        let state = look.state(c.condition);
         if s.state != state {
             s.state = state;
         }

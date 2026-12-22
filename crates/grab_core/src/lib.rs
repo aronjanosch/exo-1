@@ -140,8 +140,10 @@ pub struct GrabConfig {
     pub impact_loss_per_speed: f64,
     /// Loose fragile cases: impact meter on the speed relative to the contact surface.
     pub fragile: fragility::FragileProfile,
-    /// From which condition a case looks damaged.
+    /// From which condition a fragile case looks damaged.
     pub look: CaseLookBands,
+    /// The same for the bolts case.
+    pub look_bolts: CaseLookBands,
 }
 
 fn tool_on() -> bool {
@@ -158,8 +160,10 @@ impl GrabConfig {
             return Err("grab.json: impact_safe_speed and impact_loss_per_speed must not be negative".into());
         }
         c.fragile.validate().map_err(|e| format!("grab.json: fragile: {e}"))?;
-        if !(0.0 < c.look.wrecked_below && c.look.wrecked_below < c.look.battered_below && c.look.battered_below <= 1.0) {
-            return Err("grab.json: look: 0 < wrecked_below < battered_below <= 1".into());
+        for (name, l) in [("look", c.look), ("look_bolts", c.look_bolts)] {
+            if !(0.0 < l.wrecked_below && l.wrecked_below < l.battered_below && l.battered_below <= 1.0) {
+                return Err(format!("grab.json: {name}: 0 < wrecked_below < battered_below <= 1"));
+            }
         }
         Ok(c)
     }

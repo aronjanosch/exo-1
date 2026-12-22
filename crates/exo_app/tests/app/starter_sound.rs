@@ -150,15 +150,24 @@ fn pick_up(app: &mut App, case: Entity) {
     assert!(app.world().resource::<Grab>().held.is_some_and(|h| h.crate_e == case), "not picked up: {:#?}", cues(app));
 }
 
-/// F to put the held case down: one set-down cue, and nothing that says accident.
-fn put_down(app: &mut App) {
+/// F to put the held case down: one set-down cue, and nothing that says accident. Returns the ticks
+/// from the press to the cue.
+fn put_down(app: &mut App) -> u32 {
     let count = |app: &App, what: &str| app.world().resource::<CueLog>().count(what);
     let loud = [" impact case ", "knock", "slide start"];
     let before = loud.map(|what| count(app, what));
-    press_f(app);
+    app.world_mut().resource_mut::<Controls>().taps.push(KeyCode::KeyF);
+    let mut ticks = 0;
+    for t in 1..=90 {
+        steps(app, 1);
+        if ticks == 0 && count(app, "set down case") > 0 {
+            ticks = t;
+        }
+    }
     assert!(app.world().resource::<Grab>().held.is_none(), "not put down: {:#?}", cues(app));
     assert_eq!((count(app, "set down case"), loud.map(|what| count(app, what))), (1, before), "{:#?}", cues(app));
-    println!("set-down: {:#?}", cues(app));
+    println!("set-down after {ticks} ticks: {:#?}", cues(app));
+    ticks
 }
 
 #[test]
@@ -180,10 +189,13 @@ fn an_f_set_down_onto_a_rail_spot_is_only_a_set_down() {
 /// Held this low the big case is as good as on the floor: nothing touches, and it must still sound.
 #[test]
 fn a_big_case_put_down_without_a_touch_still_sounds_once() {
-    onto_the_fore_spot(60.0);
+    // It rests from the F press on: heard within 0.15 s of that, plus the ticks the press takes.
+    let ticks = onto_the_fore_spot(60.0);
+    assert!(ticks <= 12, "{ticks} ticks from F to the sound");
 }
 
-fn onto_the_fore_spot(kg: f64) {
+/// Ticks from the F press to the set-down cue.
+fn onto_the_fore_spot(kg: f64) -> u32 {
     let mut app = app();
     app.world_mut().resource_mut::<Controls>().scripted = true;
     steps(&mut app, 30);
@@ -212,9 +224,10 @@ fn onto_the_fore_spot(kg: f64) {
     }
     stand_and_look(&mut app, feet, floor + DVec3::Y * 0.35);
     steps(&mut app, 90);
-    put_down(&mut app);
+    let ticks = put_down(&mut app);
     let at = app.world().get::<Crate>(case).unwrap().body.pos;
     assert!(app.world().get::<ShipRails>(ship).unwrap().bay.spots.iter().any(|s| s.id == "fore" && s.contains(at)), "{at}");
+    ticks
 }
 
 #[test]

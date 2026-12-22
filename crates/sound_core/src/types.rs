@@ -245,6 +245,8 @@ pub enum Event {
     Sparks { strength: f32, hear: Hear },
     /// One whole brew, about 8 s.
     Coffee { hear: Hear },
+    /// A flat hand frees the terrain table's jammed corner.
+    TableThump { hear: Hear },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

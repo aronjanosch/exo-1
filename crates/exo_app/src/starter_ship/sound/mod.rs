@@ -138,6 +138,9 @@ struct Cue {
     sound: Option<Noise>,
 }
 
+/// The terrain table's frame beside the chair, seat space (m).
+const TABLE_FRAME: DVec3 = DVec3::new(0.0, 0.62, -0.84);
+
 enum Noise {
     Impact { speed: f32, mass: f32 },
     Latch(Latch),
@@ -146,6 +149,7 @@ enum Noise {
     Landing { sink: f32 },
     Coffee,
     Stop,
+    Thump,
 }
 
 /// What sounds now: written by `watch`, sent to the mixer by `speak`.
@@ -241,6 +245,8 @@ struct Memory {
     joined: Option<u64>,
     /// STOPs seen; a rise is the moment one worked.
     stops: Option<u32>,
+    /// The terrain table's jammed corner as last seen.
+    table_jam: u8,
     hull: HullLoad,
     /// Since which tick the hull creaks, and its worst stress.
     creaking: Option<(u64, f64)>,
@@ -327,6 +333,12 @@ fn watch(
             say(heard, "reactor STOP".into(), Some(from), Some(Noise::Stop));
         }
         m.stops = Some(v.stops);
+        // A jam gone is a thump: only the thump frees a corner, and a joiner starts from none.
+        if m.table_jam != 0 && s.table_jam == 0 {
+            let from = inside(trial.geo.anchor("seat").at + TABLE_FRAME, true);
+            say(heard, "table thump".into(), Some(from), Some(Noise::Thump));
+        }
+        m.table_jam = s.table_jam;
     }
 
     for told in set_downs.read() {
@@ -463,10 +475,10 @@ fn watch(
 
     // Set down without a touch.
     for (&e, track) in &mut m.cases {
-        if !track.put_down.as_mut().is_some_and(|p| p.untouched(tick, dt)) {
+        let Ok((_, c, id, ..)) = w.crates.get(e) else { continue };
+        if !track.put_down.as_mut().is_some_and(|p| p.untouched(tick, dt, c.body.pos)) {
             continue;
         }
-        let Ok((_, c, id, ..)) = w.crates.get(e) else { continue };
         let p = if c.ship.is_some() { c.body.pos } else { frame.to_local(c.body.pos) };
         let number = id.map_or(e.index_u32(), |i| i.0);
         say(heard, format!("set down case {number} without a touch {:.0} kg", c.body.mass), Some(inside(p, c.ship.is_some())), Some(Noise::SetDown { mass: c.body.mass as f32 }));
@@ -610,6 +622,7 @@ fn speak(
             let id = mixer.event(match *noise {
                 Noise::Coffee => Event::Coffee { hear },
                 Noise::Stop => Event::Scram { hear },
+                Noise::Thump => Event::TableThump { hear },
                 Noise::Impact { speed, mass } => Event::Impact { speed_mps: speed, mass_kg: mass, hear },
                 Noise::Latch(latch) => Event::Latch { latch, hear },
                 Noise::SetDown { mass } => Event::SetDown { mass_kg: mass, hear },

@@ -63,9 +63,11 @@ impl CaseMotion {
 
 /// How long after the crew is told of a set-down the case's contacts belong to it (s).
 const SETDOWN_S: f64 = 1.5;
-/// With no contact heard this long after (s), the set-down sounds by itself: a case put down from
-/// floor height touches nothing. A fall from the hands is over well before.
-const UNTOUCHED_S: f64 = 0.8;
+/// A case that has held still this long (s) with no contact heard sounds by itself: one put down
+/// from floor height touches nothing. A falling one never holds still.
+const REST_S: f64 = 0.1;
+/// Holding still: no further than this from where it was (m).
+const REST_M: f64 = 0.003;
 /// A second touch in that time slower than this is the case settling (m/s).
 const SETTLE_MPS: f64 = 2.0;
 /// The set-down has sounded without a contact: one this slow is that same landing, late (m/s).
@@ -76,6 +78,8 @@ pub struct PutDown {
     tick: u64,
     /// Once sounded: a contact slower than this is silent (m/s).
     silent_below: Option<f64>,
+    /// Where it has held still, and since which tick.
+    rest: Option<(DVec3, u64)>,
 }
 
 /// What a contact of such a case is.
@@ -90,7 +94,7 @@ pub enum Contact {
 
 impl PutDown {
     pub fn new(tick: u64) -> PutDown {
-        PutDown { tick, silent_below: None }
+        PutDown { tick, silent_below: None, rest: None }
     }
 
     fn since(&self, tick: u64, dt: f64) -> f64 {
@@ -111,9 +115,19 @@ impl PutDown {
         }
     }
 
-    /// True once, if nothing has touched in time.
-    pub fn untouched(&mut self, tick: u64, dt: f64) -> bool {
-        let due = self.silent_below.is_none() && self.since(tick, dt) >= UNTOUCHED_S;
+    /// True once, when the case has come to rest without a contact. Fed its position every tick.
+    pub fn untouched(&mut self, tick: u64, dt: f64, at: DVec3) -> bool {
+        if self.silent_below.is_some() || self.since(tick, dt) > SETDOWN_S {
+            return false;
+        }
+        let since = match self.rest {
+            Some((was, since)) if was.distance(at) <= REST_M => since,
+            _ => {
+                self.rest = Some((at, tick));
+                tick
+            }
+        };
+        let due = (tick - since) as f64 * dt >= REST_S - 1e-9;
         if due {
             self.silent_below = Some(LATE_MPS);
         }

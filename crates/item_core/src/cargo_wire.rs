@@ -135,6 +135,9 @@ pub enum CrateNews {
     Condition { id: CrateNetId, condition: f64 },
     /// The host's ship touched down at host time `t`, sinking at `sink` (m/s).
     Touchdown { sink: f64, t: f64 },
+    /// `by` took the case while it slid (#398): `vel` (m/s along the deck, the frame's axes) and
+    /// `pos` in `frame`, at host time `t`.
+    CaseCaught { id: CrateNetId, by: PlayerId, vel: [f64; 3], mass: f64, frame: FrameRef, pos: [f64; 3], t: f64 },
 }
 
 #[cfg(test)]
@@ -169,6 +172,7 @@ mod tests {
             CrateNews::Impact { id: 2, speed: 3.5, frame: FrameRef::Ship(1), pos: [0.0, 1.0, 2.0], t: 17.0, condition: 0.75 },
             CrateNews::Condition { id: 2, condition: 0.7 },
             CrateNews::Touchdown { sink: 3.25, t: 18.0 },
+            CrateNews::CaseCaught { id: 2, by: 2, vel: [3.0, 0.0, -1.0], mass: 8.0, frame: FrameRef::Ship(1), pos: [0.0, 1.0, 2.0], t: 19.0 },
         ];
         for n in news {
             assert_eq!(decode::<ToClient>(&encode(&ToClient::Crate(n.clone()))), Some(ToClient::Crate(n)));

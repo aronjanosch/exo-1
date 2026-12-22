@@ -4,7 +4,7 @@ use crate::Hear;
 use crate::dsp::{Band, Bank, Lp, Rng, Strike, decay, samples, sane};
 use crate::hear::{Carry, Path};
 
-const LEVEL: f32 = 0.37;
+const LEVEL: f32 = 0.33;
 
 pub struct Impact {
     rng: Rng,
@@ -49,7 +49,7 @@ impl Impact {
             path: Path::new(hear, Carry::Deck),
             n: 0,
             len: samples(0.8 + 1.4 * hard),
-            amp: (0.3 + 0.5 * hard.powf(0.9)) * (0.6 + 0.4 * heft),
+            amp: (0.4 + 0.34 * hard.powf(0.9)) * (0.6 + 0.4 * heft),
             hard,
             // A harder hit is a shorter, brighter contact.
             strike: Strike::new(0.0, 0.007 - 0.005 * hard, 1.0),
@@ -99,7 +99,7 @@ impl Impact {
         let low = self.boom[1].process(low);
         // Splinters: sparse ticks after a hard hit.
         self.debris *= decay(0.0015);
-        if self.hard > 0.55 && self.n < samples(0.6) && self.rng.u32() % 900 == 0 {
+        if self.hard > 0.55 && self.n < samples(0.6) && self.rng.u32().is_multiple_of(900) {
             self.debris = self.rng.range(0.1, 0.5) * (self.hard - 0.55);
         }
 

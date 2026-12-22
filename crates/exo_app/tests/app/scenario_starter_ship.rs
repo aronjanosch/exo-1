@@ -31,6 +31,12 @@ fn starter_ship_field_manoeuvres_loose_and_secured_table() {
     let _ = common::run_scenario(&starter("starter_ship_field", "starter-ship-field"));
 }
 
+/// #395: which manoeuvre brings a loose case into junction box 1; writes the table.
+#[test]
+fn starter_ship_box_hits_per_manoeuvre_table() {
+    let _ = common::run_scenario(&starter("starter_ship_box", "starter-ship-box"));
+}
+
 #[test]
 fn starter_ship_mech_ramp_and_door_spam_reverse_obstruction_interlock() {
     let o = Options { scenario: Some("starter_ship_mech".into()), trial: Some("starter_ship".into()), headless: true, out_dir: common::out_dir("starter-ship-mech"), ..Default::default() };

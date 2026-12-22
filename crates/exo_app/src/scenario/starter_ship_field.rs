@@ -22,7 +22,7 @@ use super::*;
 use bevy::ecs::message::{MessageCursor, Messages};
 use crate::cargo::{CargoStats, Crate, Crates};
 use crate::cargo_motion::{CaseSlide, SlidePhase, SlidingCases};
-use crate::restraint::{CaseKind, Fragile, Secured};
+use crate::restraint::{CaseKind, CaseStruck, Fragile, Secured};
 use flight_core::GroundRules;
 use grab_core::fragility::ImpactMeter;
 use std::fmt::Write as _;
@@ -54,7 +54,28 @@ enum Man {
     HardLanding,
     DropLanding,
     Hardest,
+    // Only in `starter_ship_box`.
+    Left1s,
+    Left3s,
+    Back1s,
+    RightThenBrake,
+    LeftThenBrake,
 }
+
+/// The manoeuvres of `starter_ship_box`.
+const BOX: [Man; 11] = [
+    Man::Runup,
+    Man::Sideways1s,
+    Man::Left1s,
+    Man::SidewaysSustained,
+    Man::Left3s,
+    Man::Back1s,
+    Man::YawTurn1s,
+    Man::BrakeFromCruise,
+    Man::RightThenBrake,
+    Man::LeftThenBrake,
+    Man::DropLanding,
+];
 
 /// The gentle rows, then medium, then hard.
 const ALL: [Man; 13] = [
@@ -89,6 +110,11 @@ impl Man {
             Man::HardLanding => "hard_landing",
             Man::DropLanding => "drop_landing",
             Man::Hardest => "hardest",
+            Man::Left1s => "left_1s",
+            Man::Left3s => "left_3s",
+            Man::Back1s => "back_1s",
+            Man::RightThenBrake => "right_1s_then_brake",
+            Man::LeftThenBrake => "left_1s_then_brake",
         }
     }
 
@@ -108,7 +134,7 @@ impl Man {
     }
 
     fn from_cruise(self) -> bool {
-        matches!(self, Man::Cruise | Man::WideTurn | Man::BrakeFromCruise)
+        matches!(self, Man::Cruise | Man::WideTurn | Man::BrakeFromCruise | Man::RightThenBrake | Man::LeftThenBrake)
     }
 
     /// Measured time from the first key (s).
@@ -116,8 +142,8 @@ impl Man {
         match self {
             Man::Cruise => 3.0,
             Man::Takeoff => 8.0,
-            Man::Runup | Man::WideTurn | Man::Sideways1s | Man::Roll1s | Man::YawTurn1s | Man::BrakeFromCruise => 6.0,
-            Man::SidewaysSustained | Man::HardLanding | Man::DropLanding | Man::Hardest => 8.0,
+            Man::Runup | Man::WideTurn | Man::Sideways1s | Man::Roll1s | Man::YawTurn1s | Man::BrakeFromCruise | Man::Left1s | Man::Back1s => 6.0,
+            Man::SidewaysSustained | Man::HardLanding | Man::DropLanding | Man::Hardest | Man::Left3s | Man::RightThenBrake | Man::LeftThenBrake => 8.0,
             Man::SoftLanding => 20.0,
         }
     }
@@ -184,6 +210,11 @@ struct Cur {
     agl_top: f64,
     done_thrust: bool,
     slides: MessageCursor<CaseSlide>,
+    struck: MessageCursor<CaseStruck>,
+    /// Hardest hit of each case on junction box 1: speed, time, place.
+    on_box: [Option<(f64, f64, DVec3)>; 2],
+    /// The same for the whole wall it hangs on (box included).
+    on_wall: [Option<(f64, f64, DVec3)>; 2],
 }
 
 #[derive(Resource, Default)]
@@ -191,6 +222,7 @@ struct Field {
     ground: Option<(DVec3, DQuat)>,
     cur: Option<Cur>,
     rows: Vec<Row>,
+    boxes: Vec<String>,
 }
 
 /// Direct: level, at rest, same place and heading, new flight state. `height` above the take-off
@@ -275,6 +307,17 @@ fn steer(w: &mut World, man: Man, k: u64, dt: f64, cur: &mut Cur) {
                 held.push(KeyCode::ControlLeft);
             }
         }
+        Man::Left1s if t < 1.0 => held.push(KeyCode::KeyA),
+        Man::Left3s if t < 3.0 => held.push(KeyCode::KeyA),
+        Man::Back1s if t < 1.0 => held.push(KeyCode::KeyS),
+        Man::RightThenBrake if t < 1.0 => held.extend([KeyCode::KeyW, KeyCode::KeyD]),
+        Man::LeftThenBrake if t < 1.0 => held.extend([KeyCode::KeyW, KeyCode::KeyA]),
+        Man::RightThenBrake | Man::LeftThenBrake => {
+            cur.done_thrust |= speed < 0.5;
+            if !cur.done_thrust {
+                held.push(KeyCode::KeyX);
+            }
+        }
         Man::Hardest if t < 3.0 => held.extend([KeyCode::ShiftLeft, KeyCode::KeyD, KeyCode::KeyE]),
         _ => {}
     }
@@ -308,6 +351,26 @@ fn body(w: &mut World, e: Entity) -> Body {
         finite: c.body.pos.is_finite() && c.body.vel.is_finite() && c.condition.is_finite(),
         asleep: c.body.asleep,
     }
+}
+
+/// Junction box 1 with its foot, as drawn in geometry.json (ship frame).
+const JB1: (DVec3, DVec3) = (DVec3::new(-3.05, 1.2, 4.1), DVec3::new(-2.15, 2.55, 4.39));
+
+/// The struck surface is the box's: its front or a flank, not the wall behind or the deck.
+fn touches_box(s: &CaseStruck, half: DVec3) -> bool {
+    if s.normal.y.abs() > 0.5 {
+        return false;
+    }
+    let (lo, hi) = (JB1.0 - DVec3::splat(0.04), JB1.1 + DVec3::splat(0.04));
+    // `at` is the middle of the case's side: the side reaches half a case along the surface.
+    let across = DVec3::new(1.0 - s.normal.x.abs(), 1.0, 1.0 - s.normal.z.abs()).max(DVec3::ZERO) * half;
+    let over = (s.at + across).cmpge(lo).all() && (s.at - across).cmple(hi).all();
+    over && (s.normal.z < 0.5 || s.at.z > 4.3)
+}
+
+/// The port half of the hold's forward bulkhead (x -3.6 to -0.8, its hold side at z 4.1).
+fn touches_wall(s: &CaseStruck, half: DVec3) -> bool {
+    s.normal.z > 0.9 && (4.0..4.45).contains(&s.at.z) && s.at.x + half.x > -3.6 && s.at.x - half.x < -0.8
 }
 
 /// One tick of the measurement: what the last tick did to the ship and the cases.
@@ -356,6 +419,22 @@ fn sample(w: &mut World, c: &Ctx, man: Man, cur: &mut Cur) {
             let count = |p: SlidePhase| slides.iter().filter(|s| s.case == ent && s.phase == p).count() as u32;
             cur.cases[i].slide_starts += count(SlidePhase::Start);
             cur.cases[i].slide_ends += count(SlidePhase::End);
+        }
+    }
+    let struck: Vec<CaseStruck> = cur.struck.read(w.resource::<Messages<CaseStruck>>()).copied().collect();
+    if k > 0 {
+        for (i, ent) in cases(c).into_iter().enumerate() {
+            let half = w.get::<Crate>(ent).unwrap().body.half;
+            for s in struck.iter().filter(|s| s.case == ent) {
+                let hit = Some((s.speed, t, s.at));
+                let on_box = touches_box(s, half);
+                if on_box && cur.on_box[i].is_none_or(|o| s.speed > o.0) {
+                    cur.on_box[i] = hit;
+                }
+                if (on_box || touches_wall(s, half)) && cur.on_wall[i].is_none_or(|o| s.speed > o.0) {
+                    cur.on_wall[i] = hit;
+                }
+            }
         }
     }
     for (i, ent) in cases(c).into_iter().enumerate() {
@@ -423,6 +502,9 @@ fn measure(run: &'static str, man: Man, places: [&'static str; 2]) -> Step {
                 agl_top: 0.0,
                 done_thrust: false,
                 slides: MessageCursor::default(),
+                struck: MessageCursor::default(),
+                on_box: [None; 2],
+                on_wall: [None; 2],
             });
         }
         let mut cur = w.resource_mut::<Field>().cur.take().unwrap();
@@ -469,6 +551,8 @@ fn finish(w: &mut World, c: &mut Ctx, run: &'static str, man: Man, places: [&'st
         // Proximity assist cuts the descent even with hover assist off, so this one is slow today.
         Man::HardLanding => (s.sink.is_some_and(|v| v > 0.8), format!("contact at {:?} m/s sink", s.sink)),
         Man::DropLanding => (s.sink.is_some_and(|v| v > 8.0), format!("contact at {:?} m/s sink", s.sink)),
+        Man::Left1s | Man::Left3s | Man::Back1s => (s.acc_side > 5.0, format!("accel {:.1} m/s2", s.acc_side)),
+        Man::RightThenBrake | Man::LeftThenBrake => (s.speed_start > 60.0 && s.speed_end < 1.0, format!("{:.1} to {:.2} m/s", s.speed_start, s.speed_end)),
         Man::Hardest => (s.boosted && s.acc_side > 10.0 && s.angvel > 1.0, format!("boost {}, sideways {:.1} m/s2, roll {:.2} rad/s", s.boosted, s.acc_side, s.angvel)),
     };
     check(c, ok, format!("{n}: the manoeuvre happened ({what})"));
@@ -478,7 +562,13 @@ fn finish(w: &mut World, c: &mut Ctx, run: &'static str, man: Man, places: [&'st
     }
     let still_sliding = w.resource::<SlidingCases>().0.len();
     check(c, still_sliding == 0, format!("{n}: no case left sliding ({still_sliding}; starts, ends {events:?})"));
+    let masses = cases(c).map(|e| w.get::<Crate>(e).unwrap().body.mass);
     let mut f = w.resource_mut::<Field>();
+    for i in 0..2 {
+        let show = |h: Option<(f64, f64, DVec3)>| h.map_or("-,-,-,-".to_string(), |(v, t, at)| format!("{v:.2},{:.0},{t:.2},{:.2}/{:.2}/{:.2}", 0.5 * masses[i] * v * v, at.x, at.y, at.z));
+        let hit = format!("{},{}", show(cur.on_box[i]), show(cur.on_wall[i]));
+        f.boxes.push(format!("{},{},{},{},{hit},{:.2}", man.name(), places[i], SIZES[i], masses[i], cur.cases[i].impact));
+    }
     for (i, case) in SIZES.into_iter().enumerate() {
         f.rows.push(Row { run, man, case, place: places[i], c: cur.cases[i], s });
     }
@@ -656,6 +746,46 @@ pub fn steps(s: &mut Vec<Step>, dir: &Path) {
         }
         let wrote = std::fs::create_dir_all(&dir).and_then(|()| std::fs::write(dir.join("field_table.csv"), &csv)).and_then(|()| std::fs::write(dir.join("field_table.md"), &md));
         check(c, wrote.is_ok() && f.rows.len() == ALL.len() * 3 * 2, format!("table written: {} rows ({wrote:?})", f.rows.len()));
+        true
+    }));
+}
+
+/// `starter_ship_box` (#395): from which places which ordinary manoeuvre brings a loose case into
+/// junction box 1, and how fast.
+pub fn box_steps(s: &mut Vec<Step>, dir: &Path) {
+    type At = (f64, f64, f64);
+    /// Two places used at once, apart from each other.
+    const PAIRS: [([At; 2], [&str; 2]); 3] = [
+        ([SMALL_AT, (-0.8, 11.5, 0.0)], ["port_rail_fore", "mid_back"]),
+        ([(-0.8, 6.5, 0.0), MEDIUM_AT], ["mid_front", "port_rail_aft"]),
+        ([(0.4, 7.0, 0.0), (0.4, 11.5, 0.0)], ["beside_stair_front", "beside_stair_back"]),
+    ];
+    s.push(settle());
+    s.push(Box::new(|w, c| {
+        let sm = spawn(w, "small", CaseKind::Instrument, SMALL_AT);
+        let md = spawn(w, "medium", CaseKind::Hardware, MEDIUM_AT);
+        c.v.insert("small", sm.to_bits() as f64);
+        c.v.insert("medium", md.to_bits() as f64);
+        let f = ship_frame_of(w);
+        w.insert_resource(Field { ground: Some((f.origin, f.rot)), ..default() });
+        true
+    }));
+    to_seat(s, "loose");
+    for (at, names) in PAIRS {
+        for man in BOX {
+            manoeuvre(s, "box", man, Some(at), names);
+            manoeuvre(s, "box", man, Some([at[1], at[0]]), [names[1], names[0]]);
+        }
+    }
+    let dir = dir.to_path_buf();
+    s.push(Box::new(move |w, c| {
+        let rows = &w.resource::<Field>().boxes;
+        let csv = format!("manoeuvre,place,case,mass_kg,box_mps,box_j,box_t_s,box_at,wall_mps,wall_j,wall_t_s,wall_at,hardest_any_mps\n{}\n", rows.join("\n"));
+        for l in csv.lines() {
+            println!("BOX {l}");
+        }
+        let wrote = std::fs::create_dir_all(&dir).and_then(|()| std::fs::write(dir.join("box_table.csv"), &csv));
+        check(c, wrote.is_ok(), format!("table written ({wrote:?})"));
         true
     }));
 }

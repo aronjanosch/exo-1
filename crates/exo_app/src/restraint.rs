@@ -250,8 +250,11 @@ pub fn restraint_step(
     mut ships: Query<(Entity, &mut ShipRestraint), With<Ship>>,
     mut crates: Query<(Entity, &mut Crate, &mut CrateInterp, Option<&mut Fragile>)>,
     remote_held: Query<(), With<crate::crate_net::RemoteHeld>>,
+    ids: Query<&crate::crate_net::CrateId>,
+    mut set_downs: MessageWriter<crate::cargo_motion::CaseSetDown>,
 ) {
     for e in std::mem::take(&mut grab.set_down) {
+        set_downs.write(crate::cargo_motion::CaseSetDown { case: e, id: ids.get(e).ok().map(|i| i.0) });
         if let Ok((.., Some(mut f))) = crates.get_mut(e) {
             f.0.arm_setdown(SETDOWN_WINDOW_S);
         }

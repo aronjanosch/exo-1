@@ -67,3 +67,26 @@ for eyes and accessories where it contributes to the silhouette.
 This script creates a Blender review scene. It does not export or install a game
 asset; the glTF integration contract is in the concept repo's walker brief and
 issue #32.
+
+## Seated pilot (`pilot_seated.py`)
+
+The game's box figure (`FIGURE_PARTS` in `crates/exo_app/src/view.rs`) sitting in
+the starter ship's pilot chair (#393). Output: `content/walker/pilot_seated.glb`.
+
+```sh
+nice blender -b -t 2 --python-exit-code 1 -P art/walker/pilot_seated.py -- \
+  --renders <directory outside the repository>
+```
+
+- One node and mesh, `pilot_seated`, with four primitives. Materials:
+  `figure_body`, `figure_dark`, `figure_white`, `figure_black`. The game replaces
+  or tints `figure_body` and `figure_dark` per player, matched by material name
+  (the file holds player 1's colours; dark is body × 0.45; roughness 1).
+- Origin: the seated player's position, `Helm::seat` (the manifest's `seat`
+  anchor + 0.02 m up). Up +Y, front −Z (glTF), metres.
+- Use: while another player is seated at the helm, mount it on their entity with
+  an identity transform in place of the standing `FIGURE_PARTS`; swap back when
+  they stand. The file alone changes nothing in the game.
+- The script checks the hands on stick and throttle, overlap with the chair and
+  console in `helm.glb`, and the deck. Rerun it after changing `helm.py`, whose
+  grip positions it copies.

@@ -154,7 +154,8 @@ def build(mats):
     b.box('chair_pan', (0.0, 0.0, 0.46), (0.54, 0.54, 0.11), 'cushion')
     b.box('pan_patch', (0.08, 0.12, 0.517), (0.16, 0.12, 0.006), 'patch', rot=Matrix.Rotation(0.3, 4, 'Z'))
     back = rot_y(-14)
-    b.box('chair_back_frame', (-0.33, 0.0, 0.86), (0.07, 0.58, 0.74), 'hull', rot=back)
+    # Dark, not hull orange: the other player's pilot sits against it, and player 1 is that orange (#393).
+    b.box('chair_back_frame', (-0.33, 0.0, 0.86), (0.07, 0.58, 0.74), 'dark', rot=back)
     b.box('chair_back', (-0.28, 0.0, 0.86), (0.08, 0.5, 0.66), 'cushion', rot=back)
     b.box('head_rest', (-0.40, 0.0, 1.21), (0.1, 0.32, 0.2), 'cushion', rot=back)
     for side in (1, -1):

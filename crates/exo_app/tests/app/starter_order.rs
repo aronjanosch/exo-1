@@ -6,6 +6,7 @@ use avian3d::prelude::*;
 use bevy::math::DVec3;
 use bevy::prelude::*;
 use exo_app::cargo::Crate;
+use exo_app::cargo_motion::SlidingCases;
 use exo_app::crate_net::CrateId;
 use exo_app::env::PlanetRes;
 use exo_app::gameplay::{Gameplay, Goods};
@@ -198,6 +199,12 @@ fn loaded_bay(c: &mut Crew) -> [u32; 2] {
         c.guest.world_mut().resource_mut::<exo_app::grab::Grab>().release();
         c.until(10.0, "let go", |c| book(&c.host, id).is_none());
     }
+    into_bay(c, ids);
+    ids
+}
+
+/// Both cases put by the host into the receiver bay, both players standing at the receiver.
+fn into_bay(c: &mut Crew, ids: [u32; 2]) {
     let rw = c.host.world().resource::<exo_app::home_run::relay::RelayWorld>().clone();
     let at = flow(&c.host).receiver_at.expect("receiver");
     place(&mut c.host, at);
@@ -224,7 +231,6 @@ fn loaded_bay(c: &mut Crew) -> [u32; 2] {
         k.body.wake();
     }
     rests_in_bay(c, 2, "both rest in the bay, on both screens");
-    ids
 }
 
 fn paid_once(c: &mut Crew, wallet0: i64, guest_wallet: i64, job: jobs_core::JobId) {
@@ -260,6 +266,63 @@ fn the_guest_hands_in_and_the_payout_comes_once() {
     rests_in_bay(&mut c, 1, "it rests in the bay again");
     press(&mut c.guest, FlowRequest::Receiver);
     paid_once(&mut c, w0, g0, job);
+    assert_eq!((saved_lines(&c.host), saved_lines(&c.guest)), (Vec::new(), Vec::new()), "nothing was caught");
+}
+
+fn saved_lines(app: &App) -> Vec<String> {
+    match flow(app).receiver() {
+        Some(ReceiverView::Receipt(r)) => r.saved.clone(),
+        other => panic!("no receipt: {other:?}"),
+    }
+}
+
+/// A case caught while the ship flies is on the receipt, on both screens (#398).
+#[test]
+fn a_case_caught_in_flight_is_named_on_the_receipt_of_both() {
+    let (h, port) = delivery_host(38000);
+    let mut c = delivery_crew(h, port);
+    ready(&mut c);
+    accept_by_guest(&mut c);
+    let job = active(&c.host)[0];
+    let (w0, g0) = (gp(&c.host).progress.wallet(), gp(&c.guest).progress.wallet());
+    let ids = [id_of(&mut c.host, "small"), id_of(&mut c.host, "medium")];
+    let [small, medium] = ids;
+    guest_takes(&mut c, medium);
+    c.guest.world_mut().resource_mut::<exo_app::grab::Grab>().release();
+    c.until(10.0, "let go", |c| book(&c.host, medium).is_none());
+
+    let bay = anchor(&c.host, "cargo_bay");
+    let lies = DVec3::new(0.0, bay.y, bay.z);
+    put_aboard(&mut c.host, small, lies);
+    stand(&mut c.host, lies + DVec3::new(0.0, 0.02, 1.3), true);
+    c.until(20.0, "the case lies in the hold", |c| agreed(c, small).is_some());
+    fly_host(&mut c.host, 200.0, DVec3::ZERO);
+    run_for(&mut c, 60);
+    {
+        let w = c.host.world_mut();
+        let mut q = w.query::<(&CrateId, &mut Crate)>();
+        let (_, mut k) = q.iter_mut(w).find(|(i, _)| i.0 == small).unwrap();
+        k.body.vel = DVec3::new(6.0, 0.0, 0.0);
+        k.body.wake();
+    }
+    c.until(10.0, "it slides", |c| c.host.world().resource::<SlidingCases>().0.iter().any(|s| s.speed > 1.0));
+    let at = case(&mut c.host, small).pos;
+    face(&mut c.host, at);
+    take(&mut c.host, small);
+    c.until(10.0, "caught", |c| flow(&c.host).saved.len() == 1);
+    c.host.world_mut().resource_mut::<exo_app::grab::Grab>().release();
+    c.until(10.0, "let go", |c| book(&c.host, small).is_none());
+
+    into_bay(&mut c, ids);
+    press(&mut c.guest, FlowRequest::Receiver);
+    paid_once(&mut c, w0, g0, job);
+    let line = vec!["INSTRUMENT CASE  caught in flight by PILOT 1".to_string()];
+    assert_eq!((saved_lines(&c.host), saved_lines(&c.guest)), (line.clone(), line));
+
+    // A state from before the field still reads.
+    let mut old = serde_json::to_value(flow(&c.host).receiver().unwrap()).unwrap();
+    old["Receipt"].as_object_mut().unwrap().remove("saved");
+    assert!(matches!(serde_json::from_value::<ReceiverView>(old).unwrap(), ReceiverView::Receipt(r) if r.saved.is_empty()));
 }
 
 /// The host's grab of a case in the bay.

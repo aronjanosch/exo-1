@@ -920,3 +920,12 @@ mod cabin {
         assert!(hits[0].1 > 1.5 && hits[0].2 > 1.5, "{hits:?}");
     }
 }
+
+#[test]
+fn case_look_follows_the_condition() {
+    let look = cfg().look;
+    assert_eq!([1.0, look.battered_below, look.wrecked_below].map(|c| look.state(c)), [CaseState::Intact, CaseState::Intact, CaseState::Battered]);
+    assert_eq!([look.battered_below - 1e-9, look.wrecked_below - 1e-9, 0.0].map(|c| look.state(c)), [CaseState::Battered, CaseState::Wrecked, CaseState::Wrecked]);
+    // The hardest single hit on a new fragile case shows.
+    assert_ne!(look.state(1.0 - cfg().fragile.max_loss_per_hit), CaseState::Intact);
+}

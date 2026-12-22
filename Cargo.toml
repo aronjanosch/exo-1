@@ -38,6 +38,7 @@ crew_core = { path = "crates/crew_core" }
 controls_core = { path = "crates/controls_core" }
 dig_core = { path = "crates/dig_core" }
 diag_core = { path = "crates/diag_core" }
+sound_core = { path = "crates/sound_core" }
 
 # Bevy recommendation: little optimisation for our code, full for dependencies.
 [profile.dev]

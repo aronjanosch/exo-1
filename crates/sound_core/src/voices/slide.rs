@@ -1,0 +1,210 @@
+//! A crate scraping over a deck plate: grainy stick-slip friction, the crate's own resonances, the
+//! deck's body and now and then something loose inside.
+use crate::Slide;
+use crate::dsp::{Band, Bank, Lp, Rng, SR, Smooth, Strike, decay, samples, sane};
+use crate::hear::{Carry, Path};
+
+pub const VOICES: usize = 4;
+const LEVEL: f32 = 0.33;
+/// How long a stopped voice rings on.
+const TAIL_S: f32 = 0.45;
+
+struct Voice {
+    case: u32,
+    rng: Rng,
+    speed: Smooth,
+    /// Friction on (1) or off (0).
+    hold: Smooth,
+    path: Path,
+    mass: f32,
+    /// 0 for the lightest crate, 1 for the heaviest.
+    heft: f32,
+    age: u32,
+    tail: Option<u32>,
+    grain: f32,
+    grain_decay: f32,
+    grain_in: u32,
+    friction: Band,
+    /// Takes the hiss off the friction noise.
+    soften: Lp,
+    body: [Lp; 2],
+    crate_modes: Bank<4>,
+    deck: Bank<2>,
+    loose: Bank<3>,
+    knock: Strike,
+    rattle: Strike,
+    rattle_in: u32,
+    rattles_left: u32,
+}
+
+fn heft(mass: f32) -> f32 {
+    (mass / 15.0).ln() / 16.0f32.ln()
+}
+
+impl Voice {
+    fn new(s: &Slide, jerk: bool, mut rng: Rng) -> Voice {
+        let mass = sane(s.mass_kg, 1.0, 2000.0);
+        // Heavier crates ring lower.
+        let f = 270.0 * (15.0 / mass).powf(0.36) * rng.range(0.96, 1.04);
+        let mut speed = Smooth::new(sane(s.speed_mps, 0.0, 8.0), 0.05, 0.08);
+        speed.snap(speed.y);
+        let mut hold = Smooth::new(0.0, 0.012, 0.035);
+        hold.target = 1.0;
+        Voice {
+            case: s.case,
+            speed,
+            hold,
+            path: Path::new(s.hear, Carry::Deck),
+            mass,
+            heft: heft(mass).clamp(0.0, 1.0),
+            age: 0,
+            tail: None,
+            grain: 0.0,
+            grain_decay: decay(0.005),
+            grain_in: 0,
+            friction: Band::default(),
+            soften: Lp::new(5000.0),
+            body: [Lp::new(75.0); 2],
+            crate_modes: Bank::driven([(f, 0.018, 0.75), (f * 1.73, 0.013, 0.6), (f * 2.61, 0.010, 0.45), (f * 4.17, 0.007, 0.3)]),
+            deck: Bank::struck([(f * 0.47, 0.09, 1.0), (f * 1.21, 0.06, 0.5)]),
+            loose: Bank::struck([(930.0, 0.018, 0.5), (1570.0, 0.014, 0.35), (2410.0, 0.009, 0.25)]),
+            // The break-loose jerk.
+            knock: if jerk { Strike::new(0.0, 0.006, 0.8) } else { Strike::default() },
+            rattle: Strike::default(),
+            rattle_in: samples(rng.range(0.1, 0.5)),
+            rattles_left: 0,
+            rng,
+        }
+    }
+
+    fn follow(&mut self, s: &Slide) {
+        self.speed.target = sane(s.speed_mps, 0.0, 8.0);
+        self.path.set(s.hear);
+    }
+
+    /// The friction ends; `settle` when the case came to rest.
+    fn stop(&mut self, settle: bool) {
+        self.hold.target = 0.0;
+        self.tail = Some(samples(TAIL_S));
+        if settle {
+            self.knock = Strike::new(0.025, 0.009, 0.6);
+        }
+    }
+
+    fn next(&mut self) -> f32 {
+        let speed = self.speed.next();
+        let fast = speed / 8.0;
+        if self.age.is_multiple_of(32) {
+            self.friction.set(220.0 - 120.0 * self.heft, (900.0 + 5200.0 * fast.sqrt()) * (1.0 - 0.35 * self.heft));
+        }
+        self.age = self.age.wrapping_add(1);
+
+        // Stick-slip: the plate catches and lets go, faster the faster the crate moves.
+        if self.grain_in == 0 {
+            let rate = 11.0 + 17.0 * speed;
+            self.grain_in = (SR / rate * self.rng.range(0.5, 1.6)) as u32;
+            self.grain = self.rng.range(0.35, 1.0);
+        }
+        self.grain_in -= 1;
+        self.grain *= self.grain_decay;
+
+        if self.rattles_left == 0 && self.rattle_in == 0 {
+            self.rattles_left = 2 + self.rng.u32() % 4;
+        }
+        if self.rattle_in == 0 {
+            let amp = self.rng.range(0.3, 1.0) * fast.sqrt();
+            self.rattle = Strike::new(0.0, 0.0008, amp);
+            self.rattles_left -= 1;
+            let gap = if self.rattles_left > 0 { self.rng.range(0.018, 0.05) } else { self.rng.range(0.25, 1.1) / (0.5 + fast) };
+            self.rattle_in = samples(gap);
+        }
+        self.rattle_in -= 1;
+
+        let drive = self.hold.next() * ((speed / 0.3).min(1.0)) * (0.38 + 0.62 * fast.powf(0.85)) * (0.75 + 0.5 * self.heft);
+        let white = self.rng.noise();
+        let grit = white * (0.1 + 1.9 * self.grain);
+        let scrape = self.soften.process(self.friction.process(grit));
+        let ring = self.crate_modes.process(grit);
+        let low = self.body[0].process(white);
+        let low = self.body[1].process(low);
+        let moving = drive * (scrape * (1.2 - 0.3 * self.heft) + ring * 0.65 + low * (1.2 + 2.6 * self.heft));
+
+        let knock = self.knock.next(&mut self.rng);
+        let hit = self.deck.process(knock) + 0.6 * knock * white;
+        let loose = if self.tail.is_none() { self.rattle.next(&mut self.rng) } else { 0.0 };
+        let loose = self.loose.process(loose + 0.15 * knock);
+
+        self.path.process(LEVEL * (moving + (0.35 + 0.45 * self.heft) * hit + 0.9 * loose))
+    }
+}
+
+pub struct Slides([Option<Voice>; VOICES]);
+
+/// Which cases get a voice when there are more than voices.
+fn weight(s: &Slide, voiced: bool) -> f32 {
+    let speed = sane(s.speed_mps, 0.0, 8.0);
+    let near = 1.0 / (1.0 + sane(s.hear.distance_m, 0.0, 10_000.0) / 20.0);
+    // A voiced case keeps its place against an equal one.
+    (0.2 + speed) * (1.0 + heft(sane(s.mass_kg, 1.0, 2000.0)).max(0.0)) * near * if voiced { 1.25 } else { 1.0 }
+}
+
+impl Slides {
+    pub fn new() -> Slides {
+        Slides(std::array::from_fn(|_| None))
+    }
+
+    fn voiced(&self, case: u32) -> bool {
+        self.0.iter().flatten().any(|v| v.case == case && v.tail.is_none())
+    }
+
+    pub fn set(&mut self, list: &[Slide], edges: bool, rng: &mut Rng) {
+        let mut chosen: [Option<(f32, Slide)>; VOICES] = [None; VOICES];
+        for s in list {
+            if chosen.iter().flatten().any(|(_, c)| c.case == s.case) {
+                continue;
+            }
+            let w = weight(s, self.voiced(s.case));
+            let rank = |c: &Option<(f32, Slide)>| c.map_or(-1.0, |c| c.0);
+            if let Some(slot) = chosen.iter_mut().min_by(|a, b| rank(a).total_cmp(&rank(b)))
+                && w > rank(slot)
+            {
+                *slot = Some((w, *s));
+            }
+        }
+        for v in self.0.iter_mut().flatten().filter(|v| v.tail.is_none()) {
+            match chosen.iter().flatten().find(|(_, s)| s.case == v.case) {
+                // A changed mass is another crate under a reused id.
+                Some((_, s)) if sane(s.mass_kg, 1.0, 2000.0) == v.mass => v.follow(s),
+                _ => v.stop(!list.iter().any(|s| s.case == v.case)),
+            }
+        }
+        for (_, s) in chosen.iter().flatten() {
+            if self.voiced(s.case) {
+                continue;
+            }
+            // With every slot still ringing out, the case waits for a later frame.
+            if let Some(slot) = self.0.iter_mut().find(|v| v.is_none()) {
+                *slot = Some(Voice::new(s, edges, Rng::new(rng.u32().into())));
+            }
+        }
+    }
+
+    pub fn next(&mut self) -> f32 {
+        let mut sum = 0.0;
+        for slot in &mut self.0 {
+            let Some(v) = slot else { continue };
+            sum += v.next();
+            if let Some(tail) = &mut v.tail {
+                *tail = tail.saturating_sub(1);
+                if *tail == 0 {
+                    *slot = None;
+                }
+            }
+        }
+        sum
+    }
+
+    pub fn active(&self) -> usize {
+        self.0.iter().flatten().count()
+    }
+}

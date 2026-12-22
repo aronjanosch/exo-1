@@ -503,8 +503,13 @@ impl CrateBody {
             motion = rest - n * rest.dot(n).min(0.0);
             // The impact stops the motion into the surface, and Coulomb friction as an impulse
             // takes friction x impact speed off the slide along it (never reverses it).
-            let v_in = -self.vel.dot(n);
             let same_floor = resting_on.is_some_and(|f| f.dot(n) > 0.999);
+            // From a floor onto another one (the stair's foot): the speed gathered into the old
+            // floor while sliding (`moving_vel`) was no motion, so it is no part of the hit (#401).
+            if let Some(f) = resting_on.filter(|_| !same_floor && n.dot(up) > 0.64) {
+                self.vel += f * (-self.vel.dot(f)).max(0.0);
+            }
+            let v_in = -self.vel.dot(n);
             if v_in > 0.0 && !same_floor {
                 // Speed this step's own acceleration put into the surface is pressing, not a hit:
                 // a crate held against a wall would report one every tick. Two steps' worth,

@@ -38,6 +38,8 @@ pub enum ToHost {
     Dispatch(DispatchAsk),
     /// A crewmate works the ship's ramp or door (#391): the host decides.
     Ship(crate::ship_wire::ShipAsk),
+    /// A crewmate at the dispatch counter or the receiver (#391): the host decides.
+    Order(crate::order_wire::OrderAsk),
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -70,6 +72,8 @@ pub enum ToClient {
     Dispatch(DispatchNews),
     /// The ship's ramp and door as the host has them, or a refusal (#391).
     Ship(crate::ship_wire::ShipNews),
+    /// The delivery order as the host has it, or a refusal (#391).
+    Order(crate::order_wire::OrderNews),
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]

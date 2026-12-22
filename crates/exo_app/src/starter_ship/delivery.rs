@@ -9,6 +9,7 @@
 //! cases. The plain starter trial and the Home Run never register it.
 use super::cargo::TrialCase as ApronCase;
 use super::delivery_site::{relay_blocks, Site, SITES};
+use super::order_net;
 use super::{on_ground, StarterShip};
 use crate::cargo::{crate_bundle, Crates};
 use crate::displays::{DisplayPanel, Panels};
@@ -68,8 +69,10 @@ pub fn plugin(app: &mut App) {
     app.insert_resource(Relay(load_relay()));
     app.init_resource::<Flow>();
     app.add_systems(Startup, (build.after(super::spawn), enter.after(super::enter_trial)));
-    app.add_systems(FixedUpdate, flow::flow_requests.before(gameplay_step).in_set(crate::phases::Fx::Cargo));
-    app.add_systems(FixedUpdate, (bind_cases, flow::flow_events, flow::flow_views, route).chain().after(gameplay_step).in_set(crate::phases::Fx::Cargo));
+    // A crewmate runs none of the order's rules: the host owns it (`order_net`).
+    app.add_systems(FixedUpdate, flow::flow_requests.run_if(not(order_net::crewmate)).before(gameplay_step).in_set(crate::phases::Fx::Cargo));
+    app.add_systems(FixedUpdate, (bind_cases, flow::flow_events, flow::flow_views, route).chain().run_if(not(order_net::crewmate)).after(gameplay_step).in_set(crate::phases::Fx::Cargo));
+    order_net::plugin(app);
 }
 
 /// Window runs: the counter, the relay, the apron ring and the work lights.
@@ -207,7 +210,7 @@ fn bind_cases(mut commands: Commands, mut gp: ResMut<Gameplay>, d: Option<Res<De
 }
 
 /// The map shows the relay and its landing options while an order runs, nothing after.
-fn route(gp: Res<Gameplay>, d: Option<Res<Delivery>>, mut route: ResMut<MapRoute>) {
+pub(super) fn route(gp: Res<Gameplay>, d: Option<Res<Delivery>>, mut route: ResMut<MapRoute>) {
     let running = gp.jobs.active().any(|j| gp.is_trial_job(j.id));
     let want = d.filter(|_| running).map(|d| d.route.clone());
     if route.destination != want {

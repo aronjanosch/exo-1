@@ -7,6 +7,7 @@ use crate::cargo::{Crate, CrateInterp};
 use crate::crate_net::{rot_of, send, CrateId, CrateNet, Mine};
 use crate::grab::Grab;
 use crate::items::{Items, Role};
+use item_core::PlayerId;
 use crate::net_live::Net;
 use crate::restraint::{lock_case, rail_obstacles, rail_refusal_text, unlock_case, CaseImpact, Fragile, SecureRequest, SecureResult, Secured, SecuredAt, ShipRails};
 use crate::ship::{RemoteShip, Ship};
@@ -20,6 +21,18 @@ use item_core::wire::{self, ToHost};
 
 /// A guest waits this long for the answer to a rail ask (s), then shows the host's state again.
 const PENDING_S: f64 = 3.0;
+
+/// Host: how long a secure that fails only because the case still moves is tried again (s). A case
+/// just set down is let go to the host's physics and takes a few ticks to come to rest.
+const SETTLE_WAIT_S: f64 = 0.6;
+
+/// Host: a guest's secure waiting for its case to come to rest.
+#[derive(Clone, Copy, Debug)]
+struct Settling {
+    slot: PlayerId,
+    id: CrateNetId,
+    since: f64,
+}
 
 /// A guest's own F the host has not answered yet.
 #[derive(Clone, Copy, Debug)]
@@ -91,6 +104,8 @@ pub fn rail_no_text(r: RailNo) -> &'static str {
 #[allow(clippy::too_many_arguments, clippy::type_complexity)]
 fn host_asks(
     mut commands: Commands,
+    time: Res<Time>,
+    mut settling: Local<Vec<Settling>>,
     tuning: Res<crate::tuning::Tuning>,
     items: Res<Items>,
     grab: Res<Grab>,
@@ -101,21 +116,34 @@ fn host_asks(
     mut crates: Query<(Entity, &CrateId, &mut Crate, &mut CrateInterp, Option<&mut Fragile>)>,
     mut results: MessageWriter<SecureResult>,
 ) {
-    if items.role != Role::Host || cn.rail_asks.is_empty() {
+    if items.role != Role::Host || (cn.rail_asks.is_empty() && settling.is_empty()) {
         return;
     }
-    let asks = std::mem::take(&mut cn.rail_asks);
+    let now = time.elapsed_secs_f64();
+    let new = std::mem::take(&mut cn.rail_asks);
+    // Another ask for a case, or somebody's grab, ends the wait for it: answered first.
+    let mut asks: Vec<(PlayerId, CrateAsk, Option<f64>)> = Vec::new();
+    for w in std::mem::take(&mut *settling) {
+        let held = cn.book.holder(w.id).is_some();
+        let asked = new.iter().any(|(_, a)| matches!(a, CrateAsk::Secure { id } | CrateAsk::Unsecure { id } if *id == w.id));
+        if held || asked {
+            send(&mut net, Some(w.slot), CrateNews::RailRefused { id: w.id, why: if held { RailNo::InHands } else { RailNo::Moving } });
+        } else {
+            asks.push((w.slot, CrateAsk::Secure { id: w.id }, Some(w.since)));
+        }
+    }
+    asks.extend(new.into_iter().map(|(slot, a)| (slot, a, None)));
     let Ok(pl) = players.single() else { return };
     let ship = ships.iter_mut().next();
     let Some((ship_e, mut rails)) = ship else {
-        for (slot, ask) in asks {
+        for (slot, ask, _) in asks {
             if let CrateAsk::Secure { id } | CrateAsk::Unsecure { id } = ask {
                 send(&mut net, Some(slot), CrateNews::RailRefused { id, why: RailNo::Unknown });
             }
         }
         return;
     };
-    for (slot, ask) in asks {
+    for (slot, ask, waiting_since) in asks {
         let (CrateAsk::Secure { id } | CrateAsk::Unsecure { id }) = ask else { continue };
         let securing = matches!(ask, CrateAsk::Secure { .. });
         let found = crates.iter().find(|(_, i, ..)| i.0 == id).map(|(e, ..)| e);
@@ -139,6 +167,14 @@ fn host_asks(
                 match bay.try_secure(case, actor, &obstacles) {
                     Ok(a) if rails.bay.apply_secure(&a) => Ok(Some(a)),
                     Ok(_) => Err(RailNo::AlreadySecured),
+                    // Only the motion is in the way: tried again while the time lasts.
+                    Err(RailRefusal::Moving) if now - waiting_since.unwrap_or(now) < SETTLE_WAIT_S && bay.try_secure(DeckCase { vel: DVec3::ZERO, ..case }, actor, &obstacles).is_ok() => {
+                        if waiting_since.is_none() {
+                            println!("crates: slot {slot}'s secure of {id} waits for it to rest");
+                        }
+                        settling.push(Settling { slot, id, since: waiting_since.unwrap_or(now) });
+                        continue;
+                    }
                     Err(r) => Err(refusal_of(r)),
                 }
             } else {

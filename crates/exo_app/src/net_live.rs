@@ -450,6 +450,9 @@ impl Net {
     pub fn refusal_text(&self) -> Option<String> {
         Some(match self.refused? {
             Refusal::Protocol { .. } => "Cannot join: the host runs a different game version. Update both to the same version.",
+            Refusal::Hull { host } if [host.kind, self.hull.kind].contains(&HullId::STARTER_DELIVERY_KIND) && [host.kind, self.hull.kind].contains(&HullId::STARTER_KIND) => {
+                "Cannot join: only one of you runs the delivery order. Both start with --delivery, or neither."
+            }
             Refusal::Hull { host } if host.kind != self.hull.kind => "Cannot join: the host flies another ship. Start both with the same trial.",
             Refusal::Hull { .. } => "Cannot join: the ship's files differ. Update both to the same version.",
         }

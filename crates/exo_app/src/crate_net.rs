@@ -190,6 +190,8 @@ fn host_let_go(commands: &mut Commands, e: Entity, c: &mut Crate, at: CratePose,
     c.body.forward = rot * DVec3::NEG_Z;
     c.body.up = rot * DVec3::Y;
     c.body.wake();
+    // A flag from before the take would count it as at rest until the first physics step.
+    c.body.grounded = false;
     c.touched = Some(now);
     commands.entity(e).remove::<LooseView>();
     at
@@ -339,6 +341,7 @@ pub fn crate_net_in(
                             continue;
                         }
                         c.body.asleep = false;
+                        c.body.grounded = false;
                         c.touched = Some(now);
                         // Poses of an earlier carry would show it where it was then.
                         bodies.tracks.remove(&key(id));

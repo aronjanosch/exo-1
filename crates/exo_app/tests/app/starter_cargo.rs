@@ -23,11 +23,11 @@ use walker_core::Frame;
 
 /// A case as a process has it.
 #[derive(Clone, Copy, Debug)]
-struct Case {
+pub(crate) struct Case {
     e: Entity,
     id: u32,
     aboard: bool,
-    pos: DVec3,
+    pub(crate) pos: DVec3,
     half: DVec3,
     asleep: bool,
     view: bool,
@@ -37,7 +37,7 @@ struct Case {
     size: usize,
 }
 
-fn cases(app: &mut App) -> Vec<Case> {
+pub(crate) fn cases(app: &mut App) -> Vec<Case> {
     let ship = trial_ship(app);
     let w = app.world_mut();
     let mut q = w.query::<(Entity, &CrateId, &Crate, Has<LooseView>, Has<RemoteHeld>, Has<Secured>)>();
@@ -46,12 +46,12 @@ fn cases(app: &mut App) -> Vec<Case> {
     v
 }
 
-fn case(app: &mut App, id: u32) -> Case {
+pub(crate) fn case(app: &mut App, id: u32) -> Case {
     cases(app).into_iter().find(|c| c.id == id).expect("the case")
 }
 
 /// The id of the small (fragile) or medium (sturdy) case on the host.
-fn id_of(app: &mut App, size: &str) -> u32 {
+pub(crate) fn id_of(app: &mut App, size: &str) -> u32 {
     let row = app.world().resource::<Crates>().0.sizes.iter().position(|s| s.name == size).unwrap();
     cases(app).into_iter().find(|c| c.size == row).expect("the trial's case").id
 }
@@ -65,7 +65,7 @@ fn with_cases(c: &mut Crew) {
     });
 }
 
-fn book(app: &App, id: u32) -> Option<u32> {
+pub(crate) fn book(app: &App, id: u32) -> Option<u32> {
     app.world().resource::<CrateNet>().book.holder(id)
 }
 
@@ -73,7 +73,7 @@ fn holds(app: &App) -> bool {
     app.world().resource::<Grab>().held.is_some()
 }
 
-fn shown(app: &App, text: &str) -> bool {
+pub(crate) fn shown(app: &App, text: &str) -> bool {
     app.world().resource::<exo_app::gameplay::Gameplay>().shown.iter().any(|l| l.text == text)
 }
 
@@ -109,7 +109,7 @@ fn agreed(c: &mut Crew, id: u32) -> Option<f64> {
 }
 
 /// The grab, as F in front of the case starts it.
-fn take(app: &mut App, id: u32) {
+pub(crate) fn take(app: &mut App, id: u32) {
     let e = case(app, id).e;
     let ship = trial_ship(app);
     let w = app.world_mut();
@@ -145,7 +145,7 @@ fn local_walker(app: &mut App) -> DVec3 {
 }
 
 /// Turns the guest towards a ship-frame point.
-fn face(app: &mut App, to: DVec3) {
+pub(crate) fn face(app: &mut App, to: DVec3) {
     let ship = trial_ship(app);
     let (p, r) = (app.world().get::<Position>(ship).unwrap().0, app.world().get::<Rotation>(ship).unwrap().0);
     player(app, |pl| {
@@ -558,8 +558,13 @@ fn a_loose_case_in_flight_slides_alike_on_both_and_its_hits_are_told_once() {
         let mut k = c.host.world_mut().get_mut::<Crate>(e).unwrap();
         k.body.vel = kick;
         k.body.wake();
+        // Paced to real tick time: samples are stamped with shared (wall) time, so a test running
+        // faster than the game would measure its own speed-up.
+        let mut next = std::time::Instant::now();
         for _ in 0..120 {
+            next = (next + std::time::Duration::from_secs_f64(1.0 / 60.0)).max(std::time::Instant::now());
             c.step();
+            std::thread::sleep(next.saturating_duration_since(std::time::Instant::now()));
             hh.read(&c.host);
             gh.read(&c.guest);
             let at = case(&mut c.host, id);
@@ -668,4 +673,76 @@ fn the_guest_cannot_walk_through_a_case_in_the_cabin_and_can_stand_on_it() {
     assert!(slid > 0.4 && nearest < 1.0, "it reached the guest: slid {slid}, nearest {nearest}");
     println!("a case slid at the guest: it moved {:.2} m in all, at most {worst:.3} m in a step", last.distance(start));
     assert!(worst < 0.3 && last.distance(start) < 2.0, "{worst} {}", last.distance(start));
+}
+
+/// F right after setting a case down: the host has only just let it go.
+#[test]
+fn a_secure_right_after_setting_down_waits_for_the_case_to_rest() {
+    let (h, port) = host(34000);
+    let mut c = crew(h, port);
+    with_cases(&mut c);
+    let id = id_of(&mut c.host, "medium");
+    let fore = spot_floor(&mut c.host, 0);
+    let bay = anchor(&c.guest, "cargo_bay");
+    put_aboard(&mut c.host, id, fore);
+    stand(&mut c.guest, DVec3::new(fore.x + 1.3, bay.y + 0.02, fore.z), true);
+    c.until(20.0, "the case stands on the fore spot", |c| agreed(c, id).is_some());
+    // The case leaves the guest's hands sliding, so the host has to wait for it. Once the guest
+    // presses F right after (its own copy stands still), once the ask reaches the host in the very
+    // tick of the release.
+    for same_tick in [false, true] {
+        face(&mut c.guest, fore);
+        heard(&mut c);
+        take(&mut c.guest, id);
+        c.step();
+        let e = case(&mut c.guest, id).e;
+        c.guest.world_mut().get_mut::<Crate>(e).unwrap().body.vel = DVec3::new(0.6, 0.0, 0.0);
+        set_down(&mut c.guest);
+        c.guest.update();
+        if same_tick {
+            // Past the guest's own check: the release and the ask are read by one host tick.
+            ask(&mut c.guest, CrateAsk::Secure { id });
+            c.until(10.0, "secured on both", |c| case(&mut c.host, id).secured && case(&mut c.guest, id).secured);
+        } else {
+            c.guest.world_mut().get_mut::<Crate>(e).unwrap().body.vel = DVec3::ZERO;
+            secure(&mut c.guest, id);
+            c.guest.update();
+            assert!(case(&mut c.guest, id).secured, "the guest's latch moves");
+        }
+        for tick in 0..90 {
+            c.step();
+            assert!(case(&mut c.guest, id).secured, "same tick {same_tick}: rolled back on the guest after {tick} ticks");
+        }
+        assert!(case(&mut c.host, id).secured, "same tick {same_tick}: secured on the host");
+        assert!(!shown(&c.guest, "Still moving"));
+        release(&mut c.guest, id);
+        c.until(10.0, "released again", |c| !case(&mut c.host, id).secured && !case(&mut c.guest, id).secured);
+        run_for(&mut c, 30);
+        put_aboard(&mut c.host, id, fore + DVec3::X * 1.5);
+        run_for(&mut c, 30);
+        put_aboard(&mut c.host, id, fore);
+        c.until(20.0, "back on the spot", |c| agreed(c, id).is_some());
+        stand(&mut c.guest, DVec3::new(fore.x + 1.3, bay.y + 0.02, fore.z), true);
+    }
+
+    // A case that never comes to rest: refused when the time is up, with the reason.
+    heard(&mut c);
+    secure(&mut c.guest, id);
+    let e = case(&mut c.host, id).e;
+    let t0 = std::time::Instant::now();
+    let mut refused_after = None;
+    while refused_after.is_none() {
+        let mut k = c.host.world_mut().get_mut::<Crate>(e).unwrap();
+        k.body.vel = DVec3::new(0.0, 0.0, 0.4);
+        k.body.pos = fore + DVec3::Y * (k.body.half.y + 0.006);
+        k.body.wake();
+        c.step();
+        if shown(&c.guest, "Still moving") {
+            refused_after = Some(t0.elapsed());
+        }
+        assert!(t0.elapsed().as_secs() < 10, "no answer");
+    }
+    println!("never at rest: refused after {refused_after:?}");
+    c.until(10.0, "undone on the guest", |c| !case(&mut c.guest, id).secured);
+    assert!(!case(&mut c.host, id).secured);
 }

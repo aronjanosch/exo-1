@@ -1,6 +1,7 @@
 //! #390: `starter_ship_crew_host` and `_guest` as two app instances in one process over loopback,
 //! and the guest's position error against the deck from the two logs.
 use crate::common;
+use exo_app::home_run::flow::Flow;
 use exo_app::net_live::NetConfig;
 use exo_app::scenario::Script;
 use exo_app::walker::WalkStats;
@@ -12,7 +13,7 @@ fn app(name: &str, args: &[(&str, String)], out: &Path) -> bevy::app::App {
     let args: Vec<(String, String)> = args.iter().map(|(k, v)| (k.to_string(), v.clone())).collect();
     let mut net = NetConfig::parse(&args).expect("net");
     net.headless = true;
-    let o = Options { scenario: Some(name.into()), trial: Some("starter_ship".into()), headless: true, net: Some(net), out_dir: out.to_path_buf(), ..Default::default() };
+    let o = Options { scenario: Some(name.into()), trial: Some("starter_ship".into()), delivery: name.starts_with("starter_ship_crew_delivery"), headless: true, net: Some(net), out_dir: out.to_path_buf(), ..Default::default() };
     let mut app = build_app(&o);
     app.finish();
     app.cleanup();
@@ -42,31 +43,49 @@ fn stats(mut v: Vec<f64>) -> (f64, f64, f64, usize) {
     (v.iter().sum::<f64>() / n as f64, v[((n as f64 * 0.95).ceil() as usize).clamp(1, n) - 1], v[n - 1], n)
 }
 
+/// Both scripts to their end, paced to real tick time: the network runs on the wall clock and each
+/// update is 1/60 s of game time, so speeds and playout match. A slower step just goes on.
+fn run(host: &mut bevy::app::App, guest: &mut bevy::app::App, limit_s: u64) {
+    let t0 = Instant::now();
+    let done = |a: &bevy::app::App| a.world().resource::<Script>().done;
+    let mut next = Instant::now();
+    while !(done(host) && done(guest)) {
+        next = (next + Duration::from_secs_f64(1.0 / 60.0)).max(Instant::now());
+        // A finished script stays connected and goes on sending until both are done.
+        host.update();
+        guest.update();
+        std::thread::sleep(next.saturating_duration_since(Instant::now()));
+        assert!(t0.elapsed().as_secs() < limit_s, "scenario timed out");
+    }
+    for (name, a) in [("host", &*host), ("guest", &*guest)] {
+        let w = a.world();
+        let (failures, rescues) = (w.resource::<Script>().ctx.failures, w.resource::<WalkStats>().rescues);
+        println!("{name}: {failures} failures, {rescues} rescues, {:.1} s wall", t0.elapsed().as_secs_f64());
+        assert_eq!((failures, rescues), (0, 0), "{name}: {:?}", w.resource::<Script>().ctx.report);
+    }
+}
+
+#[test]
+fn starter_ship_crew_two_instances_deliver_the_order_once() {
+    let port = (23000 + std::process::id() % 400).to_string();
+    let (h_dir, g_dir) = (common::out_dir("starter-crew-delivery-host"), common::out_dir("starter-crew-delivery-guest"));
+    let mut host = app("starter_ship_crew_delivery_host", &[("--net-host", String::new()), ("--port", port.clone())], &h_dir);
+    let mut guest = app("starter_ship_crew_delivery_guest", &[("--net-connect", format!("127.0.0.1:{port}")), ("--slot", "2".into())], &g_dir);
+    run(&mut host, &mut guest, 900);
+    // The two end states, compared directly.
+    let line = |a: &bevy::app::App| a.world().resource::<Script>().ctx.report.iter().find(|l| l.starts_with("FINAL")).cloned().expect("final line");
+    assert_eq!(line(&host), line(&guest));
+    let (h, g) = (host.world().resource::<Flow>(), guest.world().resource::<Flow>());
+    assert_eq!((h.receiver(), h.dispatch(), &h.desk), (g.receiver(), g.dispatch(), &g.desk));
+}
+
 #[test]
 fn starter_ship_crew_two_instances_board_fly_and_leave() {
     let port = (28000 + std::process::id() % 400).to_string();
     let (h_dir, g_dir) = (common::out_dir("starter-crew-host"), common::out_dir("starter-crew-guest"));
     let mut host = app("starter_ship_crew_host", &[("--net-host", String::new()), ("--port", port.clone())], &h_dir);
     let mut guest = app("starter_ship_crew_guest", &[("--net-connect", format!("127.0.0.1:{port}")), ("--slot", "2".into())], &g_dir);
-    let t0 = Instant::now();
-    let done = |a: &bevy::app::App| a.world().resource::<Script>().done;
-    let mut next = Instant::now();
-    while !(done(&host) && done(&guest)) {
-        // The network runs on the wall clock and each update is 1/60 s of game time: pace them,
-        // so speeds and playout match. A slower step just goes on.
-        next = (next + Duration::from_secs_f64(1.0 / 60.0)).max(Instant::now());
-        // A finished script stays connected and goes on sending until both are done.
-        host.update();
-        guest.update();
-        std::thread::sleep(next.saturating_duration_since(Instant::now()));
-        assert!(t0.elapsed().as_secs() < 900, "scenario timed out");
-    }
-    for (name, a) in [("host", &host), ("guest", &guest)] {
-        let w = a.world();
-        let (failures, rescues) = (w.resource::<Script>().ctx.failures, w.resource::<WalkStats>().rescues);
-        println!("{name}: {failures} failures, {rescues} rescues, {:.1} s wall", t0.elapsed().as_secs_f64());
-        assert_eq!((failures, rescues), (0, 0), "{name}");
-    }
+    run(&mut host, &mut guest, 900);
 
     let g = rows(&g_dir.join("pose_guest.csv"));
     // t,shown_t,raw_t,turning,x,y,z,raw_x,raw_y,raw_z

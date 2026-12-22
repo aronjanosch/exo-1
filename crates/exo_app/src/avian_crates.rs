@@ -75,6 +75,7 @@ pub fn avian_pre(
     ring: Res<Ring>,
     mut stats: ResMut<AvianStats>,
     players: Query<&Player>,
+    net: Option<Res<crate::net_live::Net>>,
     ships: Query<(Entity, &Position, &Rotation, Option<&CargoHull>), With<Ship>>,
     floors: Query<(&ChildOf, &Position, &Rotation, &ColliderTransform), With<CabinFloor>>,
     mut crates: Query<(Entity, &mut Crate, Option<&mut AvianCrate>, Option<Forces>), Without<crate::items_net::LooseView>>,
@@ -84,10 +85,12 @@ pub fn avian_pre(
     let ship = cabin_frame(ship_e, (sp, sr), &floors);
     let wf = if pl.ship.is_some() { ship } else { Frame::IDENTITY };
     let walker = pl.world_pos(wf);
+    // The host simulates for its crew too: a case set down far from this walker still falls.
+    let crew: Vec<DVec3> = net.iter().flat_map(|n| n.peer_slots().into_iter().filter_map(|s| n.walker_pose_of(s))).map(|p| if p.aboard { ship.to_world(p.pos) } else { p.pos }).collect();
     stats.bodies = 0;
     for (e, mut c, marker, forces) in &mut crates {
         let outside = c.ship.is_none() && c.planet.is_none_or(|p| p == planet.id) && !c.locked;
-        let near = c.body.pos.distance(walker) < WAKE_RADIUS;
+        let near = std::iter::once(&walker).chain(&crew).any(|w| c.body.pos.distance(*w) < WAKE_RADIUS);
         let patch = ring.has_patch_near(c.body.pos);
         let r = c.body.half.max_element();
         let at_ramp = |margin| over_ramp(hull, ship.to_local(c.body.pos), r, margin);

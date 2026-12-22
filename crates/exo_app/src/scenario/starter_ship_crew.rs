@@ -6,10 +6,24 @@
 //! `scripts/crew_pose_error.py`). The two only coordinate through what each sees of the other.
 //! Ramp and door are shared (#391): the guest lowers the ramp outside and works the service
 //! door, the host raises the ramp inside before flying, the guest lowers it after landing.
+//! The `_delivery` pair (#391, `--delivery`) is the whole order: the guest accepts and lowers
+//! the ramp, both carry a case aboard at once and secure it, the host flies to the relay, both
+//! release, carry and hand in, and both print what they see at the end.
 //! Run by hand (two processes):
 //!   cargo dev --headless --trial=starter_ship --net-host --scenario=starter_ship_crew_host --out=<dir>/host
 //!   cargo dev --headless --trial=starter_ship --net-connect=127.0.0.1:17441 --slot=2 --scenario=starter_ship_crew_guest --out=<dir>/guest
+//! The delivery pair takes the same two commands with its own scenario names (they imply
+//! `--delivery`).
 use super::starter_ship::{anchor, feet_local, go_to, tap_f};
+use super::starter_ship_delivery as delivery;
+use super::cargo::{held, look_at, prompt};
+use crate::cargo::Crate;
+use crate::crate_net::{CrateId, CrateNet};
+use crate::gameplay::Gameplay;
+use crate::home_run::flow::{DeskAction, Flow};
+use crate::restraint::Secured;
+use crate::starter_ship::cargo::TrialCase as ApronCase;
+use display_core::home_run::{DispatchView, ReceiverView};
 use super::starter_ship_mech::{close_from_inside, lower_from_inside, lower_from_outside, press, wait_leaf};
 use super::*;
 use crate::net_live::{Net, RemoteWalker};
@@ -527,4 +541,210 @@ pub(super) fn guest_steps(s: &mut Vec<Step>, out_dir: &std::path::Path, windowed
         drawn_local(w, HOST).is_some_and(|p| horizontal(p, top) < 1.0)
     }));
     s.push(wait(1.0));
+}
+
+/// The apron case `name` as this process has it, and its network id.
+fn apron_case(w: &mut World, name: &str) -> Option<(Entity, u32)> {
+    w.query::<(Entity, &ApronCase, &CrateId)>().iter(w).find(|(_, t, _)| t.0 == name).map(|(e, _, id)| (e, id.0))
+}
+
+/// Who the book says holds case `name`.
+fn holder(w: &mut World, name: &str) -> Option<u32> {
+    let (_, id) = apron_case(w, name)?;
+    w.query::<&CrateId>().iter(w).find(|i| i.0 == id).and_then(|i| w.resource::<CrateNet>().book.holder(i.0))
+}
+
+fn secured(w: &mut World, name: &str) -> bool {
+    apron_case(w, name).is_some_and(|(e, _)| w.get::<Secured>(e).is_some())
+}
+
+fn said(w: &World, text: &str) -> bool {
+    w.resource::<Gameplay>().shown.iter().any(|l| l.text.contains(text))
+}
+
+fn delivery_setup(s: &mut Vec<Step>) {
+    s.push(Box::new(|w, _| {
+        let mut dl = delivery::Dl::default();
+        dl.secure = true;
+        w.insert_resource(dl);
+        true
+    }));
+}
+
+/// Keeps what this side sees of the two cases once both are in the ship after the flight.
+fn note_conditions() -> Step {
+    Box::new(|w, c| {
+        for (key, name) in [("small", "case_small"), ("medium", "case_medium")] {
+            let cond = apron_case(w, name).and_then(|(e, _)| w.get::<Crate>(e)).map_or(f64::NAN, |k| k.condition);
+            c.v.insert(key, cond);
+        }
+        let n = delivery::cargo_count(w);
+        check(c, n == 2 && c.v["small"].is_finite() && c.v["medium"].is_finite(), format!("after the landing: {n} cases, conditions {:.3} and {:.3}", c.v["small"], c.v["medium"]));
+        true
+    })
+}
+
+/// What this side has at the end, in one line both sides must print alike.
+fn final_line() -> Step {
+    Box::new(|w, c| {
+        let flow = w.resource::<Flow>();
+        let receipt = match flow.receiver() {
+            Some(ReceiverView::Receipt(r)) => Some(r.clone()),
+            _ => None,
+        };
+        let order = match (&flow.desk, flow.dispatch()) {
+            (DeskAction::Next, Some(DispatchView::Paid { .. })) => "paid",
+            _ => "not paid",
+        };
+        let cases = delivery::cargo_count(w);
+        let line = format!(
+            "FINAL cases_left={cases} small={:.3} medium={:.3} order={order} total={} base={} bonus={} fragile={:.3}",
+            c.v["small"],
+            c.v["medium"],
+            receipt.as_ref().map_or(-1, |r| r.total),
+            receipt.as_ref().map_or(-1, |r| r.base),
+            receipt.as_ref().map_or(-1, |r| r.bonus),
+            receipt.as_ref().and_then(|r| r.fragile_condition).unwrap_or(f64::NAN),
+        );
+        check(c, cases == 0 && order == "paid" && receipt.is_some_and(|r| r.total > 0), line.clone());
+        println!("{line}");
+        c.report.push(line);
+        true
+    })
+}
+
+pub(super) fn delivery_host_steps(s: &mut Vec<Step>) {
+    delivery_setup(s);
+    s.push(until("host: a guest joins", 240.0, |w, _| world_of(w, GUEST).is_some()));
+    s.push(until("host: the guest accepts the order", 240.0, |w, c| {
+        c.v.insert("wallet0", delivery::wallet(w) as f64);
+        matches!(w.resource::<Flow>().desk, DeskAction::Running { .. })
+    }));
+    s.push(sees("host: the guest lowers the ramp", 240.0, Which::Ramp, Motion::Open));
+    delivery::pick_on_apron(s, "case_medium");
+    s.push(until("host: both carry a case", 120.0, |w, _| holder(w, "case_medium") == Some(HOST) && holder(w, "case_small") == Some(GUEST)));
+    // The guest goes up first.
+    s.push(until("host: the guest is in the bay with its case", 120.0, |w, _| {
+        let bay = anchor(w, "cargo_bay");
+        w.resource::<Net>().cabin_pose_of(GUEST).is_some_and(|p| p.pos.z < bay.z + 2.0)
+    }));
+    delivery::load(s, "case_medium", "aft");
+    s.push(until("host: both cases are secured", 120.0, |w, _| secured(w, "case_small") && secured(w, "case_medium")));
+    s.push(until("host: the guest is up in the mess", 120.0, |w, _| {
+        let mess = anchor(w, "mess");
+        w.resource::<Net>().cabin_pose_of(GUEST).is_some_and(|p| horizontal(p.pos, mess) < 1.0 && (p.pos.y - mess.y).abs() < 0.1)
+    }));
+    close_from_inside(s, "host: to the stern panel");
+    s.push(sees("host: the ramp is closed", 5.0, Which::Ramp, Motion::Closed));
+    delivery::to_seat(s);
+    s.push(delivery::fly("host: fly to the relay", delivery::Dest::Site("apron")));
+    delivery::seat_to_bay(s);
+    s.push(sees("host: the guest lowers the ramp at the relay", 180.0, Which::Ramp, Motion::Open));
+    s.push(note_conditions());
+    delivery::release_one(s, "case_medium", "aft", 0.6);
+    s.push(until("host: the guest has handed in its case", 240.0, |w, _| apron_case(w, "case_small").is_none()));
+    delivery::carry_in(s, "case_medium", "aft");
+    s.push(until("host: the receipt", 30.0, |w, _| matches!(w.resource::<Flow>().receiver(), Some(ReceiverView::Receipt(_)))));
+    s.push(wait(1.0));
+    s.push(final_line());
+    s.push(Box::new(|w, c| {
+        let delta = delivery::wallet(w) - c.v["wallet0"] as i64;
+        let total = match w.resource::<Flow>().receiver() {
+            Some(ReceiverView::Receipt(r)) => r.total,
+            _ => -1,
+        };
+        check(c, delta == total, format!("host: the wallet changed once, by the receipt's total ({delta} == {total})"));
+        true
+    }));
+    // The guest reads its own end state first.
+    s.push(wait(5.0));
+}
+
+/// The guest sets the held case on `spot` and presses F as soon as the prompt offers to secure.
+fn guest_load(s: &mut Vec<Step>, name: &'static str, spot: &'static str) {
+    s.push(delivery::walk_ship("carry: to the ramp foot", delivery::ramp_foot, 0.6, 25.0));
+    s.push(delivery::walk_ship("carry: up the ramp into the bay", |w| anchor(w, "cargo_bay") + DVec3::Z * 3.0, 0.6, 25.0));
+    s.push(delivery::walk_ship("carry: to the spot", move |w| delivery::approach(w, spot), 0.3, 20.0));
+    s.push(Box::new(move |w, _| {
+        let r = delivery::rails(w);
+        let at = r.spots.iter().find(|s| s.id == spot).unwrap().floor() + DVec3::new(0.0, 0.35, -0.45);
+        let f = ship_frame_of(w);
+        look_at(w, f.to_world(at));
+        true
+    }));
+    s.push(wait(0.6));
+    s.push(Box::new(|w, _| {
+        tap(w, KeyCode::KeyF);
+        true
+    }));
+    s.push(Box::new(move |w, c| {
+        let Some((e, _)) = apron_case(w, name) else { return false };
+        if held(w).is_none() {
+            let at = delivery::crate_pos(w, e).unwrap();
+            look_at(w, at);
+        }
+        let p = prompt(w);
+        let offers = held(w).is_none() && p.to_lowercase().contains("secure");
+        if offers || c.t > 3.0 {
+            check(c, offers, format!("guest: F secures, {:.2} s after setting down (prompt \"{p}\")", c.t));
+            tap(w, KeyCode::KeyF);
+            return true;
+        }
+        false
+    }));
+    // Latched at once and never back.
+    s.push(Box::new(move |w, c| {
+        if c.t == 0.0 {
+            c.v.remove("latched");
+        }
+        let on = secured(w, name);
+        if on {
+            c.v.entry("latched").or_insert(c.t);
+        }
+        let back = !on && c.v.contains_key("latched");
+        if back || c.t > 2.0 {
+            let refused = said(w, "Still moving");
+            check(c, on && !back && !refused, format!("guest: {name} stays secured (rolled back {back}, refused {refused})"));
+            return true;
+        }
+        false
+    }));
+}
+
+pub(super) fn delivery_guest_steps(s: &mut Vec<Step>) {
+    delivery_setup(s);
+    s.push(until("guest: joined, the host's ship, walker and order are there", 240.0, |w, _| w.resource::<Net>().posed(HOST) && world_of(w, HOST).is_some() && matches!(w.resource::<Flow>().desk, DeskAction::Accept(_))));
+    s.push(wait(1.0));
+    delivery::to_counter(s);
+    s.extend(delivery::desk_f("guest: F takes the order at the counter", "Accept", |w| matches!(w.resource::<Flow>().desk, DeskAction::Running { .. })));
+    s.push(until("guest: the map shows the way", 5.0, |w, _| w.resource::<crate::map::MapRoute>().destination.is_some()));
+    lower_from_outside(s, "guest: to the outside stern panel");
+    s.push(sees("guest: the ramp is down", 5.0, Which::Ramp, Motion::Open));
+    delivery::pick_on_apron(s, "case_small");
+    s.push(until("guest: both carry a case", 120.0, |w, _| holder(w, "case_medium") == Some(HOST) && holder(w, "case_small") == Some(GUEST)));
+    guest_load(s, "case_small", "fore");
+    s.push(go_to("guest: to the stair", |w| anchor(w, "stair_foot"), 0.5));
+    s.push(go_to("guest: up the stair", |w| anchor(w, "stair_top"), 0.5));
+    s.push(go_to("guest: to the mess", |w| anchor(w, "mess"), 0.3));
+    s.push(sees("guest: the host raises the ramp", 240.0, Which::Ramp, Motion::Closed));
+    s.push(until("guest: the ship takes off", 180.0, |w, _| ship_agl(w) > 3.0));
+    s.push(until("guest: landed and the pilot has stood up", 420.0, |w, c| {
+        let seat = anchor(w, "seat");
+        let still = ship_agl(w) < 1.0 && ship_vel(w).length() < 0.05 && drawn_local(w, HOST).is_some_and(|p| horizontal(p, seat) > 0.8);
+        let since = *c.v.entry("still").or_insert(c.t);
+        if !still {
+            c.v.insert("still", c.t);
+        }
+        still && c.t - since > 1.0
+    }));
+    s.push(go_to("guest: to the gallery", |w| anchor(w, "stair_top") - DVec3::Z * 1.0, 0.5));
+    s.push(go_to("guest: down the stair", |w| anchor(w, "stair_foot") + DVec3::Z * 0.6, 0.5));
+    lower_from_inside(s, "guest: to the stern panel (landed)");
+    s.push(sees("guest: the ramp is down again", 5.0, Which::Ramp, Motion::Open));
+    s.push(note_conditions());
+    delivery::release_one(s, "case_small", "fore", 0.6);
+    delivery::carry_in(s, "case_small", "fore");
+    s.push(until("guest: the host has handed in the other", 240.0, |w, _| matches!(w.resource::<Flow>().receiver(), Some(ReceiverView::Receipt(_)))));
+    s.push(wait(1.0));
+    s.push(final_line());
 }

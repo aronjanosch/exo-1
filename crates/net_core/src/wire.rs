@@ -9,7 +9,7 @@ pub const MAGIC: u8 = 0xE1;
 pub const UDP_IP_OVERHEAD: usize = 28;
 
 /// The session's wire version: raised whenever two builds could no longer play together.
-pub const PROTOCOL: u16 = 5;
+pub const PROTOCOL: u16 = 6;
 
 /// Which hull the host's ship has: the kind, and for a hull built from a file the fingerprint of
 /// that file, so both sides build the same colliders.
@@ -23,6 +23,8 @@ impl HullId {
     pub const KACKFASS_1: HullId = HullId { kind: 1, geometry: 0 };
     /// The kind of the starter-ship trial's hull; its `geometry` is the manifest's fingerprint.
     pub const STARTER_KIND: u8 = 2;
+    /// The starter trial with the delivery order (`--delivery`): both sides must run it or neither.
+    pub const STARTER_DELIVERY_KIND: u8 = 3;
 }
 
 /// FNV-1a 32 over the text without `\r`: a Windows checkout may differ in line endings only.

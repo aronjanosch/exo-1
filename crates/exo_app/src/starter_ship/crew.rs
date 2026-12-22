@@ -23,8 +23,9 @@ const STILL_PARKED: f64 = 3.0;
 #[derive(Component)]
 struct AwaitingHost;
 
-pub(super) fn plugin(app: &mut App, geometry: &str) {
-    app.insert_resource(SessionHull(HullId { kind: HullId::STARTER_KIND, geometry: fingerprint(geometry) }));
+pub(super) fn plugin(app: &mut App, geometry: &str, delivery: bool) {
+    let kind = if delivery { HullId::STARTER_DELIVERY_KIND } else { HullId::STARTER_KIND };
+    app.insert_resource(SessionHull(HullId { kind, geometry: fingerprint(geometry) }));
     app.add_systems(FixedUpdate, adopt.run_if(resource_exists::<Net>).before(crate::net_live::net_pre).in_set(crate::phases::Fx::Input));
     app.add_systems(FixedUpdate, board.run_if(resource_exists::<Net>).after(crate::net_live::net_pre).in_set(crate::phases::Fx::Input));
 }

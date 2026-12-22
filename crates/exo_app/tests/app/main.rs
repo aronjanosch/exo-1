@@ -80,6 +80,7 @@ mod sniffer_net;
 mod crew_rig;
 mod starter_cargo;
 mod starter_crew;
+mod starter_order;
 mod session;
 
 #[test]

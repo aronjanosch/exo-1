@@ -51,14 +51,21 @@ pub enum Denial {
     Interlock,
 }
 
-/// Commands the leaf when the ask holds, else says why not and leaves it alone.
-pub fn operate(leaf: &mut Leaf, ask: &Ask) -> Result<Motion, Denial> {
-    let Some(eye) = ask.eye.filter(|_| ask.age_s <= POSE_MAX_AGE_S) else { return Err(Denial::Unknown) };
-    let d = (0..3).map(|i| (eye[i] - ask.control[i]).powi(2)).sum::<f64>().sqrt();
+/// Whether an actor at `eye`, as the host last heard it, reaches `at` (one frame for both). The
+/// rule for every ask of a crewmate: no fresh pose is unknown, no number is out of reach.
+pub fn reaches(eye: Option<[f64; 3]>, age_s: f64, at: [f64; 3], reach: f64) -> Result<(), Denial> {
+    let Some(eye) = eye.filter(|_| age_s <= POSE_MAX_AGE_S) else { return Err(Denial::Unknown) };
+    let d = (0..3).map(|i| (eye[i] - at[i]).powi(2)).sum::<f64>().sqrt();
     // Written so that a NaN distance is out of reach.
-    if !matches!(d.partial_cmp(&(ask.reach + ask.margin)), Some(std::cmp::Ordering::Less | std::cmp::Ordering::Equal)) {
+    if !matches!(d.partial_cmp(&reach), Some(std::cmp::Ordering::Less | std::cmp::Ordering::Equal)) {
         return Err(Denial::OutOfReach);
     }
+    Ok(())
+}
+
+/// Commands the leaf when the ask holds, else says why not and leaves it alone.
+pub fn operate(leaf: &mut Leaf, ask: &Ask) -> Result<Motion, Denial> {
+    reaches(ask.eye, ask.age_s, ask.control, ask.reach + ask.margin)?;
     if !ask.powered && !ask.manual {
         return Err(Denial::NoPower);
     }

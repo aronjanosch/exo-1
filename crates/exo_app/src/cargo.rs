@@ -32,8 +32,6 @@ pub fn plugin(app: &mut App) {
     app.add_systems(FixedLast, record_crate_interp);
     crate::restraint::plugin(app);
     crate::cargo_motion::plugin(app);
-    // Here, so that whoever catches a case can write it in any world with cargo (#398).
-    app.add_message::<crate::starter_ship::sound::CaseCaught>();
 }
 
 pub const CRATES: &str = include_str!("../../../content/cargo/crates.json");

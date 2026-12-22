@@ -44,7 +44,7 @@ fn busy() -> (ShipSound, ShipState) {
 
 fn every_event(x: f32, hear: Hear) -> [Event; 11] {
     [
-        Event::Catch { mass_kg: x, hear },
+        Event::Catch { speed_mps: x, mass_kg: x, hear },
         Event::SetDown { mass_kg: x, hear },
         Event::Impact { speed_mps: x, mass_kg: x, hear },
         Event::Latch { latch: Latch::Secure, hear },
@@ -476,7 +476,7 @@ fn a_hit_is_heard_by_its_speed_between_the_set_down_and_the_hardest_slam() {
     for (v, h) in speeds.iter().zip(hits) {
         println!("hit {v} m/s: {h:.1?}");
     }
-    let catch = db(heard(Event::Catch { mass_kg: 60.0, hear }));
+    let catch = db(heard(Event::Catch { speed_mps: 2.0, mass_kg: 60.0, hear }));
     println!("catch: {catch:.1?}");
     // Jitter stays under the engines, a flight hit is over them, and speed keeps telling.
     assert!(hits[0].1 < cruise.1 && hits[1].1 > cruise.1 + 3.0, "{hits:?} {cruise:?}");

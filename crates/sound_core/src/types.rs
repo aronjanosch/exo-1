@@ -222,7 +222,7 @@ pub enum Event {
     /// A case put down on purpose, at its first contact and instead of that contact's `Impact`.
     SetDown { mass_kg: f32, hear: Hear },
     /// A sliding case caught by hand.
-    Catch { mass_kg: f32, hear: Hear },
+    Catch { speed_mps: f32, mass_kg: f32, hear: Hear },
     Latch { latch: Latch, hear: Hear },
     Landing { sink_mps: f32, hear: Hear },
     ReactorStart { hear: Hear },

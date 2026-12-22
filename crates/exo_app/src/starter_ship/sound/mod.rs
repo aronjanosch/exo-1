@@ -14,7 +14,7 @@ use super::mechanisms::{Mechanism, Which};
 use super::support::ShipSupport;
 use super::StarterShip;
 use crate::cargo::Crate;
-use crate::cargo_motion::CaseSetDown;
+use crate::cargo_motion::{CaseCaught, CaseSetDown};
 use crate::crate_net::{CrateId, CrateNet};
 use crate::env::PlanetRes;
 use crate::interact::UseRequest;
@@ -59,6 +59,8 @@ const CREAK_END: f64 = 0.08;
 const HULL_SIDE: f64 = 3.5;
 /// A case listed again this soon (ticks) does not knock again (`sound_core`'s slide memory).
 const SAME_SLIDE: u64 = 36;
+/// After a catch the case's contacts are part of the grab for this long (ticks).
+const CATCH_QUIET: u64 = 36;
 /// A late guest is told of every latched case at once; it stays quiet this long (ticks).
 const JOIN_QUIET: u64 = 90;
 const FRAMES_PER_TICK: usize = SAMPLE_RATE as usize / 60;
@@ -75,13 +77,6 @@ pub struct ShipAudio {
 /// A window run: the audio thread renders, nothing is recorded.
 #[derive(Resource)]
 struct Live;
-
-/// Written on every machine when a player catches a sliding case: the grab is heard where the case
-/// is.
-#[derive(Message, Clone, Copy, Debug)]
-pub struct CaseCaught {
-    pub case: Entity,
-}
 
 /// What has sounded, one line each, for the log, the recording and scenarios.
 #[derive(Resource, Default)]
@@ -145,7 +140,7 @@ enum Noise {
     Impact { speed: f32, mass: f32 },
     Latch(Latch),
     SetDown { mass: f32 },
-    Catch { mass: f32 },
+    Catch { speed: f32, mass: f32 },
     Landing { sink: f32 },
     Coffee,
 }
@@ -223,6 +218,8 @@ struct Track {
     since: u64,
     top: f64,
     put_down: Option<PutDown>,
+    /// The tick it was caught.
+    caught: Option<u64>,
 }
 
 #[derive(Default)]
@@ -309,6 +306,19 @@ fn watch(
         m.cases.entry(told.case).or_default().put_down = Some(PutDown::new(tick));
     }
 
+    // Before the slides: a caught case is in somebody's hands, whatever the book says yet.
+    for c in catches.read() {
+        let track = m.cases.entry(c.case).or_default();
+        (track.caught, track.put_down) = (Some(tick), None);
+        track.motion.taken();
+        let (p, aboard) = match c.frame {
+            FrameRef::Ship(_) => (c.pos, true),
+            FrameRef::Planet(_) => (frame.to_local(c.pos), false),
+        };
+        let number = c.id.unwrap_or_else(|| c.case.index_u32());
+        say(heard, format!("caught case {number} at {:.2} m/s", c.speed), Some(inside(p, aboard)), Some(Noise::Catch { speed: c.speed as f32, mass: c.mass as f32 }));
+    }
+
     // Cargo sliding in this ship's cabin.
     heard.slides.clear();
     for (e, c, id, secured, _) in &w.crates {
@@ -387,13 +397,6 @@ fn watch(
         say(heard, format!("latch {latch:?} case {number}"), Some(from), Some(Noise::Latch(latch)));
     }
 
-    for &CaseCaught { case } in catches.read() {
-        let Ok((_, c, id, ..)) = w.crates.get(case) else { continue };
-        let p = if c.ship.is_some() { c.body.pos } else { frame.to_local(c.body.pos) };
-        let number = id.map_or(case.index_u32(), |i| i.0);
-        say(heard, format!("caught case {number}"), Some(inside(p, c.ship.is_some())), Some(Noise::Catch { mass: c.body.mass as f32 }));
-    }
-
     // Impacts.
     for hit in impacts.read() {
         if hit.speed < SILENT_IMPACT {
@@ -405,6 +408,11 @@ fn watch(
         };
         let number = hit.id.unwrap_or_else(|| hit.case.index_u32());
         let track = m.cases.get_mut(&hit.case);
+        if let Some(t) = &track
+            && t.caught.is_some_and(|c| tick - c < CATCH_QUIET)
+        {
+            continue;
+        }
         let contact = track.map_or(Contact::Hit, |t| {
             let contact = t.put_down.as_mut().map_or(Contact::Hit, |p| p.contact(tick, dt, hit.speed));
             if contact == Contact::Hit {
@@ -562,7 +570,7 @@ fn speak(
                 Noise::Impact { speed, mass } => Event::Impact { speed_mps: speed, mass_kg: mass, hear },
                 Noise::Latch(latch) => Event::Latch { latch, hear },
                 Noise::SetDown { mass } => Event::SetDown { mass_kg: mass, hear },
-                Noise::Catch { mass } => Event::Catch { mass_kg: mass, hear },
+                Noise::Catch { speed, mass } => Event::Catch { speed_mps: speed, mass_kg: mass, hear },
                 Noise::Landing { sink } => Event::Landing { sink_mps: sink, hear },
             });
             // A press during a brew does nothing.

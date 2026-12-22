@@ -7,8 +7,10 @@ use exo_app::controls::Controls;
 use exo_app::dev::DevMenu;
 use exo_app::grab::Grab;
 use exo_app::restraint::ShipRails;
-use exo_app::starter_ship::sound::{CaseCaught, CueLog};
+use exo_app::cargo_motion::CaseCaught;
+use exo_app::starter_ship::sound::CueLog;
 use exo_app::walker::EYE_HEIGHT;
+use item_core::FrameRef;
 
 fn steps(app: &mut App, n: u32) {
     for _ in 0..n {
@@ -206,7 +208,8 @@ fn a_caught_case_is_heard_once() {
     steps(&mut app, 30);
     let case = case_in_the_hold(&mut app);
     steps(&mut app, 90);
-    app.world_mut().write_message(CaseCaught { case });
+    let at = app.world().get::<Crate>(case).unwrap().body.pos;
+    app.world_mut().write_message(CaseCaught { case, id: None, by: 1, speed: 2.0, vel: DVec3::X * 2.0, mass: 15.0, frame: FrameRef::Ship(1), pos: at });
     steps(&mut app, 30);
     assert_eq!(app.world().resource::<CueLog>().count("caught case"), 1, "{:#?}", cues(&app));
     println!("catch: {:#?}", cues(&app));

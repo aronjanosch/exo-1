@@ -115,7 +115,7 @@ pub fn render(dir: &Path) -> std::io::Result<()> {
         ("hit 8 m/s (throw)", Hold, Once(impact::<80, 60>), true),
         ("hit 10 m/s (shove)", Hold, Once(impact::<100, 60>), true),
         ("hit 18 m/s (hardest)", Hold, Once(impact::<180, 60>), true),
-        ("catch", Hold, Once(|hear| Event::Catch { mass_kg: 60.0, hear }), false),
+        ("catch", Hold, Once(|hear| Event::Catch { speed_mps: 2.0, mass_kg: 60.0, hear }), false),
         ("latch secure", Hold, Once(|hear| Event::Latch { latch: Latch::Secure, hear }), true),
         ("latch release", Hold, Once(|hear| Event::Latch { latch: Latch::Release, hear }), true),
         ("latch refused", Hold, Once(|hear| Event::Latch { latch: Latch::Refused, hear }), true),

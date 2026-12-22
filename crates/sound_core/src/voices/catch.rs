@@ -16,20 +16,22 @@ pub struct Catch {
 }
 
 impl Catch {
-    pub fn new(mass_kg: f32, hear: Hear, seed: u64) -> Catch {
+    /// A faster case hits the hands harder, by a few dB.
+    pub fn new(speed_mps: f32, mass_kg: f32, hear: Hear, seed: u64) -> Catch {
         let mut rng = Rng::new(seed);
         let size = (30.0 / sane(mass_kg, 1.0, 2000.0)).powf(0.2).clamp(0.6, 1.3) * rng.range(0.92, 1.08);
         let mut l = Layers::new();
+        let hard = 0.7 + 0.15 * sane(speed_mps, 0.0, 4.0);
         // Two hands, never quite together.
         let second = rng.range(0.028, 0.055);
         for (at, amp) in [(0.0, 0.8), (second, 1.0)] {
-            l.push(Layer::noise(at, 700.0, rng.range(3800.0, 5600.0), rng.range(0.009, 0.014), 2.4 * amp));
-            l.push(Layer::sine(at, rng.range(230.0, 300.0) * size, 0.022, 0.5 * amp));
+            l.push(Layer::noise(at, 700.0, rng.range(3800.0, 5600.0), rng.range(0.009, 0.014), 2.4 * amp * hard));
+            l.push(Layer::sine(at, rng.range(230.0, 300.0) * size, 0.022, 0.5 * amp * hard));
         }
         // The weight stops.
         let f = rng.range(125.0, 150.0) * size;
-        l.push(Layer::sine(second, f, 0.075, 1.0).bend(f * 0.55, 0.035).swell(0.004));
-        l.push(Layer::noise(second, 150.0, 900.0, 0.045, 1.3).swell(0.006));
+        l.push(Layer::sine(second, f, 0.075, hard).bend(f * 0.55, 0.035).swell(0.004));
+        l.push(Layer::noise(second, 150.0, 900.0, 0.045, 1.3 * hard).swell(0.006));
         // Got it: two notes up, a fourth or a fifth apart.
         let ring = second + rng.range(0.085, 0.12);
         let note = rng.range(780.0, 940.0);

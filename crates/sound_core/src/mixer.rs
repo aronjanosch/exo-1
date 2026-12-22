@@ -171,7 +171,7 @@ impl ShipSound {
         let shot = match e {
             Event::Impact { speed_mps, mass_kg, hear } => self.impact(speed_mps, mass_kg, hear)?,
             Event::SetDown { mass_kg, hear } => Shot::SetDown(SetDown::new(mass_kg, hear, self.rng.u32().into())),
-            Event::Catch { mass_kg, hear } => Shot::Catch(Catch::new(mass_kg, hear, self.rng.u32().into())),
+            Event::Catch { speed_mps, mass_kg, hear } => Shot::Catch(Catch::new(speed_mps, mass_kg, hear, self.rng.u32().into())),
             Event::Latch { latch, hear } => self.latch(latch, hear),
             Event::Landing { sink_mps, hear } => Shot::Landing(Landing::new(sink_mps, hear, self.rng.u32().into())?),
             Event::ReactorStart { hear } => {

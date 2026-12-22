@@ -961,3 +961,81 @@ fn a_slide_ends_when_the_case_is_gone_or_the_host_falls_silent() {
     assert_eq!((guest.count(medium, SlidePhase::Start), guest.count(medium, SlidePhase::End)), (1, 1), "{:?}", guest.events);
     assert!(c.guest.world().resource::<SlidingCases>().0.is_empty());
 }
+
+/// What the crewmate in the hold can do before the case hits (#398): from 3 m away, walking with
+/// their own keys and pressing F, after different reaction times. A case in the hands takes nothing.
+#[test]
+fn a_crewmate_in_the_hold_catches_a_sliding_case_before_it_hits() {
+    let (h, port) = host(34800);
+    let mut c = crew(h, port);
+    with_cases(&mut c);
+    let id = id_of(&mut c.host, "small");
+    let deck = anchor(&c.guest, "cargo_bay").y;
+    let (lies, stands) = (DVec3::new(0.0, deck, 8.2), DVec3::new(0.0, deck, 11.2));
+    put_aboard(&mut c.host, id, lies);
+    stand(&mut c.guest, stands + DVec3::Y * 0.02, true);
+    c.until(20.0, "the case lies in the hold", |c| agreed(c, id).is_some());
+    fly_host(&mut c.host, 200.0, DVec3::ZERO);
+    take_the_helm(&mut c);
+    let mut saved = Vec::new();
+    for reaction in [0.3, 0.6, 0.9, 1.2] {
+        let e = case(&mut c.host, id).e;
+        c.host.world_mut().get_mut::<Crate>(e).unwrap().condition = 1.0;
+        put_aboard(&mut c.host, id, lies);
+        stand(&mut c.guest, stands + DVec3::Y * 0.02, true);
+        c.until(20.0, "the case lies there, whole", |c| agreed(c, id).is_some() && case(&mut c.guest, id).condition == 1.0);
+        heard(&mut c);
+        let (mut ht, mut gt) = (Told::default(), Told::default());
+        paced(&mut c, 30, id, &mut ht, &mut gt);
+        (ht.events, gt.events) = (Vec::new(), Vec::new());
+        let (mut seen, mut pressed, mut caught, mut hurt) = (None, None, None, None);
+        for tick in 0..360 {
+            let t = tick as f64 / 60.0;
+            let burst = t < 2.2;
+            let slow = c.host.world().get::<LinearVelocity>(trial_ship(&c.host)).unwrap().0.length() < 0.5;
+            let mut keys = c.host.world_mut().resource_mut::<Controls>();
+            for (key, on) in [(KeyCode::KeyD, burst), (KeyCode::KeyX, !burst && !slow)] {
+                if on { keys.held.insert(key) } else { keys.held.remove(&key) };
+            }
+            if gt.count(id, SlidePhase::Start) > 0 {
+                seen.get_or_insert(t);
+            }
+            let k = case(&mut c.guest, id);
+            let goes = seen.is_some_and(|s| t - s >= reaction) && caught.is_none() && hurt.is_none();
+            let mut near = false;
+            if goes {
+                face(&mut c.guest, k.pos);
+                near = player(&mut c.guest, |p| {
+                    let d = k.pos - (p.w.pos + DVec3::Y * EYE_HEIGHT);
+                    p.pitch = (d.y / d.length()).asin();
+                    d.length() - k.half.max_element() < 1.9
+                });
+            }
+            let mut keys = c.guest.world_mut().resource_mut::<Controls>();
+            if goes && !near { keys.held.insert(KeyCode::KeyW) } else { keys.held.remove(&KeyCode::KeyW) };
+            if near && pressed.is_none() {
+                keys.taps.push(KeyCode::KeyF);
+                pressed = Some(t);
+            }
+            paced(&mut c, 1, id, &mut ht, &mut gt);
+            if caught.is_none() && holds(&c.guest) && book(&c.host, id) == Some(2) {
+                caught = Some(t);
+            }
+            if hurt.is_none() && case(&mut c.host, id).condition < 1.0 {
+                hurt = Some(t);
+            }
+        }
+        let since = |x: Option<f64>| x.zip(seen).map_or("-".into(), |(x, s): (f64, f64)| format!("{:.2} s", x - s));
+        let ends = [case(&mut c.host, id).condition, case(&mut c.guest, id).condition];
+        println!("CATCH reaction {reaction:.1} s: F after {}, in the hands after {}, first damage after {}, condition host and guest {ends:.3?}", since(pressed), since(caught), since(hurt));
+        assert_eq!(ends[0], ends[1]);
+        assert!(!shown(&c.guest, "Too far away"), "the host refused a catch the guest saw");
+        saved.push(caught.is_some() && ends[0] == 1.0);
+        if holds(&c.guest) {
+            set_down(&mut c.guest);
+            c.until(10.0, "let go", |c| book(&c.host, id).is_none());
+        }
+    }
+    println!("CATCH saved by reaction time: {saved:?}");
+    assert!(saved[0] && saved[1], "an attentive crewmate can save it: {saved:?}");
+}

@@ -310,9 +310,14 @@ impl ScShip {
         shaped.linear *= self.power;
         if self.lift_first {
             let up = f.inv * f.up;
-            let lift = asked.dot(up);
+            let mut lift = asked.dot(up);
+            // A fresh press of "up" waits for its spool. The weak lift never wins back what falls
+            // meanwhile, so on batteries the hold carries on unless the pilot pushes down.
+            if self.power < 1.0 && stick.dot(up) > -0.5 {
+                lift = lift.max(lin.hold.dot(up));
+            }
             if lift > 0.0 {
-                shaped.linear += up * (lift.min(thrust_box.support(up) * self.power) - lift * self.power).max(0.0);
+                shaped.linear += up * (lift.min(thrust_box.support(up) * self.power) - asked.dot(up) * self.power).max(0.0);
             }
         }
 

@@ -300,3 +300,36 @@ fn with_full_power_the_lift_rule_changes_no_bit() {
     b.set_lift_first(true);
     assert_eq!(fold(&mut a, &env, Some(1.0)), fold(&mut b, &env, Some(1.0)));
 }
+
+/// Seconds until the ship is 80 m lower on sagging batteries, with `before` held for a second on
+/// full power and `held` from the moment the mains fail.
+fn air_time(speed: f64, before: DVec3, held: DVec3) -> f64 {
+    let env = Air::default();
+    let (mut s, mut b) = (ship(), body_at(DVec3::ZERO));
+    s.set_lift_first(true);
+    let level = DVec3::new(0.0, 0.0, -speed);
+    let input = |thrust| FlightInput { thrust, piloted: true, ..FlightInput::default() };
+    for _ in 0..(1.0 / DT) as usize {
+        b.lin_vel = level;
+        tick(&mut s, &mut b, &input(before), &env);
+    }
+    (b.pos, b.lin_vel) = (DVec3::ZERO, level);
+    let mut t = 0.0;
+    while b.pos.y > -80.0 && t < 60.0 {
+        s.set_power(0.30 - 0.08 * (t / 26.0f64).min(1.0));
+        tick(&mut s, &mut b, &input(held), &env);
+        t += DT;
+    }
+    t
+}
+
+#[test]
+fn on_batteries_holding_up_is_never_worse_than_hands_off() {
+    for speed in [0.0, 15.0, 30.0, 60.0, 90.0, 120.0] {
+        for before in [DVec3::ZERO, DVec3::NEG_Y, DVec3::NEG_Z] {
+            let (off, up) = (air_time(speed, before, DVec3::ZERO), air_time(speed, before, DVec3::Y));
+            println!("AIR {speed} m/s, {before} before: hands off {off:.1} s, up {up:.1} s");
+            assert!(up > off - 0.1, "{speed} m/s, {before} before: up {up:.1} s, hands off {off:.1} s");
+        }
+    }
+}

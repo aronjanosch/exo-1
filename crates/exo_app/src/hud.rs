@@ -416,7 +416,12 @@ pub fn update_readout(
     if pl.seated {
         new.texts[0].push_str(&format!("  {}", ship.model.name));
     }
-    new.toast = toaster.step(&new.badges, time.delta_secs_f64(), tuning.hud.toast_time);
+    // Notices are the pilot's. On foot there are no badges, which is no switch going off: start afresh.
+    if pl.seated {
+        new.toast = toaster.step(&new.badges, time.delta_secs_f64(), tuning.hud.toast_time);
+    } else {
+        *toaster = Toaster::default();
+    }
     // In the small cabin everyone sees the flight instruments; in a walkable ship (one with a
     // `CabinShape`) only the seat does: on foot the ship itself orients the crew.
     if pl.seated || pl.ship.is_some() && !walkable {

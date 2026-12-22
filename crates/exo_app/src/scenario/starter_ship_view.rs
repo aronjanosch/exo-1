@@ -541,6 +541,26 @@ pub(super) fn helm_power_steps(s: &mut Vec<Step>, out_dir: &std::path::Path, win
     s.push(wait(1.0));
 }
 
+/// #399, #395: the junction box's damage on the ship model, set directly: thin smoke, a fire, the engine
+/// group switched off. Pictures only.
+pub(super) fn model_smoke_steps(s: &mut Vec<Step>, out_dir: &std::path::Path, windowed: bool) {
+    use crate::starter_ship::model_smoke::BoxSeen;
+    let dir = out_dir.to_path_buf();
+    s.push(settle());
+    s.extend(sit_at_helm());
+    s.push(switch("K: landing mode on", KeyCode::KeyK, false));
+    s.push(hold_until("lift off (Space)", &[KeyCode::Space], 20.0, |w| above_ground(w) > 30.0));
+    for (passes, heat, burning, tag) in [(0.6, 0.0, false, "damaged"), (0.6, 0.6, false, "smoking"), (0.4, 1.0, true, "burning"), (0.0, 0.7, false, "switched-off")] {
+        s.push(Box::new(move |w, _| {
+            w.insert_resource(BoxSeen { passes, heat, burning });
+            true
+        }));
+        s.push(wait(2.5));
+        s.push(shot_step(dir.clone(), windowed, tag));
+        s.push(wait(0.8));
+    }
+}
+
 /// #399: a gentle landing leaves the terrain table alone, a hard one jams a corner, and F at the frame frees
 /// it. The landings are told, not flown.
 pub(super) fn table_jam_steps(s: &mut Vec<Step>, out_dir: &std::path::Path, windowed: bool) {

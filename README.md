@@ -132,6 +132,7 @@ Scenarios (`--scenario=<name>`), reports and screenshots go to `--out=<dir>` (de
 | `starter_ship_verify`, `starter_ship_cycles`, `starter_ship_routes`, `starter_ship_tour` | Verification for #372: blocked doors and ramp, repeated take-offs and landings, timed walking routes against the #266 study, a walk-through with screenshots in a window. |
 | `starter_ship_access` | #375: the interactive path without the scenario licence grant: from the spawn over the ramp to the helm, sit and lift off, once with an empty profile and once with a returning trial save holding old jobs; no licence notice, no old job. |
 | `starter_ship_support`, `starter_ship_ramp_shots` | #376: the ramp's support decision (the landing feet carry the ship) on one approach: drop, low hover, descent, lift-off, keel on a rock, flips of the new and the old rule side by side; `_ramp_shots` takes window shots through ramp close and lift-off. |
+| `starter_ship_model_smoke` | #399: the junction box's damage on the ship model at the helm (stuttering engines, smoke, fire, group off); pictures only. |
 | `starter_ship_table_jam` | #399: a hard landing jams a corner of the terrain table, F at its frame frees it. |
 | `starter_ship_helm_power` | #399: a reactor STOP seen from the helm in the air: running, the pins down, on batteries, running again, and on batteries by night; pictures only. |
 | `starter_ship_table`, `starter_ship_table_night` | #399: one landing on the pad with the terrain table, switched (F12) against the old overlay and scope at 40, 10 and 3 m and on the ground. |

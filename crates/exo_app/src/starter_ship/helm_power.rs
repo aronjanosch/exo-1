@@ -3,6 +3,7 @@
 //! pins drop and climb back on battery power, and the ship model's engines go out. The cabin's own lamps are
 //! `machines_view.rs`.
 use super::machines::{Mains, ShipMachines};
+use super::model_smoke::BoxSeen;
 use super::terrain_table::{PartsRoot, PinField};
 use super::StarterShip;
 use bevy::prelude::*;
@@ -87,7 +88,7 @@ fn spawn_lamps(mut commands: Commands, trial: Res<StarterShip>, mut meshes: ResM
     paints.paints.push(Paint { material, base, glow, lit: Lit::Lamp });
 }
 
-fn follow(time: Res<Time>, machines: Option<Res<ShipMachines>>, mut power: ResMut<HelmPower>, mut interior: ResMut<crate::interior::Interior>) {
+fn follow(time: Res<Time>, machines: Option<Res<ShipMachines>>, seen: Res<BoxSeen>, mut power: ResMut<HelmPower>, mut interior: ResMut<crate::interior::Interior>) {
     let Some(machines) = machines else { return };
     let (dt, now, r) = (time.delta_secs(), time.elapsed_secs(), &machines.reactor);
     let first = power.stops.is_none();
@@ -106,7 +107,10 @@ fn follow(time: Res<Time>, machines: Option<Res<ShipMachines>>, mut power: ResMu
     };
     let k = if first { 1.0 } else { 1.0 - (-dt / 0.04).exp() };
     power.mains += (mains - power.mains) * k;
-    power.engines += (r.glow as f32 - power.engines) * k;
+    // A damaged box lets the engines stutter: the less gets through, the longer they are out.
+    let wave = ((now * 11.0).sin() + (now * 4.7).sin() + (now * 2.3).sin()) / 3.0;
+    let engines = if seen.passes >= 0.99 { r.glow as f32 } else if seen.passes > 0.0 && wave < 1.2 * seen.passes - 0.4 { r.glow as f32 } else { 0.0 };
+    power.engines += (engines - power.engines) * k;
     power.drop = 1.0 - ((power.since_stop - DEAD_S) / CLIMB_S).clamp(0.0, 1.0);
     interior.lamps = CABIN_ON_BATTERIES + (1.0 - CABIN_ON_BATTERIES) * power.mains;
 }

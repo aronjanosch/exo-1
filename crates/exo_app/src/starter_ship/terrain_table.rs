@@ -84,7 +84,7 @@ pub fn plugin(app: &mut App) {
 }
 
 pub fn window_plugin(app: &mut App) {
-    app.init_resource::<crate::hud::SeatOverlayOff>();
+    app.init_resource::<crate::hud::SeatOverlayOff>().init_resource::<ModelPose>();
     app.add_systems(PostStartup, spawn_parts);
     app.add_systems(Update, (bind_parts, draw_pins, draw_parts, hide_overlay).chain().in_set(crate::phases::Frame::World));
 }
@@ -235,7 +235,11 @@ pub(super) struct PartsRoot {
 
 /// Root of everything here, in seat space.
 #[derive(Component)]
-struct Instruments;
+pub(super) struct Instruments;
+
+/// Where the ship model hangs now, in seat space.
+#[derive(Resource, Default)]
+pub(super) struct ModelPose(pub Transform);
 
 #[derive(Component)]
 pub(super) struct PinField {
@@ -328,7 +332,7 @@ fn pin_mesh() -> Mesh {
 const PIN_LEVEL: f32 = 0.06;
 const PIN_LOW: f32 = 0.008;
 
-fn spawn_parts(mut commands: Commands, trial: Res<StarterShip>, assets: Res<AssetServer>, mut meshes: ResMut<Assets<Mesh>>, mut mats: ResMut<Assets<StandardMaterial>>, mut images: ResMut<Assets<Image>>) {
+pub(super) fn spawn_parts(mut commands: Commands, trial: Res<StarterShip>, assets: Res<AssetServer>, mut meshes: ResMut<Assets<Mesh>>, mut mats: ResMut<Assets<StandardMaterial>>, mut images: ResMut<Assets<Image>>) {
     let Some(ship) = trial.ship else { return };
     let seat = trial.geo.anchor("seat").at.as_vec3();
     let [colour, light] = palette().map(|i| images.add(i));
@@ -451,7 +455,7 @@ struct Hands {
 }
 
 #[allow(clippy::type_complexity)]
-fn draw_parts(
+pub(super) fn draw_parts(
     time: Res<Time>,
     trial: Res<StarterShip>,
     (old, tuning, power): (Res<OldLook>, Res<Tuning>, Res<HelmPower>),
@@ -460,6 +464,7 @@ fn draw_parts(
     mut roots: Query<&mut Visibility, With<Instruments>>,
     mut parts: Query<(&Part, &mut Transform, &mut Visibility), Without<Instruments>>,
     mut hands: Local<Hands>,
+    mut hangs: ResMut<ModelPose>,
 ) {
     let Some((t, view)) = trial.ship.and_then(|e| ships.get(e).ok()) else { return };
     let Ok(field) = fields.single() else { return };
@@ -473,6 +478,7 @@ fn draw_parts(
     let tab = table_pose();
     let hung = tab * Transform::from_xyz(0.0, y, 0.0);
     let model = hung * Transform::from_rotation(q.as_quat());
+    hangs.0 = model;
     let dial = dial_pose(eye);
     let descent = t.readout.as_ref().map_or(0.0, |r| r.descent);
     let dt = time.delta_secs();

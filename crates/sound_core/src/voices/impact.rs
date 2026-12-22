@@ -1,10 +1,14 @@
-//! A crate into a bulkhead: thump, hollow crate body, the ship ringing, loose contents, and for
-//! hard hits a crack, debris and a boom.
+//! A crate meeting the deck without an accident, above all set down from the hands: a soft, short,
+//! dull thud that stays under the engines. Accidents are the slam's (`slam.rs`).
 use crate::Hear;
 use crate::dsp::{Stereo, Band, Bank, Lp, Rng, Strike, decay, samples, sane, soft_limit};
 use crate::hear::{Carry, Path};
 
-const LEVEL: f32 = 0.33;
+const LEVEL: f32 = 0.0125;
+/// The speed of a normal set-down (m/s): the thud is at its loudest from here on.
+const FULL_MPS: f32 = 4.6;
+/// How far toward a hard hit the timbre goes: never, so no crack and no splinters.
+const SOFT: f32 = 0.08;
 
 pub struct Impact {
     rng: Rng,
@@ -45,20 +49,20 @@ impl Impact {
         }
         let mass = sane(mass_kg, 1.0, 2000.0);
         let mut rng = Rng::new(seed);
-        let hard = (speed - 0.3) / 11.7;
+        let hard = SOFT * (speed / FULL_MPS).min(1.0);
         let heft = ((mass / 15.0).ln() / 16.0f32.ln()).clamp(0.0, 1.0);
-        // Louder and lower with mass, lower with force.
+        // Lower with mass.
         let f = 215.0 * (15.0 / mass).powf(0.32) * (1.0 - 0.12 * hard) * rng.range(0.95, 1.05);
-        let long = 1.0 + 1.6 * hard;
+        let long = 1.0;
         Some(Impact {
-            // The gentle one: it stays small, also in the hold.
-            path: Path::new(hear, Carry::Slam).with_wet(0.45),
+            // Little of the room: the echo would make it big.
+            path: Path::new(hear, Carry::Slam).with_wet(0.2),
             n: 0,
-            len: samples(1.0 + 1.5 * hard),
-            amp: (0.18 + 1.7 * hard).min(1.0) * (0.9 + 0.1 * heft),
+            len: samples(0.4),
+            amp: (speed / FULL_MPS).clamp(0.1, 1.0).powf(1.2) * (0.9 + 0.1 * heft),
             hard,
             // A harder hit is a shorter, brighter contact.
-            strike: Strike::new(0.0, 0.007 - 0.005 * hard, 1.0),
+            strike: Strike::new(0.0, 0.009, 1.0),
             thump: Bank::struck([(f * 0.43, 0.07 * long, 0.4), (f * 0.67, 0.05 * long, 0.25)]),
             hollow: Bank::struck([(f, 0.075 * long, 0.9), (f * 1.58, 0.055 * long, 0.85), (f * 2.37, 0.04 * long, 0.7), (f * 3.41, 0.03, 0.55)]),
             ring: Bank::struck([(61.0, 0.16 * long, 0.2), (173.0, 0.24 * long, 0.2), (419.0, 0.2 * long, 0.22), (1087.0, 0.07 * long, 0.1)]),
@@ -66,7 +70,7 @@ impl Impact {
             // Heavily damped and tuned anew for each hit, or the slams would play a chord.
             plate: Bank::driven([(f * 1.25, 0.012, 0.7), (233.0, 0.01, 0.7), (347.0, 0.008, 0.7), (486.0, 0.007, 0.6), (655.0, 0.006, 0.5), (905.0, 0.005, 0.4)].map(|(f, tau, gain)| (f * rng.range(0.85, 1.18), tau, gain))),
             plate_env: 1.0,
-            plate_decay: decay(0.19 + 0.17 * hard),
+            plate_decay: decay(0.05),
             rattle: Strike::default(),
             rattle_in: samples(rng.range(0.02, 0.05)),
             rattle_until: samples(0.12 + 0.38 * hard),

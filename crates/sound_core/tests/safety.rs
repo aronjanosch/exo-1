@@ -436,3 +436,40 @@ fn switching_takes_leaves_a_sounding_shot_alone_and_changes_the_next() {
     let mut s = ShipSound::new(1);
     assert!(!s.set_take(Part::Ramp, Take::B) && s.take(Part::Ramp) == Take::A, "there is no ramp take B yet");
 }
+
+/// Peak and loudest 100 ms (RMS) of the left ear.
+fn loudness(x: &[f32]) -> (f32, f32) {
+    let left: Vec<f32> = x.iter().step_by(2).copied().collect();
+    let loud = left.windows(RATE / 10).step_by(RATE / 40).map(|w| (w.iter().map(|v| v * v).sum::<f32>() / w.len() as f32).sqrt()).fold(0.0, f32::max);
+    (left.iter().fold(0.0, |m, v| m.max(v.abs())), loud)
+}
+
+/// Putting a case down is the most frequent and most careful thing a player does.
+#[test]
+fn a_set_down_stays_far_below_a_slam_and_below_the_engines() {
+    let hear = Hear::new(2.0, Barrier::Clear).in_room(Room::Hold);
+    let hit = |speed_mps: f32| {
+        // Mean over seeds: every hit is drawn anew.
+        let (mut peak, mut loud) = (0.0, 0.0);
+        for seed in 0..6 {
+            let mut s = ShipSound::new(seed);
+            s.event(Event::Impact { speed_mps, mass_kg: 60.0, hear });
+            let (p, l) = loudness(&render(&mut s, RATE));
+            (peak, loud) = (peak + p / 6.0, loud + l / 6.0);
+        }
+        (peak, loud)
+    };
+    let mut s = ShipSound::new(1);
+    s.set_state(&ShipState { volume: 1.0, engines: Engines { on: true, effort: 0.2, jets: 0.05, hear }, ..Default::default() });
+    render(&mut s, 3 * RATE);
+    let cruise = loudness(&render(&mut s, 4 * RATE));
+    let db = |x: f32| 20.0 * x.log10();
+    println!("2 m in the hold, peak / loudest 100 ms in dBFS\nengines cruise: {:.1} / {:.1}", db(cruise.0), db(cruise.1));
+    for speed in [4.4, 4.6, 6.0, 10.0, 20.0] {
+        let (p, l) = hit(speed);
+        println!("hit {speed} m/s: {:.1} / {:.1}", db(p), db(l));
+    }
+    let (set_down, slam) = (hit(4.6), hit(6.0));
+    assert!(db(set_down.1) < db(slam.1) - 18.0 && db(set_down.0) < db(slam.0) - 14.0, "{set_down:?} {slam:?}");
+    assert!(db(set_down.1) < db(cruise.1) - 3.0, "{set_down:?} {cruise:?}");
+}

@@ -22,6 +22,27 @@ pub fn plugin(app: &mut App) {
     app.add_systems(FixedUpdate, net_pre.run_if(resource_exists::<Net>).after(crate::scenario::run_script).in_set(crate::phases::Fx::Input));
     app.add_systems(FixedLast, net_post.run_if(resource_exists::<Net>));
     app.add_systems(FixedLast, net_channels.run_if(resource_exists::<Net>).after(net_post));
+    app.add_systems(PostUpdate, draw_aboard.run_if(resource_exists::<Net>).before(crate::origin::sync_world_pose));
+}
+
+/// A remote walker in a cabin, ship-local. Its world pose follows the ship as it is drawn.
+#[derive(Component)]
+pub(crate) struct Aboard {
+    ship: Entity,
+    pos: DVec3,
+    rot: DQuat,
+}
+
+/// The ship is drawn between its last two ticks, after the physics step; `net_pre` placed the
+/// walker before it, which at flying speed is most of a metre off the deck.
+fn draw_aboard(fixed: Res<Time<Fixed>>, ships: Query<(&Position, &Rotation, Option<&BodyInterp>)>, mut walkers: Query<(&Aboard, &mut WorldPose)>) {
+    let f = fixed.overstep_fraction_f64();
+    for (a, mut wp) in &mut walkers {
+        let Ok((p, r, interp)) = ships.get(a.ship) else { continue };
+        let (pos, rot) = interp.map(|i| i.at(f)).unwrap_or((p.0, r.0));
+        wp.pos = pos + rot * a.pos;
+        wp.rot = rot * a.rot;
+    }
 }
 
 /// The hull of this session's ship, set by a trial with its own ship; without it the Kackfass-1.
@@ -168,6 +189,8 @@ pub struct CabinPose {
     pub seq: u32,
     /// Seconds since that snapshot arrived.
     pub age_s: f64,
+    /// The shared time the sender stamped on it.
+    pub t: f64,
 }
 
 #[derive(Component)]
@@ -468,7 +491,14 @@ impl Net {
         if s.owner != slot || s.frame != FrameKind::Ship || s.frame_id != self.cfg.slot {
             return None;
         }
-        Some(CabinPose { pos: s.wp, seq: s.seq, age_s: self.now() - self.seen.get(&slot).copied()? })
+        Some(CabinPose { pos: s.wp, seq: s.seq, age_s: self.now() - self.seen.get(&slot).copied()?, t: s.t })
+    }
+
+    /// The ship pose (world) in `owner`'s latest snapshot, not interpolated. A guest without a
+    /// ship of its own sends back the one it is aboard.
+    pub fn last_ship_pose(&self, owner: u32) -> Option<(DVec3, DQuat)> {
+        let s = self.hist.get(&owner)?.history.back()?;
+        Some((self.centres[0] + s.p, s.q))
     }
 
     /// Client: tells the host this peer leaves, so its slot is freed at once instead of after the
@@ -642,7 +672,7 @@ pub fn net_pre(
     mut net: ResMut<Net>,
     mut origin: ResMut<RenderOrigin>,
     mut players: Query<&mut Player>,
-    own: Query<(&Position, &Rotation), (With<Ship>, Without<RemoteShip>)>,
+    own: Query<(Entity, &Position, &Rotation), (With<Ship>, Without<RemoteShip>)>,
     mut proxies: Query<(&mut Position, &mut Rotation, &mut LinearVelocity, &mut AngularVelocity, &mut RemoteShip), With<RemoteShip>>,
     mut walkers: Query<&mut WorldPose, With<RemoteWalker>>,
     hull: Option<Res<SessionHull>>,
@@ -656,7 +686,7 @@ pub fn net_pre(
     // render origin follows it.
     if net.cfg.headless {
         let adopted = net.adopted.iter().filter_map(|o| net.proxies.get(o)).find_map(|e| proxies.get(*e).ok().map(|(p, ..)| p.0));
-        if let Some(p) = own.single().ok().map(|(p, _)| p.0).or(adopted) {
+        if let Some(p) = own.single().ok().map(|(_, p, _)| p.0).or(adopted) {
             origin.view = p;
         }
     }
@@ -749,32 +779,38 @@ pub fn net_pre(
     }
     for (&owner, sample) in &samples {
         let s = &sample.s;
-        let (pos, rot) = match s.frame {
-            FrameKind::Planet => (net.centres[0] + s.wp, s.wq),
+        let (pos, rot, aboard) = match s.frame {
+            FrameKind::Planet => (net.centres[0] + s.wp, s.wq, None),
             FrameKind::Ship => {
                 let parent = if s.frame_id == net.cfg.slot {
-                    own.single().ok().map(|(p, r)| (p.0, r.0))
+                    own.single().ok().map(|(e, p, r)| (e, p.0, r.0))
                 } else {
-                    samples.get(&s.frame_id).map(|x| (net.centres[0] + x.s.p, x.s.q))
+                    samples.get(&s.frame_id).zip(net.proxies.get(&s.frame_id)).map(|(x, e)| (*e, net.centres[0] + x.s.p, x.s.q))
                 };
                 match parent {
-                    Some((pp, pr)) => (pp + pr * s.wp, pr * s.wq),
+                    Some((ship, pp, pr)) => (pp + pr * s.wp, pr * s.wq, Some(Aboard { ship, pos: s.wp, rot: s.wq })),
                     None => continue,
                 }
             }
         };
-        match net.walkers.get(&owner).copied() {
+        let e = match net.walkers.get(&owner).copied() {
             Some(e) => {
                 if let Ok(mut wp) = walkers.get_mut(e) {
                     wp.pos = pos;
                     wp.rot = rot;
                 }
+                e
             }
             None => {
                 let e = commands.spawn((RemoteWalker { owner }, WorldPose { pos, rot }, Transform::default(), Visibility::default())).id();
                 net.walkers.insert(owner, e);
+                e
             }
-        }
+        };
+        match aboard {
+            Some(a) => commands.entity(e).insert(a),
+            None => commands.entity(e).remove::<Aboard>(),
+        };
     }
 }
 

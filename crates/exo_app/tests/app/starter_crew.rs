@@ -4,6 +4,7 @@ use avian3d::prelude::*;
 use bevy::math::DVec3;
 use bevy::prelude::*;
 use exo_app::crate_net::{CrateId, CrateNet};
+use exo_app::health::HealthState;
 use exo_app::items::Items;
 use exo_app::menu::{start_session_with, Session};
 use exo_app::net_live::{Net, RemoteWalker, SessionHull};
@@ -228,4 +229,22 @@ fn a_rejoin_on_the_same_slot_leaves_before_it_joins() {
     assert!(!c.host.world().resource::<Items>().refilling.contains(&2), "and its refill stopped");
     c.until(10.0, "the new guest has both cases", |c| c.guest.world_mut().query::<&CrateId>().iter(c.guest.world()).count() == 2);
     drop(old);
+}
+
+/// The guest's cabin in space: no vacuum for a crewmate aboard (the host is skipped there too).
+#[test]
+fn a_guest_aboard_in_space_keeps_their_health() {
+    let (mut h, port) = host(27000);
+    fly_host(&mut h, 9000.0, DVec3::ZERO);
+    let mut c = crew(h, port);
+    let ship = trial_ship(&c.guest);
+    c.until(30.0, "the guest is put aboard", |c| player(&mut c.guest, |p| p.ship) == Some(ship) && walker_of(&mut c.host, 2).is_some());
+    // 30 s of game time: decompression used to kill in about 12.
+    for _ in 0..1800 {
+        c.host.update();
+        c.guest.update();
+    }
+    let body = &c.host.world().resource::<HealthState>().bodies[&2];
+    assert!(body.respawn_in.is_none() && body.health.strength("decompression") == 0.0 && body.health.vitality() > 99.0, "{:?}", body.health);
+    assert_eq!(player(&mut c.guest, |p| p.ship), Some(ship));
 }

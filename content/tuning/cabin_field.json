@@ -1,0 +1,6 @@
+{
+  "_comment": "Cabin field (grab_core::cabin_field::CabinField, #392). TODO(initiator): every value is a starting point for play. Every field required. sideways and vertical: what a loose case feels (m/s², ship motion at its place, no gravity) is cut to min(cap, slope x (felt - threshold)). Deck friction (grab.json) holds up to about 7.8 m/s², so a case only slides when what gets through beats that. sideways: a wide turn feels about 7 and must stay, full thrust is 38 and the cap leaves it about 2 m/s² of net push. A fast roll feels about 12, so slope 1.5 lets it beat the friction. vertical: take-off and its stop feel 44 and stay quiet; the cap is below gravity, so the field alone never lifts a case. jolt: once per touchdown, loose cases get gain x (sink - free_sink) m/s upward, at most max_speed; rearm_s: time clear of the ground (s) before the next one.",
+  "sideways": { "threshold": 5.0, "slope": 1.5, "cap": 10.0 },
+  "vertical": { "threshold": 45.0, "slope": 1.0, "cap": 8.0 },
+  "jolt": { "free_sink": 1.5, "gain": 0.35, "max_speed": 3.5, "rearm_s": 0.5 }
+}

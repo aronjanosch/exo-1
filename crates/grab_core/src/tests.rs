@@ -738,3 +738,159 @@ mod rails_tests {
         assert!(RailBay::new(vec![s("a", 0.0), s("b", 1.0)]).is_ok());
     }
 }
+
+// ---------- cabin field ----------
+
+mod cabin {
+    use super::*;
+    use crate::cabin_field::{felt, CabinField, Touchdown};
+
+    const FIELD: &str = include_str!("../../../content/tuning/cabin_field.json");
+    const DT: f64 = 1.0 / 60.0;
+
+    fn field() -> CabinField {
+        CabinField::from_json(FIELD).unwrap()
+    }
+
+    fn step(b: &mut CrateBody, room: &Room, accel: DVec3) {
+        b.step(&cfg(), &walker_core::Frame::IDENTITY, DVec3::Y, G, accel, 0.0, room, DT);
+    }
+
+    /// Settled and asleep on the floor of `room`.
+    fn resting(room: &Room) -> CrateBody {
+        let mut b = small_body();
+        b.pos.y = b.half.y + 0.006;
+        for _ in 0..120 {
+            step(&mut b, room, DVec3::ZERO);
+        }
+        assert!(b.asleep);
+        b
+    }
+
+    #[test]
+    fn felt_is_the_push_of_the_ship_at_the_place() {
+        let near = |a: DVec3, b: DVec3| assert!((a - b).length() < 1e-9, "{a} {b}");
+        let (x, y, z) = (DVec3::X, DVec3::Y, DVec3::Z);
+        near(felt(x * 3.0, DVec3::ZERO, DVec3::ZERO, z * 5.0), -x * 3.0);
+        // Spin throws outward, growing with the distance.
+        near(felt(DVec3::ZERO, y * 2.0, DVec3::ZERO, x * 3.0), x * 12.0);
+        // Spinning up about y moves a point at +x towards -z: it is pushed to +z.
+        near(felt(DVec3::ZERO, DVec3::ZERO, y * 2.0, x * 3.0), z * 6.0);
+        near(felt(x, y * 2.0, y * 2.0, x * 3.0), -x + x * 12.0 + z * 6.0);
+        near(felt(x, y * 2.0, z * 7.0, DVec3::ZERO), -x);
+    }
+
+    #[test]
+    fn field_holds_below_the_threshold_and_is_capped() {
+        let f = field();
+        let under = DVec3::new(f.sideways.threshold * 0.7, f.vertical.threshold, f.sideways.threshold * 0.7);
+        assert_eq!(f.through(under), DVec3::ZERO);
+        let out = f.through(DVec3::new(3e4, -1e6, -4e4));
+        assert!((DVec3::new(out.x, 0.0, out.z).length() - f.sideways.cap).abs() < 1e-9, "{out}");
+        assert!((out.x / out.z + 0.75).abs() < 1e-9, "direction kept: {out}");
+        assert_eq!(out.y, -f.vertical.cap);
+        for bad in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+            let v = DVec3::new(bad, 1.0, 1.0);
+            assert_eq!(f.through(v), DVec3::ZERO);
+            assert_eq!(felt(v, DVec3::ZERO, DVec3::ZERO, DVec3::X), DVec3::ZERO);
+            assert_eq!(felt(DVec3::X, v, DVec3::ZERO, DVec3::X), DVec3::ZERO);
+            assert_eq!(f.jolt_speed(bad), 0.0);
+        }
+    }
+
+    #[test]
+    fn one_bounded_jolt_per_touchdown() {
+        let f = field();
+        let fly = |t: &mut Touchdown, secs: f64, sink: f64| {
+            for _ in 0..(secs / DT) as usize {
+                assert_eq!(t.step(&f, false, sink, DT), 0.0);
+            }
+        };
+        let mut t = Touchdown::default();
+        // Starts on the ground: no landing.
+        assert_eq!(t.step(&f, true, 20.0, DT), 0.0);
+        fly(&mut t, 2.0, 100.0);
+        // The hit slowed the ship before the contact flag came.
+        assert_eq!(t.step(&f, false, 100.0, DT), 0.0);
+        assert_eq!(t.step(&f, true, 0.0, DT), f.jolt.max_speed);
+        // Flicker on the feet.
+        for i in 0..600 {
+            assert_eq!(t.step(&f, i % 7 != 0, 50.0, DT), 0.0, "tick {i}");
+        }
+        fly(&mut t, 2.0, 0.3);
+        assert_eq!(t.step(&f, true, 0.3, DT), 0.0, "soft landing");
+        fly(&mut t, 2.0, f.jolt.free_sink + 1.0);
+        assert!((t.step(&f, true, 0.0, DT) - f.jolt.gain).abs() < 1e-9);
+    }
+
+    #[test]
+    fn a_resting_case_gains_nothing_from_contact_noise() {
+        let room = Room { walls: None };
+        let mut b = resting(&room);
+        let start = b.pos;
+        for i in 0..1800 {
+            // A grounded dynamic ship: its velocity jitters, so differences reach tens of m/s².
+            let s = if i % 2 == 0 { 1.0 } else { -1.0 };
+            let noise = DVec3::new(7.0 * s, 40.0 * s, -6.0 * s);
+            step(&mut b, &room, field().through(noise));
+            assert!(b.vel == DVec3::ZERO && b.pos == start, "tick {i}: {} {}", b.pos, b.vel);
+        }
+    }
+
+    #[test]
+    fn a_case_stays_in_a_closed_box_under_the_strongest_field() {
+        let room = Room { walls: Some((1.95, 4.0)) };
+        let mut b = resting(&room);
+        let f = field();
+        for i in 0..1800 {
+            let s = if (i / 45) % 2 == 0 { 1.0 } else { -1.0 };
+            if i % 120 == 0 {
+                b.vel += DVec3::Y * f.jolt.max_speed;
+                b.wake();
+            }
+            step(&mut b, &room, f.through(DVec3::new(1e4 * s, 1e4 * s, -1e4 * s)));
+            assert!(b.pos.is_finite() && b.vel.is_finite() && b.vel.length() < 20.0, "tick {i}: {} {}", b.pos, b.vel);
+            let r = b.rot();
+            for (n, off) in room.planes() {
+                assert!(b.pos.dot(n) - support(b.half, r, n) - off > -1e-6, "outside at tick {i}");
+            }
+            assert!(b.pos.y < 3.0, "tick {i}: {}", b.pos);
+        }
+    }
+
+    #[test]
+    fn a_jolt_lifts_a_resting_case_and_it_lands_once() {
+        let room = Room { walls: None };
+        let mut b = resting(&room);
+        let start = b.pos.y;
+        b.vel += DVec3::Y * 3.5;
+        b.wake();
+        let (mut top, mut hits) = (start, Vec::new());
+        for _ in 0..180 {
+            step(&mut b, &room, DVec3::ZERO);
+            top = top.max(b.pos.y);
+            if b.impact > 0.0 {
+                hits.push(b.impact);
+            }
+        }
+        assert!(top - start > 0.4, "hopped {}", top - start);
+        assert!(hits.len() == 1 && (hits[0] - 3.5).abs() < 0.25, "{hits:?}");
+    }
+
+    #[test]
+    fn sliding_on_the_deck_and_pressing_on_a_wall_are_not_impacts() {
+        let room = Room { walls: Some((1.95, 4.0)) };
+        let mut b = resting(&room);
+        let push = DVec3::new(10.0, 0.0, 0.0);
+        let mut hits = Vec::new();
+        for i in 0..240 {
+            step(&mut b, &room, push);
+            if b.impact > 0.0 {
+                hits.push((i, b.impact, b.pos.x));
+            }
+        }
+        // One real hit, at the wall.
+        assert_eq!(hits.len(), 1, "{hits:?}");
+        assert!(hits[0].1 > 1.5 && hits[0].2 > 1.5, "{hits:?}");
+    }
+}

@@ -63,20 +63,26 @@ impl CaseMotion {
 
 /// How long after the crew is told of a set-down the case's contacts belong to it (s).
 const SETDOWN_S: f64 = 1.5;
+/// With no contact heard this long after (s), the set-down sounds by itself: a case put down from
+/// floor height touches nothing. A fall from the hands is over well before.
+const UNTOUCHED_S: f64 = 0.8;
 /// A second touch in that time slower than this is the case settling (m/s).
 const SETTLE_MPS: f64 = 2.0;
+/// The set-down has sounded without a contact: one this slow is that same landing, late (m/s).
+const LATE_MPS: f64 = 5.5;
 
-/// A case the crew has been told is being put down.
+/// A case the crew has been told is being put down. It sounds exactly once.
 pub struct PutDown {
     tick: u64,
-    sounded: bool,
+    /// Once sounded: a contact slower than this is silent (m/s).
+    silent_below: Option<f64>,
 }
 
 /// What a contact of such a case is.
 #[derive(Debug, PartialEq)]
 pub enum Contact {
     SetDown,
-    /// A small second touch of a set-down: nothing to hear.
+    /// The case settling after it has sounded: nothing to hear.
     Settling,
     /// Anything else, as any other hit.
     Hit,
@@ -84,18 +90,34 @@ pub enum Contact {
 
 impl PutDown {
     pub fn new(tick: u64) -> PutDown {
-        PutDown { tick, sounded: false }
+        PutDown { tick, silent_below: None }
+    }
+
+    fn since(&self, tick: u64, dt: f64) -> f64 {
+        tick.saturating_sub(self.tick) as f64 * dt
     }
 
     pub fn contact(&mut self, tick: u64, dt: f64, speed: f64) -> Contact {
-        if tick.saturating_sub(self.tick) as f64 * dt > SETDOWN_S {
+        if self.since(tick, dt) > SETDOWN_S {
             return Contact::Hit;
         }
-        match std::mem::replace(&mut self.sounded, true) {
-            false => Contact::SetDown,
-            true if speed < SETTLE_MPS => Contact::Settling,
-            true => Contact::Hit,
+        match self.silent_below {
+            None => {
+                self.silent_below = Some(SETTLE_MPS);
+                Contact::SetDown
+            }
+            Some(below) if speed < below => Contact::Settling,
+            Some(_) => Contact::Hit,
         }
+    }
+
+    /// True once, if nothing has touched in time.
+    pub fn untouched(&mut self, tick: u64, dt: f64) -> bool {
+        let due = self.silent_below.is_none() && self.since(tick, dt) >= UNTOUCHED_S;
+        if due {
+            self.silent_below = Some(LATE_MPS);
+        }
+        due
     }
 }
 

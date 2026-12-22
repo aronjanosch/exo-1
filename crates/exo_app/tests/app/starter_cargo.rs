@@ -1123,10 +1123,8 @@ fn a_set_down_is_told_once_on_both_and_a_drop_is_none() {
         }
         println!("by guest {by_guest}, on purpose {on_purpose}: told host and guest {told:?}");
         assert_eq!(told, [on_purpose as usize; 2], "by guest {by_guest}");
-        // Not the host's own: here it holds the case on the floor, so putting it down touches nothing.
         let after = cued(&c);
-        let expected = if by_guest { told } else { [0, 0] };
-        assert_eq!([after[0] - before[0], after[1] - before[1]], expected, "by guest {by_guest}, on purpose {on_purpose}: {:#?}", c.guest.world().resource::<CueLog>().lines);
+        assert_eq!([after[0] - before[0], after[1] - before[1]], told, "by guest {by_guest}, on purpose {on_purpose}: {:#?}", c.guest.world().resource::<CueLog>().lines);
     }
 }
 

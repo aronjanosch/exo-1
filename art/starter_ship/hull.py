@@ -757,4 +757,5 @@ def main():
     print(f'done: {len(PROBLEMS)} PROBLEM lines')
 
 
-main()
+if __name__ == '__main__':      # coffee_machine.py imports the collider helpers
+    main()

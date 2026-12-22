@@ -51,6 +51,22 @@
    "draw": false
   },
   {
+   "name": "coffee_counter",
+   "centre": [
+    -5.835,
+    4.48,
+    -3.61
+   ],
+   "size": [
+    0.83,
+    0.76,
+    0.26
+   ],
+   "kind": "furniture",
+   "colour": "dark",
+   "draw": false
+  },
+  {
    "name": "coffee_machine",
    "centre": [
     -5.6,

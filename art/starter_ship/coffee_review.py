@@ -182,10 +182,12 @@ def main():
     tl = json.loads((CONTENT / 'coffee_machine.json').read_text())
     rest = {n: (o.location.copy(), o.matrix_basis.to_quaternion(), o.scale.copy()) for n, o in machine.items()}
     level('full')
-    stand = camera(Vector(H.g2b((-3.75, H.MAIN + 1.65, -4.25))), target=Vector(H.g2b((-5.8, H.MAIN + 1.3, -2.95))))
-    near = camera(Vector(H.g2b((-4.35, H.MAIN + 1.5, -3.55))), target=Vector(H.g2b((-5.4, H.MAIN + 1.08, -3.0))), vfov=55.0)
-    moments = (('0_rest', 0.0), ('1_button', 0.30), ('2_hopper', 1.66), ('3_needle', 3.38), ('4_drip', 3.55),
-               ('5_bang', 4.10), ('6_slam', 4.90), ('7_done', 6.0))
+    # Seated on the far (forward) mess bench, 5 m off, and standing 2 m off; both as the game sees it.
+    seats = {'bench': camera(Vector(H.g2b((-4.85, H.MAIN + 1.2, -8.2))), target=Vector(H.g2b((-5.6, H.MAIN + 1.25, -3.3)))),
+             'near': camera(Vector(H.g2b((-4.55, H.MAIN + 1.65, -5.05))), target=Vector(H.g2b((-5.6, H.MAIN + 1.2, -3.2))))}
+    near = camera(Vector(H.g2b((-4.45, H.MAIN + 1.5, -4.35))), target=Vector(H.g2b((-5.55, H.MAIN + 1.15, -3.2))), vfov=55.0)
+    moments = (('0_rest', 0.0), ('1_anticipate', 0.14), ('2_slam', 0.24), ('3_crouch', 0.55), ('4_shake', 1.90),
+               ('5_pour', 3.50), ('6_bang', 4.34), ('7_mug', 5.22), ('8_done', 5.80))
 
     def at(when):
         C.pose(machine, rest, tl, when)
@@ -195,19 +197,19 @@ def main():
             o.hide_render = when < tl['mug_shown_at']
         mug_root.matrix_world = machine['mug_drop'].matrix_world.copy()
 
-    for name, when in moments:
-        if wanted('brew_' + name):
-            at(when)
-            shoot(out / f'brew_{name}.png', stand, (640, 360))
-    for name, when in (('machine_close', 6.0), ('machine_close_bang', 4.10)):
+    for seat_name, cam in seats.items():
+        if wanted('brew_' + seat_name):
+            for name, when in moments:
+                at(when)
+                shoot(out / f'brew_{seat_name}_{name}.png', cam)
+            sheet(out, [f'{seat_name}_{n}' for n, _ in moments], f'brew_contact_{seat_name}.png')
+    for name, when in (('machine_close', 0.0), ('machine_close_bang', 4.34)):
         if wanted(name):
             at(when)
             shoot(out / f'{name}.png', near, (1280, 720))
-    if wanted('sheet'):
-        sheet(out, [n for n, _ in moments])
 
 
-def sheet(out, names, cols=2):
+def sheet(out, names, file, cols=3):
     """The brew moments in reading order, one picture."""
     import numpy as np
     tiles = []
@@ -222,7 +224,7 @@ def sheet(out, names, cols=2):
     full = np.concatenate(rows[::-1], axis=0)          # Blender images start at the bottom row
     img = bpy.data.images.new('sheet', full.shape[1], full.shape[0], alpha=True)
     img.pixels.foreach_set(full.ravel())
-    img.filepath_raw, img.file_format = str(out / 'brew_contact_sheet.png'), 'PNG'
+    img.filepath_raw, img.file_format = str(out / file), 'PNG'
     img.save()
     print('render', img.filepath_raw)
 

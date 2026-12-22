@@ -205,17 +205,25 @@ A second player reaches the mug from beside the chair on the port side.
 
 Ship body frame, mounted **exactly like `interior.glb`** (turn 90, offset (0, 4.10, 0)). The static
 machine and its collider stay in `interior.glb` / `interior_colliders.json`. Node origins are the pivots;
-in node axes +Z is out of the machine's face and +X toward the bow.
+in node axes +X points toward the bow, which is **out of the side face that looks into the mess** (ship
+z -3.45). Button, gauge, flap, spout, tray and brewed mug are all on that side, so the benches see them. Aim
+point for brewing: the button cap, ship (-5.55, 5.10, -3.60). Plunger, socket and tray (static parts in
+`interior.glb`) stick out up to 0.27 m from that side; the low box
+`coffee_counter` (`interior_colliders.json`) keeps walkers off them. `coffee_machine.py` checks the aim
+point from a spot at (-5.55, 4.10, -4.45).
 
 | Node | Pivot, motion |
 |---|---|
-| `button` | cap centre; goes in along -Z |
-| `hopper` | foot centre; shakes, squashes |
-| `hopper_lid` | child of `hopper`; hops |
-| `gauge_needle` | dial centre; turns about Z (negative = clockwise), rest points to empty |
-| `flap` | hinge line; turns about X (negative = open), rests 12 deg ajar and never closes (3 deg at least) |
-| `drip` | the spout tip; hidden at rest |
+| `button` | the plunger cap's underside; drops 18 cm into its socket, stays down while brewing, pops up |
+| `hopper` | foot centre; crouches, jumps, shakes 11 deg |
+| `hopper_lid` | child of `hopper`, hinged at its aft edge; clacks open about Z |
+| `beans` | in the hopper's mouth; hidden at rest, spat out of the lid |
+| `gauge_needle` | dial centre; turns about X (negative = clockwise), rest points to empty |
+| `flap` | hinge line; turns about Z (positive = open), rests 12 deg ajar and never closes (3 deg at least) |
+| `stream` | the spout tip; grows down by scale; hidden at rest |
+| `splash` | on the tray under the spout; hidden at rest |
 | `steam_1..3` | the flap's mouth; hidden at rest; material `starter_coffee_steam` |
+| `steam_4` | over the hopper's mouth; hidden at rest |
 | `mug_drop` | empty; where the brewed mug stands on the tray, a little crooked |
 
 `coffee_machine.json`: `duration` 6 s; `tracks.<node>.<translation|rotation|scale>` = keys `[t, x, y, z]`,

@@ -230,25 +230,27 @@ fn guest_rails(
         return;
     }
     let now = time.elapsed_secs_f64();
-    // The condition is the host's.
-    for (_, id, mut c, ..) in &mut crates {
-        if let Some(cond) = cn.conditions.get(&id.0)
-            && c.condition != *cond
-        {
-            c.condition = *cond;
-        }
-    }
-    // A hit is emitted when the picture gets there.
+    // A hit is emitted when the picture gets there, and the damage shows with it.
     let playout = net.connected().then(|| net.playout_time());
     cn.impacts.retain(|&(id, speed, frame, pos, t, condition)| {
         if !playout.is_some_and(|p| p >= t) {
             return playout.is_some();
         }
-        if let Some((case, _, c, ..)) = crates.iter().find(|(_, i, ..)| i.0 == id) {
+        if let Some((case, _, mut c, ..)) = crates.iter_mut().find(|(_, i, ..)| i.0 == id) {
+            c.condition = condition;
             hits.write(CaseImpact { case, id: Some(id), speed, mass: c.body.mass, frame, pos: DVec3::from_array(pos), condition });
         }
         false
     });
+    // The condition is the host's; its latest word already counts the hits still to come.
+    for (_, id, mut c, ..) in &mut crates {
+        if let Some(cond) = cn.conditions.get(&id.0)
+            && c.condition != *cond
+            && !cn.impacts.iter().any(|i| i.0 == id.0)
+        {
+            c.condition = *cond;
+        }
+    }
 
     let Some((ship_e, mut rails)) = ships.iter_mut().next() else {
         requests.clear();

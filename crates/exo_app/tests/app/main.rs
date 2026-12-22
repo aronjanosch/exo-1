@@ -73,6 +73,7 @@ mod scenario_slope_landing;
 mod scenario_space;
 mod scenario_starter_ship;
 mod scenario_starter_ship_crew;
+mod scenario_starter_ship_loose_cargo;
 mod scenario_swap;
 mod items_net;
 mod crate_net;
@@ -80,6 +81,7 @@ mod sniffer_net;
 mod crew_rig;
 mod starter_cargo;
 mod starter_crew;
+mod starter_sound;
 mod starter_order;
 mod session;
 

@@ -51,7 +51,8 @@ pub fn name_of(kind: CaseKind) -> &'static str {
 #[derive(Component, Debug)]
 pub struct Fragile(pub ImpactMeter);
 
-/// A standard case: never loses condition (the generic crate rule does not apply either).
+/// A standard case: loses condition by the generic crate rule and shows it (#392); its pay does
+/// not depend on it.
 #[derive(Component)]
 pub struct Sturdy;
 
@@ -119,11 +120,11 @@ pub struct FragileSample {
 }
 
 /// Condition lost to this step's impact. Fragile cases go by their meter (once per impact),
-/// standard cases never lose, other crates by the generic rule. A held case takes nothing: the
+/// everything else by the generic rule. A held case takes nothing: the
 /// hands absorb what the hold force pushes into the ground, a ramp edge or the hull; only a case
 /// that is loose (dropped, thrown, bumped out of the hands) can be hurt.
 #[allow(clippy::too_many_arguments)]
-pub fn apply_impact(e: Entity, c: &mut Crate, held: bool, fragile: Option<&mut Fragile>, sturdy: bool, cfg: &GrabConfig, dt: f64, t: f64, log: Option<&mut FragileLog>) {
+pub fn apply_impact(e: Entity, c: &mut Crate, held: bool, fragile: Option<&mut Fragile>, cfg: &GrabConfig, dt: f64, t: f64, log: Option<&mut FragileLog>) {
     if held {
         c.body.impact = 0.0;
     }
@@ -138,7 +139,6 @@ pub fn apply_impact(e: Entity, c: &mut Crate, held: bool, fragile: Option<&mut F
                 l.samples.push(FragileSample { e, t, speed, loss });
             }
         }
-        None if sturdy => {}
         None => c.condition = (c.condition - grab_core::impact_loss(cfg, speed)).max(0.0),
     }
 }
@@ -180,7 +180,7 @@ impl Impacts<'_> {
         }
         let case = fragile.is_some() || sturdy;
         let before = c.condition;
-        apply_impact(e, c, held, fragile, sturdy, cfg, dt, t, self.log.as_deref_mut());
+        apply_impact(e, c, held, fragile, cfg, dt, t, self.log.as_deref_mut());
         if case && (c.body.impact > 0.0 || c.condition < before) {
             self.hits.0.push((e, c.body.impact, before - c.condition));
         }

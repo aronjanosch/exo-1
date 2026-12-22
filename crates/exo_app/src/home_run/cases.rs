@@ -7,10 +7,8 @@ use crate::restraint::{CaseKind, CaseLook, Fragile, Sturdy};
 use bevy::math::DVec3;
 use bevy::prelude::*;
 use grab_core::fragility::ImpactMeter;
-use grab_core::{CrateTable, GrabConfig};
+use grab_core::{CaseState, CrateTable, GrabConfig};
 
-/// A case below this condition shows its damaged model.
-pub const DAMAGED_BELOW: f64 = 0.6;
 /// Crate size row both cases use (0.5 m, 15 kg).
 pub const CASE_SIZE: &str = "small";
 
@@ -28,37 +26,63 @@ pub fn spawn_case(commands: &mut Commands, table: &CrateTable, cfg: &GrabConfig,
 
 use bevy::world_serialization::WorldAssetRoot;
 
-/// Scene child of a case crate: which model it shows.
+/// Scene child of a case crate: which state of its model it shows.
 #[derive(Component)]
 pub struct CaseScene {
     pub kind: CaseKind,
-    pub damaged: bool,
+    pub state: CaseState,
+}
+
+/// One of the three models in a case's file; exactly one of them is visible.
+#[derive(Component)]
+struct StateModel {
+    scene: Entity,
+    state: CaseState,
 }
 
 pub fn window_plugin(app: &mut App) {
-    app.add_systems(Update, (add_case_visuals, swap_damaged, drop_stand_in).chain().in_set(crate::phases::Frame::Sync));
+    app.add_systems(Update, (add_case_visuals, find_state_models, show_state, drop_stand_in).chain().in_set(crate::phases::Frame::Sync));
 }
 
-fn case_path(kind: CaseKind, damaged: bool) -> &'static str {
-    match (kind, damaged) {
-        (CaseKind::Instrument, false) => "home_run/cases/case_instrument.glb",
-        (CaseKind::Instrument, true) => "home_run/cases/case_instrument_damaged.glb",
-        (CaseKind::Hardware, _) => "home_run/cases/case_hardware.glb",
+fn case_path(kind: CaseKind) -> &'static str {
+    match kind {
+        CaseKind::Instrument => "home_run/cases/case_instrument_states.glb",
+        CaseKind::Hardware => "home_run/cases/case_hardware_states.glb",
     }
 }
 
 /// Model as the child of a crate, replacing the box mesh.
-pub fn case_scene(kind: CaseKind, damaged: bool, assets: &AssetServer) -> impl Bundle {
-    (CaseScene { kind, damaged }, WorldAssetRoot(assets.load(GltfAssetLabel::Scene(0).from_asset(case_path(kind, damaged)))), Transform::default(), Visibility::default())
+pub fn case_scene(kind: CaseKind, assets: &AssetServer) -> impl Bundle {
+    (CaseScene { kind, state: CaseState::Intact }, WorldAssetRoot(assets.load(GltfAssetLabel::Scene(0).from_asset(case_path(kind)))), Transform::default(), Visibility::default())
 }
 
-fn swap_damaged(mut commands: Commands, assets: Res<AssetServer>, scenes: Query<(Entity, &ChildOf, &CaseScene)>, crates: Query<&Crate>) {
-    for (e, parent, s) in &scenes {
-        let Ok(c) = crates.get(parent.parent()) else { continue };
-        if s.kind == CaseKind::Instrument && !s.damaged && c.condition < DAMAGED_BELOW {
-            commands.entity(e).despawn();
-            commands.spawn((case_scene(s.kind, true, &assets), ChildOf(parent.parent())));
+/// The state nodes of a scene that just appeared.
+fn find_state_models(mut commands: Commands, named: Query<(Entity, &Name), Added<Name>>, parents: Query<&ChildOf>, scenes: Query<(), With<CaseScene>>) {
+    for (e, name) in &named {
+        let state = match name.as_str() {
+            "state_intact" => CaseState::Intact,
+            "state_battered" => CaseState::Battered,
+            "state_wrecked" => CaseState::Wrecked,
+            _ => continue,
+        };
+        if let Some(scene) = parents.iter_ancestors(e).find(|a| scenes.contains(*a)) {
+            // Hidden until `show_state` picks one: all three lie in the same place.
+            commands.entity(e).insert((StateModel { scene, state }, Visibility::Hidden));
         }
+    }
+}
+
+fn show_state(tuning: Res<crate::tuning::Tuning>, crates: Query<&Crate>, mut scenes: Query<(&ChildOf, &mut CaseScene)>, mut models: Query<(&StateModel, &mut Visibility)>) {
+    for (parent, mut s) in &mut scenes {
+        let Ok(c) = crates.get(parent.parent()) else { continue };
+        let state = tuning.grab.look.state(c.condition);
+        if s.state != state {
+            s.state = state;
+        }
+    }
+    for (m, mut vis) in &mut models {
+        let on = scenes.get(m.scene).is_ok_and(|(_, s)| s.state == m.state);
+        vis.set_if_neq(if on { Visibility::Inherited } else { Visibility::Hidden });
     }
 }
 
@@ -78,7 +102,7 @@ fn add_case_visuals(
             CaseKind::Hardware => Color::srgb(0.3, 0.55, 0.7),
         };
         commands.entity(e).insert((crate::origin::WorldPose::default(), StandIn, Mesh3d(meshes.add(Cuboid::from_size(h * 2.0))), MeshMaterial3d(materials.add(StandardMaterial { base_color: colour, perceptual_roughness: 0.9, ..default() })))).with_children(|p| {
-            p.spawn(case_scene(look.kind, false, &assets));
+            p.spawn(case_scene(look.kind, &assets));
         });
     }
 }

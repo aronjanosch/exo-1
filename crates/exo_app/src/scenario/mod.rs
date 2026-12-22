@@ -75,6 +75,7 @@ mod starter_ship_helm;
 mod starter_ship_cargo;
 mod starter_ship_delivery;
 mod starter_ship_field;
+mod starter_ship_loose_cargo;
 mod starter_ship_cost;
 mod starter_ship_crew;
 mod starter_ship_look;
@@ -739,6 +740,8 @@ pub fn build(name: &str, out_dir: &std::path::Path, windowed: bool, swap_rounds:
         "starter_ship_reactor_fall" => starter_ship_reactor::fall_steps(&mut s),
         "starter_ship_crew_reactor_host" => starter_ship_reactor::host_steps(&mut s),
         "starter_ship_crew_reactor_guest" => starter_ship_reactor::guest_steps(&mut s),
+        "starter_ship_loose_cargo_host" => starter_ship_loose_cargo::host_steps(&mut s, out_dir, windowed),
+        "starter_ship_loose_cargo_guest" => starter_ship_loose_cargo::guest_steps(&mut s, out_dir, windowed),
         "starter_ship_crew_delivery_host" => starter_ship_crew::delivery_host_steps(&mut s),
         "starter_ship_crew_delivery_guest" => starter_ship_crew::delivery_guest_steps(&mut s),
         "savefile" => savefile::savefile_steps(&mut s),

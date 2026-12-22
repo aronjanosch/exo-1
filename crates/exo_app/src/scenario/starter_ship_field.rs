@@ -208,7 +208,7 @@ fn place_ship(w: &mut World, height: Option<f64>) {
 }
 
 /// Direct: a loose case back to its start pose; every case with full condition and a new meter.
-fn fresh_cases(w: &mut World, c: &Ctx, at: Option<[(f64, f64, f64); 2]>) {
+pub(super) fn fresh_cases(w: &mut World, c: &Ctx, at: Option<[(f64, f64, f64); 2]>) {
     let ship = ship_e(w);
     let profile = w.resource::<crate::tuning::Tuning>().grab.fragile;
     for (k, e) in cases(c).into_iter().enumerate() {

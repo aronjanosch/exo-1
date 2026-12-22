@@ -23,7 +23,9 @@ from mathutils.bvhtree import BVHTree
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
-import hull_layout as L  # noqa: E402
+import hull_layout as L
+import palette  # noqa: E402
+import interior_layout  # noqa: E402  (furniture colliders, for the machines' standing spots)
 
 ROOT = HERE.parents[1]
 sys.stdout.reconfigure(line_buffering=True)   # check lines show up in logs while the renders run
@@ -146,15 +148,7 @@ def build_objects(mats):
 
 
 def export(objs, out):
-    bpy.ops.object.select_all(action='DESELECT')
-    for o in objs.values():
-        o.select_set(True)
-    bpy.context.view_layer.objects.active = objs['main']
-    path = out / 'hull.glb'
-    bpy.ops.export_scene.gltf(filepath=str(path), export_format='GLB', use_selection=True, export_apply=True,
-                              export_yup=True, export_cameras=False, export_lights=False, export_extras=False)
-    print('wrote', path)
-    return path
+    return palette.export(list(objs.values()), out / 'hull.glb')
 
 
 # ---------------------------------------------------------------- collider ray casts (pure python)
@@ -388,11 +382,13 @@ def check(objs, man, glb):
         problem(f'ramp swing clashes with {sorted(clash)}')
     else:
         print('ramp: swing from closed to lowered clear of every collider')
+    check_shaft(boxes, man)
+    check_aims(boxes, man)
     # Anchors on floors, ground anchors free.
     for name, an in man['anchors'].items():
         at = an['at']
-        if name == 'ramp_lowered_deg':
-            continue
+        if name == 'ramp_lowered_deg' or name in L.MACHINE_ANCHORS:
+            continue        # a machine's origin is on the machine; its `_use` spot is checked
         if name.startswith('window') or name.startswith('door_') or name in ('ramp_control_inside', 'handhold_stair', 'airlock_inactive', 'ramp_hinge', 'bridge_portal', 'pilot_eye'):
             continue
         if name == 'ramp_control_outside':
@@ -443,6 +439,105 @@ def check(objs, man, glb):
     print(f'walkable floor per volume (m2, floor level only, overlaps counted twice): {areas}')
     report['areas'] = areas
     return report
+
+
+def check_aims(boxes, man):
+    """Every control's aim point is outside all colliders (but its own thin control) and in plain
+    sight of a player standing on its spot: eye 1.65, within 2.2 m."""
+    solid = boxes + boxes_from_manifest({'boxes': interior_layout.manifest()['boxes']})
+    aims = {name: (use, own) for name, (_, _, use, own) in L.AIMS.items()}
+    aims.update({f'canister_{i + 1}': ('canister_use', ()) for i in range(len(L.SLOT_DEG))})
+    for name, (use, own) in aims.items():
+        at, spot = man['anchors'][name]['at'], man['anchors'][use]['at']
+        others = [b for b in solid if b[0]['name'] not in own]
+        eye = (spot[0], spot[1] + 1.65, spot[2])
+        d = [at[i] - eye[i] for i in range(3)]
+        dist = math.hypot(*d)
+        inside = inside_any(others, at, pad=0.005)
+        t, b = ray_boxes(others, eye, [c / dist for c in d], tmax=dist)
+        if inside:
+            problem(f'aim {name} {at} is inside collider {inside["name"]}')
+        elif b:
+            problem(f'aim {name} is hidden from {use} by {b["name"]} at {t:.2f} of {dist:.2f} m')
+        elif dist > 2.2:
+            problem(f'aim {name} is {dist:.2f} m from {use}')
+        else:
+            print(f'aim {name}: in sight of {use}, {dist:.2f} m')
+
+
+def floor_survey(boxes, man):
+    """The game's hull test (starter_ship::hull::survey, floor part) on the manifest: every probe
+    point of every volume has something under it, at the deck or above."""
+    faults = []
+    for v in man['volumes']:
+        lo, hi = v['min'], v['max']
+        deck = lo[1] + L.VOL_DROP
+        x = lo[0] + 0.4
+        while x <= hi[0] - 0.4 + 1e-9:
+            z = lo[2] + 0.4
+            while z <= hi[2] - 0.4 + 1e-9:
+                t, _ = ray_boxes(boxes, (x, deck + 1.0, z), (0, -1, 0), tmax=deck + 1.5)
+                if t is None or deck + 1.0 - t < deck - 0.08:
+                    faults.append((v['name'], round(x, 2), round(z, 2)))
+                z += 0.5
+            x += 0.5
+    return faults
+
+
+def check_shaft(boxes, man):
+    """The opening over the reactor (#393): railed all round, no walkable floor inside, a lane of at
+    least 1.4 m on both sides, and every machine's standing spot free for a walker."""
+    holes = floor_survey(boxes, man)
+    for h in holes[:12]:
+        problem(f'game floor survey: no floor in {h[0]} at x {h[1]} z {h[2]}')
+    lanes = []
+    for s in (-1, 1):
+        start = L.OPEN_X + L.RAIL_OUT + 0.05          # outer face of the rail colliders
+        widths = []
+        for z in [L.OPEN_Z[0] + 0.05 + i * (L.OPEN_Z[1] - L.OPEN_Z[0] - 0.1) / 8 for i in range(9)]:
+            for h in (0.3, 1.0, 1.8):
+                t, _ = ray_boxes(boxes, (s * start, L.MAIN + h, z), (s, 0, 0))
+                widths.append(t if t is not None else 99.0)
+        lanes.append(round(min(widths), 2))
+    print(f'shaft: {len(holes)} floor survey faults; lanes beside the railing port {lanes[0]} m, starboard {lanes[1]} m')
+    if min(lanes) < 1.4:
+        problem(f'lane beside the railing {min(lanes)} m < 1.4')
+    # Railing: from inside the shaft every direction meets a rail collider at walking height.
+    open_dirs = []
+    cx, cz = L.REACTOR_AT[0], sum(L.OPEN_Z) / 2
+    for k in range(72):
+        a = math.radians(5 * k + 1.3)
+        t, _ = ray_boxes(boxes, (cx, L.MAIN + 0.5, cz), (math.sin(a), 0, math.cos(a)), kinds=('rail',))
+        if t is None or t > 2.2:
+            open_dirs.append(5 * k)
+    walk_in = [(round(x, 2), round(z, 2)) for x in [-1.2 + 0.1 * i for i in range(25)] for z in [-1.0 + 0.1 * j for j in range(26)]
+               if L.in_opening(x, z, -0.05) and ray_boxes(boxes, (x, L.MAIN + 0.5, z), (0, -1, 0), kinds=('floor',), tmax=0.6)[0] is not None]
+    print(f'shaft: railing gaps at {open_dirs} deg, walkable floor points inside the opening {len(walk_in)}')
+    if open_dirs:
+        problem(f'the railing is open at {open_dirs} degrees')
+    if walk_in:
+        problem(f'walkable floor reaches into the opening at {walk_in[:6]}')
+    # Standing spots: on a floor, a walker's cylinder (r 0.35, 1.8 m) free of hull and furniture.
+    solid = boxes + boxes_from_manifest({'boxes': interior_layout.manifest()['boxes']})
+    for name, an in man['anchors'].items():
+        if not (name.endswith('_use') or name == 'reactor_service'):
+            continue
+        x, y, z = an['at']
+        t, b = ray_boxes(boxes, (x, y + 0.5, z), (0, -1, 0))
+        if t is None or abs(y + 0.5 - t - y) > 0.02 or b['kind'] != 'floor':
+            problem(f'spot {name} {an["at"]} is not on a floor')
+        hits = set()
+        for h in (0.05, 0.45, 0.9, 1.35, 1.8):
+            for r in (0.0, 0.18, 0.35):
+                for k in range(16):
+                    a = math.radians(22.5 * k)
+                    hit = inside_any(solid, (x + r * math.sin(a), y + h, z + r * math.cos(a)))
+                    if hit and hit['kind'] != 'floor':
+                        hits.add(hit['name'])
+        if hits:
+            problem(f'spot {name} is not free for a walker: {sorted(hits)}')
+        else:
+            print(f'spot {name}: on a floor, free for a walker')
 
 
 # ---------------------------------------------------------------- renders

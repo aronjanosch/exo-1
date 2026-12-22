@@ -126,7 +126,7 @@ pub fn plugin(name: &str, headless: bool) -> impl Plugin {
             app.init_resource::<airlock::AirlockAudit>();
             app.add_systems(FixedLast, airlock::airlock_audit);
         }
-        if (name == "starter_ship_helm" || name == "starter_ship_view" || name == "starter_ship_approach") && headless {
+        if (name == "starter_ship_helm" || name == "starter_ship_view" || name == "starter_ship_approach" || name == "starter_ship_table") && headless {
             starter_ship_helm::headless_camera(app);
         }
         if name == "first-person-settings" && headless {
@@ -656,6 +656,8 @@ pub fn build(name: &str, out_dir: &std::path::Path, windowed: bool, swap_rounds:
         "cabin_cost" => starter_ship_cost::cost_steps(&mut s, windowed),
         "starter_ship_tour" => starter_ship_tour::tour_steps(&mut s, out_dir, windowed),
         "starter_ship_view" => starter_ship_view::view_steps(&mut s, out_dir, windowed),
+        "starter_ship_table" => starter_ship_view::table_steps(&mut s, out_dir, windowed, false),
+        "starter_ship_table_night" => starter_ship_view::table_steps(&mut s, out_dir, windowed, true),
         "starter_ship_approach" => starter_ship_view::approach_steps(&mut s, out_dir, windowed),
         "walk" => {
             s.extend(stand_still("stand still 5 s (walker)"));

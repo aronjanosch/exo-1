@@ -12,6 +12,7 @@ pub mod limits;
 pub mod sc;
 pub mod ship_type;
 pub mod support;
+pub mod terrain_table;
 
 pub use ground::{GroundHold, GroundRules, GroundTuning};
 pub use limits::{Dirs, Rot, G0};

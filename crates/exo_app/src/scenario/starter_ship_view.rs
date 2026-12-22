@@ -387,6 +387,7 @@ fn touch_down(name: &'static str, limit: f64) -> Step {
             drive_axis(w, KeyCode::Space, KeyCode::ControlLeft, -sink, vv);
             c.v.insert("last_vv", vv);
             c.v.insert("last_err", err.length());
+            c.v.insert("last_vh", vh.length());
         } else if !c.v.contains_key("touch_v") {
             keys(w, &APPROACH_KEYS, false);
             c.v.insert("touch_v", -c.v.get("last_vv").copied().unwrap_or(vv));
@@ -403,8 +404,9 @@ fn touch_down(name: &'static str, limit: f64) -> Step {
             let tv = c.v.get("touch_v").copied().unwrap_or(f64::NAN);
             let te = c.v.get("touch_err").copied().unwrap_or(f64::NAN);
             let line = format!(
-                "TOUCHDOWN: centre {te:.2} m off the pad centre at contact, {:.2} m after settling; vertical speed {tv:.2} m/s; furthest foot {worst:.2} m from the pad centre (pad radius {radius:.0} m, margin {:+.2} m); landed lamp {}",
+                "TOUCHDOWN: centre {te:.2} m off the pad centre at contact, {:.2} m after settling; vertical speed {tv:.2} m/s, sideways {:.2} m/s; furthest foot {worst:.2} m from the pad centre (pad radius {radius:.0} m, margin {:+.2} m); landed lamp {}",
                 err.length(),
+                c.v.get("last_vh").copied().unwrap_or(f64::NAN),
                 radius - worst,
                 s.landed
             );
@@ -458,4 +460,64 @@ pub(super) fn approach_steps(s: &mut Vec<Step>, out_dir: &std::path::Path, windo
     s.push(touch_down("touch down on the pad (landing mode, scope)", 60.0));
     s.push(shot("landed-fp-scope"));
     s.push(wait(1.5));
+}
+
+fn table(w: &mut World) -> crate::starter_ship::terrain_table::TerrainTable {
+    let e = ship_e(w);
+    w.get::<crate::starter_ship::terrain_table::TerrainTable>(e).cloned().unwrap_or_default()
+}
+
+/// The same moment in both looks: the terrain table, then F12 and the old overlay, then back.
+fn both_looks(s: &mut Vec<Step>, shot: &dyn Fn(&'static str) -> Step, model: &'static str, old: &'static str) {
+    let f12 = || -> Step {
+        Box::new(|w, _| {
+            tap(w, KeyCode::F12);
+            true
+        })
+    };
+    s.push(shot(model));
+    s.push(wait(0.3));
+    s.push(f12());
+    s.push(wait(0.3));
+    s.push(shot(old));
+    s.push(wait(0.3));
+    s.push(f12());
+    s.push(wait(0.3));
+}
+
+/// #399: one landing on the pad seen in both looks at 40, 10 and 3 m and on the ground, in landing
+/// mode. The scripted pilot does not look at either, so the touchdown numbers are the same flight.
+pub(super) fn table_steps(s: &mut Vec<Step>, out_dir: &std::path::Path, windowed: bool, night: bool) {
+    let dir = out_dir.to_path_buf();
+    let shot = |tag: &'static str| shot_step(dir.clone(), windowed, tag);
+    if night {
+        s.push(Box::new(|w, _| {
+            let up = planet(w).up(ship_frame_of(w).origin);
+            if let Some(mut sun) = w.get_resource_mut::<crate::daynight::Sun>() {
+                sun.fixed = Some(-up);
+            }
+            true
+        }));
+    }
+    s.push(settle());
+    s.extend(sit_at_helm());
+    s.push(wait(1.5));
+    both_looks(s, &shot, "0-parked-table", "0-parked-old");
+    s.push(switch("K: landing mode on", KeyCode::KeyK, false));
+    s.push(hold_until("lift off (Space)", &[KeyCode::Space], 20.0, |w| above_ground(w) > 38.0));
+    s.push(approach("approach the pad at 40 m", 40.0, 40.0, 90.0, Some((20.0, dir.clone(), windowed, "1-40m-20m-away-table"))));
+    both_looks(s, &shot, "2-40m-table", "2-40m-old");
+    s.push(approach("down to 10 m", 10.0, 10.0, 60.0, None));
+    both_looks(s, &shot, "3-10m-table", "3-10m-old");
+    s.push(approach("down to 3 m", 3.0, 3.0, 60.0, None));
+    both_looks(s, &shot, "4-3m-table", "4-3m-old");
+    s.push(touch_down("touch down on the pad", 60.0));
+    s.push(Box::new(|w, c| {
+        let (t, landed) = (table(w), scope(w).landed);
+        let r = t.readout.as_ref();
+        check(c, t.awake && landed && r.is_some_and(|r| r.pad.is_some()) && t.height.abs() < flight_core::landing_aid::CONTACT_M, format!("on the ground: table awake {}, height {:.3} m, landed {landed}", t.awake, t.height));
+        true
+    }));
+    both_looks(s, &shot, "5-ground-table", "5-ground-old");
+    s.push(wait(1.0));
 }

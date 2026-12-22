@@ -145,6 +145,8 @@ pub enum Tap {
     LimiterUp,
     LimiterDown,
     CameraFx,
+    /// Starter ship trial (#399): today's seat overlay and landing scope instead of the terrain table.
+    OldLandingLook,
     SkipNotices,
     Decline,
     NextOffer,
@@ -201,7 +203,7 @@ impl Button {
 }
 
 impl Tap {
-    pub const ALL: [Tap; 66] = [
+    pub const ALL: [Tap; 67] = [
         Tap::Help,
         Tap::DevMenu,
         Tap::Dev1,
@@ -241,6 +243,7 @@ impl Tap {
         Tap::TurnCap,
         Tap::TrialRetry,
         Tap::CameraFx,
+        Tap::OldLandingLook,
         Tap::MasterMode,
         Tap::Comstab,
         Tap::ProximityAssist,
@@ -313,6 +316,7 @@ impl Tap {
             Tap::TakeCoffee => "take_coffee",
             Tap::TakeRamp => "take_ramp",
             Tap::CameraFx => "camera_fx",
+            Tap::OldLandingLook => "old_landing_look",
             Tap::MasterMode => "master_mode",
             Tap::Comstab => "comstab",
             Tap::ProximityAssist => "proximity_assist",
@@ -557,6 +561,7 @@ impl Bindings {
                 (Tap::TakeCoffee, None) => Ok(vec![Input::Key(KeyCode::F7)]),
                 (Tap::TakeRamp, None) => Ok(vec![Input::Key(KeyCode::Semicolon)]),
                 (Tap::CameraFx, None) => Ok(vec![Input::Key(KeyCode::F9)]),
+                (Tap::OldLandingLook, None) => Ok(vec![Input::Key(KeyCode::F12)]),
                 (Tap::MasterMode, None) => Ok(vec![Input::Key(KeyCode::KeyB)]),
                 (Tap::Comstab, None) => Ok(vec![Input::Key(KeyCode::KeyU)]),
                 (Tap::ProximityAssist, None) => Ok(vec![Input::Key(KeyCode::KeyP)]),

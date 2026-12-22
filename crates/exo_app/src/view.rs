@@ -471,7 +471,7 @@ pub fn update_flight_panel(
 #[allow(clippy::too_many_arguments)]
 pub fn update_flight_visuals(
     readout: Res<crate::hud::HudReadout>,
-    view: Res<ViewState>,
+    (view, off): (Res<ViewState>, Option<Res<crate::hud::SeatOverlayOff>>),
     ships: Query<&BodyInterp, With<Ship>>,
     cam: Query<(&Camera, &WorldPose), With<MainCamera>>,
     (origin, fixed): (Res<RenderOrigin>, Res<Time<Fixed>>),
@@ -490,7 +490,7 @@ pub fn update_flight_visuals(
     let gt = GlobalTransform::from(Transform::from_translation((wp.pos - origin.origin).as_vec3()).with_rotation(wp.rot.as_quat()));
     let screen = |p: DVec3| c.world_to_viewport(&gt, (p - origin.origin).as_vec3()).ok();
     let nose = screen(ip + ir * DVec3::NEG_Z * 5000.0);
-    let Some(nose) = nose.filter(|_| !view.orbit) else {
+    let Some(nose) = nose.filter(|_| !view.orbit && !off.is_some_and(|o| o.0)) else {
         vis.set_if_neq(Visibility::Hidden);
         return;
     };

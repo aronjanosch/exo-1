@@ -92,6 +92,12 @@ fn starter_ship_view_switches_keep_controls_and_free_look_does_not_steer() {
     let _ = common::run_scenario(&starter("starter_ship_view", "starter-ship-view"));
 }
 
+/// #399: the terrain table through the same landing, switched against the old look on the way.
+#[test]
+fn starter_ship_table_model_lands_with_the_ship() {
+    let _ = common::run_scenario(&starter("starter_ship_table", "starter-ship-table"));
+}
+
 /// #378: scripted approach from the parked start to the nearest pad, the three views over it, touchdown.
 #[test]
 fn starter_ship_approach_to_the_pad_and_touchdown() {

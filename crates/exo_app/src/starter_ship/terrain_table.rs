@@ -1,0 +1,466 @@
+//! The ship model over the terrain table and the height dial on the helm (#399): the landing picture as
+//! things in the cockpit. `flight_core::terrain_table` has the maths and the scales.
+//!
+//! Everything comes from the ship's pose, velocity and thrust, which the host and a guest both
+//! have, and from the planet's own height function: no landing mode and no network message. The
+//! table wakes by itself near the ground.
+//!
+//! The pins show terrain and the pad, no buildings and no other ships.
+use super::landing_aid::{dial_rot, nearest_pad, under_feet, RAY_M};
+use super::StarterShip;
+use crate::controls::{Actions, Tap};
+use crate::env::PlanetRes;
+use crate::ship::{RemoteShip, Ship};
+use crate::walker::Player;
+use avian3d::prelude::*;
+use bevy::asset::RenderAssetUsages;
+use bevy::light::NotShadowCaster;
+use bevy::math::{DQuat, DVec2, DVec3};
+use bevy::mesh::{Indices, PrimitiveTopology, VertexAttributeValues};
+use bevy::prelude::*;
+use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
+use bevy::world_serialization::WorldAssetRoot;
+use flight_core::landing_aid::{self, Readout};
+use flight_core::terrain_table::{self as table, PINS, PITCH, SCALE};
+
+pub const MODEL: &str = "ship/starter_trial/cockpit_ui.glb";
+
+/// The table wakes below this height over the ground (m) and sleeps again above the second.
+const WAKE_M: f64 = 90.0;
+const SLEEP_M: f64 = 110.0;
+/// Seconds the pins take to rise or to lie down.
+const WAKE_SECS: f32 = 1.2;
+/// Terrain heights read per tick: the whole field about ten times a second.
+const PINS_PER_TICK: usize = 105;
+/// Seconds between two uploads of the pin mesh.
+const MESH_SECS: f32 = 1.0 / 30.0;
+
+/// Seat space: x starboard, y up from the deck, z aft, origin at the seat anchor.
+const TABLE_AT: Vec3 = Vec3::new(0.0, 0.53, -1.13);
+/// The table leans towards the pilot, so the model hides neither the ring nor the cross.
+const TABLE_TILT_DEG: f32 = 24.0;
+/// Where the dial clamps the starboard grab rail (`art/starter_ship/helm.py`), outboard of the
+/// table's own clamp, and from there the back of the dial.
+const RAIL: Vec3 = Vec3::new(0.76, 0.705, -1.17);
+const DIAL_BACK: Vec3 = Vec3::new(0.0, 0.09, 0.10);
+const DIAL_DEEP: f32 = 0.07;
+/// Where a flame leaves its engine (model frame: x starboard, y up, z aft).
+const FLAME_ROOT: Vec3 = Vec3::new(0.093, 0.063, 0.113);
+
+/// F12: today's seat overlay and landing scope instead of the instruments here.
+#[derive(Resource, Default)]
+pub struct OldLook(pub bool);
+
+/// What the table shows of the trial ship, refreshed each tick while the player is aboard.
+#[derive(Component, Clone, Debug)]
+pub struct TerrainTable {
+    /// None while nobody is aboard to see it.
+    pub readout: Option<Readout>,
+    /// Lowest foot over the ground (m), from the rays under the feet or else the terrain function.
+    pub height: f64,
+    pub awake: bool,
+    attitude: DQuat,
+    thrust: DVec3,
+    /// Ground height over the planet's radius (m): per pin, and under the ship's lowest foot.
+    ground: Vec<f64>,
+    base: f64,
+    next: usize,
+}
+
+impl Default for TerrainTable {
+    fn default() -> Self {
+        TerrainTable { readout: None, height: f64::INFINITY, awake: false, attitude: DQuat::IDENTITY, thrust: DVec3::ZERO, ground: Vec::new(), base: 0.0, next: 0 }
+    }
+}
+
+pub fn plugin(app: &mut App) {
+    app.init_resource::<OldLook>();
+    app.add_systems(Startup, add_table.after(super::spawn));
+    app.add_systems(FixedUpdate, (switch_look, measure).chain().in_set(crate::phases::Fx::Effects));
+}
+
+pub fn window_plugin(app: &mut App) {
+    app.init_resource::<crate::hud::SeatOverlayOff>();
+    app.add_systems(PostStartup, spawn_parts);
+    app.add_systems(Update, (bind_parts, draw_pins, draw_parts, hide_overlay).chain().in_set(crate::phases::Frame::World));
+}
+
+fn add_table(mut commands: Commands, trial: Res<StarterShip>) {
+    if let Some(ship) = trial.ship {
+        commands.entity(ship).insert(TerrainTable::default());
+    }
+}
+
+fn switch_look(mut actions: ResMut<Actions>, mut old: ResMut<OldLook>) {
+    if actions.take_tap(Tap::OldLandingLook) {
+        old.0 = !old.0;
+        println!("landing look: {}", if old.0 { "old overlay and scope" } else { "terrain table" });
+    }
+}
+
+#[allow(clippy::type_complexity)]
+fn measure(
+    time: Res<Time>,
+    planet: Res<PlanetRes>,
+    trial: Res<StarterShip>,
+    spatial: SpatialQuery,
+    players: Query<&Player>,
+    mut ships: Query<(Entity, &Ship, Option<&RemoteShip>, &Position, &Rotation, &LinearVelocity, &mut TerrainTable)>,
+    mut pads: Local<(f64, Option<(DVec3, f64)>)>,
+) {
+    let Some((e, ship, remote, pos, rot, v, mut t)) = trial.ship.and_then(|e| ships.get_mut(e).ok()) else { return };
+    if !players.iter().any(|p| p.ship == Some(e)) {
+        if t.readout.is_some() {
+            *t = TerrainTable::default();
+        }
+        return;
+    }
+    let t = &mut *t;
+    let up = planet.up(pos.0);
+    let feet = trial.geo.footprint();
+    let mut ground: Vec<Option<f64>> = feet.iter().map(|&f| Some(planet.above_ground(pos.0 + rot.0 * f))).collect();
+    if ground.iter().flatten().any(|h| *h < RAY_M) {
+        for (g, ray) in ground.iter_mut().zip(under_feet(&spatial, pos.0, rot.0, up, &feet)) {
+            *g = ray.or(*g);
+        }
+    }
+    pads.0 -= time.delta_secs_f64();
+    if pads.0 <= 0.0 {
+        *pads = (1.0, nearest_pad(&planet, pos.0));
+    }
+    let r = landing_aid::readout(&landing_aid::Input { pos: pos.0, rot: rot.0, vel: v.0, up, north: None, feet: &feet, ground: &ground, pad: pads.1 });
+    t.height = r.height.unwrap_or(f64::INFINITY);
+    t.attitude = table::attitude(rot.0, up, t.height);
+    t.thrust = remote.map_or_else(|| ship.thrust_signal(), |r| r.bits.thrust);
+    let near = t.height < if t.awake { SLEEP_M } else { WAKE_M };
+    if near {
+        let centre = pos.0 + rot.0 * (feet.iter().copied().sum::<DVec3>() / feet.len().max(1) as f64);
+        let (right, nose) = landing_aid::horizon_basis(rot.0, up);
+        let at = |p: DVec2| planet.surface(centre + (right * p.x + nose * p.y) - planet.centre) - planet.radius;
+        let lowest = r.feet.iter().filter(|f| f.clearance.is_some()).min_by(|a, b| a.clearance.partial_cmp(&b.clearance).unwrap_or(std::cmp::Ordering::Equal));
+        t.base = at(lowest.map_or(DVec2::ZERO, |f| f.at));
+        if !t.awake {
+            t.ground = vec![t.base; PINS * PINS];
+        }
+        for _ in 0..PINS_PER_TICK {
+            t.ground[t.next] = at(table::pin_at(t.next) / SCALE);
+            t.next = (t.next + 1) % (PINS * PINS);
+        }
+    }
+    t.awake = near;
+    t.readout = Some(r);
+}
+
+/// The parts of the model that the game moves, by node name.
+#[derive(Component, Clone, Copy, Debug, PartialEq)]
+enum Part {
+    /// The model's solid parts, in one pose.
+    ShipModel,
+    Arm,
+    /// Port (-1) or starboard (1).
+    Flame(f32),
+    Alarm,
+    Table,
+    Dial,
+    Clamp,
+    HandHeight,
+    HandSink,
+}
+
+const NODES: [(&str, Part); 15] = [
+    ("ship_model_body", Part::ShipModel),
+    ("ship_model_legs", Part::ShipModel),
+    ("ship_model_engine_p", Part::ShipModel),
+    ("ship_model_engine_s", Part::ShipModel),
+    ("ship_model_windows", Part::ShipModel),
+    ("ship_model_alarm", Part::Alarm),
+    ("ship_model_arm", Part::Arm),
+    ("ship_model_flame_p", Part::Flame(-1.0)),
+    ("ship_model_flame_s", Part::Flame(1.0)),
+    ("table_frame", Part::Table),
+    ("table_brackets", Part::Table),
+    ("dial_body", Part::Dial),
+    ("dial_clamp", Part::Clamp),
+    ("hand_height", Part::HandHeight),
+    ("hand_sink", Part::HandSink),
+];
+
+/// The model's root under the ship; `unbound` until its scene has spawned.
+#[derive(Component)]
+struct PartsRoot {
+    unbound: bool,
+}
+
+/// Root of everything here, in seat space.
+#[derive(Component)]
+struct Instruments;
+
+#[derive(Component)]
+struct PinField {
+    mesh: Handle<Mesh>,
+    /// Drawn table heights and palette places.
+    shown: Vec<f32>,
+    uv: Vec<[f32; 2]>,
+    /// 0 asleep (all pins down, no marks) .. 1 awake.
+    wake: f32,
+    since: f32,
+}
+
+/// The table's plane in seat space.
+fn table_pose() -> Transform {
+    Transform::from_translation(TABLE_AT).with_rotation(Quat::from_rotation_x(TABLE_TILT_DEG.to_radians()))
+}
+
+/// The dial's pose in seat space, face to the eye: mesh x to the viewer's right, y out of the face,
+/// -z to 12 o'clock.
+fn dial_pose(eye: Vec3) -> Transform {
+    let back = RAIL + DIAL_BACK;
+    let at = back + (eye - back).normalize_or(Vec3::Y) * DIAL_DEEP;
+    Transform::from_translation(at).with_rotation(dial_rot(eye, at))
+}
+
+const SHADES: usize = 32;
+
+/// The pins' colours: per row a base (ground, pad) blending to a mark (ring, cross) from left to
+/// right; and the same picture as light, so the marks show at night.
+fn palette() -> [Image; 2] {
+    let c = |r: f32, g: f32, b: f32| Vec3::new(r, g, b);
+    let (ground, pad, ring, cross) = (c(0.36, 0.42, 0.41), c(0.15, 0.18, 0.20), c(0.98, 0.76, 0.08), c(1.0, 1.0, 0.97));
+    let mut colour = Vec::with_capacity(SHADES * 16);
+    let mut light = Vec::with_capacity(SHADES * 16);
+    for (base, mark, glow) in [(ground, ring, 0.55), (pad, ring, 0.55), (ground, cross, 0.75), (pad, cross, 0.75)] {
+        for k in 0..SHADES {
+            let w = k as f32 / (SHADES - 1) as f32;
+            let put = |to: &mut Vec<u8>, v: Vec3| to.extend([v.x, v.y, v.z, 1.0].map(|x| (x * 255.0).round() as u8));
+            put(&mut colour, base.lerp(mark, w));
+            put(&mut light, base.lerp(mark, w) * (0.12 + (glow - 0.12) * w));
+        }
+    }
+    [colour, light].map(|data| {
+        let size = Extent3d { width: SHADES as u32, height: 4, depth_or_array_layers: 1 };
+        let mut img = Image::new(size, TextureDimension::D2, data, TextureFormat::Rgba8UnormSrgb, RenderAssetUsages::RENDER_WORLD);
+        img.sampler = bevy::image::ImageSampler::nearest();
+        img
+    })
+}
+
+/// Vertices of one pin: the top and four sides, each its own quad.
+const PIN_VERTS: usize = 20;
+
+/// All pins as one mesh in the table's plane. Only the tops' heights and the palette places change.
+fn pin_mesh() -> Mesh {
+    let half = (PITCH * 0.45) as f32;
+    let mut pos = Vec::with_capacity(PINS * PINS * PIN_VERTS);
+    let mut nor = Vec::with_capacity(pos.capacity());
+    let mut idx: Vec<u32> = Vec::with_capacity(PINS * PINS * 30);
+    for i in 0..PINS * PINS {
+        let p = table::pin_at(i).as_vec2();
+        let c = Vec3::new(p.x, 0.0, -p.y);
+        for (n, u) in [(Vec3::Y, Vec3::X), (Vec3::X, Vec3::NEG_Z), (Vec3::NEG_X, Vec3::Z), (Vec3::Z, Vec3::X), (Vec3::NEG_Z, Vec3::NEG_X)] {
+            let k = pos.len() as u32;
+            let v = n.cross(u);
+            for (a, b) in [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)] {
+                let q = n + u * a + v * b;
+                pos.push([c.x + q.x * half, if q.y > 0.0 { 0.0 } else { -PIN_FOOT }, c.z + q.z * half]);
+                nor.push(n.to_array());
+            }
+            idx.extend([k, k + 1, k + 2, k, k + 2, k + 3]);
+        }
+    }
+    let uv = vec![[0.5 / SHADES as f32, 0.125]; pos.len()];
+    Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::default())
+        .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, pos)
+        .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, nor)
+        .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, uv)
+        .with_inserted_indices(Indices::U32(idx))
+}
+
+/// The pins' feet, this far down in the tray (m).
+const PIN_FOOT: f32 = 0.08;
+
+fn spawn_parts(mut commands: Commands, trial: Res<StarterShip>, assets: Res<AssetServer>, mut meshes: ResMut<Assets<Mesh>>, mut mats: ResMut<Assets<StandardMaterial>>, mut images: ResMut<Assets<Image>>) {
+    let Some(ship) = trial.ship else { return };
+    let seat = trial.geo.anchor("seat").at.as_vec3();
+    let [colour, light] = palette().map(|i| images.add(i));
+    let mesh = meshes.add(pin_mesh());
+    let pins = mats.add(StandardMaterial { base_color_texture: Some(colour), emissive: LinearRgba::WHITE, emissive_texture: Some(light), perceptual_roughness: 0.75, ..default() });
+    let n = PINS * PINS;
+    commands.entity(ship).with_children(|c| {
+        c.spawn((Instruments, Transform::from_translation(seat), Visibility::default(), Name::new("cockpit instruments"))).with_children(|c| {
+            c.spawn((
+                PinField { mesh: mesh.clone(), shown: vec![0.0; n], uv: vec![[0.5 / SHADES as f32, 0.125]; n], wake: 0.0, since: 0.0 },
+                Mesh3d(mesh),
+                MeshMaterial3d(pins),
+                NotShadowCaster,
+                table_pose(),
+                Name::new("pins"),
+            ));
+            c.spawn((
+                PartsRoot { unbound: true },
+                WorldAssetRoot(assets.load(GltfAssetLabel::Scene(0).from_asset(MODEL))),
+                // Built bow +X (Blender), turned onto -z.
+                Transform::from_rotation(MODEL_TURN),
+                Visibility::default(),
+                Name::new("cockpit parts"),
+            ));
+        });
+    });
+}
+
+/// Model axes (glTF: bow +x, y up, starboard +z) to seat space.
+const MODEL_TURN: Quat = Quat::from_xyzw(0.0, std::f32::consts::FRAC_1_SQRT_2, 0.0, std::f32::consts::FRAC_1_SQRT_2);
+
+fn bind_parts(mut commands: Commands, mut models: Query<(Entity, &mut PartsRoot)>, children: Query<&Children>, names: Query<&Name>) {
+    for (root, mut m) in &mut models {
+        if !m.unbound {
+            continue;
+        }
+        for e in children.iter_descendants(root) {
+            let Ok(n) = names.get(e) else { continue };
+            if let Some((_, p)) = NODES.iter().find(|(name, _)| *name == n.as_str()) {
+                m.unbound = false;
+                commands.entity(e).insert(*p);
+            }
+        }
+    }
+}
+
+fn draw_pins(time: Res<Time>, trial: Res<StarterShip>, tables: Query<&TerrainTable>, mut fields: Query<&mut PinField>, mut meshes: ResMut<Assets<Mesh>>) {
+    let (Some(t), Ok(mut f)) = (trial.ship.and_then(|e| tables.get(e).ok()), fields.single_mut()) else { return };
+    let dt = time.delta_secs();
+    f.since += dt;
+    let to = if t.awake { 1.0 } else { 0.0 };
+    if f.wake == 0.0 && to == 0.0 || f.since < MESH_SECS {
+        return;
+    }
+    let step = f.since;
+    f.since = 0.0;
+    f.wake = (f.wake + (to - f.wake).clamp(-step / WAKE_SECS, step / WAKE_SECS)).clamp(0.0, 1.0);
+    let ease = 1.0 - (-step / 0.08).exp();
+    let mut moved = false;
+    let f = &mut *f;
+    for i in 0..PINS * PINS {
+        let h = t.ground.get(i).map_or(0.0, |g| table::rise(g - t.base).max(-table::PIN_DOWN)) as f32 * f.wake;
+        // The last hair is taken at once: a table at rest uploads nothing.
+        let next = if (h - f.shown[i]).abs() < 2e-4 { h } else { f.shown[i] + (h - f.shown[i]) * ease };
+        let m = t.readout.as_ref().map_or_else(Default::default, |r| table::marks(table::pin_at(i), r));
+        let (row, w) = if m.cross > m.ring { (2.0, m.cross) } else { (0.0, m.ring) };
+        let row = row + if m.pad > 0.5 { 1.0 } else { 0.0 };
+        let shade = (w as f32 * f.wake * (SHADES - 1) as f32).round();
+        let uv = [(shade + 0.5) / SHADES as f32, (row + 0.5) / 4.0];
+        if (next - f.shown[i]).abs() > 1e-5 || uv != f.uv[i] {
+            moved = true;
+        }
+        f.shown[i] = next;
+        f.uv[i] = uv;
+    }
+    if !moved {
+        return;
+    }
+    let Some(mut mesh) = meshes.get_mut(&f.mesh) else { return };
+    if let Some(VertexAttributeValues::Float32x3(pos)) = mesh.attribute_mut(Mesh::ATTRIBUTE_POSITION) {
+        for (k, p) in pos.iter_mut().enumerate() {
+            if p[1] > -PIN_FOOT {
+                p[1] = f.shown[k / PIN_VERTS];
+            }
+        }
+    }
+    if let Some(VertexAttributeValues::Float32x2(uv)) = mesh.attribute_mut(Mesh::ATTRIBUTE_UV_0) {
+        for (k, p) in uv.iter_mut().enumerate() {
+            *p = f.uv[k / PIN_VERTS];
+        }
+    }
+}
+
+/// Drawn height of the pins a model foot at `p` stands on.
+fn pin_top(shown: &[f32], p: DVec2) -> f64 {
+    const FOOT_R: f64 = 0.010;
+    let mut top = f64::NEG_INFINITY;
+    for (dx, dy) in [(-1.0, -1.0), (1.0, -1.0), (-1.0, 1.0), (1.0, 1.0)] {
+        let c = (PINS as f64 - 1.0) * 0.5;
+        let q = (p + DVec2::new(dx, dy) * FOOT_R) / PITCH;
+        let (i, j) = ((q.x + c).round().clamp(0.0, 2.0 * c) as usize, (c - q.y).round().clamp(0.0, 2.0 * c) as usize);
+        top = top.max(shown[j * PINS + i] as f64);
+    }
+    top
+}
+
+/// The dial's hands follow with a little weight; the model hangs exactly where the maths puts it.
+#[derive(Default)]
+struct Hands {
+    height: f32,
+    sink: f32,
+}
+
+#[allow(clippy::type_complexity)]
+fn draw_parts(
+    time: Res<Time>,
+    trial: Res<StarterShip>,
+    old: Res<OldLook>,
+    ships: Query<(&TerrainTable, Option<&super::helm::HelmView>)>,
+    fields: Query<&PinField>,
+    mut roots: Query<&mut Visibility, With<Instruments>>,
+    mut parts: Query<(&Part, &mut Transform, &mut Visibility), Without<Instruments>>,
+    mut hands: Local<Hands>,
+) {
+    let Some((t, view)) = trial.ship.and_then(|e| ships.get(e).ok()) else { return };
+    let Ok(field) = fields.single() else { return };
+    for mut v in &mut roots {
+        v.set_if_neq(if old.0 { Visibility::Hidden } else { Visibility::Inherited });
+    }
+    let seat = trial.geo.anchor("seat").at;
+    let eye = view.map_or(Vec3::new(0.0, 1.35, -0.05), |h| (h.eye - seat).as_vec3());
+    let (q, height) = if t.readout.is_some() { (t.attitude, t.height) } else { (DQuat::IDENTITY, 0.0) };
+    let y = table::lift(q, height, |p| pin_top(&field.shown, p)) as f32;
+    let tab = table_pose();
+    let hung = tab * Transform::from_xyz(0.0, y, 0.0);
+    let model = hung * Transform::from_rotation(q.as_quat());
+    let dial = dial_pose(eye);
+    let descent = t.readout.as_ref().map_or(0.0, |r| r.descent);
+    let dt = time.delta_secs();
+    let follow = |shown: &mut f32, h: f64, tau: f32| {
+        *shown += (table::dial_deg(h) as f32 - *shown) * (1.0 - (-dt / tau).exp());
+        dial * Transform::from_rotation(Quat::from_rotation_y(-shown.to_radians()))
+    };
+    let hand_height = follow(&mut hands.height, height, 0.06);
+    let hand_sink = follow(&mut hands.sink, table::height_ahead(height, descent), 0.15);
+    let thrust = t.thrust.as_vec3();
+    for (part, mut tr, mut vis) in &mut parts {
+        let mut show = true;
+        let pose = match *part {
+            Part::ShipModel => model,
+            Part::Alarm => model,
+            Part::Arm => hung,
+            Part::Table => tab,
+            Part::Dial => dial,
+            Part::Clamp => Transform::from_translation(RAIL),
+            Part::HandHeight => hand_height,
+            Part::HandSink => hand_sink,
+            Part::Flame(side) => {
+                // The jet leaves opposite to the push; the model's flame points down.
+                let push = thrust.length().min(1.0);
+                show = push > 0.03;
+                let flicker = 1.0 + 0.12 * (time.elapsed_secs() * 41.0 + side).sin();
+                model * Transform::from_translation(FLAME_ROOT * Vec3::new(side, 1.0, 1.0))
+                    .with_rotation(Quat::from_rotation_arc(Vec3::Y, thrust.normalize_or(Vec3::Y)))
+                    .with_scale(Vec3::new(1.0, (0.4 + 0.9 * push) * flicker, 1.0))
+            }
+        };
+        // From seat space into the model's root, mesh axes along.
+        let turn = Transform::from_rotation(MODEL_TURN);
+        let mesh = if matches!(part, Part::Dial | Part::HandHeight | Part::HandSink | Part::Flame(_)) { Transform::IDENTITY } else { turn };
+        let want = Transform::from_rotation(MODEL_TURN.inverse()) * pose * mesh;
+        tr.set_if_neq(want);
+        vis.set_if_neq(if show { Visibility::Inherited } else { Visibility::Hidden });
+    }
+}
+
+/// Near the ground the instruments replace the seat overlay; in the exterior view, and in the old
+/// look, it stays.
+fn hide_overlay(trial: Res<StarterShip>, old: Res<OldLook>, view: Res<crate::view::ViewState>, tables: Query<&TerrainTable>, mut off: ResMut<crate::hud::SeatOverlayOff>) {
+    let awake = trial.ship.and_then(|e| tables.get(e).ok()).is_some_and(|t| t.awake);
+    let want = awake && !old.0 && !view.exterior.on;
+    if off.0 != want {
+        off.0 = want;
+    }
+}

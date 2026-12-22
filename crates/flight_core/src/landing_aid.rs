@@ -73,7 +73,7 @@ pub struct Input<'a> {
 }
 
 /// The horizon basis at the ship: (starboard, nose) flattened onto the plane normal to up.
-fn horizon_basis(rot: DQuat, up: DVec3) -> (DVec3, DVec3) {
+pub fn horizon_basis(rot: DQuat, up: DVec3) -> (DVec3, DVec3) {
     let flat = |d: DVec3| {
         let f = d - up * d.dot(up);
         (f.length_squared() > 1e-9).then(|| f.normalize())

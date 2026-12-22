@@ -13,6 +13,7 @@ use crate::ship::{RemoteShip, Ship};
 use bevy::math::DVec3;
 use bevy::prelude::*;
 use grab_core::cabin_field::felt;
+use grab_core::catch::{Jolt, HOST_WINDOW_S};
 use grab_core::slide::Slide;
 pub use grab_core::slide::SlidePhase;
 use item_core::cargo_wire::CrateNews;
@@ -68,6 +69,27 @@ pub struct CaseSetDown {
     pub id: Option<u32>,
 }
 
+/// Somebody in the crew took this case into the hands while it slid (#398). Told once on every
+/// side: the catcher at once, the others when their picture gets there.
+#[derive(Message, Clone, Copy, Debug, PartialEq)]
+pub struct CaseCaught {
+    pub case: Entity,
+    pub id: Option<u32>,
+    /// Player number of the catcher.
+    pub by: u32,
+    /// Speed along the deck (m/s) and the velocity it had, in the frame's axes.
+    pub speed: f64,
+    pub vel: DVec3,
+    pub mass: f64,
+    /// The frame `pos` is in.
+    pub frame: FrameRef,
+    pub pos: DVec3,
+}
+
+/// The push of the own view after an own catch; `view` moves it on and applies it.
+#[derive(Resource, Default, Debug)]
+pub struct CatchJolt(pub Jolt);
+
 /// How hard the ship of this crew is being flown, at the middle of the hold: 0 the cabin field
 /// swallows it, 1 the field's cap is reached. 0 while the ship rests, is parked or the warp
 /// drive holds it.
@@ -104,17 +126,24 @@ struct Track {
     /// Place along the deck at the last tick.
     at: DVec3,
     last: SlidingCase,
+    /// Velocity along the deck at the last moving tick.
+    vel: DVec3,
+    /// When it last slid fast enough to be caught (s).
+    fast_at: Option<f64>,
+    /// Whose hands it was in at the last tick, as far as this process decides catches.
+    hands: Option<u32>,
 }
 
 #[derive(Resource, Default)]
 struct Tracks(HashMap<Entity, Track>);
 
 pub fn plugin(app: &mut App) {
-    app.add_message::<CaseSlide>().add_message::<ShipTouchdown>().add_message::<CaseSetDown>();
+    app.add_message::<CaseSlide>().add_message::<ShipTouchdown>().add_message::<CaseSetDown>().add_message::<CaseCaught>();
+    app.init_resource::<CatchJolt>();
     app.init_resource::<SlidingCases>().init_resource::<HullStress>().init_resource::<ShipMotion>().init_resource::<Tracks>();
     // After every system that moves or poses a case in this tick.
-    app.add_systems(FixedLast, slides.after(crate::avian_crates::avian_post));
-    app.add_systems(FixedLast, (tell_touchdowns.before(crate::net_live::net_channels), hear_touchdowns, others_set_downs).run_if(resource_exists::<Net>));
+    app.add_systems(FixedLast, slides.after(crate::avian_crates::avian_post).before(crate::net_live::net_channels));
+    app.add_systems(FixedLast, (tell_touchdowns.before(crate::net_live::net_channels), hear_touchdowns, others_set_downs, others_catches).run_if(resource_exists::<Net>));
 }
 
 #[allow(clippy::type_complexity, clippy::too_many_arguments)]
@@ -123,14 +152,21 @@ fn slides(
     items: Res<Items>,
     planet: Res<PlanetRes>,
     grab: Res<Grab>,
-    cn: Res<CrateNet>,
+    mut cn: ResMut<CrateNet>,
+    net: Option<ResMut<Net>>,
+    tuning: Res<crate::tuning::Tuning>,
+    mut jolt: ResMut<CatchJolt>,
     mut tracks: ResMut<Tracks>,
     mut sliding: ResMut<SlidingCases>,
     crates: Query<(Entity, &Crate, Option<&CrateId>, Has<Secured>, Has<RemoteHeld>, Has<Handback>)>,
     remotes: Query<&RemoteShip>,
     mut out: MessageWriter<CaseSlide>,
+    mut caught: MessageWriter<CaseCaught>,
 ) {
     let dt = time.delta_secs_f64();
+    let now = time.elapsed_secs_f64();
+    let (me, cfg) = (items.me(), tuning.grab.catch);
+    let mut catches = Vec::new();
     let tracks = &mut tracks.0;
     let mut events = Vec::new();
     sliding.0.clear();
@@ -139,23 +175,52 @@ fn slides(
             continue;
         }
         let id = id.map(|i| i.0);
-        let held = grab.held.is_some_and(|h| h.crate_e == e) || remote_held || handback || id.is_some_and(|i| cn.book.holder(i).is_some());
+        let own = grab.held.is_some_and(|h| h.crate_e == e);
+        let holder = id.and_then(|i| cn.book.holder(i));
+        let held = own || remote_held || handback || holder.is_some();
         let loose = c.ship.is_some() && !held && !secured && !c.locked;
         let at = DVec3::new(c.body.pos.x, 0.0, c.body.pos.z);
         let speed = c.body.vel.x.hypot(c.body.vel.z);
-        let now = SlidingCase { case: e, id, speed, mass: c.body.mass, frame: frame_of(c, items.me(), &planet, &remotes), pos: c.body.pos };
-        let t = tracks.entry(e).or_insert_with(|| Track { rule: Slide::default(), at, last: now });
+        let here = SlidingCase { case: e, id, speed, mass: c.body.mass, frame: frame_of(c, items.me(), &planet, &remotes), pos: c.body.pos };
+        let t = tracks.entry(e).or_insert_with(|| Track { rule: Slide::default(), at, last: here, vel: DVec3::ZERO, fast_at: None, hands: None });
         let moved = loose && t.at.distance(at) > MOVED_M;
         t.at = at;
+        // The hands this process decides about: its own, on the host everybody's.
+        let hands = if own { Some(me) } else { holder.filter(|_| items.role == Role::Host) };
+        if let Some(by) = hands.filter(|by| t.hands != Some(*by)) {
+            // The own picture must show it sliding; a guest's view is behind the host's.
+            let fast = if by == me {
+                t.rule.sliding() && t.last.speed >= cfg.min_speed_mps
+            } else {
+                t.fast_at.is_some_and(|at| now - at <= HOST_WINDOW_S)
+            };
+            if let Some(id) = id.filter(|_| own) {
+                cn.own_caught.retain(|c| *c != id);
+            }
+            if fast && !c.item {
+                catches.push(CaseCaught { case: e, id, by, speed: t.vel.length(), vel: t.vel, mass: t.last.mass, frame: t.last.frame, pos: t.last.pos });
+            }
+        }
+        t.hands = hands;
+        if held || !loose {
+            t.fast_at = None;
+        }
         let phase = t.rule.step(loose.then_some(c.body.moving_vel()), moved, dt);
         // A case that stands, was taken or left keeps the speed it last slid at.
         if loose {
-            t.last = SlidingCase { speed: if moved { speed } else { t.last.speed }, ..now };
+            t.last = SlidingCase { speed: if moved { speed } else { t.last.speed }, ..here };
+            if moved {
+                let v = c.body.moving_vel();
+                t.vel = DVec3::new(v.x, 0.0, v.z);
+            }
         }
         if let Some(phase) = phase {
             events.push((phase, t.last));
         }
         if t.rule.sliding() {
+            if moved && speed >= cfg.min_speed_mps {
+                t.fast_at = Some(now);
+            }
             sliding.0.push(t.last);
         }
     }
@@ -172,6 +237,58 @@ fn slides(
     for (phase, c) in events {
         out.write(CaseSlide { case: c.case, id: c.id, phase, speed: c.speed, mass: c.mass, frame: c.frame, pos: c.pos });
     }
+    catches.sort_by_key(|c| (c.id, c.case));
+    let mut net = net;
+    for c in catches {
+        if c.by == me {
+            jolt.0 = Jolt::kick(&cfg, c.vel, c.mass);
+        }
+        if let Some(id) = c.id {
+            match net.as_mut() {
+                Some(net) if items.role == Role::Host && net.connected() => {
+                    let t = net.server_now();
+                    send(net, None, CrateNews::CaseCaught { id, by: c.by, vel: c.vel.to_array(), mass: c.mass, frame: c.frame, pos: c.pos.to_array(), t });
+                }
+                _ if items.role == Role::Client => cn.own_caught.push(id),
+                _ => {}
+            }
+        }
+        caught.write(c);
+    }
+}
+
+/// Guest: the catches the host saw, when the picture gets there. An own one that was told with the
+/// key press is not told again.
+#[allow(clippy::too_many_arguments)]
+fn others_catches(net: Res<Net>, items: Res<Items>, tuning: Res<crate::tuning::Tuning>, mut cn: ResMut<CrateNet>, mut jolt: ResMut<CatchJolt>, crates: Query<(Entity, &CrateId)>, mut out: MessageWriter<CaseCaught>) {
+    if items.role != Role::Client || !net.connected() {
+        cn.catches.clear();
+        cn.own_caught.clear();
+        return;
+    }
+    let (me, playout) = (items.me(), net.playout_time());
+    let cn = &mut *cn;
+    let own_caught = &mut cn.own_caught;
+    cn.catches.retain(|n| {
+        let CrateNews::CaseCaught { id, by, vel, mass, frame, pos, t } = *n else { return false };
+        if by != me && playout < t {
+            return true;
+        }
+        if by == me && let Some(i) = own_caught.iter().position(|c| *c == id) {
+            own_caught.remove(i);
+            return false;
+        }
+        if let Some((case, _)) = crates.iter().find(|(_, i)| i.0 == id) {
+            let (vel, pos) = (DVec3::from_array(vel), DVec3::from_array(pos));
+            if vel.is_finite() && pos.is_finite() && mass.is_finite() {
+                if by == me {
+                    jolt.0 = Jolt::kick(&tuning.grab.catch, vel, mass);
+                }
+                out.write(CaseCaught { case, id: Some(id), by, speed: vel.length(), vel, mass, frame, pos });
+            }
+        }
+        false
+    });
 }
 
 /// Host: the own ship's touchdown to the crew.

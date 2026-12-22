@@ -14,7 +14,7 @@ fn nut(state: CaseState) -> CaseRow {
 
 fn receipt(condition: f64) -> ReceiptView {
     let bonus = (BONUS_MAX as f64 * condition).round() as i64;
-    ReceiptView { base: BASE, bonus, total: BASE + bonus, fragile_condition: Some(condition), credited_balance: 1450 + BASE + bonus, return_to: "DRIP ROCK".into() }
+    ReceiptView { base: BASE, bonus, total: BASE + bonus, fragile_condition: Some(condition), credited_balance: 1450 + BASE + bonus, return_to: "DRIP ROCK".into(), saved: Vec::new() }
 }
 
 pub fn offer() -> DispatchView {
@@ -52,6 +52,11 @@ pub fn damaged_paid_dispatch() -> DispatchView {
 
 pub fn clean_paid_dispatch() -> DispatchView {
     DispatchView::Paid { receipt: receipt(1.0) }
+}
+
+/// The longest receipt: damaged, and both cases caught in flight.
+pub fn saved_receipt() -> ReceiptView {
+    ReceiptView { saved: vec!["INSTRUMENT CASE  caught in flight by PILOT 2".into(), "BOLTS CASE  caught in flight by PILOT 1".into()], ..receipt(0.35) }
 }
 
 /// The board after the payout: the next offer.

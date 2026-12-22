@@ -32,7 +32,7 @@ fn trial(w: &World) -> bool {
 }
 
 fn hull_name(w: &World) -> &'static str {
-    if trial(w) { "starter-ship freighter (trial)" } else { "Kackfass-1" }
+    if trial(w) { "starter-ship freighter (trial)" } else { "Rustbucket (old box hull)" }
 }
 
 fn metric(c: &mut Ctx, key: &str, v: f64) {

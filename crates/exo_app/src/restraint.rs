@@ -159,6 +159,23 @@ pub struct CaseImpact {
     pub condition: f64,
 }
 
+/// A case in a ship's cabin hit a wall, the deck or a fixture (#395): for what a hit does to the
+/// ship. Only where damage is decided (host, or alone), every single one: `CaseImpact` is for the
+/// ear, capped per case, so a hop on the deck can swallow the wall hit right after it. A case in
+/// somebody's hands hits nothing.
+#[derive(Message, Clone, Copy, Debug, PartialEq)]
+pub struct CaseStruck {
+    pub case: Entity,
+    pub ship: Entity,
+    /// Speed into the surface (m/s).
+    pub speed: f64,
+    pub mass: f64,
+    /// Where it touched: the middle of the case's side against the surface (ship frame).
+    pub at: DVec3,
+    /// Out of the surface (ship frame).
+    pub normal: DVec3,
+}
+
 /// This tick's hits of cases, before the rate cap: (case, speed, condition lost).
 #[derive(Resource, Default)]
 pub struct CaseHits(Vec<(Entity, f64, f64)>);
@@ -169,6 +186,7 @@ pub struct Impacts<'w> {
     items: Res<'w, Items>,
     log: Option<ResMut<'w, FragileLog>>,
     hits: ResMut<'w, CaseHits>,
+    struck: MessageWriter<'w, CaseStruck>,
 }
 
 impl Impacts<'_> {
@@ -183,6 +201,14 @@ impl Impacts<'_> {
         apply_impact(e, c, held, fragile, cfg, dt, t, self.log.as_deref_mut());
         if case && (c.body.impact > 0.0 || c.condition < before) {
             self.hits.0.push((e, c.body.impact, before - c.condition));
+            // Only the cabin's own physics knows the surface; outside there is no ship to hurt.
+            if let Some(ship) = c.ship
+                && c.body.impact > 0.0
+                && c.body.impact_normal != DVec3::ZERO
+            {
+                let normal = c.body.impact_normal;
+                self.struck.write(CaseStruck { case: e, ship, speed: c.body.impact, mass: c.body.mass, at: c.body.side_against(normal), normal });
+            }
         }
     }
 }
@@ -234,7 +260,7 @@ pub fn release_verdict(r: &ShipRestraint, actor_local: DVec3) -> Result<(), Rele
 }
 
 pub fn plugin(app: &mut App) {
-    app.add_message::<SecureRequest>().add_message::<SecureResult>().add_message::<CaseImpact>();
+    app.add_message::<SecureRequest>().add_message::<SecureResult>().add_message::<CaseImpact>().add_message::<CaseStruck>();
     app.init_resource::<CaseHits>();
     app.add_systems(FixedLast, report_impacts.after(crate::avian_crates::avian_post).before(crate::crate_net::crate_net_out));
     app.add_systems(FixedUpdate, (restraint_step, rails_step).chain().before(crate::grab::grab_step).in_set(crate::phases::Fx::Cargo));

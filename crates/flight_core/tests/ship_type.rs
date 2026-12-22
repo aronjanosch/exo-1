@@ -10,7 +10,7 @@ const MODEL: &str = include_str!("../../../content/ship/kackfass_1/type.json");
 fn kackfass_1_has_a_valid_identity_hull_and_complete_profile() {
     let model = ShipModel::from_json(MODEL).unwrap();
     assert_eq!(model.id, "kackfass_1");
-    assert_eq!(model.name, "Kackfass-1");
+    assert_eq!(model.name, "Rustbucket");
     assert_eq!(model.hull, HullKind::Kackfass1);
     let ship_type = ShipType { model, flight: tuning() };
     assert_eq!(ship_type.flight.ship.mass, 2000.0);
@@ -21,7 +21,7 @@ fn kackfass_1_has_a_valid_identity_hull_and_complete_profile() {
 fn type_identity_rejects_invalid_or_missing_fields() {
     for broken in [
         MODEL.replace("kackfass_1", "Bad ID"),
-        MODEL.replace("Kackfass-1", " "),
+        MODEL.replace("Rustbucket", " "),
         MODEL.replace("\"hull\": \"kackfass_1\"", "\"hull\": \"missing_hull\""),
         MODEL.replace("\"name\"", "\"naem\""),
     ] {

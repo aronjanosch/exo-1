@@ -44,7 +44,7 @@ use bevy::ecs::system::SystemParam;
 use device_core::operate::{reach_margin, POSE_MAX_AGE_S};
 use grab_core::crew::{self, Denial};
 use grab_core::fragility::ImpactMeter;
-use bevy::math::{DQuat, DVec3};
+use bevy::math::{DQuat, DVec2, DVec3};
 use bevy::prelude::*;
 use grab_core::holders::Holders;
 use grab_core::rails::SpotState;
@@ -68,7 +68,7 @@ pub fn plugin(app: &mut App) {
     app.add_systems(FixedUpdate, crate_holds.run_if(resource_exists::<Net>).before(crate::restraint::restraint_step).before(crate::grab::grab_step).in_set(Fx::Cargo));
     app.add_systems(FixedUpdate, crate_views.run_if(resource_exists::<Net>).in_set(Fx::Cargo));
     app.add_systems(FixedUpdate, view_colliders.run_if(resource_exists::<Net>).after(crate_views).after(crate_holds).after(crate::grab::grab_step).in_set(Fx::Cargo));
-    app.add_systems(FixedUpdate, cabin_solids.run_if(resource_exists::<Net>).in_set(Fx::Effects));
+    app.add_systems(FixedUpdate, cabin_solids.in_set(Fx::Effects));
     crate::crate_rails::plugin(app);
     app.add_systems(FixedLast, crate_net_out.run_if(resource_exists::<Net>).after(crate::avian_crates::avian_post).before(crate::net_live::net_channels));
 }
@@ -124,6 +124,10 @@ pub struct CrateNet {
     pub(crate) impacts: Vec<(CrateNetId, f64, FrameRef, [f64; 3], f64, f64)>,
     /// Cases somebody else set down, not yet shown: (id, host time).
     pub(crate) set_downs: Vec<(CrateNetId, f64)>,
+    /// Client: the host's catches (`CrateNews::CaseCaught`) not yet shown.
+    pub(crate) catches: Vec<CrateNews>,
+    /// Client: own catches told with the key press, whose news from the host is still to come.
+    pub(crate) own_caught: Vec<CrateNetId>,
     /// Client: touchdowns of the host's ship not yet shown: (sink m/s, host time).
     pub(crate) touchdowns: Vec<(f64, f64)>,
     /// Host: what was last told about the rail spots and the conditions.
@@ -495,6 +499,7 @@ pub fn crate_net_in(
                     CrateNews::Condition { id, condition } => {
                         cn.conditions.insert(id, condition);
                     }
+                    n @ CrateNews::CaseCaught { .. } => cn.catches.push(n),
                     CrateNews::Touchdown { sink, t } => {
                         if sink.is_finite() && t.is_finite() {
                             cn.touchdowns.push((sink, t));
@@ -727,12 +732,22 @@ pub fn view_colliders(
 #[derive(Component)]
 pub struct CabinSolid(pub Entity);
 
-/// On a co-op starter ship both players meet the cabin's cases. Kinematic bodies posed in the
-/// ship's body pose, which is where the walker finds the cabin's own colliders next tick.
+/// Does a player with these feet (ship frame, upright) stand in the case?
+fn stands_in(feet: DVec3, cfg: &walker_core::WalkerConfig, c: &Crate) -> bool {
+    let (b, d) = (&c.body, c.body.rot().inverse() * (feet - c.body.pos));
+    let out = DVec2::new((d.x.abs() - b.half.x).max(0.0), (d.z.abs() - b.half.z).max(0.0));
+    out.length() < cfg.radius && d.y < b.half.y && d.y + cfg.height > -b.half.y
+}
+
+/// On the starter ship players meet the cabin's cases, alone as in co-op. Kinematic bodies posed in the
+/// ship's body pose, which is where the walker finds the cabin's own colliders next tick. A case that
+/// leaves the hands inside the player gets solid once the player is clear of it: solid at once it
+/// would throw them half a metre in one tick.
 #[allow(clippy::type_complexity)]
 pub fn cabin_solids(
     mut commands: Commands,
     grab: Res<Grab>,
+    players: Query<&crate::walker::Player>,
     ships: Query<(Entity, &Position, &Rotation), (With<Ship>, With<crate::cargo::CargoHull>)>,
     crates: Query<(Entity, &Crate), (With<CrateId>, Without<LooseItem>)>,
     mut solids: Query<(Entity, &CabinSolid, &mut Position, &mut Rotation), (Without<Ship>, Without<Crate>)>,
@@ -751,7 +766,9 @@ pub fn cabin_solids(
             None => commands.entity(e).despawn(),
         }
     }
-    for (e, c) in crates.iter().filter(|(e, c)| live(*e, c) && !have.contains(e)) {
+    let own = players.single().ok().filter(|p| p.ship == Some(ship_e));
+    let clear = |c: &Crate| own.is_none_or(|p| !stands_in(p.w.pos, &p.w.cfg, c));
+    for (e, c) in crates.iter().filter(|(e, c)| live(*e, c) && !have.contains(e) && clear(c)) {
         let (p, r) = pose(c);
         commands.spawn((CabinSolid(e), RigidBody::Kinematic, c.collider(), Position(p), Rotation(r), CollisionLayers::new(crate::Layer::Crate, LayerMask::NONE)));
     }

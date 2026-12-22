@@ -601,7 +601,7 @@ pub fn steps(s: &mut Vec<Step>, dir: &std::path::Path, windowed: bool) {
     s.push(walk_to("landed: down the stair", |w| anchor(w, "stair_foot") + DVec3::Z * 0.6, 0.5, 20.0));
     s.push(walk_to("landed: into the bay's middle", |w| anchor(w, "cargo_bay") + DVec3::Z * 3.0, 0.6, 15.0));
     super::starter_ship_mech::lower_from_inside(s, "landed: to the stern panel");
-    s.push(walk_to("landed: to the fore spot", approach("fore", -0.4), 0.35, 20.0));
+    s.push(walk_to("landed: to the fore spot", approach("fore", -0.4), 0.45, 20.0));
     s.extend(f_on("small", "release: F releases the small case", true, |w, e| !secured(w, e)));
     s.push(step(|w, c| {
         let e = eb(c, "small");
@@ -656,7 +656,7 @@ pub fn steps(s: &mut Vec<Step>, dir: &std::path::Path, windowed: bool) {
     s.push(walk_to("reload: up the ramp", |w| anchor(w, "cargo_bay") + DVec3::Z * 3.0, 0.6, 20.0));
     // The medium case stands loose near the fore spot's aft end: set the small one down at its
     // fore end, clear of it.
-    s.push(walk_to("reload: to the fore spot", approach("fore", -0.4), 0.35, 20.0));
+    s.push(walk_to("reload: to the fore spot", approach("fore", -0.4), 0.45, 20.0));
     s.extend(set_down_on("fore", -0.5, "small", "reload: the small case"));
     s.extend(f_on("small", "reload: F secures it again", true, |w, e| secured(w, e) && spot_id(w, e).as_deref() == Some("fore")));
     // --- The medium case is still available: pick it up and secure it on the aft spot.

@@ -203,7 +203,7 @@ fn measure(
 
 /// The parts of the model that the game moves, by node name.
 #[derive(Component, Clone, Copy, Debug, PartialEq)]
-enum Part {
+pub(super) enum Part {
     /// The model's solid parts, in one pose.
     ShipModel,
     Arm,
@@ -466,7 +466,7 @@ fn pin_top(shown: &[f32], p: DVec2) -> f64 {
 
 /// The dial's hands follow with a little weight; the model hangs exactly where the maths puts it.
 #[derive(Default)]
-struct Hands {
+pub(super) struct Hands {
     height: f32,
     sink: f32,
     speed: f32,

@@ -71,6 +71,7 @@ on a floor, free for a walker (hull.py checks them), `forward` toward the machin
 | `coolant_pump`, `coolant_pump_use` | floor point of the pump block | aft | `coolant_pump.glb` |
 | `junction_box_1`, `junction_box_1_use` | on the bulkhead's cargo face, at floor height under the centre | aft | `junction_box_1.glb` |
 | `extinguisher` | floor point under the bottle (part of `interior.glb`) | port | |
+| `wrench_hook_use` | floor point before the wrench board | toward the board | |
 | `canister_1`, `canister_2`, `canister_use` | a slot's **mouth** (where one aims), outside every collider; the seat is node `slot_1`, `slot_2` | horizontal way out of the slot | in `reactor.glb` |
 
 ### Aim points
@@ -85,6 +86,7 @@ that spot, within 2.2 m (the canister mouths too).
 | `scram_button` | `scram.glb`, under the closed `cover_scram` | `scram_use` |
 | `pump_lever_grip` | `coolant_pump.glb` | `coolant_pump_use` |
 | `junction_box_1_toggle_1`, `junction_box_1_toggle_2` | `junction_box_1.glb` | `junction_box_1_use` |
+| `wrench_hook` | the board on the bulkhead (`interior.glb`) | `wrench_hook_use` |
 | `extinguisher_grip` | the bottle's handle, `interior.glb` | `extinguisher_use` |
 
 ## Other files
@@ -100,6 +102,7 @@ that spot, within 2.2 m (the canister mouths too).
 | `interior_colliders.json` | #370 | furniture colliders, same `boxes[]` format |
 | `reactor.glb` | #393 | the reactor, from `art/starter_ship/reactor.py` |
 | `start_stand.glb`, `scram.glb`, `coolant_pump.glb`, `junction_box_1.glb` | #393 | the controls, from `art/starter_ship/controls.py` |
+| `wrench.glb` | #395 | the wrench as an item model, from `art/starter_ship/wrench.py` (after `interior.py`) |
 | `rails.json`, `rail_spot.glb` | #382 | deck rails: restraint spots (`id`, floor point `centre`, footprint `half` x/z), and the model placed on each spot (flush rails, marks, post with the node `latch`), both from `art/starter_ship/rails.py` |
 | `clamp.glb` | #371 | the one-case clamp study; kept, no longer mounted in the trial |
 
@@ -157,11 +160,20 @@ Poses: `controls.POSES`. Green that shows up means "on" on all of them.
 | `junction_box_1.glb` | `door` | y, hinge left; rest closed, open -105° |
 | | `toggle_1` | x; ENGINES. `toggle_2` and `lamp_group_2` are empties behind the taped blank plate |
 | | `lamp_group_1`, `lamp_fault` | own material each |
-| | `spark_point` | empty |
+| | `spark_point` | empty in the gap above the cover: spawn sparks, smoke and fire here |
 | | `dent`, `damage_glow` | show only while damaged (`starter_jb_spark`) |
 | | `heat_glow` | child of `door`; show only while overheated, over the damage (`starter_jb_heat`) |
+| | `scorch_box`, `scorch_door` | soot: hidden until the box has burned, then kept, also after the repair. `scorch_door` is a child of `door` |
 
 Overheated is `controls.OVERHEATED`: the damage, plus `heat_glow`, and `damage_glow` turns red. Damaged pose (`controls.DAMAGED`): `door` y -24°, z -13°; `lamp_fault` red; `lamp_group_1` dark.
+Hide every node whose name starts with `scorch_` at spawn; every other state shows or hides the nodes above.
+
+**Wrench** (`wrench.glb`, `art/starter_ship/wrench.py`): origin at the centre of the item box's bottom
+face, length along Z, jaw head toward -Z, inside `content/items/wrench.json`'s extents. It hangs on a
+board on the bulkhead right of JB-1. Anchor `wrench_hook` (`geometry.json`): `at` is the hung item's
+box centre, `forward` points out of the wall; the item's +Y is `forward`, its -Z is up. The empty node
+`wrench_hook` in `interior.glb` is the model's own pose (origin and rotation).
+
 Canister slots (`reactor.glb`): `slot_i` is the seat, `lamp_slot_i` lights when a canister sits in it.
 
 ## The mug and the brew (#400)
@@ -223,8 +235,8 @@ point from a spot at (-5.55, 4.10, -4.45).
 | `flap` | hinge line; turns about Z (positive = open), rests 12 deg ajar and never closes (3 deg at least) |
 | `stream` | the spout tip; grows down by scale; hidden at rest |
 | `splash` | on the tray under the spout; hidden at rest |
-| `steam_1..3` | the flap's mouth; hidden at rest; material `starter_coffee_steam` |
-| `steam_4` | over the hopper's mouth; hidden at rest |
+| `steam_1..2` | the flap's mouth; hidden at rest; material `starter_coffee_steam` |
+| `steam_3` | over the hopper's mouth; hidden at rest |
 | `mug_drop` | empty; where the brewed mug stands on the tray, a little crooked |
 
 `coffee_machine.json`: `duration` 6 s; `tracks.<node>.<translation|rotation|scale>` = keys `[t, x, y, z]`,
@@ -254,7 +266,7 @@ for s in hull interior reactor controls mechanisms; do
   extra=; case $s in hull|interior) extra=--no-renders;; esac
   nice blender -b -t 2 --python-exit-code 1 -P art/starter_ship/$s.py -- --out content/ship/starter_trial $extra
 done
-for s in mug coffee_machine; do       # after interior.py and helm.glb: both check against them
+for s in wrench mug coffee_machine; do       # after interior.py and helm.glb: both check against them
   nice blender -b -t 2 --python-exit-code 1 -P art/starter_ship/$s.py -- --out content/ship/starter_trial
 done
 nice blender -b -t 2 --python-exit-code 1 -P art/starter_ship/coffee_review.py -- --renders <dir outside git>

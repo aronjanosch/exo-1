@@ -128,6 +128,7 @@ def build():
     service_space()
     power()
     extinguisher()
+    wrench_board()
     main_deck()
     signs()
     lights()
@@ -404,6 +405,25 @@ def extinguisher():
     sign('sign_fire', 'FIRE', (face - 0.012, y + 1.72, z), (-1, 0, 0), h=0.13, plate=(0.42, 0.26), plate_mat='alarm', mat='sign_ink')
 
 
+def wrench_board():
+    """Where the wrench lives (#395): a shadow board on the bulkhead with a white outline, so the empty
+    board says what is missing. Two pegs under the jaw head hold it; a lit strip shows the spot in the
+    dark. The wrench itself is an item (wrench.glb), hung at the node and anchor `wrench_hook`."""
+    x, y, z = H.WRENCH_AT
+    wall = H.BULK + 0.1
+    box('wrench_board', (x - 0.15, y - 0.24, wall), (x + 0.15, y + 0.24, wall + 0.02), 'sign_plate')
+    for k, (lo, hi) in enumerate((((-0.17, 0.22), (0.17, 0.26)), ((-0.17, -0.26), (0.17, -0.22)), ((-0.17, -0.22), (-0.13, 0.22)), ((0.13, -0.22), (0.17, 0.22)))):
+        box(f'wrench_board_frame_{k}', (x + lo[0], y + lo[1], wall), (x + hi[0], y + hi[1], wall + 0.024 + 0.001 * (k % 2)), 'accent')
+    # The outline, a little fatter than the tool.
+    face = wall + 0.02
+    prism('wrench_mark_head', ngon(x, y + 0.12, 0.050, 12), 'z', face, face + 0.004, 'sign_ink')
+    prism('wrench_mark_tail', ngon(x, y - 0.13, 0.040, 12), 'z', face, face + 0.0045, 'sign_ink')
+    box('wrench_mark_shaft', (x - 0.032, y - 0.11, face), (x + 0.032, y + 0.09, face + 0.005), 'sign_ink')
+    for s in (-1, 1):
+        prism(f'wrench_peg_{s:+d}', ngon(x + s * 0.034, y + 0.060, 0.008, 8), 'z', face, wall + 0.085, 'metal')
+    box('wrench_glow', (x - 0.15, y + 0.275, wall), (x + 0.15, y + 0.295, wall + 0.02), 'glow_edge')
+
+
 def service_space():
     """Lower deck forward of the bulkhead around the reactor (its own model): pipe runs along both
     walls, a workbench and lockers."""
@@ -453,7 +473,7 @@ def main_deck():
     # Exposed cable tray under the starboard ceiling edge, aft of the bridge bulkhead.
     box('deck_cable_tray', (W - 0.4, CEIL - 0.3, H.BRIDGE_AFT + 0.1), (W - 0.06, CEIL - 0.22, H.MAIN_AFT - 0.3), 'dark')
     for i, x in enumerate((W - 0.33, W - 0.24, W - 0.15)):
-        pipe(f'deck_cable_{i}', (x, CEIL - 0.18, H.BRIDGE_AFT + 0.12), (x, CEIL - 0.18, H.MAIN_AFT - 0.32), 0.035, ('pipe', 'strap', 'alarm')[i], n=6)
+        pipe(f'deck_cable_{i}', (x, CEIL - 0.18, H.BRIDGE_AFT + 0.12), (x, CEIL - 0.18, H.MAIN_AFT - 0.32), 0.035, ('pipe', 'strap', 'repair')[i], n=6)
     # Mismatched repair panels on the corridor walls.
     box('deck_patch_s', (W - 0.025, MAIN + 0.6, -2.9), (W - 0.005, MAIN + 1.7, -2.1), 'repair')
     box('deck_patch_p', (-W + 0.005, MAIN + 1.4, -1.35), (-W + 0.025, MAIN + 2.3, -0.3), 'repair_dark')
@@ -461,13 +481,7 @@ def main_deck():
     box('edge_gallery', (-W + 0.05, MAIN + LIFT, H.MAIN_AFT - 0.24), (H.RAIL_X[0] - 0.02, MAIN + LIFT + 0.008, H.MAIN_AFT - 0.14), 'glow_edge')
     box('edge_stair_top', (H.STAIR_X[0] + 0.05, MAIN + LIFT, H.MAIN_AFT - 0.12), (H.STAIR_X[1] - 0.05, MAIN + LIFT + 0.008, H.MAIN_AFT - 0.02), 'glow_edge')
     box('edge_stair_foot', (H.STAIR_X[0] + 0.05, LOWER + LIFT, H.STAIR_FOOT + 0.04), (H.STAIR_X[1] - 0.05, LOWER + LIFT + 0.008, H.STAIR_FOOT + 0.14), 'glow_edge')
-    # Bridge: an emissive cool line along the window's sill frame top? No: the frame is the hull's
-    # accent already. Two slim cool strips along the bridge ceiling lead the eye to the glass.
-    # Bright inner lining of the front window frame (sill and header members' inner faces): the
-    # window reads as the bridge from the portal and in low light. Below and above the sight cone.
-    gl_sill, gl_head = MAIN + 0.25, CEIL - 0.30
-    for tag, y in (('sill', gl_sill + 0.02), ('head', gl_head - 0.02)):
-        box(f'bridge_frame_glow_{tag}', (-H.NOSE_HW + 0.08, y - 0.025, H.BOW - 0.03), (H.NOSE_HW - 0.08, y + 0.025, H.BOW - 0.02), 'glow_edge')
+    # Bridge: two slim cool strips along the ceiling lead the eye to the glass.
     for s in (-1, 1):
         box(f'bridge_ceiling_strip_{s:+d}', (s * 1.4 - 0.05, CEIL - 0.03, -13.3), (s * 1.4 + 0.05, CEIL - 0.005, -9.0), 'lamp_cool')
 
@@ -516,7 +530,7 @@ def lights():
         ('deck_aft', (0.0, hang, 3.0), 'warm', 280_000.0, 5.0, False),           # aft of the shaft
         ('deck_fwd', (0.0, hang, -5.0), 'warm', 280_000.0, 5.0, False),
         ('mess', (-5.3, hang, -6.0), 'warm', 200_000.0, 4.5, False),
-        ('bridge', (0.0, hang, -10.8), 'cool', 300_000.0, 5.5, False),
+        ('bridge', (0.0, hang, -12.4), 'cool', 300_000.0, 4.2, False),     # between seat and console
     ):
         light(name, at, colour, lm, rng, shadows)
         x, _, z = at
@@ -638,8 +652,8 @@ def check_layout():
             if d < half:
                 out.append(f'PROBLEM: {p["name"]} is {d:.2f} m from walkway {name} (needs {half:.2f})')
         for name, zlo, zhi in clear_zones():
-            # The extinguisher hangs beside the door on purpose; the doorway zone still holds for it.
-            if name == 'door_service' and p['name'].startswith(('ext_', 'sign_fire')):
+            # The extinguisher and the wrench board hang beside the door on purpose; the doorway zone still holds for it.
+            if name == 'door_service' and p['name'].startswith(('ext_', 'sign_fire', 'wrench_')):
                 continue
             if all(lo[i] < zhi[i] and hi[i] > zlo[i] for i in range(3)):
                 out.append(f'PROBLEM: {p["name"]} intrudes the clear zone {name}')

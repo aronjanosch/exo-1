@@ -17,6 +17,7 @@ import sys
 from pathlib import Path
 
 import bpy
+from mathutils.bvhtree import BVHTree
 from mathutils import Matrix, Vector
 
 HERE = Path(__file__).resolve().parent
@@ -48,6 +49,7 @@ TRIANGLE_BUDGET = {'start_stand': 3000, 'scram': 2200, 'coolant_pump': 3000, 'ju
 
 # The junction box's damaged state, offsets from the exported (healthy) pose (as reactor.STATES).
 DAMAGE_NODES = ('dent', 'damage_glow')          # shown only while damaged
+SCORCH_NODES = ('scorch_box', 'scorch_door')     # shown once it has burned, repaired or not
 HEAT_NODES = ('heat_glow',)                      # shown only while overheated, over the damage
 DAMAGED = {'pose': {'door': {'ry': -24.0, 'rz': -13.0}},
            'glow': {'lamp_fault': ((1.0, 0.08, 0.03), 8.0), 'lamp_group_1': ((0.16, 0.22, 0.25), 0.0)}}
@@ -357,15 +359,39 @@ def build_junction_box(coll):
     lamp.cyl('lamp_fault', 0.045, 0.045, (0, -0.022, 0), axis='Y', seg=14)
     lamp.finish('lamp_fault', coll, frame((0, -d - 0.022, 0.68)))
 
-    # Damage, read from across the bay: the lower cover torn off and hanging to the deck, soot up the
-    # bulkhead, and live parts glowing.
+    # Damage, read from across the hold: the lower cover torn off and hanging out past the box, bare
+    # metal peeled off its side, and glowing holes. Soot is not damage: see scorch_*.
     dent = Mesh()
-    m = Matrix.Translation((0.20, -d - 0.20, 0.34)) @ Matrix.Rotation(math.radians(34), 4, 'Y') @ Matrix.Rotation(math.radians(-22), 4, 'X')
-    dent.box(CASE, (0.52, 0.026, 0.36), (0, 0, 0), m=m)
-    dent.box(YELLOW, (0.52, 0.010, 0.07), (0, -0.017, -0.11), m=m)
-    dent.box(CASE, (0.22, 0.026, 0.20), (0, 0, 0), m=m @ Matrix.Translation((0.30, -0.05, 0.10)) @ Matrix.Rotation(math.radians(38), 4, 'Z'))
+    m = Matrix.Translation((0.30, -d - 0.20, 0.36)) @ Matrix.Rotation(math.radians(34), 4, 'Y') @ Matrix.Rotation(math.radians(-22), 4, 'X')
+    dent.box(CASE, (0.62, 0.026, 0.42), (0, 0, 0), m=m)
+    for k in range(5):
+        dent.box(YELLOW if k % 2 == 0 else DARK, (0.122, 0.010 - 0.001 * (k % 2), 0.10), (-0.248 + 0.124 * k, -0.017, -0.13), m=m)
+    dent.box(CREAM, (0.24, 0.026, 0.22), (0, 0, 0), m=m @ Matrix.Translation((0.36, -0.05, 0.12)) @ Matrix.Rotation(math.radians(38), 4, 'Z'))
+    for z, ry, rz, h in ((1.22, -28.0, -40.0, 0.26), (0.86, 18.0, -55.0, 0.30)):          # peeled plates on the right
+        dent.box(CREAM, (0.20, 0.022, h), (0.09, 0, 0),
+                 m=Matrix.Translation((w / 2 - 0.02, -d - 0.02, z)) @ Matrix.Rotation(math.radians(rz), 4, 'Z') @ Matrix.Rotation(math.radians(ry), 4, 'Y'))
+    dent.finish('dent', coll)
 
-    def soot(mat, y, x, z, rx, rz, seed):
+    def flat(mesh, mat, y, pts):
+        K.solid(mesh, mat, [(x, y, z) for x, z in pts], [tuple(range(len(pts)))])
+
+    glow = Mesh()
+    mat = jb_glow('starter_jb_spark', (1.0, 0.42, 0.0), 2.4)
+    # Where the cover came off the cable foot, a gash under the door and one along the top band.
+    flat(glow, mat, -0.290, [(-0.26, 0.15), (-0.12, 0.23), (-0.02, 0.13), (0.14, 0.26), (0.27, 0.17), (0.22, 0.31), (0.05, 0.29), (-0.08, 0.34), (-0.16, 0.26)])
+    flat(glow, mat, -d - 0.008, [(-0.10, 0.40), (0.02, 0.47), (-0.01, 0.55), (0.09, 0.66), (0.05, 0.78), (0.01, 0.66), (-0.07, 0.55), (-0.04, 0.48)])
+    flat(glow, mat, -d - 0.008, [(-0.40, 1.25), (-0.26, 1.33), (-0.17, 1.27), (-0.09, 1.33), (-0.18, 1.255), (-0.27, 1.305), (-0.33, 1.245)])
+    flat(glow, mat, -d - 0.008, [(0.12, 1.26), (0.24, 1.33), (0.40, 1.28), (0.38, 1.25), (0.25, 1.29), (0.17, 1.245)])
+    # Inside: the burning guts, seen once the door hangs open.
+    flat(glow, mat, -0.033, [(-0.30, dz0 + 0.03), (-0.05, dz0 + 0.11), (0.10, dz0 + 0.02), (0.34, dz0 + 0.14), (0.20, dz0 + 0.20),
+                             (0.33, dz1 - 0.04), (0.04, dz1 - 0.11), (-0.20, dz1 - 0.03), (-0.14, dz0 + 0.20)])
+    for k in range(3):                                   # bared bus bars
+        glow.box(mat, (DOOR_W - 0.10, 0.03, 0.050), (0, -0.075, dz0 + 0.07 + k * 0.07))
+    glow.finish('damage_glow', coll)
+
+    # Burnt: soot, shown once the box has burned and kept after the repair. It lies on the bulkhead
+    # and the case (child of the root) and on the cover (child of the door), under any lettering.
+    def soot(mesh, mat, y, x, z, rx, rz, seed):
         """A ragged smoke mark, drawn out upward."""
         pts = []
         for k in range(20):
@@ -373,27 +399,25 @@ def build_junction_box(coll):
             r = 0.82 + 0.18 * math.sin(seed + 3 * a) + 0.10 * math.sin(2 * seed + 7 * a)
             up = 1.0 + 0.55 * max(0.0, math.sin(a)) ** 3
             pts.append((x + rx * r * math.cos(a), z + rz * r * up * math.sin(a)))
-        K.solid(dent, mat, [(px, y, pz) for px, pz in pts], [tuple(range(20))])
+        flat(mesh, mat, y, pts)
 
-    # On the bulkhead: a brown haze round a black heart, licking up from the box.
-    for k, (x, z, rx, rz) in enumerate(((-0.42, 1.25, 0.26, 0.32), (0.40, 1.30, 0.24, 0.30), (-0.52, 0.72, 0.16, 0.30), (0.55, 0.70, 0.17, 0.26))):
-        soot(HAZE, -0.004 - 0.001 * k, x, z, rx, rz, k * 1.7)
-        soot(RUBBER, -0.009 - 0.001 * k, x * 0.93, z - 0.04, rx * 0.55, rz * 0.62, k * 2.9 + 1)
-    for k, (x, z, r) in enumerate(((-0.05, 0.58, 0.15), (-0.29, 0.90, 0.10), (0.08, 0.44, 0.09))):
-        soot(RUBBER, -d - 0.040 - 0.001 * k, x, z, r, r, k + 4)       # on the box
-    dent.finish('dent', coll)
+    burn = Mesh()
+    for k, (x, z, rx, rz) in enumerate(((-0.46, 1.22, 0.30, 0.40), (0.44, 1.28, 0.28, 0.38), (0.0, 1.42, 0.34, 0.30), (-0.54, 0.66, 0.18, 0.34), (0.57, 0.64, 0.19, 0.30))):
+        soot(burn, HAZE, -0.004 - 0.001 * k, x, z, rx, rz, k * 1.7)
+        soot(burn, RUBBER, -0.010 - 0.001 * k, x * 0.95, z - 0.02, rx * 0.66, rz * 0.70, k * 2.9 + 1)
+    for k, (x, z, rx, rz) in enumerate(((-0.34, 1.265, 0.12, 0.05), (0.30, 1.265, 0.15, 0.05), (-0.36, 0.45, 0.10, 0.09), (0.36, 0.76, 0.09, 0.14))):
+        soot(burn, RUBBER, -d - 0.004 - 0.0007 * k, x, z, rx, rz, k + 2)          # on the case
+    for k, (x, z, rx, rz) in enumerate(((-0.17, 0.22, 0.13, 0.08), (0.20, 0.17, 0.11, 0.09))):
+        soot(burn, RUBBER, -0.283 - 0.0007 * k, x, z, rx, rz, k + 5)              # on the cable foot
+    burn.finish('scorch_box', coll)
 
-    def jag(mesh, mat, y, pts, m=None):
-        K.solid(mesh, mat, [(x, y, z) for x, z in pts], [tuple(range(len(pts)))], m)
-
-    glow = Mesh()
-    mat = jb_glow('starter_jb_spark', (1.0, 0.42, 0.0), 2.4)
-    jag(glow, mat, -d - 0.046, [(-0.17, 0.66), (-0.04, 0.72), (-0.02, 0.63), (0.13, 0.70), (0.06, 0.55), (0.12, 0.47), (-0.02, 0.52), (-0.07, 0.40), (-0.11, 0.55)])
-    for k in range(3):                                   # bared bus bars, seen once the door swings open
-        glow.box(mat, (DOOR_W - 0.10, 0.03, 0.050), (0, -0.075, dz0 + 0.07 + k * 0.07))
-    for x, z, a in ((0.22, 1.17, 30.0), (0.30, 0.99, -50.0), (-0.30, 1.19, -20.0)):
-        glow.box(mat, (0.20, 0.022, 0.026), (0, 0, 0), m=Matrix.Translation((x, -d - 0.05, z)) @ Matrix.Rotation(math.radians(a), 4, 'Y'))
-    glow.finish('damage_glow', coll)
+    lid = Mesh()       # in the door's frame
+    for k, (mat, y, x, z, rx, rz) in enumerate(((HAZE, -0.0405, 0.62, 0.20, 0.13, 0.13), (RUBBER, -0.0415, 0.66, 0.24, 0.085, 0.085),
+                                                (HAZE, -0.0425, 0.12, 0.30, 0.10, 0.06), (RUBBER, -0.0435, 0.09, 0.31, 0.065, 0.04),
+                                                (RUBBER, -0.0445, 0.40, 0.05, 0.16, 0.035))):
+        soot(lid, mat, y, x, z, rx, rz, k * 1.3)
+    cover = lid.finish('scorch_door', coll, parent=coll.objects['door'])
+    cover.matrix_parent_inverse = Matrix.Identity(4)
 
     # Overheated, on top of the damage: the cover itself glows. A child of the door, so it swings with it.
     heat = Mesh()
@@ -404,9 +428,11 @@ def build_junction_box(coll):
     skin = heat.finish('heat_glow', coll, parent=coll.objects['door'])
     skin.matrix_parent_inverse = Matrix.Identity(4)
 
+    # Where the game spawns sparks, smoke and fire: in the gap above the cover, clear of the door both
+    # shut and sagging open (check_spark).
     spark = bpy.data.objects.new('spark_point', None)
     spark.empty_display_size = 0.05
-    spark.matrix_basis = frame((0, -d - 0.05, (dz0 + dz1) / 2))
+    spark.matrix_basis = frame((0, -d - 0.07, 1.31))
     coll.objects.link(spark)
 
 
@@ -435,6 +461,37 @@ GRIPS = {'start_lever_grip': ('lever_start', (0, -LEVER_LEN, 0)), 'toggle_boot_1
          'toggle_boot_2': ('toggle_boot_2', (0, -0.115, 0)), 'toggle_boot_3': ('toggle_boot_3', (0, -0.115, 0)),
          'scram_button': ('button_scram', (0, 0, 0.15)), 'pump_lever_grip': ('lever_pump', (0, -0.02, PUMP_ARM)),
          'junction_box_1_toggle_1': ('toggle_1', (0, -0.10, 0)), 'junction_box_1_toggle_2': ('toggle_2', (0, -0.10, 0))}
+
+
+def check_spark(coll):
+    """Nothing in front of `spark_point` (a 6 cm disc, 1 m out), the cover shut or sagging open."""
+    bpy.context.view_layer.update()
+    door = coll.objects['door']
+    door.rotation_mode = 'QUATERNION'
+    rest = door.rotation_quaternion.copy()
+    at = coll.objects['spark_point'].matrix_world.translation.copy()
+    ry, rz = (math.radians(DAMAGED['pose']['door'][k]) for k in ('ry', 'rz'))
+    open_q = rest @ (Matrix.Rotation(ry, 4, 'Z') @ Matrix.Rotation(rz, 4, (0, -1, 0))).to_quaternion()
+    for pose, q in (('shut', rest), ('damaged', open_q)):
+        door.rotation_quaternion = q
+        bpy.context.view_layer.update()
+        hit = set()
+        for o in coll.objects:
+            if o.type != 'MESH':
+                continue
+            o.data.calc_loop_triangles()
+            tree = BVHTree.FromPolygons([o.matrix_world @ v.co for v in o.data.vertices], [tuple(t.vertices) for t in o.data.loop_triangles])
+            for r in (0.0, 0.03, 0.06):
+                for k in range(12 if r else 1):
+                    a = k * math.pi / 6
+                    if tree.ray_cast(at + Vector((r * math.cos(a), 0.02, r * math.sin(a))), Vector((0, -1, 0)), 1.0)[0] is not None:
+                        hit.add(o.name)
+        if hit:
+            print(f'PROBLEM: {sorted(hit)} in front of spark_point, cover {pose}')
+        else:
+            print(f'spark_point: free in front, cover {pose}')
+    door.rotation_quaternion = rest
+    bpy.context.view_layer.update()
 
 
 def check_grips(name, coll):
@@ -475,6 +532,8 @@ def main():
             if need not in coll.objects.keys():
                 print(f'PROBLEM: {name} node {need} missing')
         check_grips(name, coll)
+        if name == 'junction_box_1':
+            check_spark(coll)
         path = os.path.join(a.out, f'{name}.glb')
         palette.export(list(coll.objects), path)
 

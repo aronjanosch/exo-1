@@ -1,7 +1,7 @@
 """Review pictures of the pilot's mug and the brew (#400), from the exported .glb files.
 
   nice blender -b -t 2 --python-exit-code 1 -P art/starter_ship/coffee_review.py -- \
-      --renders <dir outside git> [--views a,b]
+      --renders <dir outside git> [--views a,b] [--preview]
 
 "As the player sees it" pictures use the game's camera: 75 deg vertical, 1280x720; the seated view
 rests 6 deg down (helm.rs PITCH_DEG) from the `pilot_eye` anchor. Lights are the game's lamps, one
@@ -81,6 +81,7 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('--renders', required=True)
     ap.add_argument('--views')
+    ap.add_argument('--preview', action='store_true', help='half size, 4 samples: to judge while iterating')
     a = ap.parse_args(argv)
     out = Path(a.renders)
     out.mkdir(parents=True, exist_ok=True)
@@ -101,7 +102,8 @@ def main():
     mug_root = under(mug, hold['mug_dock'].matrix_world.copy(), 'at_mug')
     interior.setup_scene()
     sc = bpy.context.scene
-    sc.cycles.samples = 8
+    sc.cycles.samples = 4 if a.preview else 8
+    sc.render.resolution_percentage = 50 if a.preview else 100
     sc.cycles.max_bounces = 2
     sc.cycles.transparent_max_bounces = 16
     bpy.data.objects['sun'].data.energy = 0.0

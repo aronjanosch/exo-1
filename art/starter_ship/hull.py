@@ -385,6 +385,7 @@ def check(objs, man, glb):
         print('ramp: swing from closed to lowered clear of every collider')
     check_shaft(boxes, man)
     check_aims(boxes, man)
+    check_wrench(man)
     # Anchors on floors, ground anchors free.
     for name, an in man['anchors'].items():
         at = an['at']
@@ -464,6 +465,24 @@ def check_aims(boxes, man):
             problem(f'aim {name} is {dist:.2f} m from {use}')
         else:
             print(f'aim {name}: in sight of {use}, {dist:.2f} m')
+
+
+def check_wrench(man):
+    """The fire must not cut off its remedy (#395), and F must not be a guess. Fire: the hold patch of
+    fire_core::hold (deck x -3.6..-0.6, z 4.1..8.1) hurts 0.4 m beyond. F: grab.json, hand_range 2 m
+    from the eye, cone half angle 25 deg."""
+    a = {k: man['anchors'][k]['at'] for k in ('wrench_hook', 'wrench_hook_use', 'extinguisher_grip', 'extinguisher_use')}
+    x, _, z = a['wrench_hook_use']
+    if x < -0.1 or (-4.0 <= x <= -0.2 and 3.7 <= z <= 8.5):
+        problem(f'wrench_hook_use ({x}, {z}) is in the hold fire or left of x -0.1')
+    for mine, use, other in (('wrench_hook', 'wrench_hook_use', 'extinguisher_grip'), ('extinguisher_grip', 'extinguisher_use', 'wrench_hook')):
+        eye = (a[use][0], a[use][1] + 1.65, a[use][2])
+        u, v = ([a[n][i] - eye[i] for i in range(3)] for n in (mine, other))
+        angle = math.degrees(math.acos(sum(p * q for p, q in zip(u, v)) / (math.hypot(*u) * math.hypot(*v))))
+        if angle <= 25.0 or math.hypot(*u) > 2.0:
+            problem(f'F on {mine} from {use}: {other} only {angle:.0f} deg off, {math.hypot(*u):.2f} m')
+        else:
+            print(f'F on {mine} from {use}: {math.hypot(*u):.2f} m, {other} {angle:.0f} deg off')
 
 
 def floor_survey(boxes, man):

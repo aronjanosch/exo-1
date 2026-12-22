@@ -86,7 +86,7 @@ that spot, within 2.2 m (the canister mouths too).
 | `scram_button` | `scram.glb`, under the closed `cover_scram` | `scram_use` |
 | `pump_lever_grip` | `coolant_pump.glb` | `coolant_pump_use` |
 | `junction_box_1_toggle_1`, `junction_box_1_toggle_2` | `junction_box_1.glb` | `junction_box_1_use` |
-| `wrench_hook` | the board on the bulkhead (`interior.glb`) | `wrench_hook_use` |
+| `wrench_hook` | the board on the under-stair block (`interior.glb`) | `wrench_hook_use` |
 | `extinguisher_grip` | the bottle's handle, `interior.glb` | `extinguisher_use` |
 
 ## Other files
@@ -169,7 +169,7 @@ Hide every node whose name starts with `scorch_` at spawn; every other state sho
 
 **Wrench** (`wrench.glb`, `art/starter_ship/wrench.py`): origin at the centre of the item box's bottom
 face, length along Z, jaw head toward -Z, inside `content/items/wrench.json`'s extents. It hangs on a
-board on the bulkhead right of JB-1. Anchor `wrench_hook` (`geometry.json`): `at` is the hung item's
+board on the port side of the under-stair block, outside the hold fire's patch. Anchor `wrench_hook` (`geometry.json`): `at` is the hung item's
 box centre, `forward` points out of the wall; the item's +Y is `forward`, its -Z is up. The empty node
 `wrench_hook` in `interior.glb` is the model's own pose (origin and rotation).
 

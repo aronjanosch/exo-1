@@ -71,8 +71,10 @@ SCRAM_AT = (1.45, LOWER, 2.2)   # leaves a 1.1 m way between it and the reactor 
 PUMP_AT = (2.6, LOWER, -0.9)
 JB_AT = (-2.6, LOWER, BULK + 0.1)       # on the bulkhead's cargo face
 EXT_AT = (0.89, LOWER, 4.35)            # beside the service door, on the face of the under-stair block
-# The wrench on its board (#395), between JB-1 and the service door: the hung item's box centre.
-WRENCH_AT = (-1.2, LOWER + 1.35, BULK + 0.16)
+# The wrench on its board (#395), on the port side of the under-stair block: the hung item's box
+# centre. The fire must not cut off its remedy: the hold fire (fire_core::hold) burns the deck x
+# -3.6..-0.6, z 4.1..8.1 round JB-1 and hurts 0.4 m beyond it; board and standing spot are outside.
+WRENCH_AT = (STAIR_X[0] - 0.06, LOWER + 1.35, 5.45)
 GLAND_DEG = -79.6               # the reactor's power flange, port shoulder: seen from the service door
 GLAND_R, GLAND_Y = 1.17, 0.95   # the flange's outer face, where the cable starts
 # Canister slots on the reactor's starboard-aft flank: angle from +z toward +x, seat radius and
@@ -807,7 +809,7 @@ def machine_anchors():
         "junction_box_1_use": a((JB_AT[0], LOWER, 5.2), (0.0, 0.0, -1.0)),
         "extinguisher": a(EXT_AT, (-1.0, 0.0, 0.0)),
         "extinguisher_use": a((0.1, LOWER, EXT_AT[2] + 0.4), (1.0, 0.0, 0.0)),
-        "wrench_hook_use": a((WRENCH_AT[0], LOWER, 4.9), (0.0, 0.0, -1.0)),
+        "wrench_hook_use": a((0.45, LOWER, WRENCH_AT[2]), (1.0, 0.0, 0.0)),
         "canister_use": a(canister, (-math.sin(math.radians(60.0)), 0.0, -math.cos(math.radians(60.0)))),
     }
     for i, deg in enumerate(SLOT_DEG, start=1):

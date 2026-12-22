@@ -406,22 +406,36 @@ def extinguisher():
 
 
 def wrench_board():
-    """Where the wrench lives (#395): a shadow board on the bulkhead with a white outline, so the empty
-    board says what is missing. Two pegs under the jaw head hold it; a lit strip shows the spot in the
-    dark. The wrench itself is an item (wrench.glb), hung at the node and anchor `wrench_hook`."""
-    x, y, z = H.WRENCH_AT
-    wall = H.BULK + 0.1
-    box('wrench_board', (x - 0.15, y - 0.24, wall), (x + 0.15, y + 0.24, wall + 0.02), 'sign_plate')
-    for k, (lo, hi) in enumerate((((-0.17, 0.22), (0.17, 0.26)), ((-0.17, -0.26), (0.17, -0.22)), ((-0.17, -0.22), (-0.13, 0.22)), ((0.13, -0.22), (0.17, 0.22)))):
-        box(f'wrench_board_frame_{k}', (x + lo[0], y + lo[1], wall), (x + hi[0], y + hi[1], wall + 0.024 + 0.001 * (k % 2)), 'accent')
-    # The outline, a little fatter than the tool.
-    face = wall + 0.02
-    prism('wrench_mark_head', ngon(x, y + 0.12, 0.050, 12), 'z', face, face + 0.004, 'sign_ink')
-    prism('wrench_mark_tail', ngon(x, y - 0.13, 0.040, 12), 'z', face, face + 0.0045, 'sign_ink')
-    box('wrench_mark_shaft', (x - 0.032, y - 0.11, face), (x + 0.032, y + 0.09, face + 0.005), 'sign_ink')
+    """Where the wrench lives (#395): a shadow board on the under-stair block, facing port, with a white
+    wrench outline much larger than the tool, so it reads across the hold and the empty board says
+    what is missing. Two pegs under the jaw head hold the tool; a lit strip shows the spot in the dark.
+    The wrench itself is an item (wrench.glb), hung at the node and anchor `wrench_hook`."""
+    _, y, z = H.WRENCH_AT
+    wall = H.STAIR_X[0]
+
+    def plate(name, u0, u1, v0, v1, depth, mat):      # u along the wall (aft), v up, from the hook
+        box(name, (wall - depth, y + v0, z + u0), (wall, y + v1, z + u1), mat)
+
+    def mark(name, u0, u1, v0, v1, depth, mat):      # a stripe of the outline: it starts at the board's face
+        prism(name, [(y + v0, z + u0), (y + v1, z + u0), (y + v1, z + u1), (y + v0, z + u1)], 'x', wall - depth, wall - 0.020, mat)
+
+    def disc(name, v, r, depth, mat):
+        prism(name, ngon(y + v, z, r, 14, 0.0), 'x', wall - depth, wall - 0.020, mat)
+
+    plate('wrench_board', -0.31, 0.31, -0.34, 0.34, 0.020, 'sign_plate')
+    for k, (u0, u1, v0, v1) in enumerate(((-0.35, 0.35, 0.34, 0.38), (-0.35, 0.35, -0.38, -0.34), (-0.35, -0.31, -0.34, 0.34), (0.31, 0.35, -0.34, 0.34))):
+        plate(f'wrench_board_frame_{k}', u0, u1, v0, v1, 0.027 + 0.003 * (k % 2), 'accent')
+    # The white outline, then the dark inside it; each layer 3 mm further out, all behind the tool.
+    disc('wrench_mark_head', 0.17, 0.115, 0.024, 'sign_ink')
+    disc('wrench_mark_tail', -0.17, 0.090, 0.027, 'sign_ink')
+    mark('wrench_mark_shaft', -0.062, 0.062, -0.16, 0.16, 0.030, 'sign_ink')
+    disc('wrench_mark_head_in', 0.17, 0.076, 0.033, 'sign_plate')
+    disc('wrench_mark_tail_in', -0.17, 0.052, 0.036, 'sign_plate')
+    mark('wrench_mark_shaft_in', -0.034, 0.034, -0.15, 0.15, 0.0385, 'sign_plate')
+    mark('wrench_mark_jaw', -0.036, 0.036, 0.17, 0.30, 0.0395, 'sign_plate')
     for s in (-1, 1):
-        prism(f'wrench_peg_{s:+d}', ngon(x + s * 0.034, y + 0.060, 0.008, 8), 'z', face, wall + 0.085, 'metal')
-    box('wrench_glow', (x - 0.15, y + 0.275, wall), (x + 0.15, y + 0.295, wall + 0.02), 'glow_edge')
+        prism(f'wrench_peg_{s:+d}', ngon(y + 0.060, z + s * 0.034, 0.008, 8), 'x', wall - 0.085, wall - 0.020, 'metal')
+    plate('wrench_glow', -0.31, 0.31, 0.40, 0.425, 0.022, 'glow_edge')
 
 
 def service_space():

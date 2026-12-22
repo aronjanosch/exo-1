@@ -15,6 +15,7 @@ pub mod hull;
 pub mod landing_aid;
 pub mod machines;
 mod machines_view;
+mod helm_power;
 pub mod mechanisms;
 pub mod shared;
 mod shove;
@@ -106,6 +107,7 @@ pub fn window_plugin(app: &mut App) {
     mechanisms::window_plugin(app);
     dressing::window_plugin(app);
     machines_view::window_plugin(app);
+    helm_power::window_plugin(app);
     delivery::window_plugin(app);
     sound::window_plugin(app);
 }

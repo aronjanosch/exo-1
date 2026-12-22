@@ -485,6 +485,57 @@ fn both_looks(s: &mut Vec<Step>, shot: &dyn Fn(&'static str) -> Step, model: &'s
     s.push(wait(0.3));
 }
 
+/// #399: a STOP seen from the helm in the air, by day and by night: running, the pins down, on batteries,
+/// running again. Pictures only; the reactor is asked directly.
+pub(super) fn helm_power_steps(s: &mut Vec<Step>, out_dir: &std::path::Path, windowed: bool) {
+    use crate::starter_ship::machines::ShipMachines;
+    use reactor_core::aboard::Want;
+    let dir = out_dir.to_path_buf();
+    let shot = |tag: &'static str| shot_step(dir.clone(), windowed, tag);
+    let stop = || -> Step {
+        Box::new(|w, _| {
+            let mut m = w.resource_mut::<ShipMachines>();
+            m.direct(Want::LiftCover).unwrap();
+            m.direct(Want::Stop).unwrap();
+            keys(w, &[KeyCode::Space], true);
+            true
+        })
+    };
+    let run = || -> Step {
+        Box::new(|w, _| {
+            w.resource_mut::<ShipMachines>().renew(false);
+            keys(w, &[KeyCode::Space], false);
+            true
+        })
+    };
+    s.push(settle());
+    s.extend(sit_at_helm());
+    s.push(switch("K: landing mode on", KeyCode::KeyK, false));
+    s.push(hold_until("lift off (Space)", &[KeyCode::Space], 30.0, |w| above_ground(w) > 60.0));
+    s.push(wait(2.0));
+    s.push(shot("day-running"));
+    s.push(stop());
+    s.push(wait(0.6));
+    s.push(shot("day-pins-down"));
+    s.push(wait(5.5));
+    s.push(shot("day-batteries"));
+    s.push(run());
+    s.push(wait(2.0));
+    s.push(shot("day-back"));
+    s.push(Box::new(|w, _| {
+        let up = planet(w).up(ship_frame_of(w).origin);
+        if let Some(mut sun) = w.get_resource_mut::<crate::daynight::Sun>() {
+            sun.fixed = Some(-up);
+        }
+        true
+    }));
+    s.push(stop());
+    s.push(wait(5.5));
+    s.push(shot("night-batteries"));
+    s.push(run());
+    s.push(wait(0.5));
+}
+
 /// #399: one landing on the pad seen in both looks at 40, 10 and 3 m and on the ground, in landing
 /// mode. The scripted pilot does not look at either, so the touchdown numbers are the same flight.
 pub(super) fn table_steps(s: &mut Vec<Step>, out_dir: &std::path::Path, windowed: bool, night: bool) {

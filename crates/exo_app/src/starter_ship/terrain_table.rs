@@ -7,6 +7,7 @@
 //!
 //! The pins show terrain and the pad, no buildings and no other ships.
 use super::landing_aid::{dial_rot, nearest_pad, under_feet, RAY_M};
+use super::helm_power::HelmPower;
 use super::StarterShip;
 use crate::controls::{Actions, Tap};
 use crate::env::PlanetRes;
@@ -185,8 +186,8 @@ const NODES: [(&str, Part); 15] = [
 
 /// The model's root under the ship; `unbound` until its scene has spawned.
 #[derive(Component)]
-struct PartsRoot {
-    unbound: bool,
+pub(super) struct PartsRoot {
+    pub(super) unbound: bool,
 }
 
 /// Root of everything here, in seat space.
@@ -194,7 +195,7 @@ struct PartsRoot {
 struct Instruments;
 
 #[derive(Component)]
-struct PinField {
+pub(super) struct PinField {
     mesh: Handle<Mesh>,
     /// Drawn table heights and palette places.
     shown: Vec<f32>,
@@ -202,6 +203,8 @@ struct PinField {
     /// 0 asleep (all pins down, no marks) .. 1 awake.
     wake: f32,
     since: f32,
+    /// Something still moved at the last upload.
+    restless: bool,
 }
 
 /// The table's plane in seat space.
@@ -291,7 +294,7 @@ fn spawn_parts(mut commands: Commands, trial: Res<StarterShip>, assets: Res<Asse
     commands.entity(ship).with_children(|c| {
         c.spawn((Instruments, Transform::from_translation(seat), Visibility::default(), Name::new("cockpit instruments"))).with_children(|c| {
             c.spawn((
-                PinField { mesh: mesh.clone(), shown: vec![PIN_LEVEL; n], uv: vec![[0.5 / SHADES as f32, 0.5 / ROWS as f32]; n], wake: 0.0, since: 0.0 },
+                PinField { mesh: mesh.clone(), shown: vec![PIN_LEVEL; n], uv: vec![[0.5 / SHADES as f32, 0.5 / ROWS as f32]; n], wake: 0.0, since: 0.0, restless: false },
                 Mesh3d(mesh),
                 MeshMaterial3d(pins),
                 NotShadowCaster,
@@ -328,12 +331,12 @@ fn bind_parts(mut commands: Commands, mut models: Query<(Entity, &mut PartsRoot)
     }
 }
 
-fn draw_pins(time: Res<Time>, trial: Res<StarterShip>, tuning: Res<Tuning>, tables: Query<&TerrainTable>, mut fields: Query<&mut PinField>, mut meshes: ResMut<Assets<Mesh>>) {
+pub(super) fn draw_pins(time: Res<Time>, trial: Res<StarterShip>, (tuning, power): (Res<Tuning>, Res<HelmPower>), tables: Query<&TerrainTable>, mut fields: Query<&mut PinField>, mut meshes: ResMut<Assets<Mesh>>) {
     let (Some(t), Ok(mut f)) = (trial.ship.and_then(|e| tables.get(e).ok()), fields.single_mut()) else { return };
     let dt = time.delta_secs();
     f.since += dt;
     let to = if t.awake { 1.0 } else { 0.0 };
-    if f.wake == 0.0 && to == 0.0 || f.since < MESH_SECS {
+    if f.wake == 0.0 && to == 0.0 && power.drop == 0.0 && !f.restless || f.since < MESH_SECS {
         return;
     }
     let step = f.since;
@@ -344,12 +347,14 @@ fn draw_pins(time: Res<Time>, trial: Res<StarterShip>, tuning: Res<Tuning>, tabl
     let f = &mut *f;
     for i in 0..PINS * PINS {
         let h = (PIN_LEVEL + t.ground.get(i).map_or(0.0, |g| tuning.terrain_table.rise(g - t.base)) as f32 * f.wake).max(PIN_LOW);
+        // A STOP drops them all; the model hangs over the pins, so its gap to them stays true.
+        let h = h + (PIN_LOW - h) * power.drop;
         // The last hair is taken at once: a table at rest uploads nothing.
         let next = if (h - f.shown[i]).abs() < 2e-4 { h } else { f.shown[i] + (h - f.shown[i]) * ease };
         let m = t.readout.as_ref().map_or_else(Default::default, |r| table::marks(&tuning.terrain_table, table::pin_at(i), r));
         let (row, w) = if m.cross > m.ring { (2.0, m.cross) } else { (0.0, m.ring) };
         let row = row + if m.pad > 0.5 { 1.0 } else { 0.0 } + if m.shadow && t.awake { 4.0 } else { 0.0 };
-        let shade = (w as f32 * f.wake * (SHADES - 1) as f32).round();
+        let shade = (w as f32 * f.wake * (1.0 - power.drop) * (SHADES - 1) as f32).round();
         let uv = [(shade + 0.5) / SHADES as f32, (row + 0.5) / ROWS as f32];
         if (next - f.shown[i]).abs() > 1e-5 || uv != f.uv[i] {
             moved = true;
@@ -357,6 +362,7 @@ fn draw_pins(time: Res<Time>, trial: Res<StarterShip>, tuning: Res<Tuning>, tabl
         f.shown[i] = next;
         f.uv[i] = uv;
     }
+    f.restless = moved;
     if !moved {
         return;
     }
@@ -399,7 +405,7 @@ struct Hands {
 fn draw_parts(
     time: Res<Time>,
     trial: Res<StarterShip>,
-    (old, tuning): (Res<OldLook>, Res<Tuning>),
+    (old, tuning, power): (Res<OldLook>, Res<Tuning>, Res<HelmPower>),
     ships: Query<(&TerrainTable, Option<&super::helm::HelmView>)>,
     fields: Query<&PinField>,
     mut roots: Query<&mut Visibility, With<Instruments>>,
@@ -442,7 +448,7 @@ fn draw_parts(
             Part::Flame(side) => {
                 // The jet leaves opposite to the push; the model's flame points down.
                 let push = thrust.length().min(1.0);
-                show = push > 0.03;
+                show = push > 0.03 && power.engines > 0.5;
                 let flicker = 1.0 + 0.12 * (time.elapsed_secs() * 41.0 + side).sin();
                 model * Transform::from_translation(FLAME_ROOT * Vec3::new(side, 1.0, 1.0))
                     .with_rotation(Quat::from_rotation_arc(Vec3::Y, thrust.normalize_or(Vec3::Y)))

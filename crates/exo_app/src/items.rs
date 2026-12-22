@@ -1075,7 +1075,7 @@ fn draw_bar(
     mut dashes: Query<(&Dash, &mut BackgroundColor), Without<BarPart>>,
     mut moved: Local<bool>,
 ) {
-    use crate::crew_hud::{col, col_a, dark, edit, set_bg, set_border, set_dashes, set_display, set_font, set_text, set_text_colour};
+    use crate::crew_hud::{col_a, dark, edit, set_bg, set_border, set_dashes, set_display, set_font, set_text, set_text_colour};
     use display_core::hud::{tab_hints, TabKey, TabMode};
     let Some(fonts) = fonts else { return };
     let (theme, b) = (&look.0, &look.0.hud.bar);

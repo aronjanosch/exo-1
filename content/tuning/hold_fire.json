@@ -1,0 +1,32 @@
+{
+  "_comment": "The fire in the starter ship's hold (fire_core::hold::HoldTuning, #395). TODO(initiator): every value is a starting point for play. grid: the flames per square of cell_m metres. growth: height gained per second; spread_interval_s and spread_chance: how often a flame of at least spread_min tries its four neighbours, and how often that works; burn_person: health per second in a full flame; extinguish: height per second the spray takes. burn_device, gap_reach, door_closed and alarm_danger_total are not used here. hold_m3, ship_m3, stair_m2: air in the hold and the rest of the ship and the opening between them. smoke_fill_s: seconds one full flame takes to fill the hold with smoke. smoke_clear_s, smoke_ramp_s: how fast it thins out with the ramp shut and open. box_burn_s: seconds a full flame takes to ruin the junction box. spray_reach (m), spray_half_angle_deg: the extinguisher's cone.",
+  "grid": {
+    "cell_m": 1.0,
+    "growth": 0.05,
+    "grow_full": 0.2,
+    "stall": 0.1,
+    "oxygen_use": 0.05,
+    "out_below": 0.05,
+    "start_intensity": 0.4,
+    "spread_min": 0.5,
+    "spread_intensity": 0.3,
+    "spread_interval_s": 5.0,
+    "spread_chance": 0.15,
+    "gap_reach": 1.0,
+    "door_closed": 0.1,
+    "burn_person": 10.0,
+    "burn_device": 2.0,
+    "extinguish": 0.4,
+    "spray_radius": 1.0,
+    "alarm_danger_total": 1.5
+  },
+  "hold_m3": 400.0,
+  "ship_m3": 350.0,
+  "stair_m2": 3.0,
+  "smoke_fill_s": 200.0,
+  "smoke_clear_s": 120.0,
+  "smoke_ramp_s": 6.0,
+  "box_burn_s": 25.0,
+  "spray_reach": 4.0,
+  "spray_half_angle_deg": 20.0
+}

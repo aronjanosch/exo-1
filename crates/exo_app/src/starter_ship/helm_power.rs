@@ -162,9 +162,9 @@ fn paint(power: Res<HelmPower>, mut paints: ResMut<Paints>, mut mats: ResMut<Ass
         let Some(mut m) = mats.get_mut(&p.material) else { continue };
         // How much of the paint and of the glow is left without power.
         let (level, paint, glow) = match p.lit {
-            Lit::Engine => (power.engines, 0.12, 0.0),
+            Lit::Engine => (power.engines, 0.03, 0.0),
             Lit::Window => (power.mains, 0.10, 0.0),
-            Lit::Face => (power.mains, 0.40, 0.0),
+            Lit::Face => (power.mains, 0.32, 0.0),
             // The marks must stay readable: the landing goes on.
             Lit::Pins => (power.mains, 1.0, 0.4),
             Lit::Lamp => (power.mains, 1.0, 0.0),

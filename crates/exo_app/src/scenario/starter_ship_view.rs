@@ -514,14 +514,18 @@ pub(super) fn helm_power_steps(s: &mut Vec<Step>, out_dir: &std::path::Path, win
     s.push(hold_until("lift off (Space)", &[KeyCode::Space], 30.0, |w| above_ground(w) > 60.0));
     s.push(wait(2.0));
     s.push(shot("day-running"));
+    s.push(wait(0.6));
     s.push(stop());
     s.push(wait(0.6));
     s.push(shot("day-pins-down"));
+    s.push(wait(0.6));
     s.push(wait(5.5));
     s.push(shot("day-batteries"));
+    s.push(wait(0.6));
     s.push(run());
     s.push(wait(2.0));
     s.push(shot("day-back"));
+    s.push(wait(0.6));
     s.push(Box::new(|w, _| {
         let up = planet(w).up(ship_frame_of(w).origin);
         if let Some(mut sun) = w.get_resource_mut::<crate::daynight::Sun>() {
@@ -532,6 +536,7 @@ pub(super) fn helm_power_steps(s: &mut Vec<Step>, out_dir: &std::path::Path, win
     s.push(stop());
     s.push(wait(5.5));
     s.push(shot("night-batteries"));
+    s.push(wait(0.6));
     s.push(run());
     s.push(wait(1.0));
 }

@@ -117,6 +117,10 @@ pub struct HudReadout {
 #[derive(Resource, Default)]
 pub struct SeatOverlayOff(pub bool);
 
+/// A HUD node that goes away with the seat overlay (`SeatOverlayOff`).
+#[derive(Component)]
+pub struct SeatOverlayPart;
+
 /// The landing mode's HUD word. TODO(initiator): the word.
 pub fn landing_word(landing: bool) -> &'static str {
     if landing { "LANDING" } else { "" }

@@ -220,24 +220,27 @@ fn dial_pose(eye: Vec3) -> Transform {
 }
 
 const SHADES: usize = 32;
+const ROWS: usize = 8;
 
 /// The pins' colours: per row a base (ground, pad) blending to a mark (ring, cross) from left to
-/// right; and the same picture as light, so the marks show at night.
+/// right, then the same four rows in the model's shadow; and the same picture as light, so the
+/// marks show at night.
 fn palette() -> [Image; 2] {
     let c = |r: f32, g: f32, b: f32| Vec3::new(r, g, b);
     let (ground, pad, ring, cross) = (c(0.36, 0.42, 0.41), c(0.15, 0.18, 0.20), c(0.98, 0.76, 0.08), c(1.0, 1.0, 0.97));
     let mut colour = Vec::with_capacity(SHADES * 16);
     let mut light = Vec::with_capacity(SHADES * 16);
-    for (base, mark, glow) in [(ground, ring, 0.55), (pad, ring, 0.55), (ground, cross, 0.75), (pad, cross, 0.75)] {
+    let rows = [(ground, ring, 0.55), (pad, ring, 0.55), (ground, cross, 0.75), (pad, cross, 0.75)];
+    for (dim, (base, mark, glow)) in [1.0, 0.3].into_iter().flat_map(|d| rows.map(|r| (d, r))) {
         for k in 0..SHADES {
             let w = k as f32 / (SHADES - 1) as f32;
             let put = |to: &mut Vec<u8>, v: Vec3| to.extend([v.x, v.y, v.z, 1.0].map(|x| (x * 255.0).round() as u8));
-            put(&mut colour, base.lerp(mark, w));
-            put(&mut light, base.lerp(mark, w) * (0.12 + (glow - 0.12) * w));
+            put(&mut colour, base.lerp(mark, w) * dim);
+            put(&mut light, base.lerp(mark, w) * dim * (0.12 + (glow - 0.12) * w));
         }
     }
     [colour, light].map(|data| {
-        let size = Extent3d { width: SHADES as u32, height: 4, depth_or_array_layers: 1 };
+        let size = Extent3d { width: SHADES as u32, height: ROWS as u32, depth_or_array_layers: 1 };
         let mut img = Image::new(size, TextureDimension::D2, data, TextureFormat::Rgba8UnormSrgb, RenderAssetUsages::RENDER_WORLD);
         img.sampler = bevy::image::ImageSampler::nearest();
         img
@@ -261,13 +264,13 @@ fn pin_mesh() -> Mesh {
             let v = n.cross(u);
             for (a, b) in [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)] {
                 let q = n + u * a + v * b;
-                pos.push([c.x + q.x * half, if q.y > 0.0 { 0.0 } else { -PIN_FOOT }, c.z + q.z * half]);
+                pos.push([c.x + q.x * half, if q.y > 0.0 { PIN_LEVEL } else { 0.0 }, c.z + q.z * half]);
                 nor.push(n.to_array());
             }
             idx.extend([k, k + 1, k + 2, k, k + 2, k + 3]);
         }
     }
-    let uv = vec![[0.5 / SHADES as f32, 0.125]; pos.len()];
+    let uv = vec![[0.5 / SHADES as f32, 0.5 / ROWS as f32]; pos.len()];
     Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::default())
         .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, pos)
         .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, nor)
@@ -275,8 +278,10 @@ fn pin_mesh() -> Mesh {
         .with_inserted_indices(Indices::U32(idx))
 }
 
-/// The pins' feet, this far down in the tray (m).
-const PIN_FOOT: f32 = 0.08;
+/// Table height of a pin at the ship's own ground level (m): room below it for lower ground. A pin
+/// on ground some 3 m lower or more stands at `PIN_LOW`, just over the tray.
+const PIN_LEVEL: f32 = 0.06;
+const PIN_LOW: f32 = 0.008;
 
 fn spawn_parts(mut commands: Commands, trial: Res<StarterShip>, assets: Res<AssetServer>, mut meshes: ResMut<Assets<Mesh>>, mut mats: ResMut<Assets<StandardMaterial>>, mut images: ResMut<Assets<Image>>) {
     let Some(ship) = trial.ship else { return };
@@ -288,7 +293,7 @@ fn spawn_parts(mut commands: Commands, trial: Res<StarterShip>, assets: Res<Asse
     commands.entity(ship).with_children(|c| {
         c.spawn((Instruments, Transform::from_translation(seat), Visibility::default(), Name::new("cockpit instruments"))).with_children(|c| {
             c.spawn((
-                PinField { mesh: mesh.clone(), shown: vec![0.0; n], uv: vec![[0.5 / SHADES as f32, 0.125]; n], wake: 0.0, since: 0.0 },
+                PinField { mesh: mesh.clone(), shown: vec![PIN_LEVEL; n], uv: vec![[0.5 / SHADES as f32, 0.5 / ROWS as f32]; n], wake: 0.0, since: 0.0 },
                 Mesh3d(mesh),
                 MeshMaterial3d(pins),
                 NotShadowCaster,
@@ -340,14 +345,14 @@ fn draw_pins(time: Res<Time>, trial: Res<StarterShip>, tables: Query<&TerrainTab
     let mut moved = false;
     let f = &mut *f;
     for i in 0..PINS * PINS {
-        let h = t.ground.get(i).map_or(0.0, |g| table::rise(g - t.base).max(-table::PIN_DOWN)) as f32 * f.wake;
+        let h = (PIN_LEVEL + t.ground.get(i).map_or(0.0, |g| table::rise(g - t.base)) as f32 * f.wake).max(PIN_LOW);
         // The last hair is taken at once: a table at rest uploads nothing.
         let next = if (h - f.shown[i]).abs() < 2e-4 { h } else { f.shown[i] + (h - f.shown[i]) * ease };
         let m = t.readout.as_ref().map_or_else(Default::default, |r| table::marks(table::pin_at(i), r));
         let (row, w) = if m.cross > m.ring { (2.0, m.cross) } else { (0.0, m.ring) };
-        let row = row + if m.pad > 0.5 { 1.0 } else { 0.0 };
+        let row = row + if m.pad > 0.5 { 1.0 } else { 0.0 } + if m.shadow && t.awake { 4.0 } else { 0.0 };
         let shade = (w as f32 * f.wake * (SHADES - 1) as f32).round();
-        let uv = [(shade + 0.5) / SHADES as f32, (row + 0.5) / 4.0];
+        let uv = [(shade + 0.5) / SHADES as f32, (row + 0.5) / ROWS as f32];
         if (next - f.shown[i]).abs() > 1e-5 || uv != f.uv[i] {
             moved = true;
         }
@@ -360,7 +365,7 @@ fn draw_pins(time: Res<Time>, trial: Res<StarterShip>, tables: Query<&TerrainTab
     let Some(mut mesh) = meshes.get_mut(&f.mesh) else { return };
     if let Some(VertexAttributeValues::Float32x3(pos)) = mesh.attribute_mut(Mesh::ATTRIBUTE_POSITION) {
         for (k, p) in pos.iter_mut().enumerate() {
-            if p[1] > -PIN_FOOT {
+            if p[1] > 0.0 {
                 p[1] = f.shown[k / PIN_VERTS];
             }
         }
@@ -455,12 +460,25 @@ fn draw_parts(
     }
 }
 
-/// Near the ground the instruments replace the seat overlay; in the exterior view, and in the old
-/// look, it stays.
-fn hide_overlay(trial: Res<StarterShip>, old: Res<OldLook>, view: Res<crate::view::ViewState>, tables: Query<&TerrainTable>, mut off: ResMut<crate::hud::SeatOverlayOff>) {
+/// Near the ground the instruments replace the seat overlay and nothing lies over the table; in the
+/// exterior view, and in the old look, it stays. An open inventory (Tab) shows its slots.
+#[allow(clippy::too_many_arguments)]
+fn hide_overlay(
+    trial: Res<StarterShip>,
+    old: Res<OldLook>,
+    view: Res<crate::view::ViewState>,
+    ui: Res<crate::items::InventoryUi>,
+    players: Query<&Player>,
+    tables: Query<&TerrainTable>,
+    mut off: ResMut<crate::hud::SeatOverlayOff>,
+    mut parts: Query<&mut Visibility, With<crate::hud::SeatOverlayPart>>,
+) {
     let awake = trial.ship.and_then(|e| tables.get(e).ok()).is_some_and(|t| t.awake);
-    let want = awake && !old.0 && !view.exterior.on;
+    let want = awake && !old.0 && !view.exterior.on && players.iter().any(|p| p.seated);
     if off.0 != want {
         off.0 = want;
+    }
+    for mut v in &mut parts {
+        v.set_if_neq(if want && !ui.open { Visibility::Hidden } else { Visibility::Inherited });
     }
 }

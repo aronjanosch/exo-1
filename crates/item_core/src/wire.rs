@@ -42,6 +42,8 @@ pub enum ToHost {
     Order(crate::order_wire::OrderAsk),
     /// A crewmate works the reactor's controls (#394): the host decides.
     Machine(crate::machine_wire::MachineAsk),
+    /// A crewmate at the junction box in the hold (#395): the host decides.
+    Box(crate::box_wire::BoxAsk),
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -78,6 +80,8 @@ pub enum ToClient {
     Order(crate::order_wire::OrderNews),
     /// The reactor aboard as the host has it, or a refusal (#394).
     Machine(crate::machine_wire::MachineNews),
+    /// The junction box in the hold as the host has it, an event of it, or a refusal (#395).
+    Box(crate::box_wire::BoxNews),
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]

@@ -9,7 +9,7 @@ pub const MAGIC: u8 = 0xE1;
 pub const UDP_IP_OVERHEAD: usize = 28;
 
 /// The session's wire version: raised whenever two builds could no longer play together.
-pub const PROTOCOL: u16 = 11;
+pub const PROTOCOL: u16 = 13;
 
 /// Which hull the host's ship has: the kind, and for a hull built from a file the fingerprint of
 /// that file, so both sides build the same colliders.

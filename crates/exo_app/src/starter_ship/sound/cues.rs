@@ -103,6 +103,54 @@ impl Touchdown {
     }
 }
 
+/// Ramps (from silent to full share) of what loads the frame: acceleration (m/s²), turn rate
+/// (rad/s), turn acceleration (rad/s²) and how fast the acceleration changes (m/s³). Set by the
+/// ship's own peaks (`starter_ship_field`): cruise 2 and a wide turn 7 m/s² are silent, full
+/// thrust or braking is 40, a full roll 2.5 rad/s. TODO(initiator): every number, by ear.
+const ACCEL: (f64, f64, f64) = (12.0, 45.0, 0.6);
+const TURN: (f64, f64, f64) = (0.6, 2.5, 0.5);
+const TURN_ACCEL: (f64, f64, f64) = (1.5, 7.0, 0.3);
+const JERK: (f64, f64, f64) = (50.0, 180.0, 0.3);
+/// More than this (m/s²) in one tick is a teleport or a correction, not flying.
+const NOT_FLOWN: f64 = 150.0;
+
+/// How hard the ship is flown, from its velocities. A guest's copy has the owner's from the
+/// snapshots; differencing its posed position instead turns every network hiccup into a creak.
+#[derive(Default)]
+pub struct HullLoad {
+    motion: Option<(DVec3, DVec3)>,
+    accel: DVec3,
+    turn_accel: f64,
+    jerk: f64,
+    stress: f64,
+}
+
+impl HullLoad {
+    /// One tick with the linear and angular velocity (world); `resting`: parked or touching the
+    /// ground. Returns the stress 0..1 and the acceleration (m/s²).
+    ///
+    /// #392: its felt acceleration would replace `accel` and the two turn terms here.
+    pub fn step(&mut self, raw_vel: DVec3, raw_turn: DVec3, resting: bool, dt: f64) -> (f64, DVec3) {
+        let smooth = |tau: f64| 1.0 - (-dt / tau).exp();
+        let last = self.motion.filter(|(v, _)| !resting && (raw_vel - *v).length() * smooth(0.1) / dt < NOT_FLOWN);
+        let Some((v, w)) = last else {
+            *self = HullLoad { motion: (!resting).then_some((raw_vel, raw_turn)), ..Default::default() };
+            return (0.0, DVec3::ZERO);
+        };
+        let vel = v.lerp(raw_vel, smooth(0.1));
+        let turn = w.lerp(raw_turn, smooth(0.1));
+        self.motion = Some((vel, turn));
+        let was = self.accel;
+        self.accel = was.lerp((vel - v) / dt, smooth(0.2));
+        self.jerk += ((self.accel - was).length() / dt - self.jerk) * smooth(0.2);
+        self.turn_accel += ((turn - w).length() / dt - self.turn_accel) * smooth(0.2);
+        let part = |x: f64, (from, to, share): (f64, f64, f64)| ((x - from) / (to - from)).clamp(0.0, 1.0) * share;
+        let target = (part(self.accel.length(), ACCEL) + part(turn.length(), TURN) + part(self.turn_accel, TURN_ACCEL) + part(self.jerk, JERK)).min(1.0);
+        self.stress += (target - self.stress) * smooth(if target > self.stress { 0.2 } else { 0.5 });
+        (self.stress, self.accel)
+    }
+}
+
 /// A motor's `moving`, without the gaps a guest's correction can leave.
 #[derive(Default)]
 pub struct Steady {

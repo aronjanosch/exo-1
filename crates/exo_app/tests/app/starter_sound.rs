@@ -3,8 +3,10 @@ use crate::starter_crew::{anchor, app, player, trial_ship};
 use bevy::math::DVec3;
 use bevy::prelude::*;
 use exo_app::cargo::Crate;
+use exo_app::controls::Controls;
 use exo_app::dev::DevMenu;
 use exo_app::starter_ship::sound::CueLog;
+use exo_app::walker::EYE_HEIGHT;
 
 fn steps(app: &mut App, n: u32) {
     for _ in 0..n {
@@ -53,4 +55,33 @@ fn a_shoved_case_on_the_parked_ship_knocks_once_and_nothing_else_sounds() {
     let log = app.world().resource::<CueLog>();
     let all = cues(&app);
     assert_eq!((log.count("knock"), log.count("slide start"), log.count("slide end"), log.count("engines")), (1, 1, 1, 0), "{all:#?}");
+}
+
+#[test]
+fn the_coffee_button_brews_once() {
+    let mut app = app();
+    let ship = trial_ship(&app);
+    app.world_mut().resource_mut::<Controls>().scripted = true;
+    let mess = anchor(&app, "mess");
+    // The first ticks set the player's facing.
+    steps(&mut app, 30);
+    // In the mess, facing aft at the button (the machine's face, ship space).
+    let feet = DVec3::new(-4.9, mess.y + 0.02, -4.4);
+    let to = DVec3::new(-5.29, 5.30, -3.25) - (feet + DVec3::Y * EYE_HEIGHT);
+    player(&mut app, |p| {
+        p.ship = Some(ship);
+        p.w.pos = feet;
+        p.w.halt();
+        p.w.forward = DVec3::new(to.x, 0.0, to.z).normalize();
+        p.cabin_up = DVec3::Y;
+        p.pitch = to.y.atan2(to.x.hypot(to.z));
+    });
+    steps(&mut app, 60);
+    let prompt = app.world().resource::<exo_app::interact::Interaction>().prompt.clone();
+    for _ in 0..2 {
+        app.world_mut().resource_mut::<Controls>().taps.push(KeyCode::KeyF);
+        steps(&mut app, 30);
+    }
+    assert_eq!(app.world().resource::<CueLog>().count("coffee brews"), 1, "{prompt}: {:#?}", cues(&app));
+    println!("prompt '{prompt}': {:#?}", cues(&app));
 }

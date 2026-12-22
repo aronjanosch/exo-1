@@ -2,6 +2,7 @@
 //! tick what sounds and where, from what the game shows here (host and guest alike); `speak` hears
 //! it from where this player is and turns: each frame in a window, each tick without one.
 //! It only reads the game; every cue is also a log line.
+mod coffee;
 mod cues;
 mod output;
 
@@ -12,6 +13,7 @@ use super::StarterShip;
 use crate::cargo::Crate;
 use crate::crate_net::{CrateId, CrateNet};
 use crate::env::PlanetRes;
+use crate::interact::UseRequest;
 use crate::origin::{BodyInterp, WorldPose};
 use crate::grab::Grab;
 use crate::net_live::Net;
@@ -25,9 +27,9 @@ use avian3d::prelude::*;
 use bevy::ecs::system::SystemParam;
 use bevy::math::{DQuat, DVec3};
 use bevy::prelude::*;
-use cues::{CaseMotion, Steady, Touchdown};
+use cues::{HullLoad, CaseMotion, Steady, Touchdown};
 use item_core::FrameRef;
-use sound_core::{Barrier, Engines, Event, Hear, Latch, Motor, ShipSound, ShipState, ShotId, Slide, SAMPLE_RATE};
+use sound_core::{Barrier, Engines, Event, Hear, Hull, Latch, Motor, ShipSound, ShipState, ShotId, Slide, SAMPLE_RATE};
 use std::collections::{HashMap, VecDeque};
 use std::sync::{Arc, Mutex, PoisonError};
 
@@ -45,6 +47,11 @@ const SILENT_IMPACT: f64 = 0.3;
 /// The engines stay on through gaps this long (ticks).
 const ENGINE_HOLD: u32 = 45;
 const MOTOR_HOLD: u32 = 6;
+/// `sound_core`'s hull voice starts to creak at this stress; below the second the episode is over.
+const CREAK_FROM: f64 = 0.15;
+const CREAK_END: f64 = 0.08;
+/// The hull's side walls, from the centre line (m).
+const HULL_SIDE: f64 = 3.5;
 /// A case listed again this soon (ticks) does not knock again (`sound_core`'s slide memory).
 const SAME_SLIDE: u64 = 36;
 /// A late guest is told of every latched case at once; it stays quiet this long (ticks).
@@ -80,6 +87,7 @@ impl CueLog {
 pub fn plugin(app: &mut App) {
     app.insert_resource(ShipAudio { mixer: Arc::new(Mutex::new(ShipSound::new(0x396))) });
     app.init_resource::<CueLog>().init_resource::<Heard>().init_resource::<Recording>();
+    app.add_systems(Update, coffee::place);
     app.add_systems(FixedLast, (watch, speak.run_if(not(resource_exists::<Live>))).chain());
     app.add_systems(Last, save_recording.run_if(resource_exists::<Script>));
 }
@@ -121,6 +129,7 @@ enum Noise {
     Impact { speed: f32, mass: f32 },
     Latch(Latch),
     Landing { sink: f32 },
+    Coffee,
 }
 
 /// What sounds now: written by `watch`, sent to the mixer by `speak`.
@@ -133,6 +142,9 @@ struct Heard {
     ramp_open: f32,
     door_open: f32,
     cues: Vec<Cue>,
+    /// How hard the hull is loaded, 0..1, and the side that takes it (-1 port, 1 starboard).
+    stress: f32,
+    side: f64,
     /// One-shots that are sounding, to turn with the head.
     shots: Vec<(ShotId, Spot)>,
 }
@@ -198,11 +210,14 @@ struct Memory {
     ramp: Steady,
     door: Steady,
     joined: Option<u64>,
+    hull: HullLoad,
+    /// Since which tick the hull creaks, and its worst stress.
+    creaking: Option<(u64, f64)>,
 }
 
 #[derive(SystemParam)]
 struct Game<'w, 's> {
-    ships: Query<'w, 's, (&'static Ship, &'static Position, &'static Rotation, &'static AngularVelocity, Option<&'static RemoteShip>, Option<&'static CabinShape>, Option<&'static ShipRails>)>,
+    ships: Query<'w, 's, (&'static Ship, &'static Position, &'static Rotation, &'static AngularVelocity, &'static LinearVelocity, Option<&'static RemoteShip>, Option<&'static CabinShape>, Option<&'static ShipRails>)>,
     floors: Query<'w, 's, (&'static ChildOf, &'static Position, &'static Rotation, &'static ColliderTransform), With<CabinFloor>>,
     crates: Query<'w, 's, (Entity, &'static Crate, Option<&'static CrateId>, Has<Secured>, Option<&'static SecuredAt>)>,
     mechs: Query<'w, 's, &'static Mechanism>,
@@ -211,6 +226,7 @@ struct Game<'w, 's> {
     grab: Res<'w, Grab>,
     net: Option<Res<'w, Net>>,
     cargo_net: Option<Res<'w, CrateNet>>,
+    buttons: Query<'w, 's, (), With<coffee::CoffeeButton>>,
 }
 
 /// One tick: what lasts, and what has happened.
@@ -220,6 +236,7 @@ fn watch(
     trial: Res<StarterShip>,
     mut latches: MessageReader<SecureResult>,
     mut impacts: MessageReader<CaseImpact>,
+    mut uses: MessageReader<UseRequest>,
     mut m: Local<Memory>,
     mut heard: ResMut<Heard>,
 ) {
@@ -228,7 +245,7 @@ fn watch(
     m.tick += 1;
     let now = tick as f64 * dt;
     let Some(ship_e) = trial.ship else { return };
-    let Ok((ship, pos, rot, spin, remote, shape, rails)) = w.ships.get(ship_e) else { return };
+    let Ok((ship, pos, rot, spin, vel, remote, shape, rails)) = w.ships.get(ship_e) else { return };
     let guest = w.net.as_deref().is_some_and(|n| !n.cfg.host);
     let frame = cabin_frame(ship_e, (pos, rot), &w.floors);
     // Between the decks: the stair's upper half belongs to the upper deck.
@@ -347,8 +364,35 @@ fn watch(
         say(heard, text, Some(inside(p, aboard)), Some(Noise::Impact { speed: hit.speed as f32, mass: hit.mass as f32 }));
     }
 
-    // Touchdown.
+    // The coffee machine.
+    for &UseRequest(e) in uses.read() {
+        if w.buttons.contains(e) {
+            say(heard, "coffee brews".into(), Some(Spot { at: coffee::SPOUT, place: Place::Upper }), Some(Noise::Coffee));
+        }
+    }
+
+    // The frame under hard flying.
     let contact = grounded || w.support.landed() || w.support.feet.iter().any(|f| f.contact);
+    let (stress, accel) = m.hull.step(vel.0, spin.0, parked || contact, dt);
+    heard.stress = stress as f32;
+    match m.creaking {
+        None if stress > CREAK_FROM => {
+            // The side the hull is pushed from; straight ahead or astern: the other one than last time.
+            let lateral = (rot.0.inverse() * accel).x;
+            heard.side = if lateral.abs() > 5.0 { -lateral.signum() } else if heard.side > 0.0 { -1.0 } else { 1.0 };
+            m.creaking = Some((tick, stress));
+            let side = if heard.side > 0.0 { "starboard" } else { "port" };
+            say(heard, format!("hull creaks ({side}), stress {stress:.2} at {:.0} m/s2", accel.length()), None, None);
+        }
+        Some((since, worst)) if stress < CREAK_END => {
+            m.creaking = None;
+            say(heard, format!("hull quiet after {:.1} s, worst stress {worst:.2}", (tick - since) as f64 * dt), None, None);
+        }
+        Some((since, worst)) => m.creaking = Some((since, worst.max(stress))),
+        None => {}
+    }
+
+    // Touchdown.
     let clearance = ship.ground.clearance_at(w.planet.as_ref(), pos.0);
     if let Some(sink) = m.touchdown.step(pos.0, w.planet.up(pos.0), clearance, contact, parked, dt) {
         let from = Spot { at: GEAR_AT, place: Place::Hold };
@@ -426,8 +470,12 @@ fn speak(
         return;
     };
     let motor = |which, moving| Motor { moving, hear: ears.hear(mech_spot(&trial, which)) };
+    // The plating beside the listener; from outside, the flank amidships.
+    let outside = ears.zone == Place::Outside;
+    let flank = DVec3::new(HULL_SIDE * if heard.side < 0.0 { -1.0 } else { 1.0 }, if outside { 3.0 } else { ears.body.y }, if outside { 0.0 } else { ears.body.z });
     let state = ShipState {
         volume: settings.master(),
+        hull: Hull { stress: heard.stress, hear: ears.hear(Spot { at: flank, place: ears.zone }) },
         engines: Engines { hear: ears.hear(Spot { at: DRIVE_AT, place: Place::Drive }), ..heard.engines },
         slides: heard.slides.iter().map(|&(case, speed_mps, mass_kg, from)| Slide { case, speed_mps, mass_kg, hear: ears.hear(from) }).collect(),
         ramp: motor(Which::Ramp, heard.ramp),
@@ -443,10 +491,15 @@ fn speak(
         if let (Some(from), Some(noise)) = (cue.from, &cue.sound) {
             let hear = ears.hear(from);
             let id = mixer.event(match *noise {
+                Noise::Coffee => Event::Coffee { hear },
                 Noise::Impact { speed, mass } => Event::Impact { speed_mps: speed, mass_kg: mass, hear },
                 Noise::Latch(latch) => Event::Latch { latch, hear },
                 Noise::Landing { sink } => Event::Landing { sink_mps: sink, hear },
             });
+            // A press during a brew does nothing.
+            if id.is_none() && matches!(noise, Noise::Coffee) {
+                continue;
+            }
             heard.shots.extend(id.map(|id| (id, from)));
         }
         let bearing = cue.from.map_or(String::new(), |s| format!(" [{}]", ears.bearing(s.at)));

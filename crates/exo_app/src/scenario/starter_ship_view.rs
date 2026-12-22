@@ -550,9 +550,9 @@ pub(super) fn model_smoke_steps(s: &mut Vec<Step>, out_dir: &std::path::Path, wi
     s.extend(sit_at_helm());
     s.push(switch("K: landing mode on", KeyCode::KeyK, false));
     s.push(hold_until("lift off (Space)", &[KeyCode::Space], 20.0, |w| above_ground(w) > 30.0));
-    for (passes, heat, burning, tag) in [(0.6, 0.0, false, "damaged"), (0.6, 0.6, false, "smoking"), (0.4, 1.0, true, "burning"), (0.0, 0.7, false, "switched-off")] {
+    for (engines_on, passes, heat, burning, smoke, tag) in [(true, 0.6, 0.0, false, 0.0, "damaged"), (true, 0.6, 0.6, false, 0.0, "smoking"), (true, 0.4, 1.0, true, 0.5, "burning"), (false, 0.3, 0.3, false, 0.0, "switched-off")] {
         s.push(Box::new(move |w, _| {
-            w.insert_resource(BoxSeen { passes, heat, burning });
+            w.insert_resource(BoxSeen { engines_on, passes, heat, burning, smoke });
             true
         }));
         s.push(wait(2.5));

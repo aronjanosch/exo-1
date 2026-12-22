@@ -12,6 +12,8 @@ use bevy::prelude::*;
 const DEAD_S: f32 = 1.0;
 const CLIMB_S: f32 = 1.4;
 const HOP_S: f32 = 0.18;
+/// The model's engines with the engine group switched off at the junction box: weak but steady.
+const WEAK: f32 = 0.35;
 /// The cabin's share of light on batteries, as in `machines_view.rs`.
 const CABIN_ON_BATTERIES: f32 = 0.10;
 
@@ -88,7 +90,7 @@ fn spawn_lamps(mut commands: Commands, trial: Res<StarterShip>, mut meshes: ResM
     paints.paints.push(Paint { material, base, glow, lit: Lit::Lamp });
 }
 
-fn follow(time: Res<Time>, machines: Option<Res<ShipMachines>>, seen: Res<BoxSeen>, mut power: ResMut<HelmPower>, mut interior: ResMut<crate::interior::Interior>) {
+pub(super) fn follow(time: Res<Time>, machines: Option<Res<ShipMachines>>, seen: Res<BoxSeen>, mut power: ResMut<HelmPower>, mut interior: ResMut<crate::interior::Interior>) {
     let Some(machines) = machines else { return };
     let (dt, now, r) = (time.delta_secs(), time.elapsed_secs(), &machines.reactor);
     let first = power.stops.is_none();
@@ -109,7 +111,14 @@ fn follow(time: Res<Time>, machines: Option<Res<ShipMachines>>, seen: Res<BoxSee
     power.mains += (mains - power.mains) * k;
     // A damaged box lets the engines stutter: the less gets through, the longer they are out.
     let wave = ((now * 11.0).sin() + (now * 4.7).sin() + (now * 2.3).sin()) / 3.0;
-    let engines = if seen.passes >= 0.99 { r.glow as f32 } else if seen.passes > 0.0 && wave < 1.2 * seen.passes - 0.4 { r.glow as f32 } else { 0.0 };
+    let gets = if !seen.engines_on {
+        WEAK
+    } else if seen.passes >= 0.99 || wave < 1.2 * seen.passes - 0.4 {
+        1.0
+    } else {
+        0.0
+    };
+    let engines = r.glow as f32 * gets;
     power.engines += (engines - power.engines) * k;
     power.drop = 1.0 - ((power.since_stop - DEAD_S) / CLIMB_S).clamp(0.0, 1.0);
     interior.lamps = CABIN_ON_BATTERIES + (1.0 - CABIN_ON_BATTERIES) * power.mains;

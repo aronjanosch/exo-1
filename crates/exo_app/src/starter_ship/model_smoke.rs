@@ -1,5 +1,7 @@
 //! Smoke on the ship model over the terrain table (#399, #395; window runs): where the junction box sits in
 //! the ship, there the model smokes. It shows that something is wrong and where, never why.
+use super::hold_fire::HoldBlaze;
+use super::junction_box::{BoxPass, JunctionBox};
 use super::terrain_table::ModelPose;
 use bevy::light::NotShadowCaster;
 use bevy::prelude::*;
@@ -7,17 +9,21 @@ use bevy::prelude::*;
 /// The junction box in the hold as the cockpit shows it, the same on host and guest.
 #[derive(Resource, Clone, Copy, Debug, PartialEq)]
 pub struct BoxSeen {
-    /// Share of the engines' power that gets through, 0..1; 0 with the engine group switched off.
+    /// The engine switch on the box. Off, a weak rest still reaches the engines, steadily.
+    pub engines_on: bool,
+    /// Share of the engines' power that gets through, 0..1.
     pub passes: f32,
     /// 0 cool .. 1 burning.
     pub heat: f32,
-    /// Flames at the box now.
+    /// Flames in the hold now.
     pub burning: bool,
+    /// The hold's smoke, 0..1: it outlasts the flames.
+    pub smoke: f32,
 }
 
 impl Default for BoxSeen {
     fn default() -> Self {
-        BoxSeen { passes: 1.0, heat: 0.0, burning: false }
+        BoxSeen { engines_on: true, passes: 1.0, heat: 0.0, burning: false, smoke: 0.0 }
     }
 }
 
@@ -41,7 +47,23 @@ struct SmokePaint(Handle<StandardMaterial>);
 pub fn window_plugin(app: &mut App) {
     app.init_resource::<BoxSeen>();
     app.add_systems(PostStartup, spawn.after(super::terrain_table::spawn_parts));
+    app.add_systems(Update, look.in_set(crate::phases::Frame::World).before(super::helm_power::follow));
     app.add_systems(Update, rise.in_set(crate::phases::Frame::World).after(super::terrain_table::draw_parts));
+}
+
+/// Written only when the ship's own state moves, so a scenario can set a picture of its own.
+fn look(junction: Option<Res<JunctionBox>>, pass: Option<Res<BoxPass>>, fire: Option<Res<HoldBlaze>>, mut seen: ResMut<BoxSeen>, mut last: Local<BoxSeen>) {
+    let mut now = BoxSeen::default();
+    if let (Some(j), Some(p)) = (junction, pass) {
+        (now.engines_on, now.passes, now.heat) = (j.engines_on, p.0 as f32, j.heat as f32);
+    }
+    if let Some(f) = fire {
+        (now.burning, now.smoke) = (f.burning(), f.smoke);
+    }
+    if *last != now {
+        *last = now;
+        *seen = now;
+    }
 }
 
 fn spawn(mut commands: Commands, parents: Query<Entity, With<super::terrain_table::Instruments>>, mut meshes: ResMut<Assets<Mesh>>, mut mats: ResMut<Assets<StandardMaterial>>) {
@@ -63,7 +85,8 @@ fn thickness(b: &BoxSeen) -> f32 {
     if b.burning {
         1.0
     } else {
-        ((b.heat - SMOKES_FROM) / (1.0 - SMOKES_FROM)).clamp(0.0, 1.0) * 0.45 + if b.heat >= SMOKES_FROM { 0.2 } else { 0.0 }
+        let hot = ((b.heat - SMOKES_FROM) / (1.0 - SMOKES_FROM)).clamp(0.0, 1.0) * 0.45 + if b.heat >= SMOKES_FROM { 0.2 } else { 0.0 };
+        hot.max(0.7 * b.smoke)
     }
 }
 

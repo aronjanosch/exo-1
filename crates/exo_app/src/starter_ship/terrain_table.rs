@@ -503,11 +503,11 @@ pub(super) fn draw_parts(
             Part::Flame(side) => {
                 // The jet leaves opposite to the push; the model's flame points down.
                 let push = thrust.length().min(1.0);
-                show = push > 0.03 && power.engines > 0.5;
+                show = push > 0.03 && power.engines > 0.1;
                 let flicker = 1.0 + 0.12 * (time.elapsed_secs() * 41.0 + side).sin();
                 model * Transform::from_translation(FLAME_ROOT * Vec3::new(side, 1.0, 1.0))
                     .with_rotation(Quat::from_rotation_arc(Vec3::Y, thrust.normalize_or(Vec3::Y)))
-                    .with_scale(Vec3::new(1.0, (0.4 + 0.9 * push) * flicker, 1.0))
+                    .with_scale(Vec3::new(1.0, (0.4 + 0.9 * push) * power.engines * flicker, 1.0))
             }
         };
         // From seat space into the model's root, mesh axes along.

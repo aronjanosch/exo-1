@@ -15,7 +15,7 @@ pub fn plugin(dir: PathBuf) -> impl Plugin {
     }
 }
 
-const FILES: [&str; 18] = [
+const FILES: [&str; 21] = [
     "tuning/ground.json",
     "tuning/walker.json",
     "tuning/suit.json",
@@ -34,6 +34,9 @@ const FILES: [&str; 18] = [
     "tuning/cabin_light.json",
     "tuning/terrain_table.json",
     "tuning/ship_machines.json",
+    "tuning/junction_box.json",
+    "tuning/junction_box_repair.json",
+    "tuning/hold_fire.json",
 ];
 const POLL: Duration = Duration::from_millis(250);
 
@@ -56,6 +59,9 @@ impl HotReload {
         loaded.push(crate::tuning::CABIN_LIGHT.to_string());
         loaded.push(crate::tuning::TERRAIN_TABLE.to_string());
         loaded.push(crate::tuning::SHIP_MACHINES.to_string());
+        loaded.push(crate::tuning::JUNCTION_BOX.to_string());
+        loaded.push(crate::tuning::JUNCTION_BOX_REPAIR.to_string());
+        loaded.push(crate::tuning::HOLD_FIRE.to_string());
         HotReload { dir, loaded, next: Instant::now(), reloads: 0, last_error: None }
     }
 
@@ -74,6 +80,9 @@ fn parse(texts: &[String]) -> Result<(Tuning, Bindings), String> {
             grab: grab_core::GrabConfig::from_json(&texts[5])?,
             cabin_field: grab_core::cabin_field::CabinField::from_json(&texts[14])?,
             ship_machines: reactor_core::aboard::AboardTuning::from_json(&texts[17])?,
+            junction_box: reactor_core::box_damage::BoxTuning::from_json(&texts[18])?,
+            junction_box_repair: crate::starter_ship::junction_box::RepairTuning::from_json(&texts[19])?,
+            hold_fire: fire_core::hold::HoldTuning::from_json(&texts[20])?,
             hud: crate::hud::HudTuning::from_json(&texts[6])?,
             cabin_light: flight_core::cabin_light::CabinLight::from_json(&texts[15])?,
             terrain_table: flight_core::terrain_table::TableTuning::from_json(&texts[16])?,

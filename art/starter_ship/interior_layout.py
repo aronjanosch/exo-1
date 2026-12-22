@@ -453,7 +453,7 @@ def main_deck():
     # Exposed cable tray under the starboard ceiling edge, aft of the bridge bulkhead.
     box('deck_cable_tray', (W - 0.4, CEIL - 0.3, H.BRIDGE_AFT + 0.1), (W - 0.06, CEIL - 0.22, H.MAIN_AFT - 0.3), 'dark')
     for i, x in enumerate((W - 0.33, W - 0.24, W - 0.15)):
-        pipe(f'deck_cable_{i}', (x, CEIL - 0.18, H.BRIDGE_AFT + 0.12), (x, CEIL - 0.18, H.MAIN_AFT - 0.32), 0.035, ('pipe', 'strap', 'alarm')[i], n=6)
+        pipe(f'deck_cable_{i}', (x, CEIL - 0.18, H.BRIDGE_AFT + 0.12), (x, CEIL - 0.18, H.MAIN_AFT - 0.32), 0.035, ('pipe', 'strap', 'repair')[i], n=6)
     # Mismatched repair panels on the corridor walls.
     box('deck_patch_s', (W - 0.025, MAIN + 0.6, -2.9), (W - 0.005, MAIN + 1.7, -2.1), 'repair')
     box('deck_patch_p', (-W + 0.005, MAIN + 1.4, -1.35), (-W + 0.025, MAIN + 2.3, -0.3), 'repair_dark')
@@ -461,13 +461,7 @@ def main_deck():
     box('edge_gallery', (-W + 0.05, MAIN + LIFT, H.MAIN_AFT - 0.24), (H.RAIL_X[0] - 0.02, MAIN + LIFT + 0.008, H.MAIN_AFT - 0.14), 'glow_edge')
     box('edge_stair_top', (H.STAIR_X[0] + 0.05, MAIN + LIFT, H.MAIN_AFT - 0.12), (H.STAIR_X[1] - 0.05, MAIN + LIFT + 0.008, H.MAIN_AFT - 0.02), 'glow_edge')
     box('edge_stair_foot', (H.STAIR_X[0] + 0.05, LOWER + LIFT, H.STAIR_FOOT + 0.04), (H.STAIR_X[1] - 0.05, LOWER + LIFT + 0.008, H.STAIR_FOOT + 0.14), 'glow_edge')
-    # Bridge: an emissive cool line along the window's sill frame top? No: the frame is the hull's
-    # accent already. Two slim cool strips along the bridge ceiling lead the eye to the glass.
-    # Bright inner lining of the front window frame (sill and header members' inner faces): the
-    # window reads as the bridge from the portal and in low light. Below and above the sight cone.
-    gl_sill, gl_head = MAIN + 0.25, CEIL - 0.30
-    for tag, y in (('sill', gl_sill + 0.02), ('head', gl_head - 0.02)):
-        box(f'bridge_frame_glow_{tag}', (-H.NOSE_HW + 0.08, y - 0.025, H.BOW - 0.03), (H.NOSE_HW - 0.08, y + 0.025, H.BOW - 0.02), 'glow_edge')
+    # Bridge: two slim cool strips along the ceiling lead the eye to the glass.
     for s in (-1, 1):
         box(f'bridge_ceiling_strip_{s:+d}', (s * 1.4 - 0.05, CEIL - 0.03, -13.3), (s * 1.4 + 0.05, CEIL - 0.005, -9.0), 'lamp_cool')
 
@@ -516,7 +510,7 @@ def lights():
         ('deck_aft', (0.0, hang, 3.0), 'warm', 280_000.0, 5.0, False),           # aft of the shaft
         ('deck_fwd', (0.0, hang, -5.0), 'warm', 280_000.0, 5.0, False),
         ('mess', (-5.3, hang, -6.0), 'warm', 200_000.0, 4.5, False),
-        ('bridge', (0.0, hang, -10.8), 'cool', 300_000.0, 5.5, False),
+        ('bridge', (0.0, hang, -12.4), 'cool', 300_000.0, 4.2, False),     # between seat and console
     ):
         light(name, at, colour, lm, rng, shadows)
         x, _, z = at

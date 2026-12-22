@@ -13,6 +13,7 @@ use crate::repair::RepairSessions;
 use crate::ship::Ship;
 use bevy::math::{DQuat, DVec3};
 use bevy::prelude::*;
+use item_core::box_wire::{BoxAsk, BoxNews};
 use item_core::machine_wire::{MachineAsk, MachineNews};
 use item_core::order_wire::{OrderAsk, OrderNews};
 use item_core::ship_wire::{ShipAsk, ShipNews};
@@ -36,6 +37,11 @@ pub struct ShipLink {
     /// The reactor's messages (#394), the same way.
     pub machine_asks: Vec<(u32, MachineAsk)>,
     pub machine_news: Vec<MachineNews>,
+    /// The junction box's messages (#395), the same way.
+    pub box_asks: Vec<(u32, BoxAsk)>,
+    pub box_news: Vec<BoxNews>,
+    /// Client: the fire in the hold, the newest state only.
+    pub hold_news: Option<item_core::hold_wire::HoldNews>,
 }
 
 /// More unread news than this is dropped, oldest first: nobody reads them.
@@ -126,6 +132,7 @@ pub fn items_net_in(mut commands: Commands, time: Res<Time>, mut net: ResMut<Net
             ship.asks.clear();
             ship.order_asks.clear();
             ship.machine_asks.clear();
+            ship.box_asks.clear();
             ship.new_peers.clear();
             ship.left_peers.clear();
             for slot in net.take_left_peers() {
@@ -213,6 +220,10 @@ pub fn items_net_in(mut commands: Commands, time: Res<Time>, mut net: ResMut<Net
                         ship.machine_asks.push((slot, a));
                         true
                     }
+                    Some(ToHost::Box(a)) => {
+                        ship.box_asks.push((slot, a));
+                        true
+                    }
                     Some(ToHost::Ship(a)) => {
                         ship.asks.push((slot, a));
                         true
@@ -287,6 +298,13 @@ pub fn items_net_in(mut commands: Commands, time: Res<Time>, mut net: ResMut<Net
                         }
                         ship.machine_news.push(n);
                     }
+                    Some(ToClient::Box(n)) => {
+                        if ship.box_news.len() >= SHIP_NEWS_CAP {
+                            ship.box_news.remove(0);
+                        }
+                        ship.box_news.push(n);
+                    }
+                    Some(ToClient::Hold(n)) => ship.hold_news = Some(n),
                     Some(ToClient::Ship(n)) => {
                         if ship.news.len() >= SHIP_NEWS_CAP {
                             ship.news.remove(0);

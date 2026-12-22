@@ -149,6 +149,17 @@ impl Grid {
         &self.tuning
     }
 
+    /// New values while it burns; the squares keep their size.
+    pub fn set_tuning(&mut self, t: GridTuning) {
+        self.tuning = GridTuning { cell_m: self.tuning.cell_m, ..t };
+        self.spread_timer = self.spread_timer.min(t.spread_interval_s);
+    }
+
+    /// The middle of a cell, `None` when the room has no such cell.
+    pub fn centre(&self, room: RoomId, index: usize) -> Option<DVec2> {
+        self.layout(room).filter(|l| index < l.intensity.len()).map(|l| l.centre(index))
+    }
+
     /// Gives a room the cells of its floor rectangle: from `min` (m, ship space), `size` m wide
     /// and deep, cut into `cell_m` squares (rounded, at least one each way).
     pub fn add_room(&mut self, room: RoomId, min: DVec2, size: DVec2) {

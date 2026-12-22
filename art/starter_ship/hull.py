@@ -45,13 +45,14 @@ def srgb(c):
 MATS = {
     'hull': ((0.95, 0.50, 0.15), 0.55),     # the orange family of the game's hull
     'inner': ((0.56, 0.58, 0.58), 0.7),     # interior grey
-    'floor': ((0.16, 0.17, 0.18), 0.9),     # dark nonslip
+    'floor': ((0.33, 0.30, 0.27), 0.9),     # warm mid grey nonslip
     'rib': ((0.86, 0.85, 0.78), 0.6),       # pale structural ribs and frames
-    'accent': ((0.98, 0.78, 0.10), 0.5),    # yellow: window frames, rails, stripes
-    'dark': ((0.10, 0.11, 0.12), 0.6),      # dark metal: keel, struts, vents
+    'accent': ((0.98, 0.78, 0.10), 0.5),    # yellow: mess window and portholes, rails, stripes
+    'dark': ((0.18, 0.19, 0.21), 0.6),      # dark metal: keel, struts, vents
     'repair': ((0.35, 0.55, 0.52), 0.6),    # mismatched repair panels (faded teal)
     'stripe': ((0.98, 0.78, 0.10), 0.5),
-    'stripe_dark': ((0.10, 0.11, 0.12), 0.6),
+    'stripe_dark': ((0.18, 0.19, 0.21), 0.6),
+    'ochre': ((0.60, 0.47, 0.20), 0.6),     # bridge window frames: quieter than the helm
     'glass': ((0.55, 0.78, 0.85), 0.05),
 }
 MAT_ALIAS = {'stripe': 'accent', 'stripe_dark': 'dark'}

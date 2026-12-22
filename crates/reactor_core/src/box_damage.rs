@@ -125,6 +125,13 @@ impl JunctionDamage {
         }
     }
 
+    /// Flames at the box took `share` of its condition.
+    pub fn burn(&mut self, share: f64) {
+        if share.is_finite() {
+            self.condition = (self.condition - share.max(0.0)).max(0.0);
+        }
+    }
+
     /// `load`: what the engines draw through the box, 0..1 (0 with its switch off).
     pub fn step(&mut self, dt: f64, load: f64, t: &BoxTuning) -> Option<BoxEvent> {
         if !dt.is_finite() || dt <= 0.0 {
@@ -239,6 +246,11 @@ mod tests {
         b.repair(1.0);
         assert_eq!(time_to(&mut b, BoxEvent::Ignite, 1.0, 600.0), None);
         assert!(b.burnt() && b.heat() == 0.0 && b.condition() == 1.0);
+        b.burn(0.4);
+        b.burn(f64::NAN);
+        assert!((b.condition() - 0.6).abs() < 1e-9);
+        b.burn(5.0);
+        assert_eq!((b.condition(), b.passes(&T)), (0.0, T.pass_least), "enough to land on");
     }
 
     #[test]

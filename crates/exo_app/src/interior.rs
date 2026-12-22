@@ -32,11 +32,14 @@ pub struct Interior {
     pub levels: [f32; 3],
     /// 0 outside, 1 with the view aboard a ship with rooms (eased).
     pub aboard: f32,
+    /// How bright the ship's own lamps burn, 0..1: the fill light aboard goes with them, so a ship without power is
+    /// dark. 1 until something with a power state writes it.
+    pub lamps: f32,
 }
 
 impl Default for Interior {
     fn default() -> Self {
-        Interior { amount: 0.0, level: 1.0, levels: [1.0; 3], aboard: 0.0 }
+        Interior { amount: 0.0, level: 1.0, levels: [1.0; 3], aboard: 0.0, lamps: 1.0 }
     }
 }
 
@@ -96,5 +99,5 @@ fn update_interior(
     let world = LinearRgba::from(ambient.color);
     let warm = LinearRgba::from(Color::srgb_from_array(l.color));
     ambient.color = (world * (1.0 - share) + warm * share).into();
-    ambient.brightness += (l.brightness - ambient.brightness) * share;
+    ambient.brightness += (l.brightness * interior.lamps - ambient.brightness) * share;
 }

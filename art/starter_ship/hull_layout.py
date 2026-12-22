@@ -71,6 +71,8 @@ SCRAM_AT = (1.45, LOWER, 2.2)   # leaves a 1.1 m way between it and the reactor 
 PUMP_AT = (2.6, LOWER, -0.9)
 JB_AT = (-2.6, LOWER, BULK + 0.1)       # on the bulkhead's cargo face
 EXT_AT = (0.89, LOWER, 4.35)            # beside the service door, on the face of the under-stair block
+# The wrench on its board (#395), between JB-1 and the service door: the hung item's box centre.
+WRENCH_AT = (-1.2, LOWER + 1.35, BULK + 0.16)
 GLAND_DEG = -79.6               # the reactor's power flange, port shoulder: seen from the service door
 GLAND_R, GLAND_Y = 1.17, 0.95   # the flange's outer face, where the cable starts
 # Canister slots on the reactor's starboard-aft flank: angle from +z toward +x, seat radius and
@@ -781,6 +783,7 @@ AIMS = {
     'junction_box_1_toggle_1': ('junction_box_1', (-0.24, 0.538, 0.323), 'junction_box_1_use', ()),
     'junction_box_1_toggle_2': ('junction_box_1', (0.24, 0.538, 0.323), 'junction_box_1_use', ()),
     'extinguisher_grip': ('extinguisher', (-0.075, 1.43, 0.0), 'extinguisher_use', ()),
+    'wrench_hook': (None, WRENCH_AT, 'wrench_hook_use', ()),      # no model: the point itself
 }
 
 # Anchors on a machine (its origin, or a point to aim at), not places to stand.
@@ -804,6 +807,7 @@ def machine_anchors():
         "junction_box_1_use": a((JB_AT[0], LOWER, 5.2), (0.0, 0.0, -1.0)),
         "extinguisher": a(EXT_AT, (-1.0, 0.0, 0.0)),
         "extinguisher_use": a((0.1, LOWER, EXT_AT[2] + 0.4), (1.0, 0.0, 0.0)),
+        "wrench_hook_use": a((WRENCH_AT[0], LOWER, 4.9), (0.0, 0.0, -1.0)),
         "canister_use": a(canister, (-math.sin(math.radians(60.0)), 0.0, -math.cos(math.radians(60.0)))),
     }
     for i, deg in enumerate(SLOT_DEG, start=1):
@@ -812,7 +816,7 @@ def machine_anchors():
         out[f"canister_{i}"] = a(polar(SLOT_R + reach, deg, SLOT_Y + rise), (math.sin(math.radians(deg)), 0.0, math.cos(math.radians(deg))))
     # The aim points: `forward` is level, toward whoever stands on the matching spot.
     for name, (model, grip, use, _) in AIMS.items():
-        base = out[model]["at"]
+        base = out[model]["at"] if model else (0.0, 0.0, 0.0)
         at = [base[i] + grip[i] for i in range(3)]
         to = (out[use]["at"][0] - at[0], out[use]["at"][2] - at[2])
         n = math.hypot(*to)

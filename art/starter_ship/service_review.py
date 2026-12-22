@@ -153,7 +153,7 @@ def load_scene(content):
             if o.parent is None:
                 o.matrix_world = slot.matrix_world.copy()
     import controls
-    show(parts.get('junction_box_1', []), controls.DAMAGE_NODES + controls.HEAT_NODES, False)
+    show(parts.get('junction_box_1', []), controls.DAMAGE_NODES + controls.HEAT_NODES + controls.SCORCH_NODES, False)
     return geo, parts
 
 

@@ -128,6 +128,7 @@ def build():
     service_space()
     power()
     extinguisher()
+    wrench_board()
     main_deck()
     signs()
     lights()
@@ -404,6 +405,25 @@ def extinguisher():
     sign('sign_fire', 'FIRE', (face - 0.012, y + 1.72, z), (-1, 0, 0), h=0.13, plate=(0.42, 0.26), plate_mat='alarm', mat='sign_ink')
 
 
+def wrench_board():
+    """Where the wrench lives (#395): a shadow board on the bulkhead with a white outline, so the empty
+    board says what is missing. Two pegs under the jaw head hold it; a lit strip shows the spot in the
+    dark. The wrench itself is an item (wrench.glb), hung at the node and anchor `wrench_hook`."""
+    x, y, z = H.WRENCH_AT
+    wall = H.BULK + 0.1
+    box('wrench_board', (x - 0.15, y - 0.24, wall), (x + 0.15, y + 0.24, wall + 0.02), 'sign_plate')
+    for k, (lo, hi) in enumerate((((-0.17, 0.22), (0.17, 0.26)), ((-0.17, -0.26), (0.17, -0.22)), ((-0.17, -0.22), (-0.13, 0.22)), ((0.13, -0.22), (0.17, 0.22)))):
+        box(f'wrench_board_frame_{k}', (x + lo[0], y + lo[1], wall), (x + hi[0], y + hi[1], wall + 0.024 + 0.001 * (k % 2)), 'accent')
+    # The outline, a little fatter than the tool.
+    face = wall + 0.02
+    prism('wrench_mark_head', ngon(x, y + 0.12, 0.050, 12), 'z', face, face + 0.004, 'sign_ink')
+    prism('wrench_mark_tail', ngon(x, y - 0.13, 0.040, 12), 'z', face, face + 0.0045, 'sign_ink')
+    box('wrench_mark_shaft', (x - 0.032, y - 0.11, face), (x + 0.032, y + 0.09, face + 0.005), 'sign_ink')
+    for s in (-1, 1):
+        prism(f'wrench_peg_{s:+d}', ngon(x + s * 0.034, y + 0.060, 0.008, 8), 'z', face, wall + 0.085, 'metal')
+    box('wrench_glow', (x - 0.15, y + 0.275, wall), (x + 0.15, y + 0.295, wall + 0.02), 'glow_edge')
+
+
 def service_space():
     """Lower deck forward of the bulkhead around the reactor (its own model): pipe runs along both
     walls, a workbench and lockers."""
@@ -632,8 +652,8 @@ def check_layout():
             if d < half:
                 out.append(f'PROBLEM: {p["name"]} is {d:.2f} m from walkway {name} (needs {half:.2f})')
         for name, zlo, zhi in clear_zones():
-            # The extinguisher hangs beside the door on purpose; the doorway zone still holds for it.
-            if name == 'door_service' and p['name'].startswith(('ext_', 'sign_fire')):
+            # The extinguisher and the wrench board hang beside the door on purpose; the doorway zone still holds for it.
+            if name == 'door_service' and p['name'].startswith(('ext_', 'sign_fire', 'wrench_')):
                 continue
             if all(lo[i] < zhi[i] and hi[i] > zlo[i] for i in range(3)):
                 out.append(f'PROBLEM: {p["name"]} intrudes the clear zone {name}')

@@ -13,6 +13,7 @@ use avian3d::prelude::*;
 use bevy::math::{DQuat, DVec3};
 use bevy::prelude::*;
 use crate::restraint::{CaseLook, Fragile, Impacts, Secured, Sturdy};
+use grab_core::cabin_field::{felt, Touchdown};
 use grab_core::{BoxWorld, CrateBody, CrateSize, CrateTable};
 use walker_core::{Frame, Hit};
 
@@ -75,8 +76,8 @@ pub struct Crate {
     /// 1 new, 0 wrecked; hard impacts lower it (`grab_core::impact_loss`).
     pub condition: f64,
     /// A loose item (`items`), not cargo: the same body, but the ship is its frame without the
-    /// inertia push (thrust does not throw items around), it never locks on the plates, the
-    /// object budget leaves it alone, and `size` means nothing.
+    /// cabin field or the touchdown jolt (thrust does not throw items around), it never locks on
+    /// the plates, the object budget leaves it alone, and `size` means nothing.
     pub item: bool,
     shape: Collider,
 }
@@ -195,10 +196,6 @@ pub const PLATE: f64 = 0.5;
 pub const GRID_X: (f64, f64) = (-1.5, 1.5);
 pub const GRID_Z: (f64, f64) = (-1.0, 3.5);
 pub const FLOOR_Y: f64 = 0.3;
-/// The ship's acceleration felt by loose crates in the cabin is capped at this (m/s²).
-/// TODO(initiator): starting value; it keeps touchdown bumps from launching crates.
-pub const INERTIA_CAP: f64 = 40.0;
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub enum Plate {
     #[default]
@@ -328,17 +325,17 @@ pub fn crate_step(
     mas: MoveAndSlide,
     mut stats: ResMut<CargoStats>,
     mut grid: ResMut<LockGrid>,
-    mut prev_vel: Local<Option<DVec3>>,
-    mut last_grounded: Local<Option<f64>>,
+    mut prev_vel: Local<Option<(DVec3, DVec3)>>,
+    (mut last_grounded, mut touchdown): (Local<Option<f64>>, Local<Touchdown>),
     grab: Res<crate::grab::Grab>,
     mut crates: Query<(Entity, &mut Crate, Option<&mut Fragile>, Has<Sturdy>, Has<Secured>), (Without<crate::avian_crates::AvianCrate>, Without<crate::items_net::LooseView>)>,
     mut impacts: Impacts,
-    ships: Query<(Entity, &Ship, &Position, &Rotation, &LinearVelocity, Option<&CabinShape>, Option<&CargoHull>)>,
+    ships: Query<(Entity, &Ship, &Position, &Rotation, &LinearVelocity, &AngularVelocity, &CenterOfMass, Option<&CabinShape>, Option<&CargoHull>)>,
     floors: Query<(&ChildOf, &Position, &Rotation, &ColliderTransform), With<CabinFloor>>,
 ) {
     let dt = time.delta_secs_f64();
     let cfg = &tuning.grab;
-    let Some((ship_e, ship, sp, sr, sv, shape, hull)) = ships.iter().next() else { return };
+    let Some((ship_e, ship, sp, sr, sv, sw, com, shape, hull)) = ships.iter().next() else { return };
     // The box clamp and the plates assume the Kackfass-1 cabin; another hull's colliders hold its crates.
     let old_cabin = shape.is_none() && hull.is_none();
     let stern_z = hull.map_or(4.0, |h| h.stern_z);
@@ -348,18 +345,19 @@ pub fn crate_step(
     let ship_frame = cabin_frame(ship_e, (sp, sr), &floors);
     // Held from the pre-ramp until the drive has braked the ship back down (PostRampDown).
     let held = wd.drive.phase.holds_ship() || wd.drive.phase == warp_core::Phase::PostRampDown;
-    // The ship's acceleration, felt by loose crates in the cabin as a push the other way.
-    // Not while the drive holds the ship (it sets the pose) or on the first step after.
-    let accel = match *prev_vel {
-        Some(v) if !held => (sv.0 - v) / dt,
-        _ => DVec3::ZERO,
+    // The ship's motion, felt by loose crates in the cabin as a push the other way. Avian's
+    // LinearVelocity is that of the centre of mass (it turns the body about it), so its change is
+    // the acceleration there and rotation adds the rest by the distance from that point.
+    // No differences while the drive holds the ship (it sets the pose) or on the first step after.
+    let (accel, alpha) = match *prev_vel {
+        Some((v, w)) if !held => ((sv.0 - v) / dt, (sw.0 - w) / dt),
+        _ => (DVec3::ZERO, DVec3::ZERO),
     };
-    *prev_vel = (!held).then_some(sv.0);
-    let mut inertia = ship_frame.rot.inverse() * -accel;
-    inertia.y = 0.0;
-    let inertia = inertia.clamp_length_max(INERTIA_CAP);
+    *prev_vel = (!held).then_some((sv.0, sw.0));
+    let to_ship = ship_frame.rot.inverse();
+    let (accel, omega, alpha, com) = (to_ship * accel, to_ship * sw.0, to_ship * alpha, com.0.as_dvec3());
     // The trial ship stays a dynamic body on its landing feet after touchdown (#367): its velocity
-    // jitters by contact noise, and that noise as an "acceleration" (capped at 40 m/s²) shoved held
+    // jitters by contact noise, and that noise as an "acceleration" shoved held
     // cases out of the hands and loose ones across the deck. A grounded trial ship is at rest.
     // `grounded` flickers on the feet, so the last contact counts for half a second.
     let now = time.elapsed_secs_f64();
@@ -367,7 +365,9 @@ pub fn crate_step(
         *last_grounded = Some(now);
     }
     let resting = hull.is_some() && last_grounded.is_some_and(|t| now - t < 0.5);
-    let inertia = if resting { DVec3::ZERO } else { inertia };
+    // The touchdown itself reaches loose cargo as one bounded jolt, not through the noisy
+    // accelerations. A parked ship is static and reports no contact, yet stands on the ground.
+    let jolt = if held { 0.0 } else { touchdown.step(&tuning.cabin_field, ship.grounded || ship.parked, -sv.0.dot(planet.up(sp.0)), dt) };
     let filter = SpatialQueryFilter::from_mask([Layer::World, Layer::Ship, Layer::Ramp]);
     grid.plates.iter_mut().for_each(|p| *p = Plate::Idle);
     let mut on_plates: Vec<(CrateBody, Plate)> = Vec::new();
@@ -395,8 +395,18 @@ pub fn crate_step(
                 continue;
             }
         }
-        let felt = if c.ship.is_some() && !c.item { inertia } else { DVec3::ZERO };
-        if c.body.asleep && push == DVec3::ZERO && turn == 0.0 && felt.length() <= cfg.friction * c.g {
+        let cargo = c.ship.is_some() && !c.item;
+        let field = if cargo && !resting {
+            tuning.cabin_field.through(felt(accel, omega, alpha, c.body.pos - com))
+        } else {
+            DVec3::ZERO
+        };
+        // Hands take the jolt for a case they hold.
+        if cargo && jolt > 0.0 && push == DVec3::ZERO && grab.held.is_none_or(|h| h.crate_e != e) {
+            c.body.vel += c.body.up * jolt;
+            c.body.wake();
+        }
+        if c.body.asleep && push == DVec3::ZERO && turn == 0.0 && CrateBody::stays_asleep(cfg, c.body.up, c.g, field) {
             stats.asleep += 1;
             if c.ship.is_some() && !c.item && old_cabin {
                 on_plates.push((c.body.clone(), Plate::Blocked));
@@ -415,7 +425,7 @@ pub fn crate_step(
             None => (Frame::IDENTITY, planet.up(c.body.pos), flight_core::PlanetEnv::gravity_at(planet.as_ref(), c.body.pos).length()),
         };
         c.g = g;
-        c.body.step(cfg, &frame, up, g, push + felt, turn, &world, dt);
+        c.body.step(cfg, &frame, up, g, push + field, turn, &world, dt);
         impacts.apply(e, c, grab.held.is_some_and(|h| h.crate_e == e), fragile.as_deref_mut(), sturdy, cfg, dt, time.elapsed_secs_f64());
 
         match c.ship {

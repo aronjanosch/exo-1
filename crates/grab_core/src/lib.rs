@@ -3,6 +3,7 @@
 //! (`docs/research/crew-ship/grab-and-cargo.md` in the concept repo); our own implementation and numbers.
 //! All values are starting points for the playtest (`TODO(initiator)` in the data).
 pub mod budget;
+pub mod cabin_field;
 pub mod crew;
 pub mod holders;
 pub mod fragility;
@@ -363,17 +364,23 @@ impl CrateBody {
         self.wake();
     }
 
+    /// Whether a sleeping crate stays asleep under `accel`: friction on what presses it down
+    /// (gravity less the upward part) holds the sideways part, and it is not lifted.
+    pub fn stays_asleep(cfg: &GrabConfig, up: DVec3, gravity: f64, accel: DVec3) -> bool {
+        let lift = accel.dot(up);
+        let limit = if gravity > 0.0 { cfg.friction * (gravity - lift).max(0.0) } else { 1e-3 };
+        accel == DVec3::ZERO || (lift < gravity && (accel - up * lift).length() <= limit)
+    }
+
     /// One fixed step. `up` and `gravity` (m/s², magnitude) in frame coordinates as for the
-    /// walker; `accel` is every other acceleration (hold force / mass, the cabin's inertia),
+    /// walker; `accel` is every other acceleration (hold force / mass, the cabin field),
     /// frame coordinates; `turn` a turn rate about up (rad/s).
     #[allow(clippy::too_many_arguments)]
     pub fn step(&mut self, cfg: &GrabConfig, frame: &Frame, up: DVec3, gravity: f64, accel: DVec3, turn: f64, world: &impl BoxWorld, dt: f64) {
         self.up = up;
         self.impact = 0.0;
         if self.asleep {
-            let limit = if gravity > 0.0 { cfg.friction * gravity } else { 1e-3 };
-            let horizontal = accel - up * accel.dot(up);
-            if horizontal.length() <= limit && accel.dot(up) < gravity && turn == 0.0 {
+            if turn == 0.0 && CrateBody::stays_asleep(cfg, up, gravity, accel) {
                 return;
             }
             self.wake();
@@ -391,7 +398,8 @@ impl CrateBody {
         let a = accel - up * gravity;
         let n = self.floor_normal;
         let pressing = -a.dot(n);
-        if self.grounded && gravity > 0.0 && pressing > 0.0 {
+        // A crate on its way off the floor (a touchdown jolt) is not held by it.
+        if self.grounded && gravity > 0.0 && pressing > 0.0 && self.vel.dot(n) <= 1e-2 {
             let limit = cfg.friction * pressing;
             let a_t = a + n * pressing;
             let v_n = self.vel.dot(n);
@@ -439,7 +447,12 @@ impl CrateBody {
             let v_in = -self.vel.dot(n);
             let same_floor = resting_on.is_some_and(|f| f.dot(n) > 0.999);
             if v_in > 0.0 && !same_floor {
-                self.impact = self.impact.max(v_in);
+                // Speed this step's own acceleration put into the surface is pressing, not a hit:
+                // a crate held against a wall would report one every tick. Two steps' worth,
+                // because a sliding crate falls through the sweep skin one tick and lands the next.
+                if v_in > 2.0 * (-a.dot(n)).max(0.0) * dt + 0.02 {
+                    self.impact = self.impact.max(v_in);
+                }
                 let v_t = self.vel + n * v_in;
                 let s = v_t.length();
                 let keep = if s > 0.0 { (1.0 - cfg.friction * v_in / s).max(0.0) } else { 0.0 };

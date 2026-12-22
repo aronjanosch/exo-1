@@ -291,13 +291,15 @@ fn the_wrench_hangs_through_a_hard_flight_until_the_guest_takes_it() {
 
     // Nor does a hand reach it through the bulkhead, from the service room.
     let hook = anchor(&c.guest, "wrench_hook");
-    let bulkhead = anchor(&c.guest, "junction_box_1").z;
-    let behind = DVec3::new(hook.x, spot.y + 0.02, bulkhead - 0.8);
+    // As near to the bulkhead (its face is at z 3.9) as a walker stands.
+    let behind = DVec3::new(hook.x, spot.y + 0.02, 3.54);
     stand(&mut c.guest, behind, true);
     look(&mut c.guest, hook);
     run_for(&mut c, 5);
     let feet = c.guest.world_mut().query::<&Player>().single(c.guest.world()).unwrap().w.pos;
     assert!(feet.distance(behind) < 0.3, "stands behind the wall: {feet} for {behind}");
+    let reach = c.guest.world().resource::<exo_app::tuning::Tuning>().grab.hand_range;
+    assert!(feet.z < 3.9 && (feet + DVec3::Y * EYE_HEIGHT).distance(hook) < reach, "only the wall is in the way: {feet}");
     look(&mut c.guest, hook);
     c.guest.world_mut().resource_mut::<Controls>().taps.push(KeyCode::KeyF);
     run_for(&mut c, 30);

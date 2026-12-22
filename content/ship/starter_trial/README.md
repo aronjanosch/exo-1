@@ -91,6 +91,7 @@ that spot, within 2.2 m (the canister mouths too).
 
 | File | Owner | Content |
 |---|---|---|
+| `mug.glb`, `mug_holder.glb`, `coffee_machine.glb`, `coffee_machine.json` | #400 | see "The mug and the brew" |
 | `hull.glb` | #366 | structure, glass, static hull |
 | `ramp.glb`, `door.glb` | #368 | moving leaves, origin on their hinge |
 | `ramp_control.glb` | #376 | outside ramp panel on the stern plating, origin on the panel face centre, face aft |
@@ -162,6 +163,70 @@ Poses: `controls.POSES`. Green that shows up means "on" on all of them.
 Overheated is `controls.OVERHEATED`: the damage, plus `heat_glow`, and `damage_glow` turns red. Damaged pose (`controls.DAMAGED`): `door` y -24°, z -13°; `lamp_fault` red; `lamp_group_1` dark.
 Canister slots (`reactor.glb`): `slot_i` is the seat, `lamp_slot_i` lights when a canister sits in it.
 
+## The mug and the brew (#400)
+
+**The game loads none of these yet.** Until it spawns `coffee_machine.glb`, the machine in the mess stands
+without its button, hopper, needle and flap. From `art/starter_ship/mug.py` and `coffee_machine.py`.
+
+### `mug.glb` (item model)
+
+Origin at the bottom centre, +Y up, the print (PROBABLY FINE) faces -X, the handle points -Z.
+0.202 high, foot radius 0.086, handle out to z -0.157. 4 primitives; `mug_glass` (material
+`starter_mug_glass`, alpha) should cast no shadow.
+
+| Node | What the game does |
+|---|---|
+| `mug_body`, `mug_glass` | nothing |
+| `coffee_column` | origin at its bottom (y 0.032); set `scale.y` = level `s`; it never tilts |
+| `coffee_surface` | origin at the surface centre; `translation.y` = 0.065 + 0.100 `s`; rotate about its origin by the spring's tilt, **at most 25 deg** |
+
+| Level | `s` | surface y |
+|---|---|---|
+| full | 1.0 | 0.165 |
+| half | 0.57 | 0.122 |
+| empty | hide `coffee_column` and `coffee_surface` (the dregs ring is part of the body) | |
+
+Below `s` 0.25 the coffee is behind the printed foot, so count sips between 1.0 and 0.3.
+
+### `mug_holder.glb`
+
+Same frame and mount as `helm.glb` (origin at the `seat` anchor). A clamp on the port grab rail with a
+gooseneck that holds the mug in the pilot's lower left view (no collider).
+
+| Node | |
+|---|---|
+| `holder_body` | static |
+| `mug_dock` | empty; a docked mug takes its **whole transform** (at glTF (0.80, 0.90, -0.66), yawed 41 deg: print toward the pilot) |
+| `stain_1`, `stain_2`, `stain_3` | hidden at first; show one more per spill and keep the earlier ones. On the port pod's front face, grab rail, gooseneck and floor; none on the pod top (the console's left dial) |
+
+A second player reaches the mug from beside the chair on the port side.
+
+### `coffee_machine.glb` and `coffee_machine.json`
+
+Ship body frame, mounted **exactly like `interior.glb`** (turn 90, offset (0, 4.10, 0)). The static
+machine and its collider stay in `interior.glb` / `interior_colliders.json`. Node origins are the pivots;
+in node axes +Z is out of the machine's face and +X toward the bow.
+
+| Node | Pivot, motion |
+|---|---|
+| `button` | cap centre; goes in along -Z |
+| `hopper` | foot centre; shakes, squashes |
+| `hopper_lid` | child of `hopper`; hops |
+| `gauge_needle` | dial centre; turns about Z (negative = clockwise), rest points to empty |
+| `flap` | hinge line; turns about X (negative = open), rests 12 deg ajar and never closes (3 deg at least) |
+| `drip` | the spout tip; hidden at rest |
+| `steam_1..3` | the flap's mouth; hidden at rest; material `starter_coffee_steam` |
+| `mug_drop` | empty; where the brewed mug stands on the tray, a little crooked |
+
+`coffee_machine.json`: `duration` 6 s; `tracks.<node>.<translation|rotation|scale>` = keys `[t, x, y, z]`,
+linear between keys, **offsets from the node's rest pose** (translation added, rotation = rest *
+Euler XYZ in degrees, scale multiplied); `cues[] {t, name}` for sound. Code must:
+
+- hide the `hidden_at_rest` nodes while no brew runs (and whenever their scale is 0);
+- spawn or show the mug (full) at `mug_shown_at` (4.90 s) and play the `mug_drop` track on it, relative to
+  the `mug_drop` node; after the last key it stays at `mug_drop`;
+- start the timeline on the button press, the same on host and guest.
+
 ## Lights out
 
 Two marks stay visible without any light, both in `starter_int_glow_edge`: a strip round the STOP
@@ -180,6 +245,10 @@ for s in hull interior reactor controls mechanisms; do
   extra=; case $s in hull|interior) extra=--no-renders;; esac
   nice blender -b -t 2 --python-exit-code 1 -P art/starter_ship/$s.py -- --out content/ship/starter_trial $extra
 done
+for s in mug coffee_machine; do       # after interior.py and helm.glb: both check against them
+  nice blender -b -t 2 --python-exit-code 1 -P art/starter_ship/$s.py -- --out content/ship/starter_trial
+done
+nice blender -b -t 2 --python-exit-code 1 -P art/starter_ship/coffee_review.py -- --renders <dir outside git>
 nice blender -b -t 2 --python-exit-code 1 -P art/starter_ship/service_review.py -- --renders build/starter_ship --stats
 nice blender -b -t 2 --python-exit-code 1 -P art/starter_ship/service_review.py -- --renders build/starter_ship --states --damaged
 nice blender -b -t 2 --python-exit-code 1 -P art/starter_ship/service_review.py -- --renders build/starter_ship/controls --controls

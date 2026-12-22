@@ -164,6 +164,22 @@ def mess():
     box('mess_floor_patch', (-6.2, MAIN, -8.2), (-4.9, MAIN + LIFT, -6.4), 'repair_dark')
 
 
+def annulus(name, cy, cz, r_in, r_out, x0, x1, mat, n=16):
+    """A flat ring standing on a face that looks along x."""
+    verts = [(x, cy + r * math.cos(2 * math.pi * i / n), cz + r * math.sin(2 * math.pi * i / n))
+             for x in (x0, x1) for r in (r_in, r_out) for i in range(n)]
+    faces = []
+    for a, b in ((0, 2), (2, 3), (3, 1), (1, 0)):
+        faces += [(a * n + i, a * n + (i + 1) % n, b * n + (i + 1) % n, b * n + i) for i in range(n)]
+    mesh(name, verts, faces, mat)
+
+
+# (height over the deck, z) on the machine's face; coffee_machine.py hangs the moving parts there.
+COFFEE_BUTTON = (1.27, -3.25)
+COFFEE_GAUGE = (1.30, -2.77)
+COFFEE_FLAP = (1.40, -3.02)       # its hinge line
+
+
 def coffee_machine():
     """The one absurd item: an oversized espresso machine in the mess's aft corner, strapped and
     bolted down far harder than anything else on board."""
@@ -177,18 +193,30 @@ def coffee_machine():
     box('coffee_drip_tray', (bx[1], y0 + 0.55, bz[0] + 0.15), (bx[1] + 0.28, y0 + 0.6, bz[1] - 0.15), 'metal')
     box('coffee_spout', (bx[1] + 0.03, y0 + 1.05, -3.06), (bx[1] + 0.2, y0 + 1.13, -2.94), 'metal')
     box('coffee_spout_tip', (bx[1] + 0.14, y0 + 0.95, -3.04), (bx[1] + 0.2, y0 + 1.05, -2.96), 'metal')
-    # A mug as big as a bucket under the spout.
-    prism('coffee_mug', ngon(bx[1] + 0.17, -3.0, 0.13, 8), 'y', y0 + 0.6, y0 + 0.9, 'sign_ink')
-    box('coffee_mug_handle', (bx[1] + 0.12, y0 + 0.66, -2.86), (bx[1] + 0.22, y0 + 0.84, -2.82), 'sign_ink')
-    # Bean hopper: a wide funnel on top, nearly to the ceiling.
-    lo_r = (bx[0] + 0.2, bx[1] - 0.2, -3.25, -2.75)       # x0, x1, z0, z1 at the hopper's foot
-    hi_r = (bx[0] - 0.02, bx[1] + 0.12, -3.5, -2.52)       # wider at the top
-    vs = [(lo_r[0], y0 + 1.75, lo_r[2]), (lo_r[1], y0 + 1.75, lo_r[2]), (lo_r[1], y0 + 1.75, lo_r[3]), (lo_r[0], y0 + 1.75, lo_r[3]),
-          (hi_r[0], y0 + 2.35, hi_r[2]), (hi_r[1], y0 + 2.35, hi_r[2]), (hi_r[1], y0 + 2.35, hi_r[3]), (hi_r[0], y0 + 2.35, hi_r[3])]
-    mesh('coffee_hopper', vs, [(0, 1, 2, 3), (4, 7, 6, 5), (0, 4, 5, 1), (1, 5, 6, 2), (2, 6, 7, 3), (3, 7, 4, 0)], 'metal')
-    box('coffee_hopper_lid', (hi_r[0] + 0.04, y0 + 2.35, hi_r[2] + 0.04), (hi_r[1] - 0.04, y0 + 2.42, hi_r[3] - 0.04), 'dark')
-    # The big red button: the only bright control on the deck, and it only makes coffee.
-    prism('coffee_button', ngon(y0 + 1.2, -3.25, 0.07, 8), 'x', bx[1] + 0.03, bx[1] + 0.09, 'alarm')
+    # The parts that perform (button, hopper and lid, needle, flap, drip, steam) are in
+    # coffee_machine.glb (art/starter_ship/coffee_machine.py). Here stays what they sit on.
+    face = bx[1] + 0.03
+    # The button's collar: it goes in here.
+    annulus('coffee_button_ring', y0 + COFFEE_BUTTON[0], COFFEE_BUTTON[1], 0.085, 0.11, face, face + 0.046, 'dark')
+    # The pressure gauge's case and dial; the needle moves.
+    gy, gz = y0 + COFFEE_GAUGE[0], COFFEE_GAUGE[1]
+    annulus('coffee_gauge_bezel', gy, gz, 0.092, 0.11, face, face + 0.035, 'accent')
+    prism('coffee_gauge_face', ngon(gy, gz, 0.094, 16), 'x', face, face + 0.014, 'sign_ink')
+    for k in range(9):
+        a = math.radians(-120 + 30 * k)          # clockwise from up, as the reader sees it
+        u, v = math.sin(a), math.cos(a)
+        mk = 'alarm' if k >= 7 else 'dark'
+        r0, r1, w = (0.056 if k >= 7 else 0.066), 0.086, (0.012 if k >= 7 else 0.005)
+        pts = [(gy + v * r + u * s * w, gz - u * r + v * s * w) for r, s in ((r0, -1), (r1, -1), (r1, 1), (r0, 1))]
+        prism(f'coffee_gauge_tick_{k}', pts, 'x', face + 0.014, face + 0.016, mk)
+    # The hatch behind the flap, and its hinge.
+    fy_top, fz = y0 + COFFEE_FLAP[0], COFFEE_FLAP[1]
+    box('coffee_hatch', (face, fy_top - 0.215, fz - 0.095), (face + 0.004, fy_top - 0.015, fz + 0.095), 'stripe_dark')
+    for side in (-1, 1):
+        box(f'coffee_hinge_{side}', (face, fy_top - 0.012, fz + side * 0.135 - 0.018), (face + 0.04, fy_top + 0.016, fz + side * 0.135 + 0.018), 'dark')
+    # The rubber collar the shaking hopper sits in (it lifts the hopper over the top strap).
+    for k, (lo_x, hi_x, lo_z, hi_z) in enumerate(((0.17, 0.83, -3.28, -3.22), (0.17, 0.83, -2.78, -2.72), (0.17, 0.23, -3.22, -2.78), (0.77, 0.83, -3.22, -2.78))):
+        box(f'coffee_collar_{k}', (bx[0] + lo_x, y0 + 1.75, lo_z), (bx[0] + hi_x, y0 + 1.79 + 0.001 * (k < 2), hi_z), 'dark')
     # Straps: two crossing over the front, to floor bolts in front of the machine; one over the top
     # into the wall. Hex bolts the size of a fist (r 0.07 .. 0.09).
     fy = y0 + 0.02
@@ -450,7 +478,7 @@ def signs():
     sign('sign_bridge', 'BRIDGE', (0.0, H.MAIN + H.PORTAL_H + 0.27, H.BRIDGE_AFT + 0.075), (0, 0, 1), h=0.15, plate=(1.2, 0.24))
     sign('sign_service_panel', 'SERVICE', (1.9, LOWER + 2.05, H.LOWER_FWD + 0.035), (0, 0, 1), h=0.11, plate=None, mat='rib')
     # Coffee machine face: the label it deserves.
-    sign('sign_coffee', 'COFFEE', (H.MESS_X + 1.05 + 0.035, MAIN + 1.45, -3.0), (1, 0, 0), h=0.1, plate=None, mat='sign_ink')
+    sign('sign_coffee', 'COFFEE', (H.MESS_X + 1.05 + 0.035, MAIN + 1.505, -3.0), (1, 0, 0), h=0.1, plate=None, mat='sign_ink')
 
 
 def lights():

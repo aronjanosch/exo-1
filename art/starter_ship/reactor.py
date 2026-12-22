@@ -67,7 +67,7 @@ FLAP_HINGE, FLAP_TIP = (0.62, 4.60), (0.96, 4.45)     # (radius, height) on the 
 R.MATERIALS.update({
     'starter_reactor_boiler': ('c4622a', 0.55, 0.2, 0.0, 1.0),
     'starter_reactor_cream': ('ded6bc', 0.6, 0.1, 0.0, 1.0),
-    'starter_reactor_dark': ('2a2f36', 0.65, 0.35, 0.0, 1.0),
+    'starter_reactor_dark': ('3d434b', 0.65, 0.35, 0.0, 1.0),
     'starter_reactor_steel': ('9aa3a8', 0.4, 0.6, 0.0, 1.0),
     'starter_reactor_teal': ('4f9890', 0.6, 0.15, 0.0, 1.0),
     'starter_reactor_yellow': ('eebd22', 0.55, 0.1, 0.0, 1.0),

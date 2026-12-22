@@ -143,9 +143,21 @@ impl Default for LinearTuning {
 }
 
 #[derive(Clone, Copy, Debug)]
+pub struct WeakLift {
+    /// m/s²: the upward thrust the supply gives at the ground.
+    pub lift: f64,
+    /// Share of the asked (G-limited) thrust that is given.
+    pub given: f64,
+    /// m/s²: the weight at the ground.
+    pub gravity: f64,
+}
+
+#[derive(Clone, Copy, Debug)]
 pub struct Env {
     /// m/s² per direction the thrusters can give this step (air and boost included).
     pub thrust_box: Dirs,
+    /// With weak power: what there is at the ground to end a descent with. `None` at full power.
+    pub weak: Option<WeakLift>,
     /// Boost strength 0..1.
     pub boost: f64,
     pub braking: bool,
@@ -288,7 +300,13 @@ pub fn step(s: &mut LinearState, f: &StepState, input: &FlightInput, m: &Modes, 
     let b = if m.coupled { motion_box(f, m, e, t) } else { safe_thrust_box(m, e, t) };
 
     let sink = (-f.v.dot(f.up)).max(0.0);
-    let brake_up = (b.support(f.inv * f.up) - f.gravity.length()).max(1.0);
+    let up_box = b.support(f.inv * f.up);
+    let brake_up = match e.weak {
+        None => (up_box - f.gravity.length()).max(1.0),
+        // Nothing left over the weight: the descent stays near the touchdown speed. A floor as high
+        // as the full power's would promise a brake that is not there.
+        Some(w) => (w.lift.min(up_box * w.given) - w.gravity).max(0.02),
+    };
 
     if e.braking {
         // B2: one deceleration along the velocity, the weakest axis as the ceiling, gravity and air

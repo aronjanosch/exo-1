@@ -84,6 +84,7 @@ mod starter_ship_mech;
 mod starter_ship_move;
 mod starter_ship_physics;
 mod starter_ship_rails;
+mod starter_ship_reactor;
 mod starter_ship_routes;
 mod starter_ship_support;
 mod starter_ship_tour;
@@ -736,6 +737,10 @@ pub fn build(name: &str, out_dir: &std::path::Path, windowed: bool, swap_rounds:
         "crew_lan_guest" => crew_lan::guest_steps(&mut s, out_dir, windowed),
         "starter_ship_crew_host" => starter_ship_crew::host_steps(&mut s, out_dir, windowed),
         "starter_ship_crew_guest" => starter_ship_crew::guest_steps(&mut s, out_dir, windowed),
+        "starter_ship_reactor_shots" => starter_ship_reactor::shot_steps(&mut s, &shot_step),
+        "starter_ship_reactor_fall" => starter_ship_reactor::fall_steps(&mut s),
+        "starter_ship_crew_reactor_host" => starter_ship_reactor::host_steps(&mut s),
+        "starter_ship_crew_reactor_guest" => starter_ship_reactor::guest_steps(&mut s),
         "starter_ship_loose_cargo_host" => starter_ship_loose_cargo::host_steps(&mut s, out_dir, windowed),
         "starter_ship_loose_cargo_guest" => starter_ship_loose_cargo::guest_steps(&mut s, out_dir, windowed),
         "starter_ship_crew_delivery_host" => starter_ship_crew::delivery_host_steps(&mut s),

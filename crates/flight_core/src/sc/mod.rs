@@ -159,6 +159,8 @@ pub struct ScShip {
     pub cargo_inertia: Rot,
     /// 0..1: share of the commanded powered linear acceleration the electrical supply delivers.
     power: f64,
+    /// Whether a short supply serves the lift before everything else (`set_lift_first`).
+    lift_first: bool,
 }
 
 impl Default for ScShip {
@@ -180,6 +182,7 @@ impl ScShip {
             cargo_mass: 0.0,
             cargo_inertia: Rot { pitch: 0.0, yaw: 0.0, roll: 0.0 },
             power: 1.0,
+            lift_first: false,
         }
     }
 
@@ -190,6 +193,13 @@ impl ScShip {
     /// gravity, air, collisions and angular motion are never scaled.
     pub fn set_power(&mut self, fraction: f64) {
         self.power = if fraction.is_finite() { fraction.clamp(0.0, 1.0) } else { 0.0 };
+    }
+
+    /// With a short supply the thrust against gravity comes first: up to `power` of what the
+    /// thrusters give upwards goes where the pilot or the hover asks for it, and only the rest of
+    /// the request is scaled. Without it a moving ship on batteries brakes with its lift and drops.
+    pub fn set_lift_first(&mut self, on: bool) {
+        self.lift_first = on;
     }
 
     pub fn power(&self) -> f64 {
@@ -296,7 +306,15 @@ impl ScShip {
         let effort = effort_of(shaped.linear, &thrust_box);
         // The one place the supply acts. `shaped.linear` becomes the powered thrust; the drive
         // state above was advanced with the unscaled request.
+        let asked = shaped.linear;
         shaped.linear *= self.power;
+        if self.lift_first {
+            let up = f.inv * f.up;
+            let lift = asked.dot(up);
+            if lift > 0.0 {
+                shaped.linear += up * (lift.min(thrust_box.support(up) * self.power) - lift * self.power).max(0.0);
+            }
+        }
 
         let (mass, inertia) = (self.mass(), self.inertia());
         let linear_world = f.rot * shaped.linear;

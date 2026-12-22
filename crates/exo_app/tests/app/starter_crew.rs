@@ -6,6 +6,7 @@ use bevy::prelude::*;
 use exo_app::crate_net::{CrateId, CrateNet};
 use exo_app::health::HealthState;
 use exo_app::interact::UseRequest;
+use exo_app::starter_ship::machines::{Control, MachineControl, Mains, ShipMachines, Want};
 use exo_app::starter_ship::mechanisms::{Mechanism, Mechanisms, Which};
 use exo_app::starter_ship::support::ShipSupport;
 use device_core::leaf::Motion;
@@ -525,4 +526,64 @@ fn a_guest_on_the_leaf_rides_it_down() {
         assert!(i < 30 || grounded, "tick {i}: not standing");
     }
     assert!(both_at(&mut c, Which::Ramp, Motion::Open));
+}
+
+fn at_stop(app: &mut App) {
+    let at = anchor(app, "scram_use");
+    stand(app, at + DVec3::Y * 0.02, true);
+}
+
+/// F on a control of the reactor, as `interact` sends it.
+fn use_reactor(app: &mut App, control: Control) {
+    let w = app.world_mut();
+    let e = w.query::<(Entity, &MachineControl)>().iter(w).find(|(_, m)| m.0 == control).map(|(e, _)| e).unwrap();
+    w.write_message(UseRequest(e));
+}
+
+fn machines(app: &App) -> &ShipMachines {
+    app.world().resource::<ShipMachines>()
+}
+
+fn thrust(app: &App) -> f64 {
+    app.world().resource::<exo_app::crew_trial::TrialPower>().fraction
+}
+
+#[test]
+fn the_guests_stop_cuts_the_hosts_thrust_and_a_late_joiner_hears_it() {
+    let (h, port) = host(25400);
+    let mut c = crew(h, port);
+    with_state(&mut c);
+    assert_eq!((machines(&c.host).mains, machines(&c.guest).mains, thrust(&c.host)), (Mains::On, Mains::On, 1.0));
+
+    // From the apron nothing happens, and the guest's copy stays the host's.
+    use_reactor(&mut c.guest, Control::Stop);
+    run_for(&mut c, 60);
+    assert!(!machines(&c.host).reactor.cover && !machines(&c.guest).reactor.cover, "out of reach");
+
+    at_stop(&mut c.guest);
+    heard(&mut c);
+    use_reactor(&mut c.guest, Control::Stop);
+    c.until(10.0, "the cover is up on both", |c| machines(&c.host).reactor.cover && machines(&c.guest).reactor.cover);
+    assert_eq!(thrust(&c.host), 1.0);
+    use_reactor(&mut c.guest, Control::Stop);
+    c.until(10.0, "both are dark", |c| machines(&c.host).mains == Mains::Off && machines(&c.guest).mains == Mains::Off);
+    run_for(&mut c, 3);
+    assert!(thrust(&c.host) < 0.35, "{}", thrust(&c.host));
+
+    // Half a restart, then somebody new joins into it.
+    for i in 0..2 {
+        c.host.world_mut().resource_mut::<ShipMachines>().direct(Want::Switch(i, true)).unwrap();
+    }
+    c.guest = app();
+    assert_eq!(machines(&c.guest).mains, Mains::On, "a new ship knows nothing yet");
+    let t0 = Instant::now();
+    while t0.elapsed() < Duration::from_millis(1300) {
+        c.host.update();
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    join(&mut c.guest, c.port);
+    c.until(30.0, "the late guest has the whole state", |c| {
+        let (h, g) = (machines(&c.host).reactor, machines(&c.guest).reactor);
+        machines(&c.guest).mains == Mains::Off && g.switches == [true, true, false] && g.lever == h.lever && g.stops == 1 && (g.thrust - h.thrust).abs() < 0.01
+    });
 }

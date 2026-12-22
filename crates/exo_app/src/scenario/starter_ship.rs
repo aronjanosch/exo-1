@@ -20,6 +20,48 @@ pub(crate) fn anchor_or(w: &World, name: &str, fallback: &str) -> DVec3 {
     g.anchors.get(name).map_or_else(|| g.anchor(fallback).at, |a| a.at)
 }
 
+/// Where to head for `to` on the main deck: the railing round the reactor shaft stands in the
+/// straight way between the gallery and the bridge, so a leg through it goes by its corners.
+pub(crate) fn round_the_shaft(w: &mut World, to: DVec3) -> DVec3 {
+    let p = feet_local(w);
+    let deck = w.resource::<StarterShip>().geo.main_deck;
+    if (p.y - deck).abs() > 0.5 || (to.y - deck).abs() > 0.5 {
+        return to;
+    }
+    // The rail's outer faces and half a walker, ship x/z.
+    let (lo, hi) = (DVec2::new(-1.8, -1.6), DVec2::new(1.8, 2.0));
+    let hits = |a: DVec2, b: DVec2| {
+        let (mut t0, mut t1) = (0.0f64, 1.0f64);
+        for i in 0..2 {
+            let d = b[i] - a[i];
+            if d.abs() < 1e-9 {
+                if a[i] <= lo[i] || a[i] >= hi[i] {
+                    return false;
+                }
+                continue;
+            }
+            let (u, v) = ((lo[i] - a[i]) / d, (hi[i] - a[i]) / d);
+            (t0, t1) = (t0.max(u.min(v)), t1.min(u.max(v)));
+        }
+        t0 < t1
+    };
+    let (a, b) = (DVec2::new(p.x, p.z), DVec2::new(to.x, to.z));
+    if !hits(a, b) {
+        return to;
+    }
+    let corners = [(-1.95, -1.75), (1.95, -1.75), (-1.95, 2.15), (1.95, 2.15)].map(|(x, z)| DVec2::new(x, z));
+    // The rest of the way goes round too: measured straight through the shaft, a walker past a
+    // corner is sent back to it.
+    let rest = |c: DVec2| {
+        if !hits(c, b) {
+            return c.distance(b);
+        }
+        corners.into_iter().filter(|d| !hits(c, *d) && !hits(*d, b)).map(|d| c.distance(d) + d.distance(b)).fold(f64::MAX, f64::min)
+    };
+    let way = |c: &DVec2| a.distance(*c) + rest(*c);
+    corners.into_iter().filter(|c| a.distance(*c) > 0.05 && !hits(a, *c)).min_by(|c, d| way(c).total_cmp(&way(d))).map_or(to, |c| DVec3::new(c.x, to.y, c.y))
+}
+
 fn in_ship(w: &mut World) -> bool {
     let e = ship_e(w);
     with_player(w, |p| p.ship == Some(e))
@@ -37,7 +79,8 @@ pub(crate) fn go_to(name: &'static str, target: impl Fn(&World) -> DVec3 + Send 
             let d = feet_local(w);
             c.v.insert("limit", 4.0 + DVec2::new(d.x - t.x, d.z - t.z).length() / 2.5);
         }
-        face_towards(w, f.to_world(t + DVec3::Y * 1.0));
+        let head = round_the_shaft(w, t);
+        face_towards(w, f.to_world(head + DVec3::Y * 1.0));
         keys(w, &[KeyCode::KeyW], true);
         let p = feet_local(w);
         let d = DVec2::new(p.x - t.x, p.z - t.z).length();

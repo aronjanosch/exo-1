@@ -1,7 +1,7 @@
 //! A fixed number of one-shots. When it is full, the quietest one makes room.
 use crate::{Hear, ShotId, Slide};
 use crate::dsp::Stereo;
-use super::{break_loose::BreakLoose, impact::Impact, landing::Landing, latch::LatchShot, reactor_start::ReactorStart, scram::Scram, set_down::SetDown, catch::Catch, slam::Slam, sparks::Sparks, thump::Thump};
+use super::{break_loose::BreakLoose, impact::Impact, landing::Landing, latch::LatchShot, reactor_start::ReactorStart, scram::Scram, set_down::SetDown, catch::Catch, slam::Slam, sparks::Sparks, thump::Thump, lamp::Lamp, click::ClickShot};
 
 pub const SHOTS: usize = 16;
 
@@ -19,6 +19,8 @@ pub enum Shot {
     Scram(Scram),
     Sparks(Sparks),
     Thump(Thump),
+    Lamp(Lamp),
+    Click(ClickShot),
 }
 
 impl Shot {
@@ -36,6 +38,8 @@ impl Shot {
             Shot::Scram(v) => v.next(),
             Shot::Sparks(v) => v.next(),
             Shot::Thump(v) => v.next(),
+            Shot::Lamp(v) => v.next(),
+            Shot::Click(v) => v.next(),
         }
     }
 
@@ -52,6 +56,8 @@ impl Shot {
             Shot::Scram(v) => v.place(hear),
             Shot::Sparks(v) => v.place(hear),
             Shot::Thump(v) => v.place(hear),
+            Shot::Lamp(v) => v.place(hear),
+            Shot::Click(v) => v.place(hear),
         }
     }
 
@@ -69,6 +75,8 @@ impl Shot {
             Shot::Scram(v) => v.level(),
             Shot::Sparks(v) => v.level(),
             Shot::Thump(v) => v.level(),
+            Shot::Lamp(v) => v.level(),
+            Shot::Click(v) => v.level(),
         }
     }
 }

@@ -42,7 +42,7 @@ fn busy() -> (ShipSound, ShipState) {
     (s, state)
 }
 
-fn every_event(x: f32, hear: Hear) -> [Event; 11] {
+fn every_event(x: f32, hear: Hear) -> [Event; 14] {
     [
         Event::Catch { speed_mps: x, mass_kg: x, hear },
         Event::SetDown { mass_kg: x, hear },
@@ -53,6 +53,9 @@ fn every_event(x: f32, hear: Hear) -> [Event; 11] {
         Event::Landing { sink_mps: x, hear },
         Event::ReactorStart { hear },
         Event::Scram { hear },
+        Event::Lamp { step: x.clamp(0.0, 255.0) as u8, hear },
+        Event::Click { click: Click::Lever, hear },
+        Event::TableThump { hear },
         Event::Sparks { strength: x, hear },
         Event::Coffee { hear },
     ]
@@ -64,7 +67,7 @@ fn hostile_input_stays_finite_and_bounded() {
     let mut s = ShipSound::new(1);
     for (i, &x) in values.iter().cycle().take(90).enumerate() {
         let y = values[(i * 7 + 3) % values.len()];
-        s.set_mix(Mix { set_down_db: x, latch_db: y, catch_db: y, slam_db: x, lasting_db: y, hum_db: x, quiet_db: y, stop_db: x, slam_mps: x });
+        s.set_mix(Mix { set_down_db: x, latch_db: y, catch_db: y, slam_db: x, lasting_db: y, hum_db: x, quiet_db: y, stop_db: x, lamp_db: y, start_db: x, click_db: y, slam_mps: x });
         for barrier in [Barrier::Clear, Barrier::Door { open: x }, Barrier::Hull, Barrier::Outside] {
             let hear = Hear::new(y, barrier);
             s.set_state(&ShipState {
@@ -145,7 +148,7 @@ fn a_stop_leaves_the_ship_much_quieter_and_the_hum_reaches_the_pilot() {
         let state = |running: bool| ShipState {
             volume: 1.0,
             engines: Engines { on: true, effort: 0.2, jets: 0.05, starve: if running { 0.0 } else { 0.7 }, hear: engines },
-            reactor: Reactor { running, load: 0.4, dark: !running, hear, hull },
+            reactor: Reactor { running, load: 0.4, dark: !running, trap: 0.0, stand: hear, hear, hull },
             ..Default::default()
         };
         let db = |x: &[f32]| 10.0 * (x.iter().step_by(2).map(|&v| f64::from(v * v)).sum::<f64>() / (x.len() / 2) as f64).log10();

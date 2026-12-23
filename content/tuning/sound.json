@@ -1,5 +1,5 @@
 {
-  "_comment": "Ship sound mix (sound_core::Mix, #396), applied live. TODO(initiator): judge in play. Every field required. The *_db fields are decibels on top of the built-in mix (0 = as built, -6 = half as loud to the signal, +6 = double; held to -30..12). set_down_db: putting a case down and other gentle contacts. latch_db: latching, releasing and the refusal. catch_db: the grab that catches a sliding case. slam_db: every slam. hum_db: the running reactor, the ship's hum with its fans and pot. quiet_db: the dark ship after a STOP, wind and cooling ticks. stop_db: the STOP relay itself. lasting_db: engines, hull creaks and sliding cargo. slam_mps: a case hitting this fast or faster slams, slower is a soft thud (m/s, held to 2..15; a case put down by hand does not slam, whatever this says. Loudness rises with speed from here up to 18).",
+  "_comment": "Ship sound mix (sound_core::Mix, #396), applied live. TODO(initiator): judge in play. Every field required. The *_db fields are decibels on top of the built-in mix (0 = as built, -6 = half as loud to the signal, +6 = double; held to -30..12). set_down_db: putting a case down and other gentle contacts. latch_db: latching, releasing and the refusal. catch_db: the grab that catches a sliding case. slam_db: every slam. hum_db: the running reactor, the ship's hum with its fans and pot. quiet_db: the dark ship after a STOP, wind and cooling ticks. stop_db: the STOP relay itself. lamp_db: the restart, the five rising lamp notes and the charge whine. start_db: the swell as the reactor catches. click_db: switches, lever and cover at the start stand. lasting_db: engines, hull creaks and sliding cargo. slam_mps: a case hitting this fast or faster slams, slower is a soft thud (m/s, held to 2..15; a case put down by hand does not slam, whatever this says. Loudness rises with speed from here up to 18).",
   "set_down_db": 0.0,
   "latch_db": 0.0,
   "catch_db": 0.0,
@@ -8,5 +8,8 @@
   "hum_db": 0.0,
   "quiet_db": 0.0,
   "stop_db": 0.0,
+  "lamp_db": 0.0,
+  "start_db": 0.0,
+  "click_db": 0.0,
   "slam_mps": 2.8
 }

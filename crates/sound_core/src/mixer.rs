@@ -1,5 +1,5 @@
 use crate::dsp::{Rng, SR, Smooth, Stereo, samples, sane, soft_limit};
-use crate::voices::{alarm::Alarm, break_loose::BreakLoose, coffee::Coffee, door::Door, extinguisher::Extinguisher, fire::Fire, ramp::Ramp, engines::Engines, hull::Hull, impact::Impact, junction::Junction, landing::Landing, latch::LatchShot, pool::{Pool, Shot}, reactor::Reactor, reactor_start::ReactorStart, scram::Scram, dark::Dark, slide::Slides, sparks::Sparks, thump::Thump};
+use crate::voices::{alarm::Alarm, break_loose::BreakLoose, coffee::Coffee, door::Door, extinguisher::Extinguisher, fire::Fire, ramp::Ramp, engines::Engines, hull::Hull, impact::Impact, junction::Junction, landing::Landing, latch::LatchShot, pool::{Pool, Shot}, reactor::Reactor, reactor_start::ReactorStart, scram::Scram, dark::Dark, slide::Slides, sparks::Sparks, thump::Thump, lamp::Lamp, click::ClickShot};
 use crate::hear::{Carry, audible};
 use crate::reverb::{ROOMS, Reverb};
 use crate::voices::set_down::SetDown;
@@ -58,6 +58,7 @@ pub struct ShipSound {
     lasting_gain: Smooth,
     hum_gain: Smooth,
     quiet_gain: Smooth,
+    whine_gain: Smooth,
     /// Samples rendered.
     now: u64,
     last_slam: Option<u64>,
@@ -96,6 +97,7 @@ impl ShipSound {
             lasting_gain: Smooth::new(1.0, 0.03, 0.03),
             hum_gain: Smooth::new(1.0, 0.03, 0.03),
             quiet_gain: Smooth::new(1.0, 0.03, 0.03),
+            whine_gain: Smooth::new(1.0, 0.03, 0.03),
             now: 0,
             last_slam: None,
             slam_duck: 1.0,
@@ -119,11 +121,14 @@ impl ShipSound {
             hum_db: held(mix.hum_db, MIX_DB, d.hum_db),
             quiet_db: held(mix.quiet_db, MIX_DB, d.quiet_db),
             stop_db: held(mix.stop_db, MIX_DB, d.stop_db),
+            lamp_db: held(mix.lamp_db, MIX_DB, d.lamp_db),
+            start_db: held(mix.start_db, MIX_DB, d.start_db),
+            click_db: held(mix.click_db, MIX_DB, d.click_db),
             lasting_db: held(mix.lasting_db, MIX_DB, d.lasting_db),
             slam_mps: held(mix.slam_mps, SLAM_MPS_RANGE, d.slam_mps),
         };
         let now = self.now == 0;
-        for (smooth, db) in [(&mut self.lasting_gain, self.mix.lasting_db), (&mut self.hum_gain, self.mix.hum_db), (&mut self.quiet_gain, self.mix.quiet_db)] {
+        for (smooth, db) in [(&mut self.lasting_gain, self.mix.lasting_db), (&mut self.hum_gain, self.mix.hum_db), (&mut self.quiet_gain, self.mix.quiet_db), (&mut self.whine_gain, self.mix.lamp_db)] {
             if now {
                 smooth.snap(gain(db));
             } else {
@@ -175,6 +180,8 @@ impl ShipSound {
                 Shot::Scram(Scram::new(hear, self.rng.u32().into()))
             }
             Event::Sparks { strength, hear } => Shot::Sparks(Sparks::new(strength, hear, self.rng.u32().into())?),
+            Event::Lamp { step, hear } => Shot::Lamp(Lamp::new(step, hear, self.rng.u32().into())),
+            Event::Click { click, hear } => Shot::Click(ClickShot::new(click, hear, self.rng.u32().into())),
             Event::TableThump { hear } => Shot::Thump(Thump::new(hear, self.rng.u32().into())),
             Event::Coffee { hear } => return self.coffee.brew(hear, self.rng.u32().into(), id),
         };
@@ -184,6 +191,9 @@ impl ShipSound {
             Shot::Catch(_) => self.mix.catch_db,
             Shot::Slam(_) => self.mix.slam_db,
             Shot::Scram(_) => self.mix.stop_db,
+            Shot::Lamp(_) => self.mix.lamp_db,
+            Shot::ReactorStart(_) => self.mix.start_db,
+            Shot::Click(_) => self.mix.click_db,
             _ => 0.0,
         };
         Some(self.shots.add_at(id, shot, gain(db)))
@@ -241,7 +251,7 @@ impl ShipSound {
             };
             self.now += 1;
             let level = self.lasting_gain.next();
-            let reactor = self.reactor.next(self.hum_gain.next()) + self.dark.next() * self.quiet_gain.next();
+            let reactor = self.reactor.next(self.hum_gain.next(), self.whine_gain.next()) + self.dark.next() * self.quiet_gain.next();
             let drones = self.engines.next() * level + reactor + self.junction.next();
             let machines = self.ramp.next() + self.door.next() + self.extinguisher.next() + self.coffee.next();
             let lasting = (self.hull.next() + self.slides.next()) * level + machines + self.fire.next();

@@ -18,6 +18,12 @@ pub struct Mix {
     pub quiet_db: f32,
     pub stop_db: f32,
     /// A case this fast or faster slams (m/s).
+    /// The start-up: the five lamps and the charge whine.
+    pub lamp_db: f32,
+    /// The catch.
+    pub start_db: f32,
+    /// Switches, lever and cover.
+    pub click_db: f32,
     pub slam_mps: f32,
 }
 
@@ -25,7 +31,7 @@ impl Default for Mix {
     fn default() -> Mix {
         // Set-downs are told apart by the game, so whatever hits faster than this is an
         // accident: flight hits are about 2 to 5.7, a shove 10.
-        Mix { set_down_db: 0.0, latch_db: 0.0, catch_db: 0.0, slam_db: 0.0, lasting_db: 0.0, hum_db: 0.0, quiet_db: 0.0, stop_db: 0.0, slam_mps: 2.8 }
+        Mix { set_down_db: 0.0, latch_db: 0.0, catch_db: 0.0, slam_db: 0.0, lasting_db: 0.0, hum_db: 0.0, quiet_db: 0.0, stop_db: 0.0, lamp_db: 0.0, start_db: 0.0, click_db: 0.0, slam_mps: 2.8 }
     }
 }
 
@@ -169,6 +175,10 @@ pub struct Reactor {
     pub load: f32,
     /// A ship whose reactor is out: wind and cooling ticks.
     pub dark: bool,
+    /// The trap's charge while priming, 0..1: the whine.
+    pub trap: f32,
+    /// The start stand.
+    pub stand: Hear,
     /// The reactor itself.
     pub hear: Hear,
     /// The plating beside the listener, which carries the hum, the fans and the wind.
@@ -241,12 +251,23 @@ pub enum Event {
     ReactorStart { hear: Hear },
     /// STOP.
     Scram { hear: Hear },
+    /// One of the start stand's five lamps lights: `step` 1..=5.
+    Lamp { step: u8, hear: Hear },
+    /// A control at the start stand moves.
+    Click { click: Click, hear: Hear },
     /// The hit on JB-1.
     Sparks { strength: f32, hear: Hear },
     /// One whole brew, about 8 s.
     Coffee { hear: Hear },
     /// A flat hand frees the terrain table's jammed corner.
     TableThump { hear: Hear },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Click {
+    Switch,
+    Lever,
+    Cover,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

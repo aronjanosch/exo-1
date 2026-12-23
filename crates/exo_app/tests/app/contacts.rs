@@ -115,3 +115,24 @@ fn remote_hull_does_not_touch_ships() {
     assert_eq!(o.contact_ticks, (-1, -1), "no velocity change in either world");
     assert!((o.final_vel.0 - 15.0).abs() < 1e-6 && (o.final_vel.1 + 15.0).abs() < 1e-6, "{:?}", o.final_vel);
 }
+
+/// 10 m a tick, more than the hull is wide: only the sweep of the hull's child colliders sees the
+/// wall between two ticks. Without it the ship is through the ground or a building.
+#[test]
+fn fast_hull_does_not_tunnel_through_a_thin_wall() {
+    for start in [-45.0, -42.5, -40.0, -37.5] {
+        let mut w = world(start, 5000.0, 600.0, exo_app::Layer::Remote);
+        w.app.world_mut().spawn((
+            RigidBody::Static,
+            Collider::cuboid(0.2, 60.0, 60.0),
+            Position(DVec3::new(0.0, 100.0, 0.0)),
+            Rotation::default(),
+            CollisionLayers::new(exo_app::Layer::World, LayerMask::ALL),
+        ));
+        for _ in 0..30 {
+            w.app.update();
+        }
+        let x = w.own_pose().0.x;
+        assert!(x < 0.0, "from {start}: the ship is behind the wall at {x:.1} m");
+    }
+}

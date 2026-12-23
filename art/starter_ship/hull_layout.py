@@ -71,6 +71,9 @@ SCRAM_AT = (1.45, LOWER, 2.2)   # leaves a 1.1 m way between it and the reactor 
 PUMP_AT = (2.6, LOWER, -0.9)
 JB_AT = (-2.6, LOWER, BULK + 0.1)       # on the bulkhead's cargo face
 EXT_AT = (0.89, LOWER, 4.35)            # beside the service door, on the face of the under-stair block
+# The extinguisher item in its bracket (#395): the box centre; its bottom is 0.925 m over the deck, so
+# the handle meets the aim point `extinguisher_grip`.
+EXT_HOOK = (EXT_AT[0], LOWER + 0.925 + 0.26, EXT_AT[2])
 # The wrench on its board (#395), on the port side of the under-stair block: the hung item's box
 # centre. The fire must not cut off its remedy: the hold fire (fire_core::hold) burns the deck x
 # -3.6..-0.6, z 4.1..8.1 round JB-1 and hurts 0.4 m beyond it; board and standing spot are outside.
@@ -789,7 +792,7 @@ AIMS = {
 }
 
 # Anchors on a machine (its origin, or a point to aim at), not places to stand.
-MACHINE_ANCHORS = ('reactor', 'start_stand', 'scram', 'coolant_pump', 'junction_box_1', 'extinguisher', 'canister_1', 'canister_2', *AIMS)
+MACHINE_ANCHORS = ('reactor', 'start_stand', 'scram', 'coolant_pump', 'junction_box_1', 'extinguisher', 'extinguisher_hook', 'canister_1', 'canister_2', *AIMS)
 
 
 def machine_anchors():
@@ -809,6 +812,7 @@ def machine_anchors():
         "junction_box_1_use": a((JB_AT[0], LOWER, 5.2), (0.0, 0.0, -1.0)),
         "extinguisher": a(EXT_AT, (-1.0, 0.0, 0.0)),
         "extinguisher_use": a((0.1, LOWER, EXT_AT[2] + 0.4), (1.0, 0.0, 0.0)),
+        "extinguisher_hook": a(EXT_HOOK, (-1.0, 0.0, 0.0)),
         "wrench_hook_use": a((0.45, LOWER, WRENCH_AT[2]), (1.0, 0.0, 0.0)),
         "canister_use": a(canister, (-math.sin(math.radians(60.0)), 0.0, -math.cos(math.radians(60.0)))),
     }

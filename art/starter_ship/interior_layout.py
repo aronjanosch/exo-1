@@ -390,18 +390,15 @@ def power():
 
 
 def extinguisher():
-    """A fat red bottle on a bracket beside the service door, on the under-stair block's port face."""
+    """The extinguisher's place beside the service door, on the under-stair block's port face: bracket,
+    foot, a lit ring and the FIRE sign. The bottle is an item (extinguisher.glb) hung at the node and
+    anchor `extinguisher_hook`."""
     x, y, z = H.EXT_AT
     face = H.STAIR_X[0] - 0.1
-    prism('ext_bottle', ngon(x, z, 0.09, 10), 'y', y + 0.68, y + 1.28, 'alarm')
-    prism('ext_shoulder', ngon(x, z, 0.055, 8), 'y', y + 1.28, y + 1.35, 'alarm')
-    prism('ext_valve', ngon(x, z, 0.03, 6), 'y', y + 1.35, y + 1.43, 'dark')
-    box('ext_handle', (x - 0.075, y + 1.41, z - 0.025), (x + 0.04, y + 1.445, z + 0.025), 'dark')
-    box('ext_bracket', (face - 0.045, y + 0.75, z - 0.12), (face - 0.005, y + 1.20, z + 0.12), 'dark')
-    prism('ext_band', ngon(x, z, 0.0905, 10), 'y', y + 0.92, y + 1.00, 'rib')
-    # A lit ring, visible with the lights out (the same material as the edge strips: no extra draw).
-    prism('ext_glow', ngon(x, z, 0.0925, 10), 'y', y + 1.08, y + 1.135, 'glow_edge')
-    box('ext_foot', (x - 0.07, y + 0.64, z - 0.09), (face - 0.005, y + 0.675, z + 0.09), 'dark')
+    box('ext_bracket', (face - 0.022, y + 0.75, z - 0.12), (face - 0.005, y + 1.20, z + 0.12), 'dark')
+    # A lit ring round the bottle, visible with the lights out (the edge strips' material: no extra draw).
+    annulus('ext_glow', x, z, 0.081, 0.088, y + 1.08, y + 1.135, 'glow_edge', axis='y')
+    box('ext_foot', (x - 0.07, y + 0.885, z - 0.09), (face - 0.022, y + 0.92, z + 0.09), 'dark')
     sign('sign_fire', 'FIRE', (face - 0.012, y + 1.72, z), (-1, 0, 0), h=0.13, plate=(0.42, 0.26), plate_mat='alarm', mat='sign_ink')
 
 

@@ -10,13 +10,21 @@ use bevy::math::DVec3;
 use bevy::prelude::*;
 use item_core::{FrameRef, LooseId, Placement};
 
-/// Item and anchor. The anchor's `at` is the hung item's box centre, its `forward` points out of the
-/// wall: the item's +Y; the item's -Z is up.
-const HOOKS: [(&str, &str); 1] = [("wrench", "wrench_hook")];
+/// An item and its anchor. The anchor's `at` is the hung item's box centre, its `forward` points out
+/// of the wall.
+#[derive(Clone, Copy)]
+struct Hook {
+    item: &'static str,
+    anchor: &'static str,
+    /// Standing, its +Z out of the wall; else flat on the wall, +Y out of it and -Z up.
+    upright: bool,
+}
+
+const HOOKS: [Hook; 2] = [Hook { item: "wrench", anchor: "wrench_hook", upright: false }, Hook { item: "extinguisher", anchor: "extinguisher_hook", upright: true }];
 
 /// Host and alone: what was hung at the start.
 #[derive(Resource, Default)]
-struct OnHooks(Vec<(LooseId, &'static str)>);
+struct OnHooks(Vec<(LooseId, Hook)>);
 
 pub fn plugin(app: &mut App) {
     app.init_resource::<OnHooks>();
@@ -27,11 +35,11 @@ pub fn plugin(app: &mut App) {
 }
 
 fn place(time: Res<Time>, trial: Res<StarterShip>, mut items: ResMut<Items>, mut hooks: ResMut<OnHooks>) {
-    for (item, anchor) in HOOKS {
-        let Some(stack) = items.defs.get(item).map(|d| d.stack_of(1)) else { continue };
-        let at = Placement { frame: FrameRef::Ship(crate::items::LOCAL), pos: trial.geo.anchor(anchor).at.to_array(), vel: [0.0; 3], forward: DVec3::Y.to_array() };
+    for hook in HOOKS {
+        let Some(stack) = items.defs.get(hook.item).map(|d| d.stack_of(1)) else { continue };
+        let at = Placement { frame: FrameRef::Ship(crate::items::LOCAL), pos: trial.geo.anchor(hook.anchor).at.to_array(), vel: [0.0; 3], forward: DVec3::Y.to_array() };
         if let Some(id) = items.spawn(time.elapsed_secs_f64(), stack, at) {
-            hooks.0.push((id, anchor));
+            hooks.0.push((id, hook));
         }
     }
 }
@@ -39,9 +47,9 @@ fn place(time: Res<Time>, trial: Res<StarterShip>, mut items: ResMut<Items>, mut
 /// The placement says only a heading: the body gets its whole pose here.
 fn hang(mut commands: Commands, trial: Res<StarterShip>, hooks: Res<OnHooks>, mut q: Query<(Entity, &LooseItem, &mut Crate, &mut CrateInterp), (Without<Hung>, Without<LooseView>)>) {
     for (e, li, mut c, mut interp) in &mut q {
-        let Some(&(_, anchor)) = hooks.0.iter().find(|(id, _)| li.id == Some(*id)) else { continue };
-        c.body.up = trial.geo.anchor(anchor).forward.normalize();
-        c.body.forward = DVec3::Y;
+        let Some(&(_, hook)) = hooks.0.iter().find(|(id, _)| li.id == Some(*id)) else { continue };
+        let out = trial.geo.anchor(hook.anchor).forward.normalize();
+        (c.body.up, c.body.forward) = if hook.upright { (DVec3::Y, -out) } else { (out, DVec3::Y) };
         c.body.vel = DVec3::ZERO;
         c.body.asleep = true;
         interp.prev = (c.body.pos, c.body.rot());

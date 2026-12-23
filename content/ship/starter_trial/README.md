@@ -70,7 +70,8 @@ on a floor, free for a walker (hull.py checks them), `forward` toward the machin
 | `scram`, `scram_use` | floor point of the pedestal | aft | `scram.glb` |
 | `coolant_pump`, `coolant_pump_use` | floor point of the pump block | aft | `coolant_pump.glb` |
 | `junction_box_1`, `junction_box_1_use` | on the bulkhead's cargo face, at floor height under the centre | aft | `junction_box_1.glb` |
-| `extinguisher` | floor point under the bottle (part of `interior.glb`) | port | |
+| `extinguisher` | floor point under the bottle's place (bracket, ring and sign are in `interior.glb`) | port | |
+| `extinguisher_hook`, `wrench_hook` | box centre of the item hung there (not a floor point) | out of the wall | `extinguisher.glb`, `wrench.glb` |
 | `wrench_hook_use` | floor point before the wrench board | toward the board | |
 | `canister_1`, `canister_2`, `canister_use` | a slot's **mouth** (where one aims), outside every collider; the seat is node `slot_1`, `slot_2` | horizontal way out of the slot | in `reactor.glb` |
 
@@ -103,6 +104,7 @@ that spot, within 2.2 m (the canister mouths too).
 | `interior_colliders.json` | #370 | furniture colliders, same `boxes[]` format |
 | `reactor.glb` | #393 | the reactor, from `art/starter_ship/reactor.py` |
 | `start_stand.glb`, `scram.glb`, `coolant_pump.glb`, `junction_box_1.glb` | #393 | the controls, from `art/starter_ship/controls.py` |
+| `extinguisher.glb` | #395 | the extinguisher as an item model, from `art/starter_ship/extinguisher.py` (after `hull.py` and `interior.py`) |
 | `wrench.glb` | #395 | the wrench as an item model, from `art/starter_ship/wrench.py` (after `interior.py`) |
 | `rails.json`, `rail_spot.glb` | #382 | deck rails: restraint spots (`id`, floor point `centre`, footprint `half` x/z), and the model placed on each spot (flush rails, marks, post with the node `latch`), both from `art/starter_ship/rails.py` |
 | `clamp.glb` | #371 | the one-case clamp study; kept, no longer mounted in the trial |
@@ -174,6 +176,13 @@ face, length along Z, jaw head toward -Z, inside `content/items/wrench.json`'s e
 board on the port side of the under-stair block, outside the hold fire's patch. Anchor `wrench_hook` (`geometry.json`): `at` is the hung item's
 box centre, `forward` points out of the wall; the item's +Y is `forward`, its -Z is up. The empty node
 `wrench_hook` in `interior.glb` is the model's own pose (origin and rotation).
+
+**Extinguisher** (`extinguisher.glb`, `art/starter_ship/extinguisher.py`): origin at the centre of the
+item box's bottom face, +Y up, handle toward +Z, hose toward -Z, inside
+`content/items/extinguisher.json`'s extents. Anchor `extinguisher_hook`: `at` is the hung item's box
+centre, `forward` points out of the wall; the item stands upright with its +Z along `forward`. The
+empty node `extinguisher_hook` in `interior.glb` is the model's own pose. `extinguisher_grip` stays the
+aim point at the handle.
 
 Canister slots (`reactor.glb`): `slot_i` is the seat, `lamp_slot_i` lights when a canister sits in it.
 
@@ -267,7 +276,7 @@ for s in hull interior reactor controls mechanisms; do
   extra=; case $s in hull|interior) extra=--no-renders;; esac
   nice blender -b -t 2 --python-exit-code 1 -P art/starter_ship/$s.py -- --out content/ship/starter_trial $extra
 done
-for s in wrench mug coffee_machine; do       # after interior.py and helm.glb: both check against them
+for s in extinguisher wrench mug coffee_machine; do       # after interior.py and helm.glb: both check against them
   nice blender -b -t 2 --python-exit-code 1 -P art/starter_ship/$s.py -- --out content/ship/starter_trial
 done
 nice blender -b -t 2 --python-exit-code 1 -P art/starter_ship/coffee_review.py -- --renders <dir outside git>

@@ -12,12 +12,21 @@ use exo_app::controls::Controls;
 use exo_app::items::{Items, LooseItem};
 use exo_app::net_live::Net;
 use exo_app::starter_ship::hold_spray::{HoldSpray, Spraying};
+use exo_app::starter_ship::StarterShip;
 use exo_app::walker::EYE_HEIGHT;
 use item_core::wire::{self, Doing, SprayAsk, ToHost};
 
 fn extinguishers(app: &mut App) -> Vec<DVec3> {
     let w = app.world_mut();
     w.query::<(&LooseItem, &Crate)>().iter(w).filter(|(l, _)| l.def == "extinguisher").map(|(_, c)| c.body.pos).collect()
+}
+
+/// The one extinguisher is on its hook, upright, its front to the hold.
+fn hangs(app: &mut App) -> bool {
+    let hook = app.world().resource::<StarterShip>().geo.anchor("extinguisher_hook");
+    let w = app.world_mut();
+    let all: Vec<_> = w.query::<(&LooseItem, &Crate)>().iter(w).filter(|(l, _)| l.def == "extinguisher").map(|(_, c)| (c.body.pos, c.body.rot())).collect();
+    all.len() == 1 && all.iter().all(|(p, r)| p.distance(hook.at) < 0.01 && (*r * DVec3::Y).dot(DVec3::Y) > 0.999 && (*r * DVec3::Z).dot(hook.forward) > 0.999)
 }
 
 /// Percent in the extinguisher in this player's hand, as this side shows it.
@@ -89,7 +98,7 @@ fn guest_sprays(c: &mut Crew) -> (DVec3, Sprayed) {
 #[test]
 fn the_guest_takes_the_extinguisher_and_the_host_sprays_for_it() {
     let mut c = joined(42000);
-    assert_eq!((extinguishers(&mut c.host).len(), extinguishers(&mut c.guest).len()), (1, 1));
+    c.until(10.0, "both see it hang upright on its hook", |c| hangs(&mut c.host) && hangs(&mut c.guest));
     let (dir, mut seen) = guest_sprays(&mut c);
     let eye = anchor(&c.guest, "cargo_bay") + DVec3::Y * (0.02 + EYE_HEIGHT);
     let every_tick = |c: &mut Crew, seen: &mut Sprayed, ticks: usize| {

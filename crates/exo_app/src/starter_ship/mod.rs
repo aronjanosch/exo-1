@@ -7,8 +7,10 @@ pub mod cargo;
 pub mod crew;
 pub mod delivery;
 pub mod delivery_site;
+pub mod desk;
 mod order_net;
 pub mod dressing;
+pub mod gear;
 pub mod geometry;
 pub mod handling;
 pub mod helm;
@@ -93,6 +95,8 @@ impl Plugin for StarterShipPlugin {
         app.add_plugins(support::plugin);
         dressing::plugin(app);
         machines::plugin(app, self.cold_start);
+        gear::plugin(app, self.cold_start);
+        desk::plugin(app);
         box_blows::plugin(app);
         junction_box::plugin(app);
         hold_spray::plugin(app);
@@ -116,6 +120,7 @@ pub fn window_plugin(app: &mut App) {
     helm::window(app);
     landing_aid::window_plugin(app);
     terrain_table::window_plugin(app);
+    gear::window_plugin(app);
     cargo::window_plugin(app);
     mechanisms::window_plugin(app);
     dressing::window_plugin(app);

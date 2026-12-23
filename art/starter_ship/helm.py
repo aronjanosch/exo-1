@@ -1,4 +1,4 @@
-"""Starter-ship helm (#369): pilot chair, console with physical instruments, grab rail and sight notch.
+"""Starter-ship helm (#369): pilot chair, console pods, grab rails and sight notch.
 
   nice blender -b -t 2 --python-exit-code 1 -P art/starter_ship/helm.py -- \
       --out content/ship/starter_trial [--renders <dir outside git>] [--hull <hull.glb>]
@@ -46,7 +46,8 @@ def srgb(c):
 
 # Flat colours (sRGB), the hull's family.
 MATS = {
-    'hull': ((0.95, 0.50, 0.15), 0.55, 0.0),     # console body: the hull's orange
+    'hull': ((0.95, 0.50, 0.15), 0.55, 0.0),     # chair frame: the hull's orange
+    'slate': ((0.19, 0.26, 0.29), 0.6, 0.0),     # console pods: the desk's dark body
     'rib': ((0.86, 0.85, 0.78), 0.6, 0.0),       # pale instrument deck
     'dark': ((0.18, 0.19, 0.21), 0.6, 0.0),      # pedestal, bezels, top
     'accent': ((0.98, 0.78, 0.10), 0.5, 0.0),    # grab rail, sight notch, lever knob
@@ -169,15 +170,15 @@ def build(mats):
     b.rod('throttle', (0.12, 0.33, 0.78), (0.2, 0.33, 0.9), 0.016, 'metal')
     b.ball('throttle_knob', (0.2, 0.33, 0.92), 0.04, 'accent')
 
-    # ---- console (#378): two orange pods in the hull's `helm_console_p`/`_s` colliders
+    # ---- console (#378): two dark pods in the hull's `helm_console_p`/`_s` colliders
     # (1.3..2.1 ahead, |y| 0.45..1.0, top 0.75), with a clear gap on the nose line: the pilot looks
-    # down over the bow between them. Pale instrument decks on top, tilted gauge pods, kept low.
+    # down over the bow between them. Pale decks on top; screens and switches are `cockpit_ui.py`.
     x0, x1, top = CONSOLE_MIN.x, CONSOLE_MAX.x, CONSOLE_MAX.z
     gap, hw = CONSOLE_GAP_HW, CONSOLE_MAX.y - 0.01
     for side in (1, -1):
         yc, w = side * (gap + hw) / 2, hw - gap
         # The pod hangs on a narrow inboard foot: the pilot looks under it through the deck window.
-        b.box(f'console_body_{side}', ((x0 + x1) / 2, yc, top - 0.01 - POD_H / 2), (x1 - x0, w + 0.02, POD_H), 'hull')
+        b.box(f'console_body_{side}', ((x0 + x1) / 2, yc, top - 0.01 - POD_H / 2), (x1 - x0, w + 0.02, POD_H), 'slate')
         b.box(f'console_belly_{side}', ((x0 + x1) / 2, yc, top - POD_H - 0.02), (x1 - x0 - 0.08, w - 0.06, 0.03), 'dark')
         b.box(f'console_foot_{side}', (1.74, side * 0.535, (top - POD_H) / 2), (0.56, 0.13, top - POD_H), 'dark')
         b.box(f'console_shoe_{side}', (1.74, side * 0.535, 0.02), (0.66, 0.17, 0.04), 'metal')
@@ -185,22 +186,6 @@ def build(mats):
         b.box(f'deck_lip_{side}', (x1 - 0.02, yc, top + 0.01), (0.04, w + 0.02, 0.02), 'dark')
         # Pod cheeks on the gap side: dark, so the gap reads as a slot to look through.
         b.box(f'console_cheek_{side}', ((x0 + x1) / 2, side * (gap + 0.005), top - 0.01 - POD_H / 2), (x1 - x0, 0.01, POD_H), 'dark')
-    # Mismatched repair plate on the port pod, with toggles and lamps.
-    rp = Vector((1.75, 0.72, top + 0.002))
-    b.box('repair_plate', rp, (0.36, 0.5, 0.008), 'repair', rot=Matrix.Rotation(0.04, 4, 'Z'))
-    for i, dy in enumerate((-0.18, -0.06, 0.06, 0.18)):
-        base = rp + Vector((-0.08, dy, 0.008))
-        b.cyl(f'toggle_base_{i}', base, 0.018, 0.02, 'dark')
-        tip = base + Vector((0.02 if i % 2 else -0.02, 0, 0.05))
-        b.rod(f'toggle_{i}', base, tip, 0.006, 'metal', segs=8)
-        b.ball(f'lamp_{i}', base + Vector((0.12, 0, 0.004)), 0.018, 'dark')   # unlit
-    for i, (dx, dy) in enumerate(((-0.14, -0.22), (0.14, -0.22), (-0.14, 0.22), (0.14, 0.22))):
-        b.ball(f'bolt_{i}', rp + Vector((dx, dy, 0.004)), 0.012, 'metal')
-    # The big lever on the starboard pod: landing hover, yellow knob in a slot.
-    lb = Vector((1.78, -0.8, top + 0.015))
-    b.box('lever_slot', lb, (0.3, 0.08, 0.03), 'dark')
-    b.rod('lever', lb, lb + Vector((-0.12, 0.0, 0.3)), 0.022, 'metal')
-    b.ball('lever_knob', lb + Vector((-0.13, 0.0, 0.33)), 0.05, 'accent')   # red means danger only
     # Chunky grab rails along each pod's pilot side, on stand-offs (none across the gap: it would
     # cut the look down over the bow), plus two side handles.
     rz, rx = top - 0.06, x0 - 0.12

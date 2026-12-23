@@ -8,6 +8,7 @@ pub mod canvas;
 pub mod captain;
 pub mod dispatch;
 pub mod fabricator;
+pub mod helm;
 pub mod home_run;
 pub mod hud;
 pub mod map;

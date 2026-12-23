@@ -39,6 +39,10 @@ pub struct ShipBits {
     pub grounded: bool,
     pub piloted: bool,
     pub boost: bool,
+    /// The landing gear is asked up (`flight_core::gear`).
+    pub gear_up: bool,
+    /// The pilot has not released the drive.
+    pub drive_off: bool,
     /// Signed thrust share per ship axis, -1..1; one i8 each on the wire.
     pub thrust: DVec3,
 }
@@ -46,7 +50,7 @@ pub struct ShipBits {
 impl ShipBits {
     pub fn to_flags(self) -> u32 {
         let byte = |x: f64| if x.is_finite() { (x.clamp(-1.0, 1.0) * 127.0).round() as i8 as u8 } else { 0 };
-        let low = [self.absent, self.parked, self.grounded, self.piloted, self.boost].iter().enumerate().fold(0u8, |b, (i, on)| b | (u8::from(*on) << i));
+        let low = [self.absent, self.parked, self.grounded, self.piloted, self.boost, self.gear_up, self.drive_off].iter().enumerate().fold(0u8, |b, (i, on)| b | (u8::from(*on) << i));
         u32::from_le_bytes([low, byte(self.thrust.x), byte(self.thrust.y), byte(self.thrust.z)])
     }
 
@@ -54,7 +58,7 @@ impl ShipBits {
         let [low, x, y, z] = flags.to_le_bytes();
         let bit = |i: u8| low & (1 << i) != 0;
         let share = |b: u8| (f64::from(b as i8) / 127.0).max(-1.0);
-        ShipBits { absent: bit(0), parked: bit(1), grounded: bit(2), piloted: bit(3), boost: bit(4), thrust: DVec3::new(share(x), share(y), share(z)) }
+        ShipBits { absent: bit(0), parked: bit(1), grounded: bit(2), piloted: bit(3), boost: bit(4), gear_up: bit(5), drive_off: bit(6), thrust: DVec3::new(share(x), share(y), share(z)) }
     }
 }
 
@@ -257,7 +261,7 @@ mod tests {
     fn ship_bits_round_trip_through_the_flags() {
         for (i, thrust) in [DVec3::ZERO, DVec3::new(1.0, -1.0, 0.5), DVec3::new(-0.013, 0.7, -0.99)].into_iter().enumerate() {
             let on = |n: usize| (i + n) % 2 == 0;
-            let a = ShipBits { absent: on(0), parked: on(1), grounded: on(0), piloted: on(1), boost: on(0), thrust };
+            let a = ShipBits { absent: on(0), parked: on(1), grounded: on(0), piloted: on(1), boost: on(0), gear_up: on(1), drive_off: on(0), thrust };
             let mut s = Snapshot::new(1, 1.0, DVec3::ZERO, DVec3::ZERO, DQuat::IDENTITY);
             s.flags = a.to_flags();
             let b = ShipBits::from_flags(Snapshot::decode(&s.encode()).unwrap().flags);

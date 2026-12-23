@@ -1,4 +1,4 @@
-//! The ship model over the terrain table and the height and speed dials on the helm (#399): the landing picture as
+//! The ship model over the terrain table and the desk's moving parts (#399, `desk.rs`): the landing picture as
 //! things in the cockpit. `flight_core::terrain_table` has the maths and the scales.
 //!
 //! Everything comes from the ship's pose, velocity and thrust, which the host and a guest both
@@ -6,9 +6,10 @@
 //! table wakes by itself near the ground.
 //!
 //! The pins show terrain and the pad, no buildings and no other ships.
-use super::landing_aid::{dial_rot, nearest_pad, under_feet, RAY_M};
+use super::landing_aid::{nearest_pad, under_feet, RAY_M};
+use super::desk;
 use super::helm_power::HelmPower;
-use super::machines::{ShipMachines, TableThump};
+use super::machines::{Mains, ShipMachines, TableThump};
 use super::StarterShip;
 use crate::cargo_motion::ShipTouchdown;
 use crate::controls::{Actions, Tap};
@@ -42,13 +43,6 @@ const MESH_SECS: f32 = 1.0 / 30.0;
 const TABLE_AT: Vec3 = Vec3::new(0.0, 0.53, -1.13);
 /// The table leans towards the pilot, so the model hides neither the ring nor the cross.
 const TABLE_TILT_DEG: f32 = 24.0;
-/// Where the dial clamps the starboard grab rail (`art/starter_ship/helm.py`), outboard of the
-/// table's own clamp, and from there the back of the dial.
-const RAIL: Vec3 = Vec3::new(0.76, 0.705, -1.17);
-const DIAL_BACK: Vec3 = Vec3::new(0.0, 0.09, 0.10);
-const DIAL_DEEP: f32 = 0.07;
-/// Centre of the speed dial on its foot on the port console (`SPEED_AT` in `cockpit_ui.py`).
-const SPEED_AT: Vec3 = Vec3::new(-0.64, 0.985, -1.40);
 /// Where a flame leaves its engine (model frame: x starboard, y up, z aft).
 const FLAME_ROOT: Vec3 = Vec3::new(0.093, 0.063, 0.113);
 
@@ -72,7 +66,7 @@ pub struct TerrainTable {
     pub speed: f64,
     pub cap: Option<f64>,
     attitude: DQuat,
-    thrust: DVec3,
+    pub(super) thrust: DVec3,
     /// Ground height over the planet's radius (m): per pin, and under the ship's lowest foot.
     ground: Vec<f64>,
     base: f64,
@@ -211,26 +205,31 @@ fn measure(
 pub(super) enum Part {
     /// The model's solid parts, in one pose.
     ShipModel,
+    /// The model's legs, folding with the gear.
+    Legs,
     Arm,
     /// Port (-1) or starboard (1).
     Flame(f32),
     Alarm,
     Table,
-    Dial,
-    Clamp,
+    /// The desk's fixed parts.
+    Desk,
     HandHeight,
     HandSink,
-    SpeedDial,
-    SpeedFoot,
     HandSpeed,
     HandCap,
+    StartCap,
+    /// Round START: steady with the drive released, blinking when it only waits for START.
+    StartRing,
+    Rocker(u8),
+    RockerLamp(u8),
     /// What a hard landing left at a corner (1..4, as `hit_corner`).
     Dent(u8),
 }
 
-const NODES: [(&str, Part); 24] = [
+const NODES: [(&str, Part); 28] = [
     ("ship_model_body", Part::ShipModel),
-    ("ship_model_legs", Part::ShipModel),
+    ("ship_model_legs", Part::Legs),
     ("ship_model_engine_p", Part::ShipModel),
     ("ship_model_engine_s", Part::ShipModel),
     ("ship_model_windows", Part::ShipModel),
@@ -240,15 +239,19 @@ const NODES: [(&str, Part); 24] = [
     ("ship_model_flame_s", Part::Flame(1.0)),
     ("table_frame", Part::Table),
     ("table_brackets", Part::Table),
-    ("dial_body", Part::Dial),
-    ("dial_clamp", Part::Clamp),
+    ("desk", Part::Desk),
     ("hand_height", Part::HandHeight),
     ("hand_sink", Part::HandSink),
-    ("speed_body", Part::SpeedDial),
-    ("speed_lamps", Part::SpeedDial),
-    ("speed_foot", Part::SpeedFoot),
     ("hand_speed", Part::HandSpeed),
     ("hand_cap", Part::HandCap),
+    ("start_cap", Part::StartCap),
+    ("start_ring", Part::StartRing),
+    ("rocker_1", Part::Rocker(1)),
+    ("rocker_2", Part::Rocker(2)),
+    ("rocker_3", Part::Rocker(3)),
+    ("rocker_lamp_1", Part::RockerLamp(1)),
+    ("rocker_lamp_2", Part::RockerLamp(2)),
+    ("rocker_lamp_3", Part::RockerLamp(3)),
     ("ship_model_dent_1", Part::Dent(1)),
     ("ship_model_dent_2", Part::Dent(2)),
     ("ship_model_dent_3", Part::Dent(3)),
@@ -286,14 +289,6 @@ pub(super) struct PinField {
 /// The table's plane in seat space.
 fn table_pose() -> Transform {
     Transform::from_translation(TABLE_AT).with_rotation(Quat::from_rotation_x(TABLE_TILT_DEG.to_radians()))
-}
-
-/// The dial's pose in seat space, face to the eye: mesh x to the viewer's right, y out of the face,
-/// -z to 12 o'clock.
-fn dial_pose(eye: Vec3) -> Transform {
-    let back = RAIL + DIAL_BACK;
-    let at = back + (eye - back).normalize_or(Vec3::Y) * DIAL_DEEP;
-    Transform::from_translation(at).with_rotation(dial_rot(eye, at))
 }
 
 const SHADES: usize = 32;
@@ -475,7 +470,10 @@ fn pin_top(shown: &[f32], p: DVec2) -> f64 {
     top
 }
 
-/// The dial's hands follow with a little weight; the model hangs exactly where the maths puts it.
+/// What is left of the model's legs with the gear up.
+const LEGS_UP: f32 = 0.2;
+
+/// The dials' hands follow with a little weight; the model hangs exactly where the maths puts it.
 #[derive(Default)]
 pub(super) struct Hands {
     height: f32,
@@ -488,31 +486,29 @@ pub(super) struct Hands {
 pub(super) fn draw_parts(
     time: Res<Time>,
     trial: Res<StarterShip>,
-    (old, tuning, power): (Res<OldLook>, Res<Tuning>, Res<HelmPower>),
-    ships: Query<(&TerrainTable, Option<&super::helm::HelmView>)>,
+    (old, tuning, power, machines): (Res<OldLook>, Res<Tuning>, Res<HelmPower>, Res<ShipMachines>),
+    ships: Query<(&TerrainTable, &Ship)>,
     fields: Query<&PinField>,
     mut roots: Query<&mut Visibility, With<Instruments>>,
     mut parts: Query<(&Part, &mut Transform, &mut Visibility), Without<Instruments>>,
     mut hands: Local<Hands>,
     mut hangs: ResMut<ModelPose>,
 ) {
-    let Some((t, view)) = trial.ship.and_then(|e| ships.get(e).ok()) else { return };
+    let Some((t, ship)) = trial.ship.and_then(|e| ships.get(e).ok()) else { return };
     let Ok(field) = fields.single() else { return };
     for mut v in &mut roots {
         v.set_if_neq(if old.0 { Visibility::Hidden } else { Visibility::Inherited });
     }
-    let seat = trial.geo.anchor("seat").at;
-    let eye = view.map_or(Vec3::new(0.0, 1.35, -0.05), |h| (h.eye - seat).as_vec3());
     let (q, height) = if t.readout.is_some() { (t.attitude, t.height) } else { (DQuat::IDENTITY, 0.0) };
     let y = table::lift(&tuning.terrain_table, q, height, |p| pin_top(&field.shown, p)) as f32;
     let tab = table_pose();
     let hung = tab * Transform::from_xyz(0.0, y, 0.0);
     let model = hung * Transform::from_rotation(q.as_quat());
     hangs.0 = model;
-    let dial = dial_pose(eye);
+    let dial = desk::gauge(true);
     let descent = t.readout.as_ref().map_or(0.0, |r| r.descent);
     let dt = time.delta_secs();
-    let speed_dial = Transform::from_translation(SPEED_AT).with_rotation(dial_rot(eye, SPEED_AT));
+    let speed_dial = desk::gauge(false);
     let follow = |shown: &mut f32, deg: f64, tau: f32, dial: Transform| {
         *shown += (deg as f32 - *shown) * (1.0 - (-dt / tau).exp());
         dial * Transform::from_rotation(Quat::from_rotation_y(-shown.to_radians()))
@@ -529,8 +525,8 @@ pub(super) fn draw_parts(
             Part::Alarm => model,
             Part::Arm => hung,
             Part::Table => tab,
-            Part::Dial => dial,
-            Part::Clamp => Transform::from_translation(RAIL),
+            Part::Legs => model * Transform::from_xyz(0.0, 0.043 * (1.0 - LEGS_UP) * (1.0 - ship.gear.pos() as f32), 0.0).with_scale(Vec3::new(1.0, LEGS_UP + (1.0 - LEGS_UP) * ship.gear.pos() as f32, 1.0)),
+            Part::Desk => Transform::IDENTITY,
             Part::HandHeight => hand_height,
             Part::HandSink => hand_sink,
             Part::Dent(k) => {
@@ -540,12 +536,21 @@ pub(super) fn draw_parts(
                 let size = if power.dents[i] > 1 { 1.35 } else { 1.0 };
                 model * Transform::from_translation(DENTS[i]).with_scale(Vec3::splat(size))
             }
-            Part::SpeedDial => speed_dial,
-            Part::SpeedFoot => Transform::IDENTITY,
             Part::HandSpeed => hand_speed,
             Part::HandCap => {
                 show = t.cap.is_some();
                 hand_cap
+            }
+            Part::StartCap => desk::start_cap(ship.drive.on),
+            Part::StartRing => {
+                let blink = machines.mains == Mains::On && (time.elapsed_secs() * 3.0).sin() > 0.0;
+                show = ship.drive.on || blink;
+                desk::start_cap(false)
+            }
+            Part::Rocker(i) => desk::rocker(i, desk::rocker_on(ship, i)),
+            Part::RockerLamp(i) => {
+                show = desk::rocker_on(ship, i);
+                desk::rocker(i, show)
             }
             Part::Flame(side) => {
                 // The jet leaves opposite to the push; the model's flame points down.
@@ -559,7 +564,7 @@ pub(super) fn draw_parts(
         };
         // From seat space into the model's root, mesh axes along.
         let turn = Transform::from_rotation(MODEL_TURN);
-        let mesh = if matches!(part, Part::Dial | Part::HandHeight | Part::HandSink | Part::SpeedDial | Part::HandSpeed | Part::HandCap | Part::Flame(_)) { Transform::IDENTITY } else { turn };
+        let mesh = if matches!(part, Part::HandHeight | Part::HandSink | Part::HandSpeed | Part::HandCap | Part::StartCap | Part::StartRing | Part::Rocker(_) | Part::RockerLamp(_) | Part::Flame(_)) { Transform::IDENTITY } else { turn };
         let want = Transform::from_rotation(MODEL_TURN.inverse()) * pose * mesh;
         tr.set_if_neq(want);
         vis.set_if_neq(if show { Visibility::Inherited } else { Visibility::Hidden });

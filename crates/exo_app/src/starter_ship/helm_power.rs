@@ -16,13 +16,9 @@ const WEAK: f32 = 0.12;
 /// The cabin's share of light on batteries, as in `machines_view.rs`.
 const CABIN_ON_BATTERIES: f32 = 0.10;
 
-/// The four lamps in the speed dial's rim.
-const LAMP_BASE: LinearRgba = LinearRgba::rgb(0.02, 0.09, 0.03);
-const LAMP_GLOW: LinearRgba = LinearRgba::rgb(0.25, 2.5, 0.55);
-
 #[derive(Resource)]
 pub struct HelmPower {
-    /// 0 on batteries .. 1 on mains, stuttering in between: lamps, dial light, windows.
+    /// 0 on batteries .. 1 on mains, stuttering in between: lamps, windows.
     pub mains: f32,
     /// 0 out .. 1 running: the model's engines.
     pub engines: f32,
@@ -49,11 +45,7 @@ impl Default for HelmPower {
 enum Lit {
     Engine,
     Window,
-    Face,
-    /// The speed dial's: it stands in the shade, so it must not go as dark.
-    ShadedFace,
     Pins,
-    Lamp,
 }
 
 struct Paint {
@@ -76,7 +68,7 @@ pub fn window_plugin(app: &mut App) {
     app.add_systems(Update, (follow, bind, paint).chain().in_set(crate::phases::Frame::World).before(super::terrain_table::draw_pins));
 }
 
-pub(super) fn follow(time: Res<Time>, machines: Option<Res<ShipMachines>>, seen: Res<BoxSeen>, mut power: ResMut<HelmPower>, mut interior: ResMut<crate::interior::Interior>) {
+pub(super) fn follow(time: Res<Time>, machines: Option<Res<ShipMachines>>, seen: Res<BoxSeen>, trial: Res<super::StarterShip>, ships: Query<&crate::ship::Ship>, mut power: ResMut<HelmPower>, mut interior: ResMut<crate::interior::Interior>) {
     let Some(machines) = machines else { return };
     let (dt, now, r) = (time.delta_secs(), time.elapsed_secs(), &machines.reactor);
     let first = power.stops.is_none();
@@ -107,13 +99,14 @@ pub(super) fn follow(time: Res<Time>, machines: Option<Res<ShipMachines>>, seen:
     } else {
         0.0
     };
-    let engines = r.glow as f32 * gets;
+    let released = trial.ship.and_then(|e| ships.get(e).ok()).is_none_or(|s| s.drive.on);
+    let engines = if released { r.glow as f32 * gets } else { 0.0 };
     power.engines += (engines - power.engines) * k;
     power.drop = 1.0 - ((power.since_stop - DEAD_S) / CLIMB_S).clamp(0.0, 1.0);
     interior.lamps = CABIN_ON_BATTERIES + (1.0 - CABIN_ON_BATTERIES) * power.mains;
 }
 
-/// Gives the model's engines, its windows and the dial's face materials of their own once the scene is in.
+/// Gives the model's engines and its windows materials of their own once the scene is in.
 #[allow(clippy::type_complexity)]
 fn bind(
     mut commands: Commands,
@@ -122,7 +115,7 @@ fn bind(
     pins: Query<&MeshMaterial3d<StandardMaterial>, With<PinField>>,
     children: Query<&Children>,
     names: Query<&Name>,
-    meshes: Query<(&MeshMaterial3d<StandardMaterial>, Option<&bevy::gltf::GltfMaterialName>)>,
+    meshes: Query<&MeshMaterial3d<StandardMaterial>>,
     mut mats: ResMut<Assets<StandardMaterial>>,
 ) {
     let (Ok((root, parts)), Ok(pins)) = (roots.single(), pins.single()) else { return };
@@ -135,23 +128,12 @@ fn bind(
         let lit = match names.get(node).map(|n| n.as_str()) {
             Ok("ship_model_engine_p" | "ship_model_engine_s") => Lit::Engine,
             Ok("ship_model_windows") => Lit::Window,
-            Ok("dial_body") => Lit::Face,
-            Ok("speed_body") => Lit::ShadedFace,
-            Ok("speed_lamps") => Lit::Lamp,
             _ => continue,
         };
         for e in std::iter::once(node).chain(children.iter_descendants(node)) {
-            let Ok((m, name)) = meshes.get(e) else { continue };
-            if matches!(lit, Lit::Face | Lit::ShadedFace) && name.is_none_or(|n| n.0 != "cui_cream") {
-                continue;
-            }
+            let Ok(m) = meshes.get(e) else { continue };
             let Some(own) = mats.get(&m.0).cloned() else { continue };
-            let own_base = LinearRgba::from(own.base_color);
-            let (base, glow) = match lit {
-                Lit::Face | Lit::ShadedFace => (own_base, own_base * 0.10),
-                Lit::Lamp => (LAMP_BASE, LAMP_GLOW),
-                _ => (own_base, own.emissive),
-            };
+            let (base, glow) = (LinearRgba::from(own.base_color), own.emissive);
             let material = mats.add(own);
             commands.entity(e).insert(MeshMaterial3d(material.clone()));
             paints.paints.push(Paint { material, base, glow, lit });
@@ -172,11 +154,8 @@ fn paint(power: Res<HelmPower>, mut paints: ResMut<Paints>, mut mats: ResMut<Ass
         let (level, paint, glow) = match p.lit {
             Lit::Engine => (power.engines, 0.03, 0.0),
             Lit::Window => (power.mains, 0.10, 0.0),
-            Lit::Face => (power.mains, 0.32, 0.0),
-            Lit::ShadedFace => (power.mains, 0.6, 0.0),
             // The marks must stay readable: the landing goes on.
             Lit::Pins => (power.mains, 1.0, 0.4),
-            Lit::Lamp => (power.mains, 1.0, 0.0),
         };
         let share = |left: f32| left + (1.0 - left) * level;
         m.base_color = (p.base * share(paint)).with_alpha(p.base.alpha).into();

@@ -147,6 +147,10 @@ pub enum Tap {
     CameraFx,
     /// Starter ship trial (#399): today's seat overlay and landing scope instead of the terrain table.
     OldLandingLook,
+    /// In the seat: landing gear up or down, and START, the drive release. On foot G and R are free for
+    /// dropping and throwing.
+    Gear,
+    DriveStart,
     SkipNotices,
     Decline,
     NextOffer,
@@ -203,7 +207,7 @@ impl Button {
 }
 
 impl Tap {
-    pub const ALL: [Tap; 67] = [
+    pub const ALL: [Tap; 69] = [
         Tap::Help,
         Tap::DevMenu,
         Tap::Dev1,
@@ -244,6 +248,8 @@ impl Tap {
         Tap::TrialRetry,
         Tap::CameraFx,
         Tap::OldLandingLook,
+        Tap::Gear,
+        Tap::DriveStart,
         Tap::MasterMode,
         Tap::Comstab,
         Tap::ProximityAssist,
@@ -317,6 +323,8 @@ impl Tap {
             Tap::TakeRamp => "take_ramp",
             Tap::CameraFx => "camera_fx",
             Tap::OldLandingLook => "old_landing_look",
+            Tap::Gear => "gear",
+            Tap::DriveStart => "drive_start",
             Tap::MasterMode => "master_mode",
             Tap::Comstab => "comstab",
             Tap::ProximityAssist => "proximity_assist",
@@ -562,6 +570,8 @@ impl Bindings {
                 (Tap::TakeRamp, None) => Ok(vec![Input::Key(KeyCode::Semicolon)]),
                 (Tap::CameraFx, None) => Ok(vec![Input::Key(KeyCode::F9)]),
                 (Tap::OldLandingLook, None) => Ok(vec![Input::Key(KeyCode::F12)]),
+                (Tap::Gear, None) => Ok(vec![Input::Key(KeyCode::KeyG)]),
+                (Tap::DriveStart, None) => Ok(vec![Input::Key(KeyCode::KeyR)]),
                 (Tap::MasterMode, None) => Ok(vec![Input::Key(KeyCode::KeyB)]),
                 (Tap::Comstab, None) => Ok(vec![Input::Key(KeyCode::KeyU)]),
                 (Tap::ProximityAssist, None) => Ok(vec![Input::Key(KeyCode::KeyP)]),

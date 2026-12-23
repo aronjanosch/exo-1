@@ -1,4 +1,4 @@
-"""Moving cockpit parts of the starter ship (#399): ship model, terrain-table frame, height dial.
+"""Moving cockpit parts of the starter ship (#399): ship model, terrain-table frame, the Werft desk.
 
   nice blender -b -t 3 --python-exit-code 1 -P cockpit_ui.py -- --out <dir> [--renders <dir>] [--repo <repo>]
 
@@ -7,12 +7,11 @@ its mesh origin is the pivot the game drives it by:
   ship_model_body, ship_model_legs, ship_model_engine_p/_s, ship_model_windows, ship_model_alarm: centre of the four foot soles, sole plane
   ship_model_arm: the model end of the rod (the game puts it in the nose, 0.045 above the soles)
   table_frame, table_brackets: centre of the pin field, on the plane the pins stand on
-  speed_body, speed_lamps, hand_speed, hand_cap: the same for the speed dial
   ship_model_dent_1..4: centre of the dent on the ship model (bow port, bow starboard, stern port, stern
     starboard, as `hit_corner`)
-  speed_foot: seat space, standing on the port console
-  dial_body, hand_height, hand_sink: centre of the dial face (face +Z, 12 o'clock +Y, viewer's right +X)
-  dial_clamp: centre of the rail (rail along Y)
+  desk: seat space: both screen housings, the START plate, the rocker panel and their arms
+  hand_speed, hand_cap, hand_height, hand_sink: centre of the round scale (out of the glass +Z, 12 o'clock +Y)
+  start_cap, start_ring, rocker_1..3, rocker_lamp_1..3: centre of the control (out of the plate +Z, up +Y)
 Red is reserved for danger: only cui_danger on ship_model_alarm.
 """
 import argparse
@@ -27,8 +26,8 @@ from mathutils.bvhtree import BVHTree
 
 PROBLEMS = []
 NODES = ('ship_model_body', 'ship_model_legs', 'ship_model_engine_p', 'ship_model_engine_s', 'ship_model_windows', 'ship_model_alarm', 'ship_model_arm', 'ship_model_flame_p', 'ship_model_flame_s',
-         'table_frame', 'table_brackets', 'dial_body', 'dial_clamp', 'hand_height', 'hand_sink',
-         'speed_body', 'speed_lamps', 'speed_foot', 'hand_speed', 'hand_cap',
+         'table_frame', 'table_brackets', 'desk', 'hand_speed', 'hand_cap', 'hand_height', 'hand_sink',
+         'start_cap', 'start_ring', 'rocker_1', 'rocker_2', 'rocker_3', 'rocker_lamp_1', 'rocker_lamp_2', 'rocker_lamp_3',
          'ship_model_dent_1', 'ship_model_dent_2', 'ship_model_dent_3', 'ship_model_dent_4')
 SHIP_MODEL = NODES[:6]
 
@@ -55,6 +54,12 @@ MATS = {
     'window': ((1.0, 0.90, 0.58), 0.25, 1.1),
     'glow': ((1.0, 0.38, 0.0), 0.45, 0.22),
     'flame': ((1.0, 0.50, 0.0), 0.5, 1.0),
+    'slate': ((0.19, 0.26, 0.29), 0.6, 0.0),
+    'gasket': ((0.06, 0.12, 0.15), 0.6, 0.0),
+    'shell': ((0.90, 0.87, 0.77), 0.55, 0.0),
+    'glass': ((0.02, 0.07, 0.08), 0.35, 0.0),
+    'ice': ((0.92, 0.97, 0.94), 0.5, 0.9),
+    'amber': ((1.0, 0.70, 0.28), 0.5, 0.9),
     'danger': ((0.46, 0.04, 0.03), 0.35, 0.0),   # unlit: the game lights it on an alarm
 }
 M = {}
@@ -107,6 +112,18 @@ class Node:
         me = bpy.data.meshes.new('tmp')
         part.to_mesh(me)
         part.free()
+        self.bm.from_mesh(me)
+        bpy.data.meshes.remove(me)
+
+    def put(self, matrix, build):
+        """Parts built in a frame of their own (`build` gets a node), placed by `matrix`."""
+        part = Node('part')
+        part.slots = self.slots
+        build(part)
+        bmesh.ops.transform(part.bm, matrix=matrix, verts=part.bm.verts)
+        me = bpy.data.meshes.new('tmp')
+        part.bm.to_mesh(me)
+        part.bm.free()
         self.bm.from_mesh(me)
         bpy.data.meshes.remove(me)
 
@@ -509,54 +526,41 @@ def check_brackets(objs):
     if far > STAIN_X:
         problem('brackets reach the coffee stain')
 
-    def posed(name, m):
-        o = objs[name]
-        o.data.calc_loop_triangles()
-        return BVHTree.FromPolygons([m @ v.co for v in o.data.vertices], [tuple(t.vertices) for t in o.data.loop_triangles])
-    br = posed('table_brackets', TRAY_POSE)
-    for y in (-0.70, -0.736):
-        m = Matrix.Translation((RAIL_X, y, RAIL_Z))
-        nearest = min((TRAY_POSE @ v.co).y - (y + 0.051) for v in objs['table_brackets'].data.vertices if (TRAY_POSE @ v.co).y < 0)
-        hits = len(br.overlap(posed('dial_clamp', m)))
-        print(f'bracket: dial_clamp at y {y}: {hits} intersecting triangles, {nearest * 1000:.0f} mm clear along the rail')
-        if hits or nearest <= 0:
-            problem('bracket touches dial_clamp')
+
+# ------------------------------------------------------------------ the desk, look "Werft"
+
+def seat_frame(x, y, z, yaw, lean):
+    """A plate in seat space facing the pilot: local x to the viewer's right, y up, z out of the plate.
+    `x` ahead, `y` to starboard, `z` over the deck; `yaw` turns it to port, `lean` tips it back (deg)."""
+    return (Matrix.Translation((x, -y, z)) @ Matrix.Rotation(math.radians(-90), 4, 'Z')
+            @ Matrix.Rotation(math.radians(yaw), 4, 'Z') @ Matrix.Rotation(math.radians(90 - lean), 4, 'X'))
 
 
-# ------------------------------------------------------------------ dial
-
-FACE_R = 0.20
-RIM_R = 0.2135
-PROUD = 0.0008
-MARKS = (0, 2, 5, 10, 20, 50, 100, 200)
-NUMERAL_R, NUMERAL_H = 0.112, 0.030
-SPEED_MARKS = (0, 5, 20, 50, 150, 400, 800)
-SPEED_SIZE = 0.85         # the speed dial is built like the height dial, then shrunk
-SPEED_AT = Vector((1.40, 0.64, 0.985))                       # its centre, seat space
-SPEED_EYE = Vector((0.05, 0.0, 1.35))
+# The game has the same numbers (`desk.rs`). Side: -1 port (DRIVE), 1 starboard (LAND).
+SCREEN_W, SCREEN_H = 0.533, 0.3665
+SCREENS = {k: seat_frame(1.275, k * 0.664, 0.965, -28 * k, 19) for k in (-1, 1)}
+GAUGE_X, GAUGE_Y, GAUGE_R = 0.0566, -0.0167, 0.1333
+START = seat_frame(0.58, -0.37, 0.971, 36, 41)
+START_CAP = Vector((0.0, -0.008, 0.013))
+ROCKERS = seat_frame(0.524, 0.534, 0.994, -38, 38)
+ROCKER_PITCH = 0.045
+ROCKER_NAMES = ('ASSIST', 'GEAR', 'HOVER')
 CONSOLE_TOP = 0.765
-PRINT_GAP = 0.008         # least clearance between two printed things
-PRINTS = []               # (label, x0, x1, y0, y1) of every printed glyph run and tick
+PRINT_GAP = 0.002         # least clearance between two printed things
+PRINTS = []               # (label, x0, x1, y0, y1) of every printed glyph run
+
+
+def gauge_at(k):
+    return Matrix.Translation((k * GAUGE_X, GAUGE_Y, 0))
+
+
+def rocker_at(i):
+    return Vector(((i - 1) * ROCKER_PITCH, -0.006, 0.008))
 
 
 def printed(label, verts):
     xs, ys = [v.co.x for v in verts], [v.co.y for v in verts]
     PRINTS.append((label, min(xs), max(xs), min(ys), max(ys)))
-
-
-def angle(h):
-    """Degrees clockwise from 12 o'clock for height h (m)."""
-    return -130 + 260 * math.log(1 + h / 2) / math.log(101)
-
-
-def speed_angle(v):
-    """The same for the speed dial, v in m/s."""
-    return -130 + 260 * math.log(1 + v / 5) / math.log(161)
-
-
-def polar(a, r):
-    t = math.radians(a)
-    return Vector((r * math.sin(t), r * math.cos(t), 0))
 
 
 def text_mesh(font, body, height):
@@ -587,7 +591,7 @@ def raised_text(node, font, body, height, at, mat='ink', squeeze=1.0):
     bmesh.ops.remove_doubles(p, verts=p.verts, dist=1e-6)
     bmesh.ops.dissolve_limit(p, angle_limit=math.radians(1), verts=p.verts, edges=p.edges)
     for v in p.verts:
-        v.co = Vector((v.co.x * squeeze + at[0], v.co.y + at[1], PROUD))
+        v.co = Vector((v.co.x * squeeze + at[0], v.co.y + at[1], at[2]))
     p.normal_update()
     for f in p.faces:
         if f.normal.z < 0:
@@ -610,148 +614,107 @@ def raised_text(node, font, body, height, at, mat='ink', squeeze=1.0):
     node.add(p, mat, closed=False)
 
 
-def shrink(o):
-    o.data.transform(Matrix.Scale(SPEED_SIZE, 4))
-    return o
+def screen_housing(n, k):
+    """Local frame of the screen, the glass at z 0; the game's picture lies just in front of it."""
+    w, h = SCREEN_W, SCREEN_H
+    n.box('shell', (0, 0, -0.104), (w + 0.062, h + 0.062, 0.118), 0.014)
+    n.box('gasket', (0, 0, -0.048), (w + 0.040, h + 0.040, 0.07), 0.010)
+    n.box('slate', (0, 0, -0.016), (w + 0.026, h + 0.026, 0.028), 0.006)
+    n.box('glass', (0, 0, -0.005), (w, h, 0.010))
+    # Visor, side grip and corner bolts.
+    n.box('gasket', (0, h / 2 + 0.026, 0.004), (w + 0.050, 0.020, 0.09), 0.006)
+    n.box('yellow', (k * (w / 2 + 0.036), 0.09, -0.045), (0.022, 0.088, 0.08), 0.006)
+    for x in (-1, 1):
+        for y in (-1, 1):
+            hexbolt(n, (x * (w / 2 + 0.006), y * (h / 2 + 0.006), -0.003), (0, 0, 1), 0.0055, 0.004)
 
 
-def dial_body(font):
-    n = Node('dial_body')
-    dial_case(n)
-    # Two bolts in the rim at the bottom, where the scale leaves room.
-    for a in (158, 202):
-        c = polar(a, RIM_R)
-        hexbolt(n, (c.x, c.y, 0.018), (0, 0, 1), 0.0085, 0.005)
-    for h in MARKS:
-        tick(n, h, angle(h))
-        c = polar(angle(h), NUMERAL_R)
-        raised_text(n, font, str(h), NUMERAL_H, (c.x, c.y))
-    raised_text(n, font, 'HEIGHT', 0.024, (0, -0.110))
-    raised_text(n, font, 'METRES', 0.016, (0, -0.140))
+def desk(font):
+    n = Node('desk')
+    for k in (-1, 1):
+        n.put(SCREENS[k], lambda p: screen_housing(p, k))
+        # The post from the console into the housing's back.
+        y = -k * 0.70
+        n.box('metal', (1.50, y, CONSOLE_TOP + 0.012), (0.15, 0.19, 0.026), 0.005)
+        for dx in (-0.055, 0.055):
+            for dy in (-0.075, 0.075):
+                hexbolt(n, (1.50 + dx, y + dy, CONSOLE_TOP + 0.024), (0, 0, 1), 0.009, 0.006)
+        n.cyl('metal', (1.50, y, CONSOLE_TOP + 0.01), (1.40, y, 0.95), 0.042, segs=14)
+        n.box('slate', (1.41, y, 0.945), (0.12, 0.17, 0.13), 0.014)
+        # Cooling slots in the console's top.
+        for i in range(7):
+            n.box('gasket', (1.72 + i * 0.045, -k * 0.86, CONSOLE_TOP + 0.002), (0.022, 0.10, 0.008), 0.0)
+
+    def rod(a, b, r, mat, segs=12):
+        n.cyl(mat, a, b, r, segs=segs)
+        n.dome(mat, b, r, r * 0.6, segs=segs)
+    # START: its arm out of the port arm rest, the guarded plate.
+    rod((0.20, 0.33, 0.72), (0.466, 0.355, 0.758), 0.022, 'metal')
+    rod((0.466, 0.355, 0.758), (0.60, 0.372, 0.935), 0.024, 'slate')
+
+    def start(p):
+        p.box('gasket', (0, 0, -0.021), (0.112, 0.106, 0.043), 0.010)
+        p.box('yellow', (0, 0, 0.002), (0.104, 0.098, 0.009), 0.003)
+        p.box('slate', (0, 0, 0.006), (0.088, 0.086, 0.008), 0.002)
+        for x in (-0.043, 0.043):
+            p.box('yellow', (x, -0.004, 0.020), (0.010, 0.070, 0.030), 0.004)
+            for i in range(4):
+                p.box('gasket', (x, -0.026 + i * 0.013, 0.0355), (0.008, 0.003, 0.002))
+        p.cyl('gasket', (0, -0.008, 0.008), (0, -0.008, 0.0145), 0.032, segs=28)
+        raised_text(p, font, 'DRIVE', 0.0085, (0, 0.034, 0.0102), 'ice')
+    n.put(START, start)
+    # The rocker panel: its arm out of the starboard arm rest.
+    rod((0.185, -0.33, 0.71), (0.437, -0.493, 0.792), 0.022, 'gasket')
+    rod((0.437, -0.493, 0.792), (0.545, -0.545, 0.955), 0.020, 'metal')
+
+    def rockers(p):
+        p.box('slate', (0, 0, -0.020), (0.160, 0.073, 0.040), 0.008)
+        p.box('gasket', (0, 0, 0.001), (0.150, 0.063, 0.006), 0.002)
+        for i, name in enumerate(ROCKER_NAMES):
+            c = rocker_at(i)
+            p.box('metal', (c.x, c.y, 0.005), (0.035, 0.033, 0.005), 0.001)
+            raised_text(p, font, name, 0.0068, (c.x, 0.021, 0.0042), 'ice')
+        for x in (-0.0725, 0.0725):
+            hexbolt(p, (x, 0.0, 0.003), (0, 0, 1), 0.0035, 0.003)
+    n.put(ROCKERS, rockers)
     return n.finish()
 
 
-LAMP_ANGLES = (154, 171, 189, 206)
+def hands():
+    """Pointers in front of the glass, 12 o'clock +Y; the short coloured one runs outside the scale."""
+    def wedge(name, mat, r0, r1, w0, w1, z0, z1):
+        n = Node(name)
+        n.prism(mat, [(-w0, r0), (w0, r0), (w1, r1), (-w1, r1)], 'z', z0, z1)
+        return n.finish()
+    main = (GAUGE_R - 0.024, GAUGE_R + 0.010, 0.0030, 0.0062, 0.009, 0.013)
+    ahead = (GAUGE_R + 0.004, GAUGE_R + 0.021, 0.0006, 0.0085, 0.007, 0.010)
+    return [wedge('hand_speed', 'ice', *main), wedge('hand_cap', 'amber', *ahead), wedge('hand_height', 'ice', *main), wedge('hand_sink', 'amber', *ahead)]
 
 
-def speed_body(font):
-    n = Node('speed_body')
-    dial_case(n)
-    for v in SPEED_MARKS:
-        tick(n, v, speed_angle(v))
-        c = polar(speed_angle(v), {50: 0.122}.get(v, 0.100 if v >= 100 else 0.110))
-        raised_text(n, font, str(v), 0.038, (c.x, c.y), squeeze=0.85 if v >= 100 else 1.0)
-    raised_text(n, font, 'SPEED', 0.024, (0, -0.112))
-    raised_text(n, font, 'M/S', 0.018, (0, -0.146))
-    # Sockets for the four reactor lamps.
-    for a in LAMP_ANGLES:
-        c = polar(a, RIM_R)
-        n.cyl('dark', (c.x, c.y, 0.006), (c.x, c.y, 0.0245), 0.0255, segs=14, bevel=0.002)
-    return shrink(n.finish())
-
-
-def speed_lamps():
-    n = Node('speed_lamps')
-    for a in LAMP_ANGLES:
-        c = polar(a, RIM_R)
-        n.dome('glow', (c.x, c.y, 0.0245), 0.0195, 0.014, segs=10)
-    return shrink(n.finish())
-
-
-def speed_foot():
-    n = Node('speed_foot')
-    back = SPEED_AT - (SPEED_EYE - SPEED_AT).normalized() * 0.062
-    x, y = back.x + 0.03, back.y
-    n.box('dark', (x, y, CONSOLE_TOP + 0.008), (0.13, 0.13, 0.018), 0.004)
-    for dx in (-0.045, 0.045):
-        for dy in (-0.045, 0.045):
-            hexbolt(n, (x + dx, y + dy, CONSOLE_TOP + 0.016), (0, 0, 1), 0.010, 0.007)
-    a = Vector((x, y, CONSOLE_TOP + 0.012))
-    n.cyl('metal', a, back, 0.020, segs=10, bevel=0.002)
-    for t in (0.18, 0.5):
-        c, d = a.lerp(back, t), (back - a).normalized()
-        n.cyl('teal' if t > 0.4 else 'dark', c - d * 0.009, c + d * 0.009, 0.026, segs=10, bevel=0.002)
-    return n.finish()
-
-
-def dial_case(n):
-    # Cream face.
-    p = bmesh.new()
-    p.faces.new([p.verts.new((FACE_R * math.cos(2 * math.pi * i / 56), FACE_R * math.sin(2 * math.pi * i / 56), 0)) for i in range(56)])
-    n.add(p, 'cream', closed=False)
-    # Yellow rim tube and the dark drum behind.
-    R, r = RIM_R, 0.017
-    n.lathe('yellow', [(R + r * math.cos(2 * math.pi * i / 10), 0.003 + r * math.sin(2 * math.pi * i / 10)) for i in range(10)], segs=48)
-    seg = 36
-    ring = lambda rr, z: [(rr * math.cos(2 * math.pi * i / seg), rr * math.sin(2 * math.pi * i / seg), z) for i in range(seg)]
-    n.loft('dark', [ring(0.15, -0.07), ring(0.19, -0.066), ring(0.216, -0.046), ring(0.216, -0.0012)])
-    for a in (45, 135, 225, 315):
-        c = polar(a, 0.13)
-        hexbolt(n, (c.x, c.y, -0.0695), (0, 0, -1), 0.012, 0.006)
-
-
-def tick(n, label, a):
-    d, side = polar(a, 1.0), polar(a + 90, 1.0)
-    w = 0.0042
-    q = [d * 0.155 - side * w * 0.8, d * 0.190 - side * w, d * 0.190 + side * w, d * 0.155 + side * w * 0.8]
-    p = bmesh.new()
-    lo = [p.verts.new((v.x, v.y, 0)) for v in q]
-    hi = [p.verts.new((v.x, v.y, PROUD)) for v in q]
-    p.faces.new(hi)
-    for i in range(4):
-        p.faces.new((lo[i], lo[(i + 1) % 4], hi[(i + 1) % 4], hi[i]))
-    bmesh.ops.recalc_face_normals(p, faces=p.faces)
-    if sum(f.normal.z for f in p.faces) < 0:
-        bmesh.ops.reverse_faces(p, faces=p.faces)
-    printed(f'tick {label}', p.verts)
-    n.add(p, 'ink', closed=False)
-
-
-def dial_clamp():
-    n = Node('dial_clamp')
-    # A clamp bitten onto the rail like the mug holder's: dark block, tape (teal here), two fat bolts.
-    n.box('dark', (0, 0, 0.004), (0.088, 0.088, 0.096), 0.008)
-    n.box('teal', (0, 0.012, 0.004), (0.094, 0.028, 0.102), 0.004)
-    for y in (-0.028, 0.034):
-        hexbolt(n, (-0.043, y, -0.006), (-1, 0, 0), 0.0135, 0.014)
-    n.box('yellow', (0, -0.047, 0.004), (0.06, 0.008, 0.066), 0.002)
-    n.box('yellow', (0, 0.047, 0.004), (0.06, 0.008, 0.066), 0.002)
-    a, b = Vector((-0.012, 0, 0.04)), Vector((-0.10, 0, 0.09))
-    n.cyl('metal', a, b, 0.018, segs=10, bevel=0.002)
-    for t in (0.22, 0.48, 0.74):
-        c, d = a.lerp(b, t), (b - a).normalized()
-        n.cyl('dark', c - d * 0.007, c + d * 0.007, 0.0235, segs=10, bevel=0.002)
-    return n.finish()
-
-
-def hand(name, mat, length, width, tail, tail_w, hub, z0, z1, hub_mat):
-    n = Node(name)
-    w = width / 2
-    body = [(-w * 0.8, -tail), (w * 0.8 * tail_w, -tail), (w, 0.0), (w * 0.5, length * 0.78), (0.0, length), (-w * 0.5, length * 0.78), (-w, 0.0)]
-    body[0] = (-w * 0.8 * tail_w, -tail)
-    zt = z0 + (z1 - z0) * 0.72
-    n.prism(mat, body, 'z', z0, zt, 0.0008)
-    n.cyl(hub_mat, (0, 0, z0), (0, 0, z1), hub, segs=20, bevel=0.0012)
-    if hub_mat == mat == 'ink':
-        n.cyl('metal', (0, 0, z1 - 0.0012), (0, 0, z1), hub * 0.36, segs=8)
-    return n.finish()
+def controls(font):
+    cap = Node('start_cap')
+    cap.cyl('yellow', (0, 0, 0), (0, 0, 0.0095), 0.0245, segs=28, bevel=0.002)
+    raised_text(cap, font, 'START', 0.0088, (0, 0, 0.0098), 'ink')
+    ring = Node('start_ring')
+    ring.lathe('amber', [(0.0262, 0.0015), (0.0300, 0.0015), (0.0300, 0.0045), (0.0262, 0.0045)], segs=28)
+    out = [cap.finish(), ring.finish()]
+    for i in range(3):
+        r = Node(f'rocker_{i + 1}')
+        r.box('gasket', (0, 0, 0.004), (0.029, 0.027, 0.014), 0.0025)
+        r.box('slate', (0, -0.006, 0.0112), (0.019, 0.0045, 0.0014))
+        lamp = Node(f'rocker_lamp_{i + 1}')
+        lamp.box('amber', (0, -0.006, 0.0124), (0.019, 0.0045, 0.0018))
+        out += [r.finish(), lamp.finish()]
+    return out
 
 
 def build(repo):
     font = bpy.data.fonts.load(str(repo / 'content/fonts/chakra_petch/ChakraPetch-Bold.ttf'))
     objs = [ship_model_body(), ship_model_legs(), ship_model_engine(1), ship_model_engine(-1), ship_model_windows(), ship_model_alarm(), ship_model_arm(),
             ship_model_flame('p'), ship_model_flame('s'),
-            table_frame(), table_brackets(), dial_body(font), dial_clamp(),
-            hand('hand_height', 'ink', 0.160, 0.024, 0.034, 1.0, 0.019, 0.016, 0.024, 'ink'),
-            hand('hand_sink', 'glow', 0.115, 0.042, 0.028, 0.8, 0.028, 0.006, 0.013, 'glow')]
+            table_frame(), table_brackets(), desk(font), *hands(), *controls(font)]
     check_print()
-    PRINTS.clear()
-    # The orange hand rests on 150 most of the time: short enough to leave the number readable.
     objs += [ship_model_dent(k) for k in DENTS]
-    objs += [speed_body(font), speed_lamps(), speed_foot(),
-             shrink(hand('hand_speed', 'ink', 0.160, 0.024, 0.034, 1.0, 0.019, 0.016, 0.024, 'ink')),
-             shrink(hand('hand_cap', 'glow', 0.080, 0.042, 0.028, 0.8, 0.028, 0.006, 0.013, 'glow'))]
-    check_print()
     return {o.name: o for o in objs}
 
 
@@ -789,8 +752,6 @@ def checks(objs):
     print(f'tris: total {total}')
     if total >= 13000:
         problem(f'{total} triangles (budget 13000)')
-    if tris(objs['dial_body']) >= 4000:
-        problem('dial_body over 4000 triangles')
     mats = sorted({m.name for o in objs.values() for m in o.data.materials})
     print(f'materials: {len(mats)} {mats}')
     red = [n for n, o in objs.items() if n != 'ship_model_alarm' and any(m.name == 'cui_danger' for m in o.data.materials)]
@@ -977,10 +938,6 @@ def orbit(target, az, el, dist):
     return Vector(target) + Vector((math.cos(e) * math.cos(a), math.cos(e) * math.sin(a), math.sin(e))) * dist
 
 
-def clock(deg):
-    return Matrix.Rotation(math.radians(-deg), 4, 'Z')
-
-
 def renders(objs, rdir, repo, only):
     setup_render()
     rdir.mkdir(parents=True, exist_ok=True)
@@ -1018,28 +975,6 @@ def renders(objs, rdir, repo, only):
                     s.put('ship_model_flame_' + side, at=Vector(mm(*root)) + Vector((0, 0, z)))
             s.plane(0.0)
             s.shoot(rdir / f'{name}.png', orbit((0.008, 0, 0.082), 180, 40, 0.86), (0.008, 0, 0.082), lens=62)
-    if want('dial_front'):
-        s.sun(2.2, (-25, -28, 0), 12)
-        s.put('dial_body')
-        s.put('hand_height', clock(angle(5)))
-        s.put('hand_sink', clock(angle(30)))
-        s.plane(-0.12, colour=(0.20, 0.21, 0.23))
-        s.shoot(rdir / 'dial_front.png', (0, 0, 1.0), lens=72, rot=(0, 0, 0), res=(960, 960))
-    if want('speed_front'):
-        s.sun(2.2, (-25, -28, 0), 12)
-        s.put('speed_body')
-        s.put('speed_lamps')
-        s.put('hand_speed', clock(speed_angle(12)))
-        s.put('hand_cap', clock(speed_angle(150)))
-        s.plane(-0.12, colour=(0.20, 0.21, 0.23))
-        s.shoot(rdir / 'speed_front.png', (0, 0, 1.0), lens=72, rot=(0, 0, 0), res=(960, 960))
-    if want('dial_clamp'):
-        studio()
-        s.put('dial_body', Matrix.Translation((-0.17, 0, 0.09)) @ Matrix.Rotation(math.radians(-90), 4, 'Y') @ Matrix.Rotation(math.radians(-90), 4, 'Z'))
-        s.put('dial_clamp')
-        rail = s.mesh('rail', [(0.03 * math.cos(math.pi * i / 8), y, 0.03 * math.sin(math.pi * i / 8)) for y in (-0.3, 0.3) for i in range(16)],
-                      [(i, (i + 1) % 16, (i + 1) % 16 + 16, i + 16) for i in range(16)], (0.98, 0.78, 0.10))
-        s.shoot(rdir / 'dial_clamp.png', orbit((-0.07, 0, 0.06), 55, 18, 0.95), (-0.07, 0, 0.06), lens=55)
     if want('bracket_close'):
         before = set(bpy.data.objects)
         bpy.ops.import_scene.gltf(filepath=str(repo / 'content/ship/starter_trial/helm.glb'))
@@ -1077,25 +1012,20 @@ def renders(objs, rdir, repo, only):
         model_at = Vector((1.11, 0, 0.655))
         s.ship_model(model_at)
         s.put('ship_model_arm', at=model_at + Vector((0.105, 0, 0.045)))
-        c = Vector((1.08, -0.70, 0.80))
-        zd = (eye - c).normalized()
-        yd = (Vector((0, 0, 1)) - zd * zd.z).normalized()
-        xd = yd.cross(zd)
-        dm = Matrix((xd, yd, zd)).transposed().to_4x4()
-        dm.translation = c
-        s.put('dial_body', dm)
-        s.put('hand_height', dm @ clock(angle(5)))
-        s.put('hand_sink', dm @ clock(angle(30)))
-        s.put('dial_clamp', at=(1.17, -0.736, 0.705))
-        zd = (eye - SPEED_AT).normalized()
-        yd = (Vector((0, 0, 1)) - zd * zd.z).normalized()
-        dm = Matrix((yd.cross(zd), yd, zd)).transposed().to_4x4()
-        dm.translation = SPEED_AT
-        for name in ('speed_body', 'speed_lamps'):
-            s.put(name, dm)
-        s.put('hand_speed', dm @ clock(speed_angle(12)))
-        s.put('hand_cap', dm @ clock(speed_angle(150)))
-        s.put('speed_foot')
+        before = set(bpy.data.objects)
+        bpy.ops.import_scene.gltf(filepath=str(repo / 'content/ship/starter_trial/mug.glb'))
+        s.temp += [o for o in bpy.data.objects if o not in before]
+        s.put('desk')
+        for k, land in ((-1, False), (1, True)):
+            g = SCREENS[k] @ gauge_at(k)
+            for name, a in ((('hand_height', -40), ('hand_sink', -75)) if land else (('hand_speed', -60), ('hand_cap', 30))):
+                s.put(name, g @ Matrix.Rotation(math.radians(-a), 4, 'Z'))
+        s.put('start_cap', START @ Matrix.Translation(START_CAP))
+        s.put('start_ring', START @ Matrix.Translation(START_CAP))
+        for i in range(3):
+            m = ROCKERS @ Matrix.Translation(rocker_at(i)) @ Matrix.Rotation(math.radians(-9), 4, 'X')
+            s.put(f'rocker_{i + 1}', m)
+            s.put(f'rocker_lamp_{i + 1}', m)
         s.sun(2.5, (25, -40, -20))
         s.point(34, (0.3, 0.2, 2.3), (1.0, 0.95, 0.85), 0.3)
         s.point(8, (0.1, -0.5, 1.5), (1.0, 0.95, 0.85), 0.3)

@@ -119,10 +119,14 @@ def build_objects(mats):
         if closed and signed_volume(verts, faces) < 0:
             faces = [tuple(reversed(f)) for f in faces]
             flipped += 1
+        # The gear moves (`gear.rs`): the pads as one, the struts shorten, fore and aft from another height.
+        gear = p['name'].startswith('foot_') and not p['name'].endswith('_sleeve')
         key = 'glass' if p['mat'] == 'glass' else p['group']
+        if gear:
+            key = f"strut_{p['name'].split('_')[1]}" if p['name'].endswith('_strut') else 'pads'
         groups.setdefault(key, []).append((p, verts, faces))
     objs = {}
-    names = {'main': 'starter_hull', 'roof': 'starter_hull_roof', 'glass': 'starter_hull_glass'}
+    names = {'main': 'starter_hull', 'roof': 'starter_hull_roof', 'glass': 'starter_hull_glass', 'pads': 'gear_pads', 'strut_fwd': 'gear_strut_fwd', 'strut_aft': 'gear_strut_aft'}
     for key, items in groups.items():
         slots = []
         bm = bmesh.new()

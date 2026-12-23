@@ -23,6 +23,8 @@ pub enum Ink {
     GoodDim,
     WarnDim,
     BadDim,
+    /// A machine's own colour beside the theme's (sRGB).
+    Rgb([u8; 3]),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -107,6 +109,7 @@ impl Theme {
             Ink::GoodDim => c.good_dim,
             Ink::WarnDim => c.warn_dim,
             Ink::BadDim => c.bad_dim,
+            Ink::Rgb(c) => Rgb(c.map(|v| f32::from(v) / 255.0)),
         }
     }
 }

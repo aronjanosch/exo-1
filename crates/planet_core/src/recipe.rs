@@ -251,6 +251,18 @@ pub struct PieceData {
     /// Piece 1: takes the place of `relief`, to the same rules.
     #[serde(default)]
     pub relief: Option<Relief>,
+    /// Look corrections that go with piece 1's taller ground.
+    #[serde(default)]
+    pub relief_look: Option<ReliefLook>,
+}
+
+#[derive(Deserialize, Clone, Copy, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct ReliefLook {
+    pub strata_strength: f32,
+    pub strata_irregular: f32,
+    /// Cloud shell height as a share of the atmosphere.
+    pub cloud_altitude: f32,
 }
 
 /// A value drawn per placement from [min, max] (or a fixed number).
@@ -439,6 +451,16 @@ pub struct TerrainLook {
     /// Brightness variation of the grain near the camera (0..1), and where it has faded (m).
     pub detail_strength: f32,
     pub detail_far_m: f32,
+    /// How strongly the bands show on steep rock (0..1).
+    #[serde(default = "default_strata_strength")]
+    pub strata_strength: f32,
+    /// 0 = even bands; 1 = bands of uneven thickness that break up along a slope.
+    #[serde(default)]
+    pub strata_irregular: f32,
+}
+
+fn default_strata_strength() -> f32 {
+    0.6
 }
 
 /// Sky and haze of a planet, for Bevy's `Atmosphere`: scattering per kilometre (our
@@ -903,6 +925,13 @@ impl Recipe {
         r.pieces = pieces;
         if pieces.relief {
             r.relief = Some(r.piece_data.relief.clone().ok_or("pieces.relief: this recipe has no data for the piece")?);
+            if let Some(l) = r.piece_data.relief_look {
+                r.material.strata_strength = l.strata_strength;
+                r.material.strata_irregular = l.strata_irregular;
+                if let Some(c) = &mut r.sky.clouds {
+                    c.altitude = l.cloud_altitude;
+                }
+            }
         }
         r.seed = seed;
         r.radius = radius;

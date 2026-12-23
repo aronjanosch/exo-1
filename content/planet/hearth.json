@@ -33,7 +33,8 @@
       "ridge_warp": { "seed_offset": 21, "wavelength_radii": 0.02, "amplitude": 400.0 },
       "radius_m": 100000.0, "scale_exponent": 0.5,
       "lake_scale_exponent": 0.8
-    }
+    },
+    "relief_look": { "strata_strength": 0.35, "strata_irregular": 1.0, "cloud_altitude": 0.2 }
   },
   "shape": {
     "offset": { "field": "elevation", "points": [[-1.0, -45.0], [-0.35, -12.0], [0.0, 2.0], [0.4, 12.0], [1.0, 45.0]] },

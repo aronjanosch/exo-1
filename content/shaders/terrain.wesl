@@ -33,7 +33,7 @@ struct TerrainLook {
     cap: vec4<f32>,
     // x cap fade (m), y strata jitter (m), z detail strength, w detail far (m)
     misc: vec4<f32>,
-    // x number of strata colours
+    // x number of strata colours, y how uneven the bands are (0..1), z their strength
     counts: vec4<f32>,
     // rgb ground tint deep under water, w depth (m) where it is full
     water: vec4<f32>,
@@ -113,15 +113,24 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     let strata_steep = smoothstep(30.0, 45.0, slope + wobble);
     let wander = (value_noise(rel * 0.003) - 0.5) * 8.0 * look.shape.w;
     let band = (h + wander + (value_noise(rel * 0.015) - 0.5) * 2.0 * look.misc.y) / max(look.shape.w, 0.1);
-    let k = i32(floor(band));
-    let f = fract(band);
+    // Uneven bands: the height coordinate is stretched by noise on itself (thick and thin
+    // bands), bent over a few tens of metres, and the bands fade out in patches.
+    var banded = band;
+    var broken = 1.0;
+    if look.counts.y > 0.0 {
+        let bent = band + (value_noise(rel * 0.012) - 0.5) * 2.0 * look.counts.y;
+        banded = bent + (value_noise(vec3(bent * 0.47, 3.1, 7.7)) - 0.5) * 1.8 * look.counts.y;
+        broken = mix(1.0, smoothstep(0.35, 0.65, value_noise(rel * 0.02 + 19.0)), look.counts.y);
+    }
+    let k = i32(floor(banded));
+    let f = fract(banded);
     let edge = smoothstep(0.0, 0.08, f) * (1.0 - smoothstep(0.92, 1.0, f));
     // Far away a band is thinner than a pixel and the bands alias into contour rings (#236): they
     // fade to their mean colour as a pixel spans more of a band.
     let mean = (look.strata0.rgb + look.strata1.rgb + look.strata2.rgb + look.strata3.rgb) * 0.25;
     let resolved = 1.0 - smoothstep(0.25, 0.75, fwidth(band));
     let layer = mix(mean, mix(strata_color(k - 1), strata_color(k), edge), resolved);
-    let rock_col = mix(rock, layer * (rock / max(max(rock.r, max(rock.g, rock.b)), 0.05) * 0.35 + 0.65), strata_share * strata_steep * 0.6);
+    let rock_col = mix(rock, layer * (rock / max(max(rock.r, max(rock.g, rock.b)), 0.05) * 0.35 + 0.65), strata_share * strata_steep * broken * look.counts.z);
 
     var col = mix(ground, rock_col, rock_t);
 

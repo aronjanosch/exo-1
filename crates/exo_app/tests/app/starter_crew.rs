@@ -587,6 +587,10 @@ fn the_guests_stop_cuts_the_hosts_thrust_and_a_late_joiner_hears_it() {
         let (h, g) = (machines(&c.host).reactor, machines(&c.guest).reactor);
         machines(&c.guest).mains == Mains::Off && g.switches == [true, true, false] && g.lever == h.lever && g.stops == 1 && (g.thrust - h.thrust).abs() < 0.01
     });
+    c.until(10.0, "and what the reactor's screens show", |c| {
+        let (h, g) = (machines(&c.host).readings, machines(&c.guest).readings);
+        g.output_kw == 0.0 && g.graph_output[..20].iter().any(|kw| *kw > 0) && (g.battery - h.battery).abs() < 0.05
+    });
 
     // Joining was silent; the rest of the restart is heard on both machines.
     let restart = |app: &App| ["start lamp", "reactor catches"].map(|what| app.world().resource::<exo_app::starter_ship::sound::CueLog>().count(what));
@@ -650,4 +654,42 @@ fn the_table_jams_for_both_and_either_thump_frees_it() {
     }
     join(&mut c.guest, c.port);
     c.until(30.0, "a late guest hears the corner", |c| both(c, 4));
+}
+
+/// The screen hangs in a ship that flies away under its pointer; its tab is each player's own.
+#[test]
+fn a_guest_uses_the_reactor_screen_in_the_flying_ship() {
+    use exo_app::controls::Controls;
+    use exo_app::displays::{aim_at, world_point_of, ActiveDisplay, DisplayPanel};
+    use exo_app::starter_ship::reactor_screens::{ScreenTab, MAIN};
+    use display_core::reactor_main::{Tab, TAB_HISTORY};
+    let (h, port) = host(25900);
+    let mut c = crew(h, port);
+    with_state(&mut c);
+    let spot = anchor(&c.guest, "reactor_service") + DVec3::Y * 0.02;
+    stand(&mut c.guest, spot, true);
+    fly_host(&mut c.host, 200.0, DVec3::new(40.0, 0.0, 0.0));
+    run_for(&mut c, 60);
+    let screen = |app: &mut App| {
+        let w = app.world_mut();
+        w.query::<&DisplayPanel>().iter(w).find(|d| d.id == MAIN).unwrap().clone()
+    };
+    let using = |app: &App| app.world().resource::<ActiveDisplay>().using().is_some();
+    let at = anchor(&c.guest, "screen_main");
+    super::starter_box::look(&mut c.guest, at);
+    run_for(&mut c, 5);
+    c.guest.world_mut().resource_mut::<Controls>().taps.push(KeyCode::KeyF);
+    c.until(5.0, "F takes the screen", |c| using(&c.guest));
+    let d = screen(&mut c.guest);
+    let key = world_point_of(c.guest.world(), &d, TAB_HISTORY, None).expect("the HISTORY key");
+    aim_at(c.guest.world_mut(), key);
+    // Nobody flies it, so it has braked by now.
+    fly_host(&mut c.host, 0.0, DVec3::new(40.0, 0.0, 0.0));
+    c.until(5.0, "the ship has moved on", |c| screen(&mut c.guest).centre.distance(d.centre) > 1.0);
+    c.guest.world_mut().resource_mut::<Controls>().click = true;
+    c.until(5.0, "HISTORY is open", |c| c.guest.world().resource::<ScreenTab>().0 == Tab::History);
+    assert_eq!(c.host.world().resource::<ScreenTab>().0, Tab::Control, "the host keeps its own tab");
+    assert!(using(&c.guest));
+    c.guest.world_mut().resource_mut::<Controls>().taps.push(KeyCode::KeyF);
+    c.until(5.0, "F leaves it", |c| !using(&c.guest));
 }

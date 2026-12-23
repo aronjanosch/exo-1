@@ -1,5 +1,5 @@
 use super::*;
-use crate::origin::{RenderOrigin, WorldPos, WorldPose};
+use crate::origin::{BodyInterp, RenderOrigin, WorldPos, WorldPose};
 use crate::view::MainCamera;
 use bevy::asset::RenderAssetUsages;
 use bevy::camera::{ClearColorConfig, RenderTarget};
@@ -9,7 +9,7 @@ use bevy::window::PrimaryWindow;
 use display_core::raster::Prim;
 use display_core::{level, list_row_at, Glyph, Level, ListRow, Rect, Rgb, Shape, TextFace, Theme, Tone, Widget};
 
-pub fn update_view(mut view: ResMut<DisplayView>, windows: Query<&Window, With<PrimaryWindow>>, controls: Res<Controls>, cam: Query<(&WorldPose, &Projection), With<MainCamera>>) {
+pub fn update_view(mut view: ResMut<DisplayView>, windows: Query<&Window, With<PrimaryWindow>>, controls: Res<Controls>, cam: Query<(&WorldPose, &Projection), With<MainCamera>>, (active, aboard, ships, fixed): (Res<ActiveDisplay>, Query<&Aboard>, Query<&BodyInterp>, Res<Time<Fixed>>)) {
     if let Ok(w) = windows.single()
         && w.size() != view.window
         && w.size().min_element() > 0.0
@@ -25,6 +25,11 @@ pub fn update_view(mut view: ResMut<DisplayView>, windows: Query<&Window, With<P
     };
     if view.ray != ray {
         view.ray = ray;
+    }
+    let drawn = active.using().and_then(|e| aboard.get(e).ok()).and_then(|a| ships.get(a.ship).ok()).map(|i| i.at(fixed.overstep_fraction_f64()));
+    let cabin_ray = ray.zip(drawn).map(|((o, dir), (pos, rot))| (rot.inverse() * (o - pos), rot.inverse() * dir));
+    if view.cabin_ray != cabin_ray {
+        view.cabin_ray = cabin_ray;
     }
 }
 
@@ -70,7 +75,7 @@ pub struct ScreenLook {
 
 pub fn add_quads(
     mut commands: Commands,
-    new: Query<(Entity, &DisplayPanel, Option<&FramedBy>, Has<Bare>), Added<DisplayPanel>>,
+    new: Query<(Entity, &DisplayPanel, Option<&FramedBy>, Has<Bare>, Option<&Aboard>), Added<DisplayPanel>>,
     assets: Res<AssetServer>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
@@ -92,9 +97,14 @@ pub fn add_quads(
             l
         }
     };
-    for (e, d, framed, bare) in &new {
+    for (e, d, framed, bare, aboard) in &new {
         let (w, h) = (d.size_m.x as f32, d.size_m.y as f32);
-        commands.entity(e).insert((Mesh3d(meshes.add(Rectangle::new(w, h))), MeshMaterial3d(look.idle.clone()), Transform::from_rotation(d.rot.as_quat()), WorldPos(d.centre))).with_children(|c| match framed {
+        // A screen aboard is a child of its ship and moves with the drawn hull.
+        match aboard {
+            Some(a) => commands.entity(e).insert(Transform::from_translation(a.at.as_vec3()).with_rotation(a.rot.as_quat())),
+            None => commands.entity(e).insert((Transform::from_rotation(d.rot.as_quat()), WorldPos(d.centre))),
+        };
+        commands.entity(e).insert((Mesh3d(meshes.add(Rectangle::new(w, h))), MeshMaterial3d(look.idle.clone()))).with_children(|c| match framed {
             Some(f) => {
                 c.spawn((WorldAssetRoot(assets.load(GltfAssetLabel::Scene(0).from_asset(f.0))), Transform::from_xyz(0.0, 0.0, -FRAMED_SCREEN_OFFSET as f32)));
             }

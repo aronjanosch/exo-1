@@ -22,6 +22,7 @@ mod junction_box_view;
 pub mod landing_aid;
 pub mod machines;
 mod machines_view;
+pub mod reactor_screens;
 pub mod helm_power;
 pub mod mechanisms;
 pub mod model_smoke;
@@ -93,6 +94,7 @@ impl Plugin for StarterShipPlugin {
         app.add_plugins(support::plugin);
         dressing::plugin(app);
         machines::plugin(app, self.cold_start);
+        reactor_screens::plugin(app);
         box_blows::plugin(app);
         junction_box::plugin(app);
         hold_spray::plugin(app);

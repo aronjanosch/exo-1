@@ -449,7 +449,7 @@ def check_aims(boxes, man):
     solid = boxes + boxes_from_manifest({'boxes': interior_layout.manifest()['boxes']})
     aims = {name: (use, own) for name, (_, _, use, own) in L.AIMS.items()}
     aims['extinguisher_hook'] = ('extinguisher_use', ())
-    aims.update({f'canister_{i + 1}': ('canister_use', ()) for i in range(len(L.SLOT_DEG))})
+    aims.update({f'canister_{i + 1}': ('canister_use', ()) for i in range(len(L.SLOTS))})
     for name, (use, own) in aims.items():
         at, spot = man['anchors'][name]['at'], man['anchors'][use]['at']
         others = [b for b in solid if b[0]['name'] not in own]

@@ -19,7 +19,7 @@ from mathutils.bvhtree import BVHTree
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import palette  # noqa: E402
-import reactor as K  # noqa: E402  (mesh helpers)
+import mesh_kit as K  # noqa: E402  (mesh helpers)
 import interior  # noqa: E402  (sign lettering)
 
 R = K.R

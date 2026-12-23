@@ -59,15 +59,15 @@ CONSOLE_HW = 1.0
 # Machine spots are floor points; their models face the given direction (glTF +Z).
 REACTOR_AT = (0.0, LOWER, 0.2)
 REACTOR_H = 5.05                # top at y 6.25, 2.15 m above the main deck, 0.65 m under its ceiling
-REACTOR_R = 1.2                 # footprint radius, canister bay included
 OPEN_X = 1.35                   # opening half width
 OPEN_Z = (-1.15, 1.55)          # opening along z, centred on the reactor axis
 OPEN_CHAMFER = 0.5              # its corners, cut for an octagonal look
 AFT_BEVEL, AFT_LIP = 0.6, 0.04  # the aft edge's bevelled underside: length, and thickness left at the edge
 RAIL_OUT = 0.03                 # the railing stands this far outside the slab edge
 RAIL_H = 1.05
-START_STAND_AT = (-1.9, LOWER, 1.55)
-SCRAM_AT = (1.45, LOWER, 2.2)   # leaves a 1.1 m way between it and the reactor to the pump
+# The reactor's two screens, in its model frame (glTF): centre, lean back in degrees, size (m).
+SCREEN_MAIN = ((0.0, 1.3937, 1.4456), 10.437)
+SCREEN_SUPPLY = ((0.0, 1.9005, 1.3609), 30.0)
 PUMP_AT = (2.6, LOWER, -0.9)
 JB_AT = (-2.6, LOWER, BULK + 0.1)       # on the bulkhead's cargo face
 EXT_AT = (0.89, LOWER, 4.35)            # beside the service door, on the face of the under-stair block
@@ -78,12 +78,11 @@ EXT_HOOK = (EXT_AT[0], LOWER + 0.925 + 0.26, EXT_AT[2])
 # centre. The fire must not cut off its remedy: the hold fire (fire_core::hold) burns the deck x
 # -3.6..-0.6, z 4.1..8.1 round JB-1 and hurts 0.4 m beyond it; board and standing spot are outside.
 WRENCH_AT = (STAIR_X[0] - 0.06, LOWER + 1.35, 5.45)
-GLAND_DEG = -79.6               # the reactor's power flange, port shoulder: seen from the service door
-GLAND_R, GLAND_Y = 1.17, 0.95   # the flange's outer face, where the cable starts
-# Canister slots on the reactor's starboard-aft flank: angle from +z toward +x, seat radius and
-# height over the lower floor; the slot points out and 45 degrees up, so a seated canister sticks out.
-SLOT_DEG = (50.0, 70.0)
-SLOT_R, SLOT_Y, SLOT_TILT = 0.82, 0.94, 45.0
+GLAND = (-1.10, 0.61, -0.51)    # where the power cable leaves the reactor's drum, port, clear of the start stand
+# The coolant hoses end in the back of the cartridge bay (x, z).
+HOSE_AT = (1.48, -0.35)
+# Cartridge slots on the starboard flank, pointing out: (x of a seated cartridge's end, height, z).
+SLOTS = ((1.88, 1.12, 0.25), (1.88, 1.12, -0.25))
 
 
 def octagon(off=0.0):
@@ -232,8 +231,8 @@ def main_floor():
         obox(f'main_floor_corner_{tag}', centre, (c * math.sqrt(2) + 0.7, SLAB, depth), quat_axis('y', 45.0 if sx * sz > 0 else -45.0), 'floor', 'floor', draw=False)
     fwd = [(-NOSE_HW, BOW), (NOSE_HW, BOW), (W, CHAMFER_Z + 0.1), (W, z0), (-W, z0), (-W, CHAMFER_Z + 0.1)]
     prism('main_floor_drawn', fwd, 'y', y0, MAIN, 'floor')
-    # Aft of the opening the underside is bevelled away: from the service door the heart's lobes
-    # would otherwise be behind the slab.
+    # Aft of the opening the underside is bevelled away: from the service door the core's upper
+    # half would otherwise be behind the slab.
     hx, z2 = x - c, z1 + AFT_BEVEL
     prism('main_floor_drawn_aft', [(-W, z2), (W, z2), (W, MAIN_AFT), (-W, MAIN_AFT)], 'y', y0, MAIN, 'floor')
     for x0, x1, tag in ((-W, -hx, 'port'), (hx, W, 'stbd')):
@@ -272,19 +271,23 @@ def machine_colliders():
         box(name, lo, hi, 'dark', 'furniture', draw=False, group='machine')
 
     x, y, z = REACTOR_AT
-    # Fat base, slim column, wide crown, each two crossed arms and a square (an octagon near enough).
-    # The canister slots stick out over the base and must stay in view.
-    for part, lo, hi, arm, half, core in (('base', 0.0, 1.08, 1.18, 0.55, 0.9), ('column', 1.08, 4.1, 0.86, 0.36, 0.63),
-                                          ('crown', 4.1, REACTOR_H, 1.1, 0.5, 0.82)):
-        solid(f'reactor_{part}_x', (x - arm, y + lo, z - half), (x + arm, y + hi, z + half))
-        solid(f'reactor_{part}_z', (x - half, y + lo, z - arm), (x + half, y + hi, z + arm))
-        solid(f'reactor_{part}_block', (x - core, y + lo, z - core), (x + core, y + hi - 0.005, z + core))
-    x, y, z = START_STAND_AT
-    solid('start_stand', (x - 0.45, y, z - 0.28), (x + 0.45, y + 0.92, z + 0.26))
-    solid('start_stand_desk', (x - 0.45, y + 0.92, z - 0.28), (x + 0.45, y + 1.1, z - 0.05))
-    solid('start_stand_column', (x - 0.47, y + 1.15, z - 0.26), (x - 0.21, y + 2.12, z))
-    x, y, z = SCRAM_AT
-    solid('scram_pedestal', (x - 0.24, y, z - 0.22), (x + 0.24, y + 1.0, z + 0.22))
+
+    def part(name, lo, hi):         # in the reactor's model frame
+        solid(f'reactor_{name}', (x + lo[0], y + lo[1], z + lo[2]), (x + hi[0], y + hi[1], z + hi[2]))
+
+    # Drum and crown: two crossed arms and a square, an octagon near enough. Between them the pylons.
+    for name, lo, hi, arm, half, core in (('base', 0.0, 1.0, 1.40, 0.58, 1.0), ('crown', 4.40, REACTOR_H, 1.32, 0.55, 0.94)):
+        part(f'{name}_x', (-arm, lo, -half), (arm, hi, half))
+        part(f'{name}_z', (-half, lo, -arm), (half, hi, arm))
+        part(f'{name}_block', (-core, lo, -core), (core, hi - 0.005, core))
+    part('column', (-0.98, 1.0, -0.98), (0.98, 4.40, 0.98))
+    # The console: cabinet, the slope under the hands, the wall with the screens. STOP stays free.
+    part('console', (-0.80, 0.0, 1.0), (0.80, 0.90, 1.92))
+    part('console_wall', (-0.80, 0.90, 0.98), (0.80, 1.93, 1.40))
+    part('start_stand', (-1.75, 0.0, -0.31), (-1.19, 0.98, 0.31))
+    part('start_stand_back', (-1.33, 0.98, -0.13), (-0.98, 1.66, 0.13))
+    part('bay', (1.0, 0.0, -0.57), (1.67, 1.48, 0.57))
+    part('coolant', (-0.61, 0.0, -1.96), (0.61, 0.70, -1.30))
     x, y, z = PUMP_AT
     solid('coolant_pump', (x - 0.42, y, z - 0.3), (x + 0.42, y + 1.2, z + 0.3))
     x, y, z = JB_AT
@@ -762,7 +765,7 @@ def anchors():
         "stair_foot": {"at": [round(sx, 3), LOWER, STAIR_FOOT + 0.8], "forward": [0.0, 0.0, -1.0]},
         "stair_top": {"at": [round(sx, 3), MAIN, MAIN_AFT - 0.8], "forward": [0.0, 0.0, -1.0]},
         "mess": {"at": [-5.0, MAIN, -5.5], "forward": [-1.0, 0.0, 0.0]},
-        "reactor_service": {"at": [0.0, LOWER, 2.5], "forward": [0.0, 0.0, -1.0]},
+        "reactor_service": {"at": [0.0, LOWER, 2.78], "forward": [0.0, 0.0, -1.0]},
         **machine_anchors(),
         "cargo_bay": {"at": [0.0, LOWER, 9.0], "forward": [0.0, 0.0, -1.0]},
         # Extra anchors for the dressing and mechanism lanes (closed placeholder doors, portal, handholds).
@@ -775,15 +778,14 @@ def anchors():
     }
 
 
-SLOT_MOUTH = 0.30                 # from a slot's seat along its axis to the mouth one aims at
 # What one aims at on each control: (model anchor, grip in the model's glTF frame, standing spot, the
 # control's own colliders, which may cover it). controls.py checks the grips against its meshes.
 AIMS = {
-    'start_lever_grip': ('start_stand', (0.33, 1.424, -0.032), 'start_stand_use', ()),
-    'toggle_boot_1': ('start_stand', (-0.11, 1.047, 0.242), 'start_stand_use', ()),
-    'toggle_boot_2': ('start_stand', (0.02, 1.047, 0.242), 'start_stand_use', ()),
-    'toggle_boot_3': ('start_stand', (0.15, 1.047, 0.242), 'start_stand_use', ()),
-    'scram_button': ('scram', (0.0, 1.17, 0.0), 'scram_use', ()),
+    'start_lever_grip': ('reactor', (-1.402, 1.373, 0.0), 'start_stand_use', ()),
+    'toggle_boot_1': ('reactor', (-1.71, 1.079, -0.15), 'start_stand_use', ()),
+    'toggle_boot_2': ('reactor', (-1.71, 1.079, 0.0), 'start_stand_use', ()),
+    'toggle_boot_3': ('reactor', (-1.71, 1.079, 0.15), 'start_stand_use', ()),
+    'scram_button': ('reactor', (0.405, 1.025, 1.726), 'scram_use', ()),
     'pump_lever_grip': ('coolant_pump', (0.27, 1.044, 0.381), 'coolant_pump_use', ()),
     'junction_box_1_toggle_1': ('junction_box_1', (-0.24, 0.538, 0.323), 'junction_box_1_use', ()),
     'junction_box_1_toggle_2': ('junction_box_1', (0.24, 0.538, 0.323), 'junction_box_1_use', ()),
@@ -792,34 +794,33 @@ AIMS = {
 }
 
 # Anchors on a machine (its origin, or a point to aim at), not places to stand.
-MACHINE_ANCHORS = ('reactor', 'start_stand', 'scram', 'coolant_pump', 'junction_box_1', 'extinguisher', 'extinguisher_hook', 'canister_1', 'canister_2', *AIMS)
+MACHINE_ANCHORS = ('reactor', 'screen_main', 'screen_supply', 'coolant_pump', 'junction_box_1', 'extinguisher', 'extinguisher_hook', 'canister_1', 'canister_2', *AIMS)
 
 
 def machine_anchors():
     def a(at, forward=(0.0, 0.0, 1.0)):
         return {"at": [round(v, 4) for v in at], "forward": [round(v, 4) for v in forward]}
 
-    canister = polar(1.7, sum(SLOT_DEG) / 2)
     out = {
         "reactor": a(REACTOR_AT),
-        "start_stand": a(START_STAND_AT),
-        "start_stand_use": a((START_STAND_AT[0], LOWER, 2.35), (0.0, 0.0, -1.0)),
-        "scram": a(SCRAM_AT),
-        "scram_use": a((SCRAM_AT[0], LOWER, 2.9), (0.0, 0.0, -1.0)),
+        "start_stand_use": a((-2.40, LOWER, REACTOR_AT[2]), (1.0, 0.0, 0.0)),
+        "scram_use": a((0.405, LOWER, 2.70), (0.0, 0.0, -1.0)),
         "coolant_pump": a(PUMP_AT),
-        "coolant_pump_use": a((PUMP_AT[0], LOWER, -0.1), (0.0, 0.0, -1.0)),
+        "coolant_pump_use": a((PUMP_AT[0], LOWER, 0.05), (0.0, 0.0, -1.0)),
         "junction_box_1": a(JB_AT),
         "junction_box_1_use": a((JB_AT[0], LOWER, 5.2), (0.0, 0.0, -1.0)),
         "extinguisher": a(EXT_AT, (-1.0, 0.0, 0.0)),
         "extinguisher_use": a((0.1, LOWER, EXT_AT[2] + 0.4), (1.0, 0.0, 0.0)),
         "extinguisher_hook": a(EXT_HOOK, (-1.0, 0.0, 0.0)),
         "wrench_hook_use": a((0.45, LOWER, WRENCH_AT[2]), (1.0, 0.0, 0.0)),
-        "canister_use": a(canister, (-math.sin(math.radians(60.0)), 0.0, -math.cos(math.radians(60.0)))),
+        "canister_use": a((2.30, LOWER, 0.44), (-1.0, 0.0, 0.0)),
     }
-    for i, deg in enumerate(SLOT_DEG, start=1):
-        reach = SLOT_MOUTH * math.sin(math.radians(SLOT_TILT))
-        rise = SLOT_MOUTH * math.cos(math.radians(SLOT_TILT))
-        out[f"canister_{i}"] = a(polar(SLOT_R + reach, deg, SLOT_Y + rise), (math.sin(math.radians(deg)), 0.0, math.cos(math.radians(deg))))
+    for i, (x, y, z) in enumerate(SLOTS, start=1):
+        out[f"canister_{i}"] = a((REACTOR_AT[0] + x, LOWER + y, REACTOR_AT[2] + z), (1.0, 0.0, 0.0))
+    # The screens lean back: `forward` is their normal.
+    for name, (at, lean) in (("screen_main", SCREEN_MAIN), ("screen_supply", SCREEN_SUPPLY)):
+        t = math.radians(lean)
+        out[name] = a([REACTOR_AT[i] + at[i] for i in range(3)], (0.0, math.sin(t), math.cos(t)))
     # The aim points: `forward` is level, toward whoever stands on the matching spot.
     for name, (model, grip, use, _) in AIMS.items():
         base = out[model]["at"] if model else (0.0, 0.0, 0.0)

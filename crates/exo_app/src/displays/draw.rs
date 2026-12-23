@@ -6,6 +6,7 @@ use bevy::camera::{ClearColorConfig, RenderTarget};
 use bevy::ecs::hierarchy::ChildSpawnerCommands;
 use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat, TextureUsages};
 use bevy::window::PrimaryWindow;
+use display_core::raster::Prim;
 use display_core::{level, list_row_at, Glyph, Level, ListRow, Rect, Rgb, Shape, TextFace, Theme, Tone, Widget};
 
 pub fn update_view(mut view: ResMut<DisplayView>, windows: Query<&Window, With<PrimaryWindow>>, controls: Res<Controls>, cam: Query<(&WorldPose, &Projection), With<MainCamera>>) {
@@ -69,7 +70,8 @@ pub struct ScreenLook {
 
 pub fn add_quads(
     mut commands: Commands,
-    new: Query<(Entity, &DisplayPanel), Added<DisplayPanel>>,
+    new: Query<(Entity, &DisplayPanel, Option<&FramedBy>, Has<Bare>), Added<DisplayPanel>>,
+    assets: Res<AssetServer>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
     look: Option<Res<ScreenLook>>,
@@ -90,22 +92,124 @@ pub fn add_quads(
             l
         }
     };
-    for (e, d) in &new {
+    for (e, d, framed, bare) in &new {
         let (w, h) = (d.size_m.x as f32, d.size_m.y as f32);
-        commands.entity(e).insert((Mesh3d(meshes.add(Rectangle::new(w, h))), MeshMaterial3d(look.idle.clone()), Transform::from_rotation(d.rot.as_quat()), WorldPos(d.centre))).with_children(|c| {
-            c.spawn((Mesh3d(meshes.add(Cuboid::new(w + 0.06, h + 0.06, 0.04))), MeshMaterial3d(look.bezel.clone()), Transform::from_xyz(0.0, 0.0, -0.025)));
+        commands.entity(e).insert((Mesh3d(meshes.add(Rectangle::new(w, h))), MeshMaterial3d(look.idle.clone()), Transform::from_rotation(d.rot.as_quat()), WorldPos(d.centre))).with_children(|c| match framed {
+            Some(f) => {
+                c.spawn((WorldAssetRoot(assets.load(GltfAssetLabel::Scene(0).from_asset(f.0))), Transform::from_xyz(0.0, 0.0, -FRAMED_SCREEN_OFFSET as f32)));
+            }
+            None if bare => {}
+            None => {
+                c.spawn((Mesh3d(meshes.add(Cuboid::new(w + 0.06, h + 0.06, 0.04))), MeshMaterial3d(look.bezel.clone()), Transform::from_xyz(0.0, 0.0, -0.025)));
+            }
         });
     }
 }
 
-/// What a drawing shows; a new one redraws. The pointer position counts only over a list (its
-/// row hover), so moving over a button does not redraw; the cursor mark moves on its own.
+/// What a drawing shows apart from its vector pictures; a new one builds the drawing again, new
+/// pictures alone are repainted in place. The pointer position counts only over a list (its row
+/// hover), so moving over a button does not redraw; the cursor mark moves on its own.
 type DrawKey = (Panel, Option<String>, Option<String>, Option<(i64, i64)>, f32);
 
 fn draw_key(panel: &Panel, ptr: Option<&Pointer>, scale: f32) -> DrawKey {
     let over_list = |p: &&Pointer| p.hover.as_ref().is_some_and(|h| panel.find(h).is_some_and(|w| matches!(w.widget, Widget::List { .. })));
     let list_at = ptr.filter(over_list).and_then(|p| p.at).map(|a| (a.x as i64, (a.y / 4.0) as i64));
-    (panel.clone(), ptr.and_then(|p| p.hover.clone()), ptr.and_then(|p| p.pressed.clone()), list_at, scale)
+    (panel.sketch(), ptr.and_then(|p| p.hover.clone()), ptr.and_then(|p| p.pressed.clone()), list_at, scale)
+}
+
+/// A vector picture on a drawn screen: its image, repainted in place while the drawing stays
+/// (Bevy then writes the same texture instead of making a new one). None: too small to draw.
+struct Picture {
+    prims: Vec<Prim>,
+    size: (usize, usize),
+    scale: f64,
+    image: Option<Handle<Image>>,
+}
+
+/// The pictures rasterised this frame: screens that show the same one (the airlock's two panels)
+/// rasterise it once.
+#[derive(Default)]
+pub struct Rasters(Vec<Raster>);
+
+struct Raster {
+    size: (usize, usize),
+    scale: f64,
+    prims: Vec<Prim>,
+    data: Vec<u8>,
+}
+
+impl Rasters {
+    fn get(&mut self, size: (usize, usize), scale: f64, prims: &[Prim]) -> Vec<u8> {
+        if let Some(r) = self.0.iter().find(|r| r.size == size && r.scale == scale && r.prims == prims) {
+            return r.data.clone();
+        }
+        let data = display_core::raster::render(size.0, size.1, scale, prims);
+        self.0.push(Raster { size, scale, prims: prims.to_vec(), data: data.clone() });
+        data
+    }
+}
+
+/// What the pen needs to make pictures: the image store, this frame's rasters, the scanline
+/// images, the pictures it made (in drawing order) and whether anything in the drawing moves.
+struct Paint<'a> {
+    images: &'a mut Assets<Image>,
+    rasters: &'a mut Rasters,
+    scanlines: &'a mut Scanlines,
+    made: Vec<Picture>,
+    moving: bool,
+    /// The screen's camera: its moving shapes move only in the frames it renders.
+    camera: Entity,
+}
+
+/// One scanline image per area size, shared by every screen of that size: one node instead of a
+/// rect per line.
+#[derive(Default)]
+pub struct Scanlines(HashMap<(u32, u32, u64, u32), Handle<Image>>);
+
+/// A picture that turns about its centre once in `period` seconds (negative: the other way).
+#[derive(Component)]
+pub struct Spin {
+    period: f64,
+    camera: Entity,
+}
+
+/// A ring that grows and fades (`Shape::Pulse`), in texture pixels.
+#[derive(Component)]
+pub struct Pulse {
+    centre: Vec2,
+    from_r: f32,
+    to_r: f32,
+    width: f32,
+    rgb: [u8; 3],
+    period: f64,
+    phase: f64,
+    camera: Entity,
+}
+
+/// Plays the screens' moving shapes on the clock: a turn of a picture or a ring's size and fade,
+/// no drawing again. Only drawn screens have them (a screen out of range drops its drawing), and
+/// only in the frames their camera renders (a moved node costs a layout).
+pub fn animate(time: Res<Time>, cameras: Query<&Camera>, mut spins: Query<(&Spin, &mut UiTransform)>, mut pulses: Query<(&Pulse, &mut Node, &mut BorderColor)>) {
+    let now = time.elapsed_secs_f64();
+    let shown = |e: Entity| cameras.get(e).is_ok_and(|c| c.is_active);
+    for (s, mut tf) in &mut spins {
+        if !shown(s.camera) {
+            continue;
+        }
+        tf.rotation = Rot2::radians((std::f64::consts::TAU * (now / s.period).rem_euclid(1.0)) as f32);
+    }
+    for (p, mut n, mut border) in &mut pulses {
+        if !shown(p.camera) {
+            continue;
+        }
+        let u = (now / p.period + p.phase).rem_euclid(1.0) as f32;
+        let outer = p.from_r + (p.to_r - p.from_r) * u + p.width * 0.5;
+        n.left = px(p.centre.x - outer);
+        n.top = px(p.centre.y - outer);
+        n.width = px(2.0 * outer);
+        n.height = px(2.0 * outer);
+        *border = BorderColor::all(Color::srgba_u8(p.rgb[0], p.rgb[1], p.rgb[2], ((1.0 - u) * 255.0).round() as u8));
+    }
 }
 
 #[derive(Component)]
@@ -115,6 +219,11 @@ pub struct ScreenTarget {
     cursor: Entity,
     material: Handle<StandardMaterial>,
     drawn: Option<DrawKey>,
+    pictures: Vec<Picture>,
+    /// Something in the drawing moves: the camera renders at the animation rate.
+    moving: bool,
+    /// When the camera renders the moving shapes next (s, `Time` elapsed).
+    next_anim: f64,
     /// Where the cursor mark stands (texture pixels), None when hidden.
     cursor_at: Option<(i32, i32)>,
     last: f64,
@@ -154,8 +263,11 @@ pub fn draw_world(
     time: Res<Time>,
     mut images: ResMut<Assets<Image>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
+    mut cache: Local<(Rasters, Scanlines)>,
 ) {
     let (Some(quads), Some(fonts)) = (quads, fonts) else { return };
+    let (rasters, scanlines) = &mut *cache;
+    rasters.0.clear();
     let w = look.0.world;
     let forward = view_cam.single().ok().map(|p| p.rot * DVec3::NEG_Z);
     let now = time.elapsed_secs_f64();
@@ -178,7 +290,7 @@ pub fn draw_world(
                 let cursor = spawn_cursor(&mut commands, camera, &look.0, ts);
                 let material = materials.add(StandardMaterial { base_color_texture: Some(image), unlit: true, ..default() });
                 mat.0 = material.clone();
-                commands.entity(e).insert(ScreenTarget { camera, root, cursor, material, drawn: None, cursor_at: None, last: f64::NEG_INFINITY, frames_left: 0 });
+                commands.entity(e).insert(ScreenTarget { camera, root, cursor, material, drawn: None, pictures: Vec::new(), moving: false, next_anim: 0.0, cursor_at: None, last: f64::NEG_INFINITY, frames_left: 0 });
             }
             (true, Some(mut t)) => {
                 if mat.0 != t.material {
@@ -191,13 +303,33 @@ pub fn draw_world(
                 let ptr = in_use.then_some(&pointer.0);
                 let ts = w.texture_scale as f32;
                 let key = draw_key(panel, ptr, ts);
-                if t.drawn.as_ref() != Some(&key) && (in_use || now - t.last >= w.redraw_s) {
-                    commands.entity(t.root).despawn_children();
-                    let pen = Pen { theme: &look.0, fonts: &fonts, scale: ts };
-                    commands.entity(t.root).with_children(|c| pen.panel(c, panel, ptr));
-                    t.drawn = Some(key);
+                let pics = panel.pictures();
+                let rebuild = t.drawn.as_ref() != Some(&key) || pics.len() != t.pictures.len();
+                let repaint = !rebuild && pics.iter().zip(&t.pictures).any(|(p, q)| *p != q.prims.as_slice());
+                if (rebuild || repaint) && (in_use || now - t.last >= w.redraw_s) {
+                    if rebuild {
+                        commands.entity(t.root).despawn_children();
+                        let paint = std::cell::RefCell::new(Paint { images: &mut images, rasters: &mut *rasters, scanlines: &mut *scanlines, made: Vec::new(), moving: false, camera: t.camera });
+                        let pen = Pen { theme: &look.0, fonts: &fonts, scale: ts, paint: Some(&paint) };
+                        commands.entity(t.root).with_children(|c| pen.panel(c, panel, ptr));
+                        t.pictures = std::mem::take(&mut paint.borrow_mut().made);
+                        t.moving = paint.borrow().moving;
+                        t.drawn = Some(key);
+                        // The new nodes need a frame for layout.
+                        t.frames_left = 3;
+                    } else {
+                        for (p, q) in pics.iter().zip(&mut t.pictures) {
+                            if *p == q.prims.as_slice() {
+                                continue;
+                            }
+                            q.prims = p.to_vec();
+                            if let Some(mut img) = q.image.as_ref().and_then(|h| images.get_mut(h)) {
+                                img.data = Some(rasters.get(q.size, q.scale, p));
+                            }
+                        }
+                        t.frames_left = t.frames_left.max(2);
+                    }
                     t.last = now;
-                    t.frames_left = 3;
                 }
                 let at = ptr.and_then(|p| p.at).map(|a| ((a.x as f32 * ts).round() as i32, (a.y as f32 * ts).round() as i32));
                 if t.cursor_at != at {
@@ -214,6 +346,12 @@ pub fn draw_world(
                     }
                     t.frames_left = t.frames_left.max(3);
                 }
+                if t.moving && now >= t.next_anim {
+                    let fps = if in_use || to.length() < w.anim_near_m { w.anim_fps } else { w.anim_far_fps };
+                    // On the beat, not from now: frame times do not stretch the rate.
+                    t.next_anim = (t.next_anim + 1.0 / fps).max(now);
+                    t.frames_left = t.frames_left.max(1);
+                }
                 let on = t.frames_left > 0;
                 t.frames_left = t.frames_left.saturating_sub(1);
                 if let Ok(mut cam) = cameras.get_mut(t.camera)
@@ -228,7 +366,12 @@ pub fn draw_world(
                 {
                     cam.is_active = false;
                 }
-                t.drawn = None;
+                // Dropped, not kept: it is drawn again on return anyway, and its moving shapes stop.
+                if t.drawn.take().is_some() {
+                    commands.entity(t.root).despawn_children();
+                    t.pictures.clear();
+                    t.moving = false;
+                }
                 t.cursor_at = None;
                 if let Ok(mut n) = cursors.get_mut(t.cursor) {
                     n.display = Display::None;
@@ -248,6 +391,8 @@ struct Pen<'a> {
     theme: &'a Theme,
     fonts: &'a DisplayFonts,
     scale: f32,
+    /// Where vector pictures put their images (shapes of that kind need it).
+    paint: Option<&'a std::cell::RefCell<Paint<'a>>>,
 }
 
 #[derive(Clone, Copy)]
@@ -355,7 +500,7 @@ impl Pen<'_> {
         }
         let mut clip = self.node(x, y, w, h);
         clip.overflow = Overflow::clip();
-        let sub = Pen { theme: self.theme, fonts: self.fonts, scale: self.scale };
+        let sub = Pen { theme: self.theme, fonts: self.fonts, scale: self.scale, paint: None };
         c.spawn(clip).with_children(|c| {
             let mut t = -h;
             while t < w {
@@ -367,12 +512,20 @@ impl Pen<'_> {
 
     #[allow(clippy::too_many_arguments)]
     fn text(&self, c: &mut ChildSpawnerCommands, x: f64, y: f64, w: f64, h: f64, s: &str, size: f64, face: Face, colour: Color, caps: bool, centred: bool) {
+        let spacing = if caps { self.theme.strokes.caps_tracking as f32 * size as f32 * self.scale } else { 0.0 };
+        let s = if caps { s.to_uppercase() } else { s.to_string() };
+        self.text_spaced(c, x, y, w, h, &s, size, face, colour, spacing, if centred { JustifyContent::Center } else { JustifyContent::Start });
+    }
+
+    /// A text with its letter spacing in texture pixels.
+    #[allow(clippy::too_many_arguments)]
+    fn text_spaced(&self, c: &mut ChildSpawnerCommands, x: f64, y: f64, w: f64, h: f64, s: &str, size: f64, face: Face, colour: Color, spacing: f32, justify: JustifyContent) {
         if w <= 0.0 || h <= 0.0 {
             return;
         }
         let mut n = self.node(x, y, w, h);
         n.align_items = AlignItems::Center;
-        n.justify_content = if centred { JustifyContent::Center } else { JustifyContent::Start };
+        n.justify_content = justify;
         n.overflow = Overflow::clip();
         let font = match face {
             Face::Display => &self.fonts.display,
@@ -381,11 +534,35 @@ impl Pen<'_> {
             Face::Mono => &self.fonts.mono,
         };
         let px_size = size as f32 * self.scale;
-        let spacing = if caps { self.theme.strokes.caps_tracking as f32 * px_size } else { 0.0 };
-        let s = if caps { s.to_uppercase() } else { s.to_string() };
+        let s = s.to_string();
         c.spawn(n).with_children(|c| {
             c.spawn((Text::new(s), TextFont { font: FontSource::Handle(font.clone()), font_size: FontSize::Px(px_size), ..default() }, TextColor(colour), bevy::text::LetterSpacing::Px(spacing), TextLayout::no_wrap()));
         });
+    }
+
+    /// A vector picture: rasterised on the CPU to one image the size of its box in texture pixels.
+    #[allow(clippy::too_many_arguments)]
+    fn vector(&self, c: &mut ChildSpawnerCommands, x: f64, y: f64, w: f64, h: f64, unit: f64, prims: &[Prim], spin: f64) {
+        let Some(paint) = &self.paint else { return };
+        let mut paint = paint.borrow_mut();
+        let s = self.scale as f64;
+        let (pw, ph) = ((w * s).round() as usize, (h * s).round() as usize);
+        let mut picture = Picture { prims: prims.to_vec(), size: (pw, ph), scale: unit * s, image: None };
+        if pw > 0 && ph > 0 {
+            let data = paint.rasters.get(picture.size, picture.scale, prims);
+            let mut image = Image::new(Extent3d { width: pw as u32, height: ph as u32, ..default() }, TextureDimension::D2, data, TextureFormat::Rgba8UnormSrgb, RenderAssetUsages::default());
+            image.sampler = bevy::image::ImageSampler::linear();
+            let handle = paint.images.add(image);
+            let mut n = self.node(x, y, w, h);
+            n.position_type = PositionType::Absolute;
+            let mut node = c.spawn((n, ImageNode::new(handle.clone())));
+            if spin != 0.0 {
+                node.insert(Spin { period: spin, camera: paint.camera });
+                paint.moving = true;
+            }
+            picture.image = Some(handle);
+        }
+        paint.made.push(picture);
     }
 
     fn glyph(&self, c: &mut ChildSpawnerCommands, g: Glyph, at: DVec2, size: f64, colour: Color) {
@@ -445,7 +622,7 @@ impl Pen<'_> {
             None => {
                 self.rect(c, 0.0, 0.0, w, h, col(k.line_2));
                 let b = self.theme.strokes.border;
-                self.rect(c, b, b, w - 2.0 * b, h - 2.0 * b, col(k.bg_0));
+                self.rect(c, b, b, w - 2.0 * b, h - 2.0 * b, col(self.theme.ink(panel.ground)));
             }
         }
         let hover = |a: &str| ptr.is_some_and(|p| p.hover.as_deref() == Some(a));
@@ -457,7 +634,8 @@ impl Pen<'_> {
                 Widget::Button { label, enabled, action, tone } => self.button(c, r, label, *enabled, *tone, hover(action), pressed(action)),
                 Widget::Bar { value, label, warn, crit } => self.bar(c, r, *value, label, *warn, *crit),
                 Widget::Toggle { on, label, action, labels, enabled } => self.toggle(c, r, *on, label, labels, *enabled, hover(action), pressed(action)),
-                Widget::Slider { value, label, action, enabled } => self.slider(c, r, *value, label, *enabled, hover(action), pressed(action)),
+                Widget::Slider { value, action, enabled, grip: true, .. } => self.grip_slider(c, r, *value, *enabled, pressed(action)),
+                Widget::Slider { value, label, action, enabled, .. } => self.slider(c, r, *value, label, *enabled, hover(action), pressed(action)),
                 Widget::Dial { value, text, label, warn, crit } => self.dial(c, r, *value, text, label, *warn, *crit),
                 Widget::Trend { values, warn, crit } => self.trend(c, r, values, *warn, *crit),
                 Widget::List { rows, selected, action, row_h } => {
@@ -469,14 +647,31 @@ impl Pen<'_> {
             }
         }
         let every = self.theme.strokes.scanline_every;
-        if every >= 2.0 {
+        if every >= 2.0
+            && let Some(paint) = &self.paint
+        {
             let area = panel.well().unwrap_or(Rect::new(0.0, 0.0, w, h));
-            let shade = Color::srgba(0.0, 0.0, 0.0, 0.18);
-            let mut ly = area.min.y + every - 1.0;
-            while ly < area.max().y {
-                self.rect(c, area.min.x, ly, area.size.x, 1.0, shade);
-                ly += every;
-            }
+            let s = self.scale as f64;
+            let (aw, ah) = ((area.size.x * s).round() as u32, (area.size.y * s).round() as u32);
+            let mut paint = paint.borrow_mut();
+            let Paint { images, scanlines, .. } = &mut *paint;
+            let image = scanlines.0.entry((aw, ah, every.to_bits(), self.scale.to_bits())).or_insert_with(|| {
+                // A line of one panel pixel every `every`, black at 0.18.
+                let mut data = vec![0u8; (aw * ah * 4) as usize];
+                let mut ly = every - 1.0;
+                while ly < area.size.y {
+                    for row in (ly * s).round() as u32..(((ly + 1.0) * s).round() as u32).min(ah) {
+                        for x in 0..aw {
+                            data[((row * aw + x) * 4 + 3) as usize] = 46;
+                        }
+                    }
+                    ly += every;
+                }
+                let mut image = Image::new(Extent3d { width: aw.max(1), height: ah.max(1), ..default() }, TextureDimension::D2, data, TextureFormat::Rgba8UnormSrgb, RenderAssetUsages::default());
+                image.sampler = bevy::image::ImageSampler::nearest();
+                images.add(image)
+            });
+            c.spawn((self.node(area.min.x, area.min.y, area.size.x, area.size.y), ImageNode::new(image.clone())));
         }
     }
 
@@ -550,6 +745,28 @@ impl Pen<'_> {
                     }
                 }
                 Shape::Hatch { x, y, w, h, ink } => self.hatch(c, o.x + x, o.y + y, *w, *h, col(self.theme.ink(*ink))),
+                Shape::SpacedText { x, y, w, h, text, size, face: f, rgb, tracking, centred } => {
+                    let colour = Color::srgb_u8(rgb[0], rgb[1], rgb[2]);
+                    self.text_spaced(c, o.x + x, o.y + y, *w, *h, text, *size, face(*f), colour, (*tracking * *size) as f32 * self.scale, if *centred { JustifyContent::Center } else { JustifyContent::Start });
+                }
+                Shape::Vector { x, y, w, h, unit, prims, spin } => self.vector(c, o.x + x, o.y + y, *w, *h, *unit, prims, *spin),
+                Shape::Pulse { cx, cy, from_r, to_r, width, rgb, period, phase } => {
+                    let Some(paint) = &self.paint else { continue };
+                    let camera = {
+                        let mut paint = paint.borrow_mut();
+                        paint.moving = true;
+                        paint.camera
+                    };
+                    let s = self.scale;
+                    let mut n = self.node(0.0, 0.0, 0.0, 0.0);
+                    n.border = UiRect::all(px(*width as f32 * s));
+                    n.border_radius = BorderRadius::all(percent(50));
+                    let pulse = Pulse { centre: Vec2::new((o.x + cx) as f32 * s, (o.y + cy) as f32 * s), from_r: *from_r as f32 * s, to_r: *to_r as f32 * s, width: *width as f32 * s, rgb: *rgb, period: *period, phase: *phase, camera };
+                    c.spawn((n, BorderColor::all(Color::NONE), pulse));
+                }
+                Shape::TextRight { x, y, w, h, text, size, face: f, ink } => {
+                    self.text_spaced(c, o.x + x, o.y + y, *w, *h, text, *size, face(*f), col(self.theme.ink(*ink)), 0.0, JustifyContent::End);
+                }
                 Shape::Text { x, y, w, h, text, size, face: f, ink, centred } => {
                     self.text(c, o.x + x, o.y + y, *w, *h, text, *size, face(*f), col(self.theme.ink(*ink)), false, *centred);
                 }
@@ -726,6 +943,30 @@ impl Pen<'_> {
         let hx = x + w * f - hw * 0.5;
         self.rect(c, hx, y + 2.0 * u + hw * 0.5, hw, 34.0 * u - hw * 0.5, col(handle));
         self.clipped_diamond(c, hx, y + 2.0 * u, hw, hw * 0.5, hw * 0.5, hw * 0.5, hw * 0.5 * std::f64::consts::SQRT_2, col(handle));
+    }
+
+    /// The wide thumb slider: a bordered track inset 17 px top and bottom, the accent thumb (40 px, full height, bordered, two
+    /// grip bars) centred on the value. Disabled: everything at 0.45 opacity.
+    fn grip_slider(&self, c: &mut ChildSpawnerCommands, r: Rect, value: f64, enabled: bool, pressed: bool) {
+        let k = self.c();
+        let a = if enabled { 1.0 } else { 0.45 };
+        let f = value.clamp(0.0, 1.0);
+        let (ty, th) = (r.min.y + 17.0, (r.size.y - 34.0).max(0.0));
+        // Border strips and the fill inside, so a translucent border does not show through its fill.
+        let boxed = |c: &mut ChildSpawnerCommands, x: f64, y: f64, w: f64, h: f64, edge: Color, fill: Color| {
+            self.rect(c, x, y, w, 2.0, edge);
+            self.rect(c, x, y + h - 2.0, w, 2.0, edge);
+            self.rect(c, x, y + 2.0, 2.0, h - 4.0, edge);
+            self.rect(c, x + w - 2.0, y + 2.0, 2.0, h - 4.0, edge);
+            self.rect(c, x + 2.0, y + 2.0, w - 4.0, h - 4.0, fill);
+        };
+        boxed(c, r.min.x, ty, r.size.x, th, col_a(k.hud_dim, a), col_a(k.bg_3, a));
+        let (tw, tx) = (40.0, r.min.x + r.size.x * f - 20.0);
+        boxed(c, tx, r.min.y, tw, r.size.y, col_a(k.fg_title, a), col_a(if pressed { k.hud } else { k.accent }, a));
+        let by = r.min.y + (r.size.y - 37.0) * 0.5;
+        for dx in [-6.0 * 0.5 - 3.0, 6.0 * 0.5] {
+            self.rect(c, tx + tw * 0.5 + dx, by, 3.0, 37.0, col_a(k.fg_on_accent, a));
+        }
     }
 
     #[allow(clippy::too_many_arguments)]

@@ -3,12 +3,17 @@
 //!
 //! All numbers are test values (assumptions for testing, not design).
 pub mod audio;
+pub mod cabin_light;
 pub mod camera;
+pub mod exterior;
 pub mod ground;
 pub mod hud;
+pub mod landing_aid;
 pub mod limits;
 pub mod sc;
 pub mod ship_type;
+pub mod support;
+pub mod terrain_table;
 
 pub use ground::{GroundHold, GroundRules, GroundTuning};
 pub use limits::{Dirs, Rot, G0};

@@ -3,7 +3,7 @@ use net_core::buffer::{Buffer, Mode};
 use net_core::clock::ClockSync;
 use net_core::link::Link;
 use net_core::snapshot::{FrameKind, Snapshot, SIZE};
-use net_core::wire::Packet;
+use net_core::wire::{Packet, HullId, PROTOCOL};
 
 fn snap() -> Snapshot {
     Snapshot::new(1, 1.0, DVec3::new(1.0, 5000.0, 3.0), DVec3::new(10.0, 0.0, 0.0), DQuat::IDENTITY)
@@ -150,8 +150,8 @@ fn rejoining_owner_resets_history() {
 fn wire_packets_roundtrip_and_reject_garbage() {
     let s = snap();
     for p in [
-        Packet::Hello { slot: 3, planet: 1 },
-        Packet::Accepted { slot: 3 },
+        Packet::Hello { slot: 3, planet: 1, protocol: PROTOCOL, hull: HullId::KACKFASS_1 },
+        Packet::Accepted { slot: 3, hull: HullId::KACKFASS_1 },
         Packet::Ping { sent: 1.5 },
         Packet::Pong { sent: 1.5, server_time: 99.25 },
         Packet::Snapshot(s),

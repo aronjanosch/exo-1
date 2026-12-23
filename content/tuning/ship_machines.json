@@ -1,0 +1,15 @@
+{
+  "_comment": "The reactor aboard the starter ship (reactor_core::aboard::AboardTuning, #394). TODO(initiator): every value is a starting point for play; saving the file changes the running game (dev builds). battery_thrust_first and _last: share of the engines' thrust left after a STOP, sagging from first to last over battery_sag_s in the air. Near the ground about 0.29 just holds the ship with Space held; more is a gentle sink, less is a fall. Longer sag = more time to argue. battery_recover_s: seconds of running until the batteries are fresh again. startup.prime_s: how long the five lamps take after PRIME, the wait at the stand. thrust_return_s: from RUN to full thrust. cover_open_s: the STOP cover falls shut by itself. The rest of startup is the machine's inside: prime_kw what the trap draws, run_up_boost how fast the core heats, shutdown_s not used aboard.",
+  "startup": {
+    "prime_s": 5.0,
+    "prime_kw": 400.0,
+    "shutdown_s": 5.0,
+    "run_up_boost": 8.0
+  },
+  "battery_thrust_first": 0.3,
+  "battery_thrust_last": 0.22,
+  "battery_sag_s": 21.0,
+  "battery_recover_s": 20.0,
+  "thrust_return_s": 1.5,
+  "cover_open_s": 6.0
+}

@@ -3,6 +3,7 @@
 //!
 //! All values are TODO(initiator) (`content/ship/<type>/sc_angular.json`).
 use super::modes::Modes;
+use super::budget::Budget;
 use super::StepState;
 use crate::limits::{Dirs, Rot, G0, G_SAFE_MAX_G};
 use crate::{lerp, smoothstep, Curve, FlightInput, Interp};
@@ -47,6 +48,10 @@ pub struct AngularTuning {
     pub brake_level_below: f64,
     /// 1/s: the levelling turn rate per radian of tilt (inside the rates).
     pub brake_level_gain: f64,
+    /// m: below this clearance the down stick alone levels the ship too. 0: never.
+    pub down_level_below: f64,
+    /// 1/s: the same as `brake_level_gain` for that, softer: the crew stands in the hold.
+    pub down_level_gain: f64,
 }
 
 impl AngularTuning {
@@ -82,6 +87,12 @@ impl AngularTuning {
         if !(self.brake_level_gain > 0.0 && self.brake_level_gain.is_finite()) {
             return Err(format!("brake_level_gain {} out of range", self.brake_level_gain));
         }
+        if !(self.down_level_below >= 0.0 && self.down_level_below.is_finite()) {
+            return Err(format!("down_level_below {} out of range", self.down_level_below));
+        }
+        if !(self.down_level_gain > 0.0 && self.down_level_gain.is_finite()) {
+            return Err(format!("down_level_gain {} out of range", self.down_level_gain));
+        }
         self.g_limit.validate("g_limit")
     }
 }
@@ -103,6 +114,8 @@ impl Default for AngularTuning {
             g_limit: Dirs::splat(G_SAFE_MAX_G),
             brake_level_below: 3.0,
             brake_level_gain: 2.0,
+            down_level_below: 200.0,
+            down_level_gain: 1.0,
         }
     }
 }
@@ -117,12 +130,16 @@ pub struct Env {
     pub cap: f64,
     /// m/s² available after translation's G-safe and strafe taper.
     pub thrust_box: Dirs,
-    /// m/s², ship space: thrust reserved for gravity, air and across-goal drift correction.
+    /// m/s², ship space: feasible compensation for gravity and air.
     pub linear_hold: DVec3,
+    /// Already allocated correction thrust. Turning replaces its ongoing curve share,
+    /// rather than reserving the same curve a second time.
+    pub priority: Option<DVec3>,
     /// rad/s², ship space: what the air turns that the flight computer holds against
     /// (`AirOut::angular_hold`).
     pub air_hold: DVec3,
-    pub level: bool,
+    /// 1/s: levels the ship against the planet's up at this rate per radian of tilt.
+    pub level: Option<f64>,
 }
 
 /// The angular stage's memory: per pitch and yaw the acceleration the spring asked last step (the
@@ -139,6 +156,8 @@ pub struct AngularOut {
     /// rad/s², ship space.
     pub accel: DVec3,
     pub rate_capped: bool,
+    /// rad/s, ship space: target rate after the shared thrust budget, before torque response.
+    pub rate: DVec3,
 }
 
 /// The product of target and spin (rad²/s²) that counts as a reversal: float noise around zero spin
@@ -203,13 +222,13 @@ pub fn step(s: &mut AngularState, f: &StepState, input: &FlightInput, m: &Modes,
         req /= norm;
     }
 
-    if e.level {
+    if let Some(gain) = e.level {
         let up = f.inv * f.up;
         let axis = DVec3::new(up.z, 0.0, -up.x);
         let n = axis.length();
         if n > 1e-9 {
             let angle = up.y.clamp(-1.0, 1.0).acos();
-            let turn = axis / n * (t.brake_level_gain * angle);
+            let turn = axis / n * (gain * angle);
             if input.turn.x == 0.0 && input.mouse.y == 0.0 {
                 req.x = turn.x.clamp(-rates.x, rates.x);
             }
@@ -220,34 +239,31 @@ pub fn step(s: &mut AngularState, f: &StepState, input: &FlightInput, m: &Modes,
     }
 
     // rate x velocity is the acceleration needed to turn that velocity with the body.
-    // Reserve the holds and drift correction first, then scale pitch and yaw together.
+    // First retain the absolute physical turn limits. Then replace the ongoing
+    // curve's share in the feasible correction budget; do not add it a second time.
     let mut rate_capped = false;
     if m.coupling > 0.0 {
         let g = if m.g_safe { e.thrust_box.min(&t.g_limit.scaled(G0)) } else { e.thrust_box };
-        let hold_up = e.linear_hold;
-        let turn = DVec3::new(req.x, req.y, 0.0).cross(f.lv);
-        let mut k_scale: f64 = 1.0;
-        for (k, base, pos, neg) in [(turn.x, hold_up.x, g.right, g.left), (turn.y, hold_up.y, g.up, g.down), (turn.z, hold_up.z, g.backward, g.forward)] {
-            if k > 1e-12 {
-                k_scale = k_scale.min((pos - base) / k);
-            } else if k < -1e-12 {
-                k_scale = k_scale.min((neg + base) / -k);
+        let budget = Budget { axes: g, g_safe: m.g_safe };
+        let hold = budget.limit(e.linear_hold);
+        let wanted = DVec3::new(req.x, req.y, 0.0);
+        let mut allowed = wanted * budget.share(hold, wanted.cross(f.lv));
+        if let Some(priority) = e.priority {
+            let current = DVec3::new(w.x, w.y, 0.0);
+            let current = current * budget.share(hold, current.cross(f.lv));
+            let delta = allowed - current;
+            // Slowing the current turn frees thrust, it never needs any: with the climb at full vertical
+            // thrust the share came out 0 and the lift-off pitch rate was never damped (the ship hovered
+            // tilted and slid on descent, #386).
+            let slows = allowed.length_squared() <= current.length_squared() && allowed.dot(current) >= 0.0;
+            if !slows {
+                allowed = current + delta * budget.share(budget.limit(priority), delta.cross(f.lv));
             }
         }
-        if m.g_safe && turn.length_squared() > 1e-18 {
-            // Holds and turn forces share one spherical 4 g budget. Gravity itself
-            // is not a load; only the thruster force needed to oppose it is reserved.
-            let a = turn.length_squared();
-            let b = 2.0 * hold_up.dot(turn);
-            let c = hold_up.length_squared() - (G_SAFE_MAX_G * G0).powi(2);
-            let discriminant = b * b - 4.0 * a * c;
-            let upper = if discriminant >= 0.0 { (-b + discriminant.sqrt()) / (2.0 * a) } else { 0.0 };
-            k_scale = k_scale.min(upper);
-        }
-        let scale = lerp(1.0, k_scale.clamp(0.0, 1.0), m.coupling);
-        rate_capped = scale < 1.0 - 1e-9;
-        req.x *= scale;
-        req.y *= scale;
+        let allowed = wanted.lerp(allowed, m.coupling);
+        rate_capped = (allowed - wanted).length_squared() > 1e-18;
+        req.x = allowed.x;
+        req.y = allowed.y;
     }
 
     let b = &e.accel_box;
@@ -271,5 +287,5 @@ pub fn step(s: &mut AngularState, f: &StepState, input: &FlightInput, m: &Modes,
 
     let held = DVec3::new(pitch, yaw, roll) - e.air_hold;
     let held = held.clamp(DVec3::new(-b.pitch, -b.yaw, -b.roll), DVec3::new(b.pitch, b.yaw, b.roll));
-    AngularOut { accel: held, rate_capped }
+    AngularOut { accel: held, rate_capped, rate: req }
 }

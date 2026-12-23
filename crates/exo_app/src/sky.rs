@@ -34,10 +34,10 @@ pub struct WaterExt {
 
 impl MaterialExtension for WaterExt {
     fn fragment_shader() -> ShaderRef {
-        "shaders/water.wgsl".into()
+        "shaders/water.wesl".into()
     }
     fn deferred_fragment_shader() -> ShaderRef {
-        "shaders/water.wgsl".into()
+        "shaders/water.wesl".into()
     }
 }
 
@@ -203,7 +203,7 @@ pub struct ImpostorWater {
 
 impl MaterialExtension for ImpostorExt {
     fn fragment_shader() -> ShaderRef {
-        "shaders/impostor.wgsl".into()
+        "shaders/impostor.wesl".into()
     }
 }
 
@@ -279,7 +279,7 @@ pub struct CloudMaterial {
 
 impl Material for CloudMaterial {
     fn fragment_shader() -> ShaderRef {
-        "shaders/clouds.wgsl".into()
+        "shaders/clouds.wesl".into()
     }
     fn alpha_mode(&self) -> AlphaMode {
         AlphaMode::Blend

@@ -41,7 +41,7 @@
     "scanline_every": 3.0,
     "caps_tracking": 0.08
   },
-  "world": { "range_m": 12.0, "redraw_s": 0.2, "texture_scale": 2.0 },
+  "world": { "range_m": 12.0, "redraw_s": 0.0, "texture_scale": 2.0, "anim_fps": 30.0, "anim_far_fps": 10.0, "anim_near_m": 4.0 },
   "hud": {
     "margin": 16.0,
     "edge": 40.0,
@@ -69,7 +69,7 @@
       "lift": 6.0, "bottom": 40.0, "name_h": 20.0, "name_gap": 8.0, "name_size": 16.0,
       "open_bottom": 44.0, "row_h": 28.0, "row_gap": 16.0, "row_size": 16.0,
       "scrim_w": 1100.0, "scrim_h": 420.0, "scrim_alpha": 0.7, "scrim_mid_alpha": 0.48, "scrim_mid_at": 0.45, "scrim_end_at": 0.72,
-      "idle_s": 3.0, "idle_fade_s": 0.4, "idle_contrast": 0.55, "name_idle_contrast": 0.7, "carry_contrast": 0.45,
+      "idle_s": 3.0, "idle_fade_s": 0.4, "idle_contrast": 0.0, "name_idle_contrast": 0.0, "carry_contrast": 0.45,
       "filled_border": 0.6, "filled_bg": 0.5, "empty_border": 0.22, "empty_bg": 0.25, "carry_border": 0.4, "carry_bg": 0.35,
       "selected_bg": 0.16, "hover_bg": 0.16,
       "ghost_bg": "#1e2830", "ghost_bg_alpha": 0.85, "ghost_tilt_deg": 4.0, "drop_offset": 7.0, "origin_alpha": 0.5

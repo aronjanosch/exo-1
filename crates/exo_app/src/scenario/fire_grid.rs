@@ -3,11 +3,9 @@ use super::fire::take_extinguisher;
 use super::items::look_at;
 use super::*;
 use crate::controls::Controls;
-use crate::dev_area::engine_room::{ignition_at, EngineAir, EngineDoor};
+use crate::dev_area::{layout::ignition_at, hull::ShipAir, hull::doors::EngineDoor};
 use crate::dev_area::fire::{FireGrid, FireModel};
-use crate::dev_area::reactor_screen::FAULTS_ID;
 use crate::dev_area::DevArea;
-use crate::displays::DisplayAction;
 use crate::items::Items;
 use item_core::wire::{Alarm, ReactorAsk, ReactorFault};
 use reactor_core::Source;
@@ -18,8 +16,8 @@ const DOOR_CELLS: [[f64; 2]; 2] = [[-14.5, -11.5], [-13.5, -11.5]];
 /// The height of the spray's aim at a cell's floor (m).
 const AIM_LIFT: f64 = 0.3;
 
-fn air(w: &World) -> &EngineAir {
-    w.resource::<EngineAir>()
+fn air(w: &World) -> &ShipAir {
+    w.resource::<ShipAir>()
 }
 
 fn grid(w: &World) -> &FireGrid {
@@ -50,19 +48,21 @@ pub(super) fn fire_grid_steps(s: &mut Vec<Step>) {
     take_extinguisher(s);
     s.push(Box::new(|w, c| {
         if c.t == 0.0 {
-            begin(w, c, "fire grid: the faults screen's button switches the fire to the cells");
+            begin(w, c, "fire grid: the fire model switches to the cells");
             let ready = w.resource::<DevArea>().frame.is_some() && w.contains_resource::<FireGrid>();
             if !ready && c.t < 5.0 {
                 return false;
             }
-            w.write_message(DisplayAction { panel: FAULTS_ID, action: "fire_model".into(), value: None });
+            // The old faults screen's "Fire mode" button (#307) flipped this resource.
+            let m = w.resource::<FireModel>().toggled();
+            *w.resource_mut::<FireModel>() = m;
             return false;
         }
         if c.t < 0.5 {
             return false;
         }
         let m = *w.resource::<FireModel>();
-        check(c, m == FireModel::Grid, format!("fire grid: the model is Grid after the click ({m:?})"));
+        check(c, m == FireModel::Grid, format!("fire grid: the model is Grid after the switch ({m:?})"));
         end(w, c, format!("{m:?}"));
         true
     }));
@@ -82,7 +82,7 @@ pub(super) fn fire_grid_steps(s: &mut Vec<Step>) {
         let v = intensity_at(w, at);
         check(c, v > 0.0, format!("fire grid: the ignition cell burns ({v:.2})"));
         check(c, burning(w) == 1, format!("fire grid: one cell burns ({})", burning(w)));
-        let alarm = w.resource::<crate::dev_area::engine_room::ShipAlarm>().level;
+        let alarm = w.resource::<crate::dev_area::hull::alarms::ShipAlarm>().level;
         check(c, alarm >= Alarm::Warn, format!("fire grid: the alarm is at least Warn ({alarm:?})"));
         end(w, c, format!("intensity {v:.2}"));
         true

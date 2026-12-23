@@ -30,6 +30,34 @@ pub enum FrameKind {
     Ship = 1,
 }
 
+/// What `Snapshot::flags` says in a live snapshot (recorded ones keep their own phases there).
+#[derive(Copy, Clone, Debug, Default, PartialEq)]
+pub struct ShipBits {
+    /// The sender has no ship of its own: the pose is only its picture of somebody else's.
+    pub absent: bool,
+    pub parked: bool,
+    pub grounded: bool,
+    pub piloted: bool,
+    pub boost: bool,
+    /// Signed thrust share per ship axis, -1..1; one i8 each on the wire.
+    pub thrust: DVec3,
+}
+
+impl ShipBits {
+    pub fn to_flags(self) -> u32 {
+        let byte = |x: f64| if x.is_finite() { (x.clamp(-1.0, 1.0) * 127.0).round() as i8 as u8 } else { 0 };
+        let low = [self.absent, self.parked, self.grounded, self.piloted, self.boost].iter().enumerate().fold(0u8, |b, (i, on)| b | (u8::from(*on) << i));
+        u32::from_le_bytes([low, byte(self.thrust.x), byte(self.thrust.y), byte(self.thrust.z)])
+    }
+
+    pub fn from_flags(flags: u32) -> ShipBits {
+        let [low, x, y, z] = flags.to_le_bytes();
+        let bit = |i: u8| low & (1 << i) != 0;
+        let share = |b: u8| (f64::from(b as i8) / 127.0).max(-1.0);
+        ShipBits { absent: bit(0), parked: bit(1), grounded: bit(2), piloted: bit(3), boost: bit(4), thrust: DVec3::new(share(x), share(y), share(z)) }
+    }
+}
+
 #[derive(Copy, Clone, Debug, PartialEq)]
 pub struct Snapshot {
     pub owner: u32,
@@ -51,6 +79,8 @@ pub struct Snapshot {
     pub input_tick: u32,
     /// Cabin gravity (LAG) level of the ship, 0..1; sent as one byte.
     pub lag: f64,
+    /// How close the sender's cabin field is to its cap, 0..1; one byte.
+    pub stress: f64,
 }
 
 impl Snapshot {
@@ -71,6 +101,7 @@ impl Snapshot {
             flags: 0,
             input_tick: 0,
             lag: 1.0,
+            stress: 0.0,
         }
     }
 
@@ -108,7 +139,9 @@ impl Snapshot {
         put_q(&mut b, 120, self.wq);
         b[136..140].copy_from_slice(&self.flags.to_le_bytes());
         b[140..144].copy_from_slice(&self.input_tick.to_le_bytes());
-        b[144..148].copy_from_slice(&((self.lag.clamp(0.0, 1.0) * 255.0).round() as u32).to_le_bytes());
+        // Lag, two zero bytes, stress. (NaN becomes 0 in the cast.)
+        let byte = |x: f64| (x.clamp(0.0, 1.0) * 255.0).round() as u8;
+        b[144..148].copy_from_slice(&[byte(self.lag), 0, 0, byte(self.stress)]);
         b
     }
 
@@ -141,11 +174,11 @@ impl Snapshot {
             }
         }
         let (q, wq) = (get_q(b, 68)?, get_q(b, 120)?);
-        let lag = u32_at(b, 144);
-        if lag > 255 {
+        let [lag, pad_a, pad_b, stress] = u32_at(b, 144).to_le_bytes();
+        if pad_a != 0 || pad_b != 0 {
             return None;
         }
-        Some(Snapshot { owner, planet, frame, frame_id, seq: u32_at(b, 20), t, p, v, q, wp, wv, wq, flags: u32_at(b, 136), input_tick: u32_at(b, 140), lag: lag as f64 / 255.0 })
+        Some(Snapshot { owner, planet, frame, frame_id, seq: u32_at(b, 20), t, p, v, q, wp, wv, wq, flags: u32_at(b, 136), input_tick: u32_at(b, 140), lag: f64::from(lag) / 255.0, stress: f64::from(stress) / 255.0 })
     }
 }
 
@@ -218,6 +251,43 @@ mod tests {
         let mut w = Snapshot::new(1, 1.0, DVec3::ZERO, DVec3::ZERO, DQuat::IDENTITY);
         w.wp = DVec3::new(5.0e6, 0.0, 0.0);
         assert!(Snapshot::decode(&w.encode()).is_none());
+    }
+
+    #[test]
+    fn ship_bits_round_trip_through_the_flags() {
+        for (i, thrust) in [DVec3::ZERO, DVec3::new(1.0, -1.0, 0.5), DVec3::new(-0.013, 0.7, -0.99)].into_iter().enumerate() {
+            let on = |n: usize| (i + n) % 2 == 0;
+            let a = ShipBits { absent: on(0), parked: on(1), grounded: on(0), piloted: on(1), boost: on(0), thrust };
+            let mut s = Snapshot::new(1, 1.0, DVec3::ZERO, DVec3::ZERO, DQuat::IDENTITY);
+            s.flags = a.to_flags();
+            let b = ShipBits::from_flags(Snapshot::decode(&s.encode()).unwrap().flags);
+            assert_eq!((a.absent, a.parked, a.grounded, a.piloted, a.boost), (b.absent, b.parked, b.grounded, b.piloted, b.boost));
+            assert!((a.thrust - b.thrust).abs().max_element() <= 1.0 / 127.0, "{thrust} -> {}", b.thrust);
+        }
+        let bad = ShipBits { thrust: DVec3::new(f64::NAN, f64::INFINITY, 2.0), ..Default::default() };
+        assert_eq!(ShipBits::from_flags(bad.to_flags()).thrust, DVec3::new(0.0, 0.0, 1.0));
+        assert!(ShipBits::from_flags(u32::MAX).thrust.abs().max_element() <= 1.0);
+    }
+
+    #[test]
+    fn stress_round_trips_and_hostile_bytes_stay_in_range() {
+        let mut s = Snapshot::new(1, 1.0, DVec3::ZERO, DVec3::ZERO, DQuat::IDENTITY);
+        s.lag = 0.4;
+        for x in [0.0, 0.5, 1.0] {
+            s.stress = x;
+            let r = Snapshot::decode(&s.encode()).unwrap();
+            assert!((r.stress - x).abs() <= 0.5 / 255.0 && (r.lag - 0.4).abs() <= 0.5 / 255.0, "{x} -> {}", r.stress);
+        }
+        for (bad, want) in [(f64::NAN, 0.0), (f64::INFINITY, 1.0), (-3.0, 0.0), (9.0, 1.0)] {
+            s.stress = bad;
+            assert_eq!(Snapshot::decode(&s.encode()).unwrap().stress, want, "{bad}");
+        }
+        for byte in 0..=255u8 {
+            let mut wire = s.encode();
+            wire[147] = byte;
+            let got = Snapshot::decode(&wire).unwrap().stress;
+            assert!(got.is_finite() && (0.0..=1.0).contains(&got));
+        }
     }
 
     #[test]

@@ -1,18 +1,19 @@
 //! Reactor scenario on the engine room's screens.
 use super::*;
-use crate::dev_area::engine_room::ShipAlarm;
-use crate::dev_area::reactor::{ReactorCounts, ReactorSim};
-use crate::dev_area::engine_room::{COOLANT_PUMP_AT, JUNCTION_BOX_AT};
-use crate::dev_area::reactor_screen::{FAULTS_ID, JUNCTION_ID, PUMP_ID, READOUT_ID, STATUS_ID};
+use crate::dev_area::hull::alarms::ShipAlarm;
+use crate::dev_area::ship::{ReactorCounts, ReactorSim};
+use crate::dev_area::{layout::{junction_front, REACTOR_FRONT_AT}};
+use crate::dev_area::{engineering::{junction_boxes::JunctionRoom, reactor_room::{MAIN_ID, MAIN_NAME}}};
 use crate::dev_area::DevArea;
 use super::{ship_frame_of, with_player};
 use super::dev_area::tap_until;
+use super::reactor_room::{press, stand_at};
 use crate::displays::{aim_at, world_point_of, ActiveDisplay, DisplayPanel};
 use crate::interact::Interaction;
 use crate::items::Items;
 use bevy::math::DVec3;
 use display_core::PanelId;
-use item_core::wire::{Alarm, ReactorAsk};
+use item_core::wire::{Alarm, PumpMode, ReactorAsk, ReactorFault};
 use reactor_core::Group;
 
 fn display(w: &mut World, id: PanelId) -> DisplayPanel {
@@ -36,26 +37,37 @@ fn alarm(w: &World) -> Alarm {
     w.resource::<ShipAlarm>().level
 }
 
-/// The temperature and the optimal band (low, high).
-fn temp_now(w: &World) -> (f64, [f64; 2]) {
+/// The heat and the optimal band (low, high).
+fn heat_now(w: &World) -> (f64, [f64; 2]) {
     let r = sim(w).room.reactor();
-    (r.temperature(), [r.bands().temp_optimal.lo, r.bands().temp_optimal.hi])
+    (r.heat(), [r.bands().heat_optimal.lo, r.bands().heat_optimal.hi])
 }
 
-fn click_now(w: &mut World, id: PanelId, action: &str) {
-    let d = display(w, id);
-    let at = world_point_of(w, &d, action, None).unwrap_or_else(|| panic!("no widget '{action}'"));
-    aim_at(w, at);
-    w.resource_mut::<Controls>().click = true;
-}
-
-fn click_step(id: PanelId, action: &'static str, wait: f64) -> Step {
+/// A dev ask on the reactor (the dev faults screen's old buttons, #307), then `wait` seconds.
+fn dev_ask(a: ReactorAsk, wait: f64) -> Step {
     Box::new(move |w, c| {
         if c.t == 0.0 {
-            click_now(w, id.clone(), action);
+            w.resource_mut::<Items>().ask_reactor(a);
             return false;
         }
         c.t >= wait
+    })
+}
+
+/// The pump's mode as an ask, checked once the host has taken it.
+fn pump_mode(name: &'static str, mode: PumpMode, on: bool) -> Step {
+    Box::new(move |w, c| {
+        if c.t == 0.0 {
+            begin(w, c, name);
+            w.resource_mut::<Items>().ask_reactor(ReactorAsk::SetPumpMode(mode));
+            return false;
+        }
+        if sim(w).room.pump().on() != on && c.t < 3.0 {
+            return false;
+        }
+        check(c, sim(w).room.pump().on() == on, name.into());
+        end(w, c, format!("{mode:?}"));
+        true
     })
 }
 
@@ -122,10 +134,10 @@ fn settle(secs: f64, what: &'static str) -> Step {
         if c.t < secs {
             return false;
         }
-        let (t, _) = temp_now(w);
+        let (t, _) = heat_now(w);
         let k = counts(w);
         check(c, alarm(w) == Alarm::None, format!("{what}: calm, alarm {:?}", alarm(w)));
-        check(c, k.meltdowns == 0, format!("{what}: no meltdown ({k:?})"));
+        check(c, k.implosions == 0, format!("{what}: no implosion ({k:?})"));
         end(w, c, format!("{t:.1}"));
         true
     })
@@ -140,18 +152,17 @@ pub(super) fn reactor_steps(s: &mut Vec<Step>) {
         if c.t < 120.0 {
             return false;
         }
-        let (t, _) = temp_now(w);
+        let (t, _) = heat_now(w);
         let k = counts(w);
         check(c, !sim(w).manual && sim(w).room.reactor().power_on(), "reactor: on Auto with the power on".into());
-        check(c, alarm(w) == Alarm::None && k.fires == 0 && k.meltdowns == 0, format!("reactor: calm ({k:?}, alarm {:?})", alarm(w)));
+        check(c, alarm(w) == Alarm::None && k.fires == 0 && k.implosions == 0, format!("reactor: calm ({k:?}, alarm {:?})", alarm(w)));
         check(c, w.resource::<Items>().reactor.is_some(), "reactor: the snapshot is there".into());
         end(w, c, format!("{t:.1}"));
         true
     }));
 
-    // The dev faults screen: Pump break, Warn, then Danger.
-    use_display(s, "Dev faults", FAULTS_ID, [-17.5, -12.2]);
-    s.push(click_step(FAULTS_ID, "pump_break", 0.2));
+    // The dev ask Pump break: Warn, then Danger.
+    s.push(dev_ask(ReactorAsk::Trigger(ReactorFault::PumpBreak), 0.2));
     s.push(Box::new(|w, c| {
         if c.t == 0.0 {
             begin(w, c, "reactor: Pump break goes Warn, then Danger");
@@ -162,10 +173,10 @@ pub(super) fn reactor_steps(s: &mut Vec<Step>) {
                 c.v.entry("warn").or_insert(c.t);
             }
             Alarm::Danger => {
-                let (t, _) = temp_now(w);
-                let allowed = sim(w).room.reactor().bands().temp_allowed.hi;
+                let (t, _) = heat_now(w);
+                let allowed = sim(w).room.reactor().bands().heat_allowed.hi;
                 check(c, c.v.contains_key("warn"), "reactor: Warn came before Danger".into());
-                check(c, t > allowed, format!("reactor: Danger at {:.1} s with the temperature {t:.1} past the allowed band {allowed:.0}", c.t));
+                check(c, t > allowed, format!("reactor: Danger at {:.1} s with the heat {t:.1} past the allowed band {allowed:.0}", c.t));
                 end(w, c, format!("Danger at {:.1} s", c.t));
                 return true;
             }
@@ -186,7 +197,7 @@ pub(super) fn reactor_steps(s: &mut Vec<Step>) {
             begin(w, c, "reactor: the fire at the core is sprayed out");
             return false;
         }
-        let mut air = w.resource_mut::<crate::dev_area::engine_room::EngineAir>();
+        let mut air = w.resource_mut::<crate::dev_area::hull::ShipAir>();
         let at: Vec<DVec3> = air.deck.fires().iter().map(|f| f.pos).collect();
         for p in at {
             air.deck.spray(p, 0.5);
@@ -199,17 +210,17 @@ pub(super) fn reactor_steps(s: &mut Vec<Step>) {
         }
         false
     }));
-    s.push(click_step(FAULTS_ID, "reset", 0.2));
+    s.push(dev_ask(ReactorAsk::Reset, 0.2));
     s.push(settle(120.0, "reactor: Reset reactor brings it back calm"));
 
-    s.push(click_step(FAULTS_ID, "load_drop", 0.2));
+    s.push(dev_ask(ReactorAsk::Trigger(ReactorFault::LoadDrop), 0.2));
     s.push(Box::new(|w, c| {
         if c.t == 0.0 {
             begin(w, c, "reactor: Load drop on Auto overshoots above the optimal band");
             c.v.insert("above", 0.0);
             return false;
         }
-        let (t, band) = temp_now(w);
+        let (t, band) = heat_now(w);
         if t > band[1] {
             *c.v.entry("above").or_insert(0.0) += c.dt;
         }
@@ -217,20 +228,20 @@ pub(super) fn reactor_steps(s: &mut Vec<Step>) {
         if above < 5.0 && c.t < 60.0 {
             return false;
         }
-        check(c, counts(w).meltdowns == 0, "reactor: the Load drop does not melt the reactor".into());
+        check(c, counts(w).implosions == 0, "reactor: the Load drop does not implode the reactor".into());
         end(w, c, format!("{above:.1} s above"));
         true
     }));
 
-    s.push(click_step(FAULTS_ID, "reset", 0.2));
+    s.push(dev_ask(ReactorAsk::Reset, 0.2));
     s.push(settle(120.0, "reactor: a second reset is calm"));
-    s.push(click_step(FAULTS_ID, "load_drop", 0.2));
+    s.push(dev_ask(ReactorAsk::Trigger(ReactorFault::LoadDrop), 0.2));
     s.push(Box::new(|w, c| {
         if c.t == 0.0 {
             begin(w, c, "reactor: wait for the overshoot");
             return false;
         }
-        let (t, band) = temp_now(w);
+        let (t, band) = heat_now(w);
         if t > band[1] {
             end(w, c, format!("{t:.1} above {:.0}", band[1]));
             return true;
@@ -241,76 +252,48 @@ pub(super) fn reactor_steps(s: &mut Vec<Step>) {
         false
     }));
 
-    // The junction box's breakers. The Load drop above switched ENGINES and LIGHTS off, so: LIGHTS on
-    // (+80 kW), LIGHTS off (-80 kW), ENGINES on (its demand, 800 kW at full work). The load is the grid's request.
-    use_display(s, "JUNCTION BOX", JUNCTION_ID, [JUNCTION_BOX_AT[0], JUNCTION_BOX_AT[1] + 2.0]);
-    s.push(click_until(JUNCTION_ID, "br_lights", None, "reactor: the LIGHTS breaker on takes 80 kW onto the load", |w| sim(w).room.grid().breaker(Group::Lights)));
+    // The junction boxes' toggles (#322): LIGHTS is on JB-2, ENGINES on JB-1; the walker looks at the toggle and presses F. The Load drop
+    // above switched ENGINES and LIGHTS off, so: LIGHTS on (+80 kW), LIGHTS off (-80 kW), ENGINES on (its demand, 800 kW at full
+    // work). The load is the grid's request.
+    s.push(toggle_until(1, 1, "reactor: the LIGHTS toggle on takes 80 kW onto the load", |w| sim(w).room.grid().breaker(Group::Lights)));
     s.push(load_step("reactor: LIGHTS on: the load is the grid's demand (lights 80 kW on)"));
-    s.push(click_until(JUNCTION_ID, "br_lights", None, "reactor: the LIGHTS breaker off takes 80 kW off the load", |w| !sim(w).room.grid().breaker(Group::Lights)));
+    s.push(toggle_until(1, 1, "reactor: the LIGHTS toggle off takes 80 kW off the load", |w| !sim(w).room.grid().breaker(Group::Lights)));
     s.push(load_step("reactor: LIGHTS off: the load is the grid's demand (lights 80 kW off)"));
-    s.push(click_until(JUNCTION_ID, "br_engines", None, "reactor: the ENGINES breaker on takes its demand onto the load", |w| sim(w).room.grid().breaker(Group::Engines)));
+    s.push(toggle_until(0, 0, "reactor: the ENGINES toggle on takes its demand onto the load", |w| sim(w).room.grid().breaker(Group::Engines)));
     s.push(load_step("reactor: ENGINES on: the load is the grid's demand (engines 800 kW at full work, wandering)"));
 
-    use_display(s, "REACTOR", READOUT_ID, [-11.8, -17.7]);
-    s.push(click_until(READOUT_ID, "mode", None, "reactor: the operator switches to MAN from the readout", |w| sim(w).manual));
-    s.push(click_until(READOUT_ID, "fis_set", Some(0.3), "reactor: fission set to 30 % on the slider brings the temperature back", |w| (sim(w).fission - 30.0).abs() < 1.0));
+    // The operator switches to MANUAL on the reactor's main screen and sets the injection with the slider. (POWER off and on, which
+    // the old readout had, are the start stand's OFF lever and a restart now: `scenario_reactor_room`.)
+    use_display(s, MAIN_NAME, MAIN_ID, REACTOR_FRONT_AT);
+    s.push(click_until(MAIN_ID, display_core::reactor_main::MANUAL, None, "reactor: the operator switches to MAN on the main screen", |w| sim(w).manual));
+    s.push(click_until(MAIN_ID, display_core::reactor_main::INJECTION, Some(0.3), "reactor: injection set to 30 % on the slider brings the heat back", |w| (sim(w).injection - 30.0).abs() < 1.0));
     s.push(Box::new(|w, c| {
         if c.t < 15.0 {
             return false;
         }
-        let (t, _) = temp_now(w);
-        check(c, sim(w).manual && counts(w).meltdowns == 0, "reactor: on MAN, no meltdown".into());
+        let (t, _) = heat_now(w);
+        check(c, sim(w).manual && counts(w).implosions == 0, "reactor: on MAN, no implosion".into());
         end(w, c, format!("{t:.1}"));
         true
     }));
 
-    s.push(click_until(READOUT_ID, "scram", None, "reactor: SCRAM from the readout cuts the output and the power", |w| !sim(w).room.reactor().power_on()));
-    s.push(Box::new(|w, c| {
-        if c.t < 3.0 {
-            return false;
-        }
-        let r = sim(w).room.reactor();
-        let (power, output, fission) = (r.power_on(), r.output_kw(), r.fission());
-        let powered = w.resource::<Items>().reactor.is_some_and(|n| n.powered);
-        check(c, !power && output == 0.0 && fission == 0.0, format!("reactor: SCRAM: power {power}, output {output:.1}, fission {fission:.1}"));
-        check(c, !powered, "reactor: the machines have no power after SCRAM".into());
-        end(w, c, "scrammed".into());
-        true
-    }));
-
-    s.push(click_until(READOUT_ID, "power", None, "reactor: POWER on at the readout brings the reactor back", |w| sim(w).room.reactor().power_on()));
-    s.push(Box::new(|w, c| {
-        if c.t < 30.0 {
-            return false;
-        }
-        let r = sim(w).room.reactor();
-        let (power, output) = (r.power_on(), r.output_kw());
-        let powered = w.resource::<Items>().reactor.is_some_and(|n| n.powered);
-        check(c, power && powered, format!("reactor: back on: power {power}, output {output:.1}, powered {powered}"));
-        end(w, c, format!("{output:.0} kW"));
-        true
-    }));
-
-    use_display(s, "COOLANT PUMP", PUMP_ID, [COOLANT_PUMP_AT[0], COOLANT_PUMP_AT[1] + 2.0]);
-    s.push(click_until(PUMP_ID, "pump_off", None, "reactor: the pump switched off climbs the temperature", |w| !sim(w).room.pump().on()));
+    // The pump has no screen now: the mode goes in as the ask the old screen sent.
+    s.push(pump_mode("reactor: the pump switched off climbs the heat", PumpMode::Off, false));
     s.push(Box::new(|w, c| {
         if c.t == 0.0 {
-            c.v.insert("t0", temp_now(w).0);
+            c.v.insert("t0", heat_now(w).0);
             return false;
         }
         let flow = w.resource::<Items>().reactor.map_or(1.0, |n| n.flow);
         if flow >= 0.05 && c.t < 90.0 {
             return false;
         }
-        let (t, _) = temp_now(w);
+        let (t, _) = heat_now(w);
         let t0 = c.v.get("t0").copied().unwrap_or(t);
         end(w, c, format!("{t0:.1} -> {t:.1}"));
         true
     }));
-    s.push(click_until(PUMP_ID, "pump_high", None, "reactor: the pump back on", |w| sim(w).room.pump().on()));
-
-    use_display(s, "RX STATUS", STATUS_ID, [-9.6, -17.6]);
-    s.push(click_until(STATUS_ID, "boost_up", None, "reactor: BOOST UP on the status screen raises the boost", |w| sim(w).room.reactor().temperature_boost() > 20.0));
+    s.push(pump_mode("reactor: the pump back on", PumpMode::High, true));
 
 // The overheat above broke the old core, so a fresh room comes first.
     s.push(Box::new(|w, c| {
@@ -318,7 +301,7 @@ pub(super) fn reactor_steps(s: &mut Vec<Step>) {
             begin(w, c, "reactor: a fresh core for the eject");
             let k = counts(w);
             c.v.insert("ejects0", k.ejects as f64);
-            c.v.insert("melts0", k.meltdowns as f64);
+            c.v.insert("implodes0", k.implosions as f64);
             c.v.insert("blasts0", k.blasts as f64);
             w.resource_mut::<Items>().ask_reactor(ReactorAsk::Reset);
             return false;
@@ -335,35 +318,24 @@ pub(super) fn reactor_steps(s: &mut Vec<Step>) {
         end(w, c, "fresh core".into());
         true
     }));
-    // One step for both presses: the button is ARM EJECT while the cover is shut and EJECT while it is
-    // open, so each retry (half a second) clicks what the snapshot shows. The window is 5 s.
+    // The cover is the arm: F on the lever opens the cover, F again throws the core out (`engineering::reactor_room`).
     s.push(Box::new(|w, c| {
         if c.t == 0.0 {
-            begin(w, c, "reactor: ARM EJECT, then EJECT inside the window, on the status screen");
+            begin(w, c, "reactor: the walker goes to the console");
+        }
+        if active(w).using().is_some() {
+            if c.t == 0.0 {
+                tap(w, KeyCode::KeyF);
+            }
             return false;
         }
-        if sim(w).room.reactor().ejected() {
-            end(w, c, "ejected".into());
-            return true;
-        }
-        if c.t > 20.0 {
-            check(c, false, "reactor: the core was not ejected within 20 s".into());
-            end(w, c, "timed out".into());
-            return true;
-        }
-        let last = c.v.get("last").copied().unwrap_or(-1.0);
-        if last >= 0.0 && c.t < last + 0.5 {
-            return false;
-        }
-        let armed = w.resource::<Items>().reactor.is_some_and(|n| n.eject_armed);
-        let action = if armed { "eject" } else { "arm_eject" };
-        let d = display(w, STATUS_ID);
-        if let Some(at) = world_point_of(w, &d, action, None) {
-            aim_at(w, at);
-            w.resource_mut::<Controls>().click = true;
-            c.v.insert("last", c.t);
-        }
-        false
+        stand_at(w, [0.0, 0.0, 2.6]);
+        true
+    }));
+    s.push(press("reactor: F on the eject lever opens the cover", "lever_eject", 0.5, |_, _| "cover open".into()));
+    s.push(press("reactor: F on the eject lever throws the core out", "lever_eject", 0.6, |w, c| {
+        check(c, sim(w).room.reactor().ejected(), "reactor: the core was ejected".into());
+        "ejected".into()
     }));
     s.push(Box::new(|w, c| {
         if c.t == 0.0 {
@@ -374,9 +346,9 @@ pub(super) fn reactor_steps(s: &mut Vec<Step>) {
             return false;
         }
         let k = *w.resource::<ReactorCounts>();
-        let (e0, m0, b0) = (c.v["ejects0"] as u32, c.v["melts0"] as u32, c.v["blasts0"] as u32);
-        check(c, k.ejects == e0 + 1 && k.meltdowns == m0 && k.blasts == b0, format!("reactor: one eject, no melt, no blast ({} / {} / {})", k.ejects - e0, k.meltdowns - m0, k.blasts - b0));
-        check(c, sim(w).room.reactor().rods().is_empty() && !sim(w).room.reactor().melted(), "reactor: the rods went with the core, and nothing melted".into());
+        let (e0, m0, b0) = (c.v["ejects0"] as u32, c.v["implodes0"] as u32, c.v["blasts0"] as u32);
+        check(c, k.ejects == e0 + 1 && k.implosions == m0 && k.blasts == b0, format!("reactor: one eject, no implode, no blast ({} / {} / {})", k.ejects - e0, k.implosions - m0, k.blasts - b0));
+        check(c, sim(w).room.reactor().canisters().is_empty() && !sim(w).room.reactor().imploded(), "reactor: the canisters went with the core, and nothing imploded".into());
         end(w, c, format!("{} eject", k.ejects - e0));
         true
     }));
@@ -437,6 +409,63 @@ pub(super) fn click_until(id: PanelId, action: &'static str, frac: Option<f64>, 
         };
         aim_at(w, at);
         w.resource_mut::<Controls>().click = true;
+        c.v.insert("tries", tries + 1.0);
+        c.v.insert("last", c.t);
+        false
+    })
+}
+
+/// Presses F on toggle `k` of junction box `i` (walker in front, view on the toggle) until `done` holds, a retry each second, five at
+/// most. The view is kept on the toggle every tick and F goes only while the prompt names that toggle, so a press never lands elsewhere.
+pub(super) fn toggle_until(i: usize, k: usize, what: &'static str, done: fn(&World) -> bool) -> Step {
+    Box::new(move |w, c| {
+        if c.t == 0.0 {
+            begin(w, c, what);
+            c.v.insert("tries", 0.0);
+            c.v.remove("placed");
+            c.v.remove("last");
+            // Step out of a screen the walker still uses.
+            if active(w).using().is_some() {
+                tap(w, KeyCode::KeyF);
+                return false;
+            }
+        }
+        if c.t < 0.3 {
+            return false;
+        }
+        if !c.v.contains_key("placed") {
+            let at = ground_at(w, junction_front(i, 1.0));
+            place_walker(w, at);
+            c.v.insert("placed", 1.0);
+            return false;
+        }
+        if done(w) {
+            end(w, c, format!("{} presses", c.v.get("tries").copied().unwrap_or(0.0) as u32));
+            return true;
+        }
+        let Some(at) = w.query::<&JunctionRoom>().iter(w).find(|r| r.index == i).map(|r| r.toggle_at(k)) else {
+            check(c, false, format!("{what}: no junction box {i}"));
+            return true;
+        };
+        face_towards(w, at);
+        pitch_towards(w, at);
+        if w.resource::<Interaction>().target != Some(crate::interact::Target::JunctionToggle(i, k)) {
+            if c.t > 8.0 {
+                check(c, false, format!("{what}: the view never reaches the toggle ({})", w.resource::<Interaction>().prompt));
+                return true;
+            }
+            return false;
+        }
+        let last = c.v.get("last").copied().unwrap_or(-1.0);
+        if last >= 0.0 && c.t < last + 1.0 {
+            return false;
+        }
+        let tries = c.v.get("tries").copied().unwrap_or(0.0);
+        if tries >= 5.0 {
+            check(c, false, format!("{what}: not done after 5 presses"));
+            return true;
+        }
+        tap(w, KeyCode::KeyF);
         c.v.insert("tries", tries + 1.0);
         c.v.insert("last", c.t);
         false

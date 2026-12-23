@@ -1,3 +1,4 @@
+use crate::precision::Wide;
 use bevy::math::DVec3;
 use bevy::prelude::*;
 use gameplay_core::{LocationId, WorldEvent};
@@ -91,7 +92,7 @@ fn watch_flight(
             PadView { location: p.location.clone(), across_m: (d - p.up * h).length(), height_m: h, radius_m: p.radius }
         })
         .collect();
-    for e in watch.step(pl.seated && ship.piloted, ship.lag.landed, -lv.0.dot(up), &pads) {
+    for e in watch.step(pl.seated && ship.piloted, ship.lag.landed, -lv.0.wide().dot(up), &pads) {
         gp.push_world(HOST, e);
     }
 }

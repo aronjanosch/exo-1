@@ -4,6 +4,7 @@
   "location.drip_rock.name": "Drip Rock",
   "location.bent_spoon.name": "Bent Spoon",
   "track.wallet.name": "credits",
+  "delivery.receipt.saved": "{case} CASE  caught in flight by {who}",
   "track.freight_xp.name": "freight XP",
   "unlock.bent_spoon_permit.name": "Bent Spoon landing permit",
   "job.first_haul.title": "First haul",
@@ -370,6 +371,77 @@
     "Your wallet declines.",
     "Come back with more credits."
   ],
+  "location.ridge_relay.name": "Ridge Relay",
+  "commodity.instrument.name": "instrument",
+  "commodity.bolts.name": "bolts",
+  "track.standing_drip_dispatch.name": "Drip Dispatch standing",
+  "job.relay_instrument.title": "RIDGE RELAY",
+  "job.relay_instrument.brief": "One instrument and one case of bolts to the relay on the ridge. Handle the instrument gently: it pays by its condition.",
+  "giver.drip_dispatch.name": "Drip Dispatch",
+  "giver.drip_dispatch.greet.first": [
+    "Fresh crew! The ridge has been waiting for you. Not patiently.",
+    "Welcome to Dispatch. Mind the puddles, they bite.",
+    "New hands. Good. The old ones are busy dripping."
+  ],
+  "giver.drip_dispatch.greet.regular": [
+    "Back again. The ridge sends its regards.",
+    "Our favourite crew. Do not tell the others.",
+    "Good to see you. The cases missed the ride."
+  ],
+  "giver.drip_dispatch.greet.failure": [
+    "About the last run. The instrument still rattles when it thinks of you.",
+    "We will not discuss the dent. Let us do better.",
+    "Another try. Dispatch believes in you, loudly."
+  ],
+  "giver.drip_dispatch.intro": [
+    "Two cases, one ridge.",
+    "Simple job. Terrain is the hard part.",
+    "Listen: instrument and bolts, up the ridge."
+  ],
+  "giver.drip_dispatch.reason": [
+    "The relay mast has no eyes until the instrument arrives.",
+    "The bolts hold the mast. The instrument is the mast's whole point.",
+    "Someone up there needs both. Preferably unbroken."
+  ],
+  "giver.drip_dispatch.signoff": [
+    "Gently with the instrument.",
+    "Strap it down. Then strap it again.",
+    "Off you go. The ridge is not getting closer."
+  ],
+  "track.standing_plot_shed.name": "Plot Shed standing",
+  "job.kackfass_relay.title": "RIDGE RELAY FREIGHT",
+  "job.kackfass_relay.brief": "Both cases on the apron go to the relay on the ridge. The instrument pays by its condition: strap it down or fly like a feather.",
+  "giver.plot_shed.name": "Plot Shed",
+  "giver.plot_shed.greet.first": [
+    "Welcome. The cases have been expecting someone with a ship this big.",
+    "You have a freighter now. Freighters freight. Here is freight.",
+    "Welcome to the Plot Shed. Population: you and two cases."
+  ],
+  "giver.plot_shed.greet.regular": [
+    "The ridge keeps ordering. We keep shipping.",
+    "Back already? The ridge says hello.",
+    "Same cases, new attempt. They do not remember the last one."
+  ],
+  "giver.plot_shed.greet.failure": [
+    "Fresh cases, fresh start, same ridge.",
+    "Nobody saw that. Try again.",
+    "The cases are back on the apron. Act natural."
+  ],
+  "giver.plot_shed.intro": [
+    "Small case is fragile, medium case is bolts. Both to the relay.",
+    "Two cases, one ridge, one very large ship.",
+    "Instrument and bolts, up to the relay."
+  ],
+  "giver.plot_shed.reason": [
+    "The relay hums wrong without its instrument.",
+    "The relay wants its instrument. The bolts are moral support.",
+    "Someone on the ridge ordered both. Possibly by accident."
+  ],
+  "giver.plot_shed.signoff": [
+    "Mind the ramp on the way down.",
+    "The rails in the bay snap shut with F.",
+    "Land where the ramp reaches the receiver, if you like short walks."
+  ],
   "giver.courier_office.name": "Dinglepost Couriers",
   "giver.courier_office.greet.first": [
     "New face! We always need a new face. The old ones keep quitting.",
@@ -514,17 +586,37 @@
     "EMERGENCY COOLING. Everything the tank had, all at once. The cooldown starts now."
   ],
   "notice.reactor.eject": [
-    "CORE EJECTED. It went out through the bottom, rods and all. The reactor is dead until somebody fits a new core.",
+    "CORE EJECTED. It went out through the bottom, canisters and all. The reactor is dead until somebody fits a new core.",
     "CORE EJECTED. Somebody pulled the lever. The core is somewhere under the ship now."
+  ],
+  "notice.dispatch.sent": "Order {n} sent. The chute swallowed it with a satisfied burp.",
+  "notice.reactor.scram": [
+    "SCRAM. The chamber is vented, the lights dip and a good part of the canisters' fill goes out with it. Safe, and very expensive.",
+    "SCRAM. Somebody hit the big red button. The reactor is off and the canisters are a little lighter."
+  ],
+  "notice.reactor.countdown": [
+    "CORE UNSTABLE. The klaxon is not decoration. Cool it down or throw it out.",
+    "CORE UNSTABLE. The countdown has started and the core is not joking. Cool it or eject it."
+  ],
+  "notice.reactor.countdown_30": [
+    "30 seconds to implosion.",
+    "30 SECONDS. The core is humming a worrying note."
+  ],
+  "notice.reactor.countdown_10": [
+    "10 SECONDS. Eject it or say goodbye.",
+    "10 seconds to implosion. Last call for the lever."
+  ],
+  "notice.reactor.core_implosion": [
+    "The ejected core imploded outside. A bright flash, a dull thump, and the hull did not mind at all.",
+    "CORE GONE. It went off out there, where it can only be rude to the scenery."
+  ],
+  "notice.reactor.jump": [
+    "JUMP. One white flash, the stars smear, and the ship drops out somewhere else. The drive is empty and the systems are cold.",
+    "JUMPED. The charge is gone and so is the system you were in. Start the ship up again."
   ],
   "notice.reactor.blast": [
     "REACTOR BLAST. The core has left the building, in pieces.",
     "REACTOR BLAST. Whoever was standing near the core is now standing somewhere else."
-  ],
-  "notice.rods.full": [
-    "Every slot is full. The reactor is not hungry any more.",
-    "No room in the reactor. Pull a rod first, if you dare.",
-    "The reactor has all the rods it can hold. Greedy thing."
   ],
   "notice.job.abandon_ask": [
     "Drop {title}? Press again.",
@@ -868,5 +960,48 @@
   "lab.why.busy": "the vat is busy",
   "stamp.halt": "HALT!",
   "stamp.airspace": "{town} AIRSPACE",
-  "stamp.airspace_free": "{town} - FREE PORT"
+  "stamp.airspace_free": "{town} - FREE PORT",
+  "notice.alert.green": "Green alert. All clear, back to the snacks.",
+  "notice.alert.yellow": "Yellow alert. Something out there is looking at us funny.",
+  "notice.alert.red": "Red alert! Everyone to a station, and mind the soup.",
+  "notice.captain.order": "Captain's order: {order}",
+  "notice.captain.order_cleared": "The captain takes the order back.",
+  "notice.captain.refused": "Refused: {reason}",
+  "notice.captain.destination": "Destination set: {place}",
+  "order.go_to": "Go to",
+  "order.operate": "Operate",
+  "order.repair": "Repair",
+  "order.extinguish": "Put out the fire in",
+  "order.fix_breach": "Fix the breach in",
+  "order.follow_me": "Follow the captain",
+  "order.stay": "Stay where you are",
+  "order.report": "Report to the captain",
+  "order.custom": "Special order",
+  "refusal.not_captain": "only the captain can do that",
+  "refusal.wrong_target": "that order needs another target",
+  "refusal.no_such_slot": "there is no such crew slot",
+  "refusal.no_custom_slot": "that special order slot is empty",
+  "refusal.text_too_long": "the order is too long",
+  "refusal.bad_amount": "that amount makes no sense",
+  "refusal.not_enough_available": "not enough unreleased credits",
+  "refusal.over_allowance": "over the released budget",
+  "refusal.not_enough_credits": "the crew does not have that much",
+  "refusal.unknown_job": "no such mission",
+  "refusal.not_offered": "that mission is not on offer",
+  "refusal.not_active": "that mission is not active",
+  "refusal.too_many_active": "two missions are active already",
+  "effect.cooling.name": "Cooling",
+  "effect.breathy.name": "Breathy",
+  "commodity.frost_moss.name": "frost moss",
+  "commodity.bubble_kelp.name": "bubble kelp",
+  "lab.injected": [
+    "The dummy twitches: {effects} at {strength} %.",
+    "Straight in. The dummy now has {effects} ({strength} %).",
+    "Dose delivered: {effects}, {strength} % strong."
+  ],
+  "lab.injected_weak": [
+    "Shaky hand. Only {effects} at {strength} %.",
+    "Half of it went on the floor: {effects} at {strength} %.",
+    "Missed the good spot. {effects}, {strength} %."
+  ]
 }

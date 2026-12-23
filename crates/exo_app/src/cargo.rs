@@ -3,15 +3,19 @@
 //! carries it without a velocity of its own). Leaving or entering the cabin keeps the world pose
 //! and hands over the velocity. While the warp drive holds the ship, crates in its cabin are held
 //! too (the drive sets the ship pose at up to 1e6 m/s).
+use crate::precision::Wide;
 use crate::env::PlanetRes;
 use crate::ring::Ring;
-use crate::ship::{cabin_contains, Ship};
+use crate::ship::{in_cabin, CabinShape, RemoteShip, Ship};
 use crate::walker::{cabin_frame, cabin_gravity, up_from, CabinFloor};
 use crate::Layer;
 use avian3d::character_controller::move_and_slide::DepenetrationConfig;
 use avian3d::prelude::*;
 use bevy::math::{DQuat, DVec3};
 use bevy::prelude::*;
+use crate::cargo_motion::{HullStress, ShipMotion, ShipTouchdown};
+use crate::restraint::{CaseLook, Fragile, Impacts, Secured, Sturdy};
+use grab_core::cabin_field::Touchdown;
 use grab_core::{BoxWorld, CrateBody, CrateSize, CrateTable};
 use walker_core::{Frame, Hit};
 
@@ -19,6 +23,7 @@ pub fn window_plugin(app: &mut App) {
     use crate::phases::Frame;
     app.add_systems(Update, (add_crate_visuals, update_crate_visuals).chain().in_set(Frame::Sync));
     app.add_systems(Update, (add_lock_plates, update_lock_plates).chain().in_set(Frame::Sync));
+    crate::restraint::window_plugin(app);
 }
 
 pub fn plugin(app: &mut App) {
@@ -26,6 +31,8 @@ pub fn plugin(app: &mut App) {
     app.add_systems(FixedUpdate, (crate_step, budget_step).chain().in_set(crate::phases::Fx::Cargo));
     app.add_systems(FixedUpdate, crate_watch.run_if(resource_exists::<CrateWatch>).after(budget_step).in_set(crate::phases::Fx::Cargo));
     app.add_systems(FixedLast, record_crate_interp);
+    crate::restraint::plugin(app);
+    crate::cargo_motion::plugin(app);
 }
 
 pub const CRATES: &str = include_str!("../../../content/cargo/crates.json");
@@ -72,8 +79,8 @@ pub struct Crate {
     /// 1 new, 0 wrecked; hard impacts lower it (`grab_core::impact_loss`).
     pub condition: f64,
     /// A loose item (`items`), not cargo: the same body, but the ship is its frame without the
-    /// inertia push (thrust does not throw items around), it never locks on the plates, the
-    /// object budget leaves it alone, and `size` means nothing.
+    /// cabin field or the touchdown jolt (thrust does not throw items around), it never locks on
+    /// the plates, the object budget leaves it alone, and `size` means nothing.
     pub item: bool,
     shape: Collider,
 }
@@ -118,13 +125,18 @@ impl Crate {
     }
 }
 
+/// An item on its hook: part of the ship. No body, so it neither moves, hits nor blocks, until it is
+/// taken; `crate_step` and `avian_pre` leave it alone.
+#[derive(Component)]
+pub struct Hung;
+
 pub fn crate_bundle(table: &CrateTable, size: &str, ship: Option<Entity>, pos: DVec3, forward: DVec3) -> impl Bundle {
     let i = table.sizes.iter().position(|s| s.name == size).unwrap_or_else(|| panic!("no crate size {size}"));
     let s = &table.sizes[i];
     let body = CrateBody::new(s, pos, forward);
     let rot = body.rot();
     (
-        Crate { size: i, shape: Collider::cuboid(s.extents[0], s.extents[1], s.extents[2]), body, ship, push: DVec3::ZERO, turn: 0.0, locked: false, planet: None, touched: None, g: 0.0, condition: 1.0, item: false },
+        Crate { size: i, shape: Collider::cuboid(s.extents[0] as f32, s.extents[1] as f32, s.extents[2] as f32), body, ship, push: DVec3::ZERO, turn: 0.0, locked: false, planet: None, touched: None, g: 0.0, condition: 1.0, item: false },
         CrateInterp { prev: (pos, rot), curr: (pos, rot) },
         Transform::default(),
         Visibility::default(),
@@ -136,11 +148,26 @@ pub fn item_body_bundle(shape: &CrateSize, ship: Option<Entity>, pos: DVec3, vel
     body.vel = vel;
     let rot = body.rot();
     (
-        Crate { size: 0, shape: Collider::cuboid(shape.extents[0], shape.extents[1], shape.extents[2]), body, ship, push: DVec3::ZERO, turn: 0.0, locked: false, planet: None, touched: None, g: 0.0, condition: 1.0, item: true },
+        Crate { size: 0, shape: Collider::cuboid(shape.extents[0] as f32, shape.extents[1] as f32, shape.extents[2] as f32), body, ship, push: DVec3::ZERO, turn: 0.0, locked: false, planet: None, touched: None, g: 0.0, condition: 1.0, item: true },
         CrateInterp { prev: (pos, rot), curr: (pos, rot) },
         Transform::default(),
         Visibility::default(),
     )
+}
+
+/// Cargo numbers of a ship whose cabin is not the Kackfass-1 box (the starter-ship trial, from its
+/// manifest). A ship without it keeps the old cabin rules: the wall safety net, the ramp field at
+/// z 4 and the lock plates. With it, the hull's colliders alone hold crates (no box clamp, no plates).
+#[derive(Component, Clone, Copy, Debug, PartialEq)]
+pub struct CargoHull {
+    /// Ship-space box over the ramp and the open stern: a crate outside the cabin stays a sweeping
+    /// `CrateBody` there (Avian bodies do not touch the walker's ramp), as `avian_crates::over_ramp`.
+    pub ramp_min: DVec3,
+    pub ramp_max: DVec3,
+    /// In flight a loose crate does not slide aft past this z (the hinge line).
+    pub stern_z: f64,
+    /// The middle of the hold: where `HullStress` is felt.
+    pub hold: DVec3,
 }
 
 pub fn cabin_floor_pos(table: &CrateTable, size: &str, x: f64, z: f64) -> DVec3 {
@@ -158,13 +185,13 @@ impl BoxWorld for AvianBoxWorld<'_, '_, '_> {
     fn sweep(&self, center: DVec3, _half: DVec3, rot: DQuat, motion: DVec3) -> Option<Hit> {
         let len = motion.length();
         let dir = Dir3::new((motion / len).as_vec3()).ok()?;
-        let cfg = ShapeCastConfig { max_distance: len, ignore_origin_penetration: true, ..default() };
-        let hit = self.mas.spatial_query.cast_shape(self.shape, center, rot, dir, &cfg, &self.filter)?;
-        Some(Hit { distance: hit.distance, normal: hit.normal1, velocity: DVec3::ZERO })
+        let cfg = ShapeCastConfig { max_distance: len as f32, ignore_origin_penetration: true, ..default() };
+        let hit = self.mas.spatial_query.cast_shape(self.shape, center, rot.as_quat(), dir, &cfg, &self.filter)?;
+        Some(Hit { distance: hit.distance.wide(), normal: hit.normal1.wide(), velocity: DVec3::ZERO })
     }
     fn depenetrate(&self, center: DVec3, _half: DVec3, rot: DQuat) -> DVec3 {
         let cfg = DepenetrationConfig { skin_width: 0.002, ..default() };
-        self.mas.depenetrate(self.shape, center, rot, &cfg, &self.filter)
+        self.mas.depenetrate(self.shape, center, rot.as_quat(), &cfg, &self.filter).wide()
     }
 }
 
@@ -179,10 +206,6 @@ pub const PLATE: f64 = 0.5;
 pub const GRID_X: (f64, f64) = (-1.5, 1.5);
 pub const GRID_Z: (f64, f64) = (-1.0, 3.5);
 pub const FLOOR_Y: f64 = 0.3;
-/// The ship's acceleration felt by loose crates in the cabin is capped at this (m/s²).
-/// TODO(initiator): starting value; it keeps touchdown bumps from launching crates.
-pub const INERTIA_CAP: f64 = 40.0;
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub enum Plate {
     #[default]
@@ -312,33 +335,74 @@ pub fn crate_step(
     mas: MoveAndSlide,
     mut stats: ResMut<CargoStats>,
     mut grid: ResMut<LockGrid>,
-    mut prev_vel: Local<Option<DVec3>>,
-    mut crates: Query<(Entity, &mut Crate), (Without<crate::avian_crates::AvianCrate>, Without<crate::items_net::LooseView>)>,
-    ships: Query<(Entity, &Ship, &Position, &Rotation, &LinearVelocity)>,
+    mut prev_vel: Local<Option<(DVec3, DVec3)>>,
+    (mut last_grounded, mut touchdown): (Local<Option<f64>>, Local<Touchdown>),
+    grab: Res<crate::grab::Grab>,
+    mut crates: Query<(Entity, &mut Crate, Option<&mut Fragile>, Has<Sturdy>, Has<Secured>), (Without<crate::avian_crates::AvianCrate>, Without<crate::items_net::LooseView>, Without<Hung>)>,
+    mut impacts: Impacts,
+    ships: Query<(Entity, &Ship, &Position, &Rotation, &LinearVelocity, &AngularVelocity, &CenterOfMass, Option<&CabinShape>, Option<&CargoHull>, Has<RemoteShip>)>,
+    (mut stress, mut motion, mut touchdowns): (ResMut<HullStress>, ResMut<ShipMotion>, MessageWriter<ShipTouchdown>),
     floors: Query<(&ChildOf, &Position, &Rotation, &ColliderTransform), With<CabinFloor>>,
 ) {
     let dt = time.delta_secs_f64();
     let cfg = &tuning.grab;
-    let Some((ship_e, ship, sp, sr, sv)) = ships.iter().next() else { return };
+    let Some((ship_e, ship, sp, sr, sv, sw, com, shape, hull, remote)) = ships.iter().next() else {
+        stress.0 = 0.0;
+        *motion = ShipMotion::default();
+        return;
+    };
+    // The box clamp and the plates assume the Kackfass-1 cabin; another hull's colliders hold its crates.
+    let old_cabin = shape.is_none() && hull.is_none();
+    let stern_z = hull.map_or(4.0, |h| h.stern_z);
+    // The trial ship can settle a little above the ground without `landed` (#365 checkpoint 1):
+    // there the ramp is down and walkable, so the field needs the ship clear of the ground.
+    let flying = !ship.lag.landed && (hull.is_none() || planet.above_ground(sp.0) > 1.0);
     let ship_frame = cabin_frame(ship_e, (sp, sr), &floors);
     // Held from the pre-ramp until the drive has braked the ship back down (PostRampDown).
     let held = wd.drive.phase.holds_ship() || wd.drive.phase == warp_core::Phase::PostRampDown;
-    // The ship's acceleration, felt by loose crates in the cabin as a push the other way.
-    // Not while the drive holds the ship (it sets the pose) or on the first step after.
-    let accel = match *prev_vel {
-        Some(v) if !held => (sv.0 - v) / dt,
-        _ => DVec3::ZERO,
+    // The ship's motion, felt by loose crates in the cabin as a push the other way. Avian's
+    // LinearVelocity is that of the centre of mass (it turns the body about it), so its change is
+    // the acceleration there and rotation adds the rest by the distance from that point.
+    // No differences while the drive holds the ship (it sets the pose) or on the first step after.
+    let (accel, alpha) = match *prev_vel {
+        Some((v, w)) if !held => ((sv.0.wide() - v) / dt, (sw.0.wide() - w) / dt),
+        _ => (DVec3::ZERO, DVec3::ZERO),
     };
-    *prev_vel = (!held).then_some(sv.0);
-    let mut inertia = ship_frame.rot.inverse() * -accel;
-    inertia.y = 0.0;
-    let inertia = inertia.clamp_length_max(INERTIA_CAP);
+    *prev_vel = (!held).then_some((sv.0.wide(), sw.0.wide()));
+    let to_ship = ship_frame.rot.inverse();
+    let (accel, omega, alpha, com) = (to_ship * accel, to_ship * sw.0.wide(), to_ship * alpha, com.0.as_dvec3());
+    // The trial ship stays a dynamic body on its landing feet after touchdown (#367): its velocity
+    // jitters by contact noise, and that noise as an "acceleration" shoved held
+    // cases out of the hands and loose ones across the deck. A grounded ship is at rest.
+    // `grounded` flickers on the feet, so the last contact counts for half a second.
+    let now = time.elapsed_secs_f64();
+    if ship.grounded {
+        *last_grounded = Some(now);
+    }
+    let resting = held || ship.parked || last_grounded.is_some_and(|t| now - t < 0.5);
+    // The touchdown itself reaches loose cargo as one bounded jolt, not through the noisy
+    // accelerations. A parked ship is static and reports no contact, yet stands on the ground.
+    let landing = if held { None } else { touchdown.step(&tuning.cabin_field, ship.grounded || ship.parked, -sv.0.wide().dot(planet.up(sp.0)), dt) };
+    let jolt = landing.map_or(0.0, |sink| tuning.cabin_field.jolt_speed(sink));
+    *motion = ShipMotion { accel, omega, alpha, com, resting };
+    // Another process's ship: its stress and touchdowns come from that process.
+    if !remote {
+        let middle = hull.map_or(DVec3::new(0.0, 0.8, 0.5 * (CABIN_FRONT + 4.0)), |h| h.hold);
+        stress.0 = tuning.cabin_field.stress(motion.felt_at(middle)) as f32;
+        if let Some(sink) = landing {
+            touchdowns.write(ShipTouchdown { ship: ship_e, sink });
+        }
+    }
     let filter = SpatialQueryFilter::from_mask([Layer::World, Layer::Ship, Layer::Ramp]);
     grid.plates.iter_mut().for_each(|p| *p = Plate::Idle);
     let mut on_plates: Vec<(CrateBody, Plate)> = Vec::new();
-    for (e, mut c) in &mut crates {
+    for (e, mut c, mut fragile, sturdy, secured) in &mut crates {
         let c = c.as_mut();
         let (push, turn) = (std::mem::take(&mut c.push), std::mem::take(&mut c.turn));
+        // In the restraint: fixed to the ship, not a plate lock, not stepped.
+        if secured {
+            continue;
+        }
         if c.locked {
             stats.locked += 1;
             stats.held += (c.ship.is_some() && held) as u64;
@@ -356,10 +420,16 @@ pub fn crate_step(
                 continue;
             }
         }
-        let felt = if c.ship.is_some() && !c.item { inertia } else { DVec3::ZERO };
-        if c.body.asleep && push == DVec3::ZERO && turn == 0.0 && felt.length() <= cfg.friction * c.g {
+        let cargo = c.ship.is_some() && !c.item;
+        let field = if cargo { tuning.cabin_field.through(motion.felt_at(c.body.pos)) } else { DVec3::ZERO };
+        // Hands take the jolt for a case they hold.
+        if cargo && jolt > 0.0 && push == DVec3::ZERO && grab.held.is_none_or(|h| h.crate_e != e) {
+            c.body.vel += c.body.up * jolt;
+            c.body.wake();
+        }
+        if c.body.asleep && push == DVec3::ZERO && turn == 0.0 && CrateBody::stays_asleep(cfg, c.body.up, c.g, field) {
             stats.asleep += 1;
-            if c.ship.is_some() && !c.item {
+            if c.ship.is_some() && !c.item && old_cabin {
                 on_plates.push((c.body.clone(), Plate::Blocked));
             }
             continue;
@@ -376,8 +446,8 @@ pub fn crate_step(
             None => (Frame::IDENTITY, planet.up(c.body.pos), flight_core::PlanetEnv::gravity_at(planet.as_ref(), c.body.pos).length()),
         };
         c.g = g;
-        c.body.step(cfg, &frame, up, g, push + felt, turn, &world, dt);
-        c.condition = (c.condition - grab_core::impact_loss(cfg, c.body.impact)).max(0.0);
+        c.body.step(cfg, &frame, up, g, push + field, turn, &world, dt);
+        impacts.apply(e, c, grab.held.is_some_and(|h| h.crate_e == e), fragile.as_deref_mut(), sturdy, cfg, dt, time.elapsed_secs_f64());
 
         match c.ship {
             None => {
@@ -393,21 +463,24 @@ pub fn crate_step(
                     c.body.vel = v - dir * v.dot(dir).min(0.0);
                     c.body.grounded = true;
                 }
-                if cabin_contains(bottom_world(&ship_frame, &c.body), -0.2) {
+                if in_cabin(shape, bottom_world(&ship_frame, &c.body), -0.2) {
                     let before = c.body.vel;
-                    c.body.change_frame(&Frame::IDENTITY, &ship_frame, -sv.0);
+                    c.body.change_frame(&Frame::IDENTITY, &ship_frame, -sv.0.wide());
+                    if let Some(f) = fragile.as_deref_mut() {
+                        f.0.note_frame_change();
+                    }
                     c.ship = Some(ship_e);
                     c.planet = None;
-                    stats.handovers.push(Handover { crate_e: e, out: false, before, after: sv.0 + ship_frame.rot * c.body.vel, ship_vel: sv.0 });
+                    stats.handovers.push(Handover { crate_e: e, out: false, before, after: sv.0.wide() + ship_frame.rot * c.body.vel, ship_vel: sv.0.wide() });
                 }
             }
             Some(_) => {
                 // Ramp field: in flight a loose crate (nobody pushes it) does not slide out over
                 // the ramp edge. TODO(initiator): a starting rule; the cabin has no rear wall.
-                if !ship.lag.landed && push == DVec3::ZERO {
+                if flying && push == DVec3::ZERO {
                     let r = c.body.rot();
                     let reach = (r * DVec3::X).z.abs() * c.body.half.x + (r * DVec3::Z).z.abs() * c.body.half.z;
-                    let max_z = 4.0 - reach;
+                    let max_z = stern_z - reach;
                     if c.body.pos.z > max_z {
                         c.body.pos.z = max_z;
                         c.body.vel.z = c.body.vel.z.min(0.0);
@@ -418,16 +491,19 @@ pub fn crate_step(
                 // a warp: a crate pressed to the front wall at 23 m/s went through
                 // it (a sweep that starts touching a wall ignores it). Corrections over 2 cm are
                 // counted in `wall_catches`; smaller ones only keep resting contacts apart.
-                if push == DVec3::ZERO && cabin_clamp(&mut c.body) > 0.02 {
+                if old_cabin && push == DVec3::ZERO && cabin_clamp(&mut c.body) > 0.02 {
                     stats.wall_catches += 1;
                 }
-                if !cabin_contains(bottom(&c.body), 0.3) {
-                    let before = sv.0 + ship_frame.rot * c.body.vel;
-                    c.body.change_frame(&ship_frame, &Frame::IDENTITY, sv.0);
+                if !in_cabin(shape, bottom(&c.body), 0.3) {
+                    let before = sv.0.wide() + ship_frame.rot * c.body.vel;
+                    c.body.change_frame(&ship_frame, &Frame::IDENTITY, sv.0.wide());
+                    if let Some(f) = fragile.as_deref_mut() {
+                        f.0.note_frame_change();
+                    }
                     c.ship = None;
                     c.planet = Some(planet.id);
-                    stats.handovers.push(Handover { crate_e: e, out: true, before, after: c.body.vel, ship_vel: sv.0 });
-                } else if c.body.asleep && push == DVec3::ZERO && !c.item {
+                    stats.handovers.push(Handover { crate_e: e, out: true, before, after: c.body.vel, ship_vel: sv.0.wide() });
+                } else if old_cabin && c.body.asleep && push == DVec3::ZERO && !c.item {
                     let corners = footprint(&c.body);
                     if corners.iter().all(|p| on_grid(*p)) && snap_to_grid(&mut c.body) {
                         c.locked = true;
@@ -482,14 +558,18 @@ const CRATE_COLOURS: [(f32, f32, f32); 3] = [(0.95, 0.8, 0.15), (0.2, 0.75, 0.65
 
 pub fn add_crate_visuals(
     mut commands: Commands,
-    q: Query<(Entity, &Crate), Added<Crate>>,
+    q: Query<(Entity, &Crate, Option<&CaseLook>), Added<Crate>>,
+    tubs: Query<(), With<crate::ore_tub::Tub>>,
     table: Res<Crates>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
 ) {
-    for (e, c) in &q {
-        if c.item {
-            continue; // `items` dresses its own
+    for (e, c, look) in &q {
+        if c.item || tubs.contains(e) {
+            continue; // `items` dresses its own; so does the ore tub
+        }
+        if look.is_some() {
+            continue; // a case dresses itself (`home_run::cases`)
         }
         let s = &table.0.sizes[c.size];
         let (r, g, b) = CRATE_COLOURS[c.size % CRATE_COLOURS.len()];
@@ -546,12 +626,12 @@ impl CrateWatch {
     }
 }
 
-pub fn crate_watch(mut watch: ResMut<CrateWatch>, crates: Query<&Crate>) {
+pub fn crate_watch(mut watch: ResMut<CrateWatch>, crates: Query<&Crate>, shapes: Query<&CabinShape>) {
     watch.ticks += 1;
     for x in &mut watch.crates {
         let Ok(c) = crates.get(x.e) else { continue };
         x.max_drift = x.max_drift.max(c.body.pos.distance(x.start));
-        x.left_cabin |= c.ship.is_none() || !cabin_contains(bottom(&c.body), 0.0);
+        x.left_cabin |= c.ship.is_none_or(|s| !in_cabin(shapes.get(s).ok(), bottom(&c.body), 0.0));
     }
 }
 
@@ -562,7 +642,7 @@ pub struct PlateVisual(pub usize);
 #[derive(Resource)]
 pub struct PlateMaterials([Handle<StandardMaterial>; 3]);
 
-pub fn add_lock_plates(mut commands: Commands, ships: Query<Entity, Added<Ship>>, grid: Res<LockGrid>, mut meshes: ResMut<Assets<Mesh>>, mut materials: ResMut<Assets<StandardMaterial>>) {
+pub fn add_lock_plates(mut commands: Commands, ships: Query<Entity, (Added<Ship>, Without<CabinShape>, Without<CargoHull>)>, grid: Res<LockGrid>, mut meshes: ResMut<Assets<Mesh>>, mut materials: ResMut<Assets<StandardMaterial>>) {
     let Some(ship) = ships.iter().next() else { return };
     let mat = |m: &mut Assets<StandardMaterial>, c: Color, glow: LinearRgba| m.add(StandardMaterial { base_color: c, emissive: glow, perceptual_roughness: 0.6, ..default() });
     let mats = [
@@ -600,12 +680,18 @@ pub fn budget_step(
     planet: Res<PlanetRes>,
     budget: Res<ObjectBudget>,
     grab: Res<crate::grab::Grab>,
+    items: Res<crate::items::Items>,
     mut stats: ResMut<CargoStats>,
     players: Query<&crate::walker::Player>,
     ships: Query<(Entity, &Position, &Rotation), With<Ship>>,
     floors: Query<(&ChildOf, &Position, &Rotation, &ColliderTransform), With<CabinFloor>>,
-    mut crates: Query<(Entity, &mut Crate)>,
+    mut crates: Query<(Entity, &mut Crate, Has<crate::items_net::LooseView>, Has<CaseLook>)>,
+    tubs: Query<(), With<crate::ore_tub::Tub>>,
 ) {
+    // A client's crates are the host's pictures: the host's budget decides (#332).
+    if items.role == crate::items::Role::Client {
+        return;
+    }
     let now = time.elapsed_secs_f64();
     let Some((ship_e, sp, sr)) = ships.iter().next() else { return };
     let frame = cabin_frame(ship_e, (sp, sr), &floors);
@@ -613,12 +699,13 @@ pub fn budget_step(
     let held = grab.held.map(|h| h.crate_e);
     let objs: Vec<grab_core::budget::Obj> = crates
         .iter_mut()
-        .map(|(e, mut c)| {
+        .map(|(e, mut c, view, case)| {
             let touched = *c.touched.get_or_insert(now);
             let (pos, _) = crate_world(&c, &frame);
             grab_core::budget::Obj {
                 id: e.to_bits(),
-                protected: held == Some(e) || c.locked || c.ship.is_some() || c.item,
+                // An ore tub carries a load that is saved with it: it never goes (#327); a trial case neither.
+                protected: held == Some(e) || c.locked || c.ship.is_some() || c.item || tubs.contains(e) || view || case,
                 idle: now - touched,
                 distance: pos.distance(walker).min(pos.distance(sp.0)),
                 resting: c.body.asleep,

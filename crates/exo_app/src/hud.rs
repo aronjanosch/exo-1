@@ -1,5 +1,6 @@
 //! TODO(initiator): which elements, their words (one decimal on the speed, "SHIP  DECOUPLED")
 //! and the gauge look are starting points.
+use crate::precision::Wide;
 use crate::env::PlanetRes;
 use crate::ship::Ship;
 use crate::walker::Player;
@@ -112,6 +113,19 @@ pub struct HudReadout {
     pub toast: Option<String>,
     pub flight: Option<FlightHud>,
 }
+
+/// What of the seat overlay the instruments in the cockpit replace now (#399).
+#[derive(Resource, Default, Clone, Copy, PartialEq)]
+pub struct SeatOverlayOff {
+    /// The text strip, badges, speed tape and g bar.
+    pub text: bool,
+    /// Horizon and flight path marker.
+    pub flight: bool,
+}
+
+/// A HUD node that goes away with the overlay's text (`SeatOverlayOff::text`).
+#[derive(Component)]
+pub struct SeatOverlayPart;
 
 /// The landing mode's HUD word. TODO(initiator): the word.
 pub fn landing_word(landing: bool) -> &'static str {
@@ -357,12 +371,12 @@ pub fn update_readout(
     actions: Res<crate::controls::Actions>,
     wd: Res<crate::warp::WarpDrive>,
     players: Query<&Player>,
-    ships: Query<(&Ship, &avian3d::prelude::Position, &avian3d::prelude::LinearVelocity, &avian3d::prelude::Rotation)>,
+    ships: Query<(&Ship, &avian3d::prelude::Position, &avian3d::prelude::LinearVelocity, &avian3d::prelude::Rotation, Has<crate::ship::CabinShape>)>,
     mut out: ResMut<HudReadout>,
     time: Res<Time>,
     mut toaster: Local<Toaster>,
 ) {
-    let (Ok(pl), Ok((ship, sp, sv, sr))) = (players.single(), ships.single()) else { return };
+    let (Ok(pl), Ok((ship, sp, sv, sr, walkable))) = (players.single(), ships.single()) else { return };
     let landing = if pl.seated { landing_word(ship.sc.modes.landing) } else { "" };
     let (mode, v, pos, boost) = if pl.seated {
         let mode = if wd.drive.phase != warp_core::Phase::Idle {
@@ -373,9 +387,9 @@ pub fn update_readout(
         };
         let (cap, t) = (&ship.sc.drive.boost, &ship.sc.tuning.drive.boost_capacitor);
         let boost = if t.drain_time <= 0.0 { Boost::Stage(cap.active) } else { Boost::Ship { charge: cap.charge, active: cap.active, ready: cap.ready(t) } };
-        (mode, sv.0, sp.0, boost)
+        (mode, sv.0.wide(), sp.0, boost)
     } else if pl.ship.is_some() {
-        (Mode::Cabin, sv.0 + sr.0 * pl.w.vel, sp.0, Boost::None)
+        (Mode::Cabin, sv.0.wide() + sr.0.wide() * pl.w.vel, sp.0, Boost::None)
     } else if pl.fly || pl.noclip {
         (Mode::Fly, pl.w.vel, pl.w.pos, Boost::None)
     } else if pl.body.is_some() {
@@ -408,16 +422,23 @@ pub fn update_readout(
     if pl.seated {
         new.texts[0].push_str(&format!("  {}", ship.model.name));
     }
-    new.toast = toaster.step(&new.badges, time.delta_secs_f64(), tuning.hud.toast_time);
-    if pl.seated || pl.ship.is_some() {
+    // Notices are the pilot's. On foot there are no badges, which is no switch going off: start afresh.
+    if pl.seated {
+        new.toast = toaster.step(&new.badges, time.delta_secs_f64(), tuning.hud.toast_time);
+    } else {
+        *toaster = Toaster::default();
+    }
+    // In the small cabin everyone sees the flight instruments; in a walkable ship (one with a
+    // `CabinShape`) only the seat does: on foot the ship itself orients the crew.
+    if pl.seated || pl.ship.is_some() && !walkable {
         let lin = &ship.sc.tuning.linear;
         let caps = lin.caps(ship.sc.modes.master);
         let (cruise, boost, limiter, felt_g, g_limit, thrust) = (caps.cruise, caps.boost_forward, ship.sc.status.limiter, ship.sc.status.felt_g, lin.g_limit.forward, ship.thrust_signal());
         // The planet's up at the ship: the horizon shows only in the atmosphere (initiator: off in
         // space).
         let in_air = flight_core::PlanetEnv::density_at(planet.as_ref(), sp.0) > 0.0;
-        let horizon = altitude.filter(|_| in_air).map(|_| horizon_angles(sr.0, (sp.0 - planet.centre).normalize_or_zero()));
-        let lv = sr.0.inverse() * sv.0;
+        let horizon = altitude.filter(|_| in_air).map(|_| horizon_angles(sr.0.wide(), (sp.0 - planet.centre).normalize_or_zero()));
+        let lv = sr.0.wide().inverse() * sv.0.wide();
         new.flight = Some(flight_hud(&FlightIn { lv, thrust, cruise, boost, limiter, felt_g, g_limit, horizon }, &tuning.hud));
     }
     if *out != new {

@@ -141,7 +141,7 @@ fn on_ready(
     let n = tris.len();
     match Collider::try_trimesh(verts, tris) {
         Ok(collider) => {
-            commands.spawn((RigidBody::Static, collider, Position(at), Rotation(show.rot), CollisionLayers::new(Layer::World, LayerMask::ALL)));
+            commands.spawn((RigidBody::Static, collider, Position(at), Rotation(show.rot.as_quat()), CollisionLayers::new(Layer::World, LayerMask::ALL)));
             commands.entity(root).insert(ShowcaseReady { origin: at, radius });
             println!("showcase: {}: {n} triangles, lifted {:.2} m", show.path, -min_y);
         }

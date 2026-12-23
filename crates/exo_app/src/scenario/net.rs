@@ -1,4 +1,5 @@
 //! Network scenarios.
+use crate::precision::Wide;
 use super::*;
 
 /// Remote ship as a kinematic proxy, fed through the snapshot path.
@@ -95,9 +96,9 @@ pub fn foreign_drive(
     let Ok((mut p, mut r, mut v, mut w, mut rs)) = q.get_mut(d.proxy) else { return };
     rs.lag = sample.s.lag;
     p.0 = sample.s.p;
-    r.0 = sample.s.q;
-    v.0 = d.hold_vel.unwrap_or(sample.s.v);
-    w.0 = if d.parked.is_some() || d.warp.is_some() { DVec3::ZERO } else { DVec3::new(0.0, FOREIGN_YAW_RATE, 0.0) };
+    r.0 = sample.s.q.as_quat();
+    v.0 = d.hold_vel.unwrap_or(sample.s.v).as_vec3();
+    w.0 = if d.parked.is_some() || d.warp.is_some() { Vec3::ZERO } else { DVec3::new(0.0, FOREIGN_YAW_RATE, 0.0).as_vec3() };
     origin.view = sample.s.p;
     if sample.mode == net_core::buffer::Mode::Interpolate && target > 0.5 {
         let (tp, tq, _) = foreign_truth(&d, target);
@@ -293,7 +294,7 @@ pub(super) fn foreign_steps(s: &mut Vec<Step>) {
         if c.t == 0.0 {
             begin(w, c, "in the cabin of the tilted, landed foreign ship");
             let proxy = w.resource::<ForeignDriver>().proxy;
-            let (p, r) = (w.get::<Position>(proxy).unwrap().0, w.get::<Rotation>(proxy).unwrap().0);
+            let (p, r) = (w.get::<Position>(proxy).unwrap().0, w.get::<Rotation>(proxy).unwrap().0.wide());
             let f = Frame { origin: p, rot: r };
             with_player(w, |pl| {
                 pl.ship = Some(proxy);
@@ -306,7 +307,7 @@ pub(super) fn foreign_steps(s: &mut Vec<Step>) {
         }
         if c.t >= 1.0 {
             let proxy = w.resource::<ForeignDriver>().proxy;
-            let (p, r) = (w.get::<Position>(proxy).unwrap().0, w.get::<Rotation>(proxy).unwrap().0);
+            let (p, r) = (w.get::<Position>(proxy).unwrap().0, w.get::<Rotation>(proxy).unwrap().0.wide());
             let lag = w.get::<RemoteShip>(proxy).unwrap().lag;
             let pl = planet(w);
             let up = with_player(w, |pl| r * pl.cabin_up);
@@ -332,7 +333,7 @@ fn foreign_warp_extra_steps(s: &mut Vec<Step>) {
         if c.t == 0.0 {
             begin(w, c, "walk 5 s beside the landed foreign ship carrying 1e6 m/s");
             let proxy = w.resource::<ForeignDriver>().proxy;
-            let (pp, pr) = (w.get::<Position>(proxy).unwrap().0, w.get::<Rotation>(proxy).unwrap().0);
+            let (pp, pr) = (w.get::<Position>(proxy).unwrap().0, w.get::<Rotation>(proxy).unwrap().0.wide());
             w.resource_mut::<ForeignDriver>().hold_vel = Some(pr * DVec3::NEG_Z * FOREIGN_WARP_SPEED);
             place_walker(w, pp + pr * DVec3::new(7.0, 0.0, 0.0));
             c.v.insert("ready", 0.0);
@@ -433,7 +434,7 @@ fn foreign_warp_extra_steps(s: &mut Vec<Step>) {
             *c.v.get_mut("jump").unwrap() = c.v["jump"].max(pos.distance(c.p["last"]));
         }
         c.p.insert("last", pos);
-        *c.v.get_mut("vmax").unwrap() = c.v["vmax"].max(pv);
+        *c.v.get_mut("vmax").unwrap() = c.v["vmax"].max(pv.wide());
         *c.v.get_mut("n").unwrap() += 1.0;
         *c.v.get_mut("g").unwrap() += grounded as u32 as f64;
         *c.v.get_mut("out").unwrap() += !inside as u32 as f64;
@@ -524,6 +525,6 @@ fn hold_proxy(w: &mut World) {
         p.0 = pos;
     }
     if let Some(mut v) = w.get_mut::<LinearVelocity>(e) {
-        v.0 = vel;
+        v.0 = vel.as_vec3();
     }
 }

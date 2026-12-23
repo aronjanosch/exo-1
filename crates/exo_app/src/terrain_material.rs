@@ -7,7 +7,7 @@ use bevy::render::render_resource::{AsBindGroup, RenderPipelineDescriptor, Shade
 use bevy::shader::ShaderRef;
 
 /// Geomorphing: the delta to the vertex's position in the parent chunk's mesh, and the
-/// parent's normal (see `terrain_vertex.wgsl`).
+/// parent's normal (see `terrain_vertex.wesl`).
 pub const ATTRIBUTE_MORPH_DELTA: MeshVertexAttribute = MeshVertexAttribute::new("MorphDelta", 0x4c34_0a01, VertexFormat::Float32x3);
 pub const ATTRIBUTE_MORPH_NORMAL: MeshVertexAttribute = MeshVertexAttribute::new("MorphNormal", 0x4c34_0a02, VertexFormat::Snorm8x4);
 
@@ -56,19 +56,19 @@ pub struct TerrainExt {
 
 impl MaterialExtension for TerrainExt {
     fn fragment_shader() -> ShaderRef {
-        "shaders/terrain.wgsl".into()
+        "shaders/terrain.wesl".into()
     }
     fn deferred_fragment_shader() -> ShaderRef {
-        "shaders/terrain.wgsl".into()
+        "shaders/terrain.wesl".into()
     }
     fn vertex_shader() -> ShaderRef {
-        "shaders/terrain_vertex.wgsl".into()
+        "shaders/terrain_vertex.wesl".into()
     }
     fn prepass_vertex_shader() -> ShaderRef {
-        "shaders/terrain_vertex.wgsl".into()
+        "shaders/terrain_vertex.wesl".into()
     }
     fn deferred_vertex_shader() -> ShaderRef {
-        "shaders/terrain_vertex.wgsl".into()
+        "shaders/terrain_vertex.wesl".into()
     }
     fn specialize(
         _pipeline: &MaterialExtensionPipeline,

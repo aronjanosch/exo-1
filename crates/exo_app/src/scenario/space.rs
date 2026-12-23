@@ -78,7 +78,7 @@ pub(super) fn step_out_in_space(name: &'static str, drift: f64, careful: bool) -
                 with_ship(w, |s| s.sc.modes.grav_comp = false);
                 let e = ship_e(w);
                 let up = planet(w).up(ship_frame_of(w).origin);
-                w.get_mut::<LinearVelocity>(e).unwrap().0 = -up * drift;
+                w.get_mut::<LinearVelocity>(e).unwrap().0 = (-up * drift).as_vec3();
             }
             true
         }),
@@ -281,7 +281,7 @@ pub(super) fn drift_behind_moving_ship() -> Vec<Step> {
             });
             let e = ship_e(w);
             let f = ship_frame_of(w);
-            w.get_mut::<LinearVelocity>(e).unwrap().0 = f.rot * DVec3::new(0.0, 0.0, -20.0);
+            w.get_mut::<LinearVelocity>(e).unwrap().0 = (f.rot * DVec3::new(0.0, 0.0, -20.0)).as_vec3();
             true
         }),
         wait(0.5),
@@ -315,7 +315,7 @@ pub(super) fn drift_behind_moving_ship() -> Vec<Step> {
         }),
         Box::new(|w, _| {
             let e = ship_e(w);
-            w.get_mut::<LinearVelocity>(e).unwrap().0 = DVec3::ZERO;
+            w.get_mut::<LinearVelocity>(e).unwrap().0 = Vec3::ZERO;
             with_ship(w, |s| {
                 s.sc.modes.coupled = true;
                 s.sc.modes.coupling = 1.0;

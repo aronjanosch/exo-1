@@ -1,8 +1,16 @@
 //! grab_core: crates and how hands and the grab tool move them, without engine types, in f64
 //! Learned from the hold-point regulators of other games
-//! (`research/grab-and-cargo.md` in the concept repo); our own implementation and numbers.
+//! (`docs/research/crew-ship/grab-and-cargo.md` in the concept repo); our own implementation and numbers.
 //! All values are starting points for the playtest (`TODO(initiator)` in the data).
 pub mod budget;
+pub mod cabin_field;
+pub mod catch;
+pub mod crew;
+pub mod holders;
+pub mod fragility;
+pub mod rails;
+pub mod restraint;
+pub mod slide;
 
 use glam::{DMat3, DQuat, DVec3};
 use serde::Deserialize;
@@ -19,6 +27,10 @@ pub struct CrateSize {
     pub hands: u8,
     /// Players it takes to lift it (the hold caps add up).
     pub holders: u8,
+    /// A purpose-built crate (the ore tub, #327): its edges are its own, outside the doubling
+    /// series of the standard sizes.
+    #[serde(default)]
+    pub standalone: bool,
 }
 
 impl CrateSize {
@@ -27,7 +39,7 @@ impl CrateSize {
     }
 }
 
-/// `content/cargo/crates.json`: sizes whose edges double from row to row.
+/// `content/cargo/crates.json`: sizes whose edges double from row to row (standalone rows aside).
 #[derive(Deserialize, Clone, Debug, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct CrateTable {
@@ -57,8 +69,7 @@ impl CrateTable {
             if t.sizes[..i].iter().any(|o| o.name == z.name) {
                 return Err(format!("{at}: name used twice"));
             }
-            if i > 0 {
-                let prev = &t.sizes[i - 1];
+            if let Some(prev) = t.sizes[..i].iter().rev().find(|o| !o.standalone).filter(|_| !z.standalone) {
                 if (0..3).any(|k| (z.extents[k] / prev.extents[k] - 2.0).abs() > 1e-6) {
                     return Err(format!("{at}: edges must double from '{}'", prev.name));
                 }
@@ -81,6 +92,10 @@ pub struct GrabConfig {
     /// The grab tool: full force to here (m), then linear down to zero at `tool_max_range`.
     pub tool_full_range: f64,
     pub tool_max_range: f64,
+    /// Whether the grab tool (the tractor pull from beyond the hands) is on. Parked (#307) since
+    /// 2026-10-17: crates are only picked up within `hand_range`, like other items.
+    #[serde(default = "tool_on")]
+    pub tool_enabled: bool,
     /// Force cap of one holder (N), hands and tool alike.
     pub hand_force: f64,
     /// Up to this mass (kg) the hold reaches `max_speed`; above it the speed cap falls as 1/mass.
@@ -124,6 +139,18 @@ pub struct GrabConfig {
     pub impact_safe_speed: f64,
     /// Condition lost per m/s of impact speed above the safe speed (condition runs 1 to 0).
     pub impact_loss_per_speed: f64,
+    /// Loose fragile cases: impact meter on the speed relative to the contact surface.
+    pub fragile: fragility::FragileProfile,
+    /// The catch of a sliding case (#398).
+    pub catch: catch::CatchConfig,
+    /// From which condition a fragile case looks damaged.
+    pub look: CaseLookBands,
+    /// The same for the bolts case.
+    pub look_bolts: CaseLookBands,
+}
+
+fn tool_on() -> bool {
+    true
 }
 
 impl GrabConfig {
@@ -135,7 +162,41 @@ impl GrabConfig {
         if c.impact_safe_speed < 0.0 || c.impact_loss_per_speed < 0.0 {
             return Err("grab.json: impact_safe_speed and impact_loss_per_speed must not be negative".into());
         }
+        c.fragile.validate().map_err(|e| format!("grab.json: fragile: {e}"))?;
+        c.catch.validate().map_err(|e| format!("grab.json: catch: {e}"))?;
+        for (name, l) in [("look", c.look), ("look_bolts", c.look_bolts)] {
+            if !(0.0 < l.wrecked_below && l.wrecked_below < l.battered_below && l.battered_below <= 1.0) {
+                return Err(format!("grab.json: {name}: 0 < wrecked_below < battered_below <= 1"));
+            }
+        }
         Ok(c)
+    }
+}
+
+#[derive(Deserialize, Copy, Clone, Debug, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct CaseLookBands {
+    pub battered_below: f64,
+    pub wrecked_below: f64,
+}
+
+/// How a case looks by its condition (#392).
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub enum CaseState {
+    Intact,
+    Battered,
+    Wrecked,
+}
+
+impl CaseLookBands {
+    pub fn state(&self, condition: f64) -> CaseState {
+        if condition < self.wrecked_below {
+            CaseState::Wrecked
+        } else if condition < self.battered_below {
+            CaseState::Battered
+        } else {
+            CaseState::Intact
+        }
     }
 }
 
@@ -252,6 +313,18 @@ pub fn carry(cfg: &GrabConfig, hands: u8) -> Carry {
     }
 }
 
+/// Walk-speed share left by a carried container's load (the ore tub, #327): 1 empty, `full_share`
+/// with every place used, linear between. Out-of-range input is clamped, so the result is always
+/// within `full_share..=1` (and 1 for a container without places).
+pub fn load_speed_share(used: usize, places: usize, full_share: f64) -> f64 {
+    let full = if full_share.is_finite() { full_share.clamp(0.0, 1.0) } else { 1.0 };
+    if places == 0 {
+        return 1.0;
+    }
+    let fill = (used.min(places) as f64) / places as f64;
+    1.0 - fill * (1.0 - full)
+}
+
 /// Distance to `target` if it lies within `half_angle` (radians) of `look` and `max_dist` of `eye`.
 pub fn in_cone(eye: DVec3, look: DVec3, target: DVec3, half_angle: f64, max_dist: f64) -> Option<f64> {
     let d = target - eye;
@@ -292,6 +365,8 @@ pub struct CrateBody {
     pub asleep: bool,
     /// Largest impact speed (m/s into a surface) in the last step; 0 without one.
     pub impact: f64,
+    /// Out of the surface of that impact (frame space); only meaningful with an impact.
+    pub impact_normal: DVec3,
     rest_t: f64,
 }
 
@@ -300,7 +375,15 @@ const SLIDES: usize = 4;
 
 impl CrateBody {
     pub fn new(size: &CrateSize, pos: DVec3, forward: DVec3) -> CrateBody {
-        CrateBody { half: size.half(), mass: size.mass, pos, vel: DVec3::ZERO, forward, up: DVec3::Y, grounded: false, floor_normal: DVec3::Y, contact: false, asleep: false, impact: 0.0, rest_t: 0.0 }
+        CrateBody { half: size.half(), mass: size.mass, pos, vel: DVec3::ZERO, forward, up: DVec3::Y, grounded: false, floor_normal: DVec3::Y, contact: false, asleep: false, impact: 0.0, impact_normal: DVec3::ZERO, rest_t: 0.0 }
+    }
+
+    /// The middle of the side that faces against `normal` (frame space): where a surface with that
+    /// normal touches.
+    pub fn side_against(&self, normal: DVec3) -> DVec3 {
+        let r = self.rot();
+        let reach: f64 = (0..3).map(|k| (r * DVec3::AXES[k]).dot(normal).abs() * self.half[k]).sum();
+        self.pos - normal * reach
     }
 
     /// Orientation in the frame: -z along `forward`, +y along `up`.
@@ -312,6 +395,17 @@ impl CrateBody {
         }
         let f = f.normalize();
         DQuat::from_mat3(&DMat3::from_cols(f.cross(up), up, -f))
+    }
+
+    /// The velocity it moves with. On a floor, `vel` keeps gathering speed into it while the
+    /// crate slides (it does not move that way), so that part is left out.
+    pub fn moving_vel(&self) -> DVec3 {
+        let into = -self.vel.dot(self.floor_normal);
+        if self.grounded && into > 0.0 {
+            self.vel + self.floor_normal * into
+        } else {
+            self.vel
+        }
     }
 
     pub fn wake(&mut self) {
@@ -332,17 +426,24 @@ impl CrateBody {
         self.wake();
     }
 
+    /// Whether a sleeping crate stays asleep under `accel`: friction on what presses it down
+    /// (gravity less the upward part) holds the sideways part, and it is not lifted.
+    pub fn stays_asleep(cfg: &GrabConfig, up: DVec3, gravity: f64, accel: DVec3) -> bool {
+        let lift = accel.dot(up);
+        let limit = if gravity > 0.0 { cfg.friction * (gravity - lift).max(0.0) } else { 1e-3 };
+        accel == DVec3::ZERO || (lift < gravity && (accel - up * lift).length() <= limit)
+    }
+
     /// One fixed step. `up` and `gravity` (m/s², magnitude) in frame coordinates as for the
-    /// walker; `accel` is every other acceleration (hold force / mass, the cabin's inertia),
+    /// walker; `accel` is every other acceleration (hold force / mass, the cabin field),
     /// frame coordinates; `turn` a turn rate about up (rad/s).
     #[allow(clippy::too_many_arguments)]
     pub fn step(&mut self, cfg: &GrabConfig, frame: &Frame, up: DVec3, gravity: f64, accel: DVec3, turn: f64, world: &impl BoxWorld, dt: f64) {
         self.up = up;
         self.impact = 0.0;
+        self.impact_normal = DVec3::ZERO;
         if self.asleep {
-            let limit = if gravity > 0.0 { cfg.friction * gravity } else { 1e-3 };
-            let horizontal = accel - up * accel.dot(up);
-            if horizontal.length() <= limit && accel.dot(up) < gravity && turn == 0.0 {
+            if turn == 0.0 && CrateBody::stays_asleep(cfg, up, gravity, accel) {
                 return;
             }
             self.wake();
@@ -360,7 +461,8 @@ impl CrateBody {
         let a = accel - up * gravity;
         let n = self.floor_normal;
         let pressing = -a.dot(n);
-        if self.grounded && gravity > 0.0 && pressing > 0.0 {
+        // A crate on its way off the floor (a touchdown jolt) is not held by it.
+        if self.grounded && gravity > 0.0 && pressing > 0.0 && self.vel.dot(n) <= 1e-2 {
             let limit = cfg.friction * pressing;
             let a_t = a + n * pressing;
             let v_n = self.vel.dot(n);
@@ -405,10 +507,21 @@ impl CrateBody {
             motion = rest - n * rest.dot(n).min(0.0);
             // The impact stops the motion into the surface, and Coulomb friction as an impulse
             // takes friction x impact speed off the slide along it (never reverses it).
-            let v_in = -self.vel.dot(n);
             let same_floor = resting_on.is_some_and(|f| f.dot(n) > 0.999);
+            // From a floor onto another one (the stair's foot): the speed gathered into the old
+            // floor while sliding (`moving_vel`) was no motion, so it is no part of the hit (#401).
+            if let Some(f) = resting_on.filter(|_| !same_floor && n.dot(up) > 0.64) {
+                self.vel += f * (-self.vel.dot(f)).max(0.0);
+            }
+            let v_in = -self.vel.dot(n);
             if v_in > 0.0 && !same_floor {
-                self.impact = self.impact.max(v_in);
+                // Speed this step's own acceleration put into the surface is pressing, not a hit:
+                // a crate held against a wall would report one every tick. Two steps' worth,
+                // because a sliding crate falls through the sweep skin one tick and lands the next.
+                if v_in > 2.0 * (-a.dot(n)).max(0.0) * dt + 0.02 && v_in > self.impact {
+                    self.impact = v_in;
+                    self.impact_normal = n;
+                }
                 let v_t = self.vel + n * v_in;
                 let s = v_t.length();
                 let keep = if s > 0.0 { (1.0 - cfg.friction * v_in / s).max(0.0) } else { 0.0 };

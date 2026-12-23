@@ -13,14 +13,44 @@ use crate::repair::RepairSessions;
 use crate::ship::Ship;
 use bevy::math::{DQuat, DVec3};
 use bevy::prelude::*;
+use item_core::box_wire::{BoxAsk, BoxNews};
+use item_core::machine_wire::{MachineAsk, MachineNews};
+use item_core::order_wire::{OrderAsk, OrderNews};
+use item_core::ship_wire::{ShipAsk, ShipNews};
 use item_core::wire::{self, ToClient, ToHost};
 use item_core::{Event, FrameRef, LooseId, Placement};
 use net_core::loose::{BodyFrame, BodyState, Pose, Track};
 use std::collections::{HashMap, HashSet};
 
+/// The messages of the ship's shared parts (#391). A session whose ship has none leaves them.
+#[derive(Resource, Default)]
+pub struct ShipLink {
+    /// Host: this tick's asks and the peers that joined or left.
+    pub asks: Vec<(u32, ShipAsk)>,
+    pub new_peers: Vec<u32>,
+    pub left_peers: Vec<u32>,
+    /// Client: the host's news not yet taken.
+    pub news: Vec<ShipNews>,
+    /// The delivery order's messages: the host's asks of this tick, the client's untaken news.
+    pub order_asks: Vec<(u32, OrderAsk)>,
+    pub order_news: Vec<OrderNews>,
+    /// The reactor's messages (#394), the same way.
+    pub machine_asks: Vec<(u32, MachineAsk)>,
+    pub machine_news: Vec<MachineNews>,
+    /// The junction box's messages (#395), the same way.
+    pub box_asks: Vec<(u32, BoxAsk)>,
+    pub box_news: Vec<BoxNews>,
+    /// Client: the fire in the hold, the newest state only.
+    pub hold_news: Option<item_core::hold_wire::HoldNews>,
+}
+
+/// More unread news than this is dropped, oldest first: nobody reads them.
+const SHIP_NEWS_CAP: usize = 64;
+
 pub fn plugin(app: &mut App) {
     use crate::phases::Fx;
     app.init_resource::<RemoteBodies>();
+    app.init_resource::<ShipLink>();
     app.add_systems(FixedUpdate, items_net_in.run_if(resource_exists::<Net>).after(crate::net_live::net_pre).in_set(Fx::Input));
     app.add_systems(FixedUpdate, loose_views.run_if(resource_exists::<Net>).in_set(Fx::Cargo));
     app.add_systems(
@@ -81,7 +111,7 @@ impl RemoteBodies {
 }
 
 #[allow(clippy::too_many_arguments)]
-pub fn items_net_in(mut commands: Commands, time: Res<Time>, mut net: ResMut<Net>, mut items: ResMut<Items>, mut bodies: ResMut<RemoteBodies>, loose: Query<Entity, With<LooseItem>>, mut repairs: Option<ResMut<RepairSessions>>, mut sprays: Option<ResMut<Sprays>>, mut health: Option<ResMut<HealthState>>) {
+pub fn items_net_in(mut commands: Commands, time: Res<Time>, mut net: ResMut<Net>, mut crate_net: ResMut<crate::crate_net::CrateNet>, mut items: ResMut<Items>, mut bodies: ResMut<RemoteBodies>, loose: Query<Entity, With<LooseItem>>, mut repairs: Option<ResMut<RepairSessions>>, mut sprays: Option<ResMut<Sprays>>, mut health: Option<ResMut<HealthState>>, mut gate: crate::crew_trial::rig::GuestGate, mut ship: ResMut<ShipLink>) {
     let now = time.elapsed_secs_f64();
     if items.role == Role::Local {
         items.role = if net.cfg.host { Role::Host } else { Role::Client };
@@ -99,7 +129,20 @@ pub fn items_net_in(mut commands: Commands, time: Res<Time>, mut net: ResMut<Net
     }
     match items.role {
         Role::Host => {
+            ship.asks.clear();
+            ship.order_asks.clear();
+            ship.machine_asks.clear();
+            ship.box_asks.clear();
+            ship.new_peers.clear();
+            ship.left_peers.clear();
             for slot in net.take_left_peers() {
+                ship.left_peers.push(slot);
+                crate_net.left_peers.push(slot);
+                items.note_using(slot, None);
+                items.note_refill(slot, false);
+                items.release_locks(now, slot);
+                items.dig.asks.push((slot, item_core::wire::CutAsk::Stop));
+                items.dig.tap_asks.push((slot, item_core::wire::TapAsk::Stop));
                 if let Some(r) = repairs.as_mut() {
                     r.forget(slot);
                 }
@@ -111,6 +154,8 @@ pub fn items_net_in(mut commands: Commands, time: Res<Time>, mut net: ResMut<Net
                 }
             }
             for slot in net.take_new_peers() {
+                crate_net.new_peers.push(slot);
+                ship.new_peers.push(slot);
                 items.send_state(slot);
                 let r = items.room;
                 items.net_out.push(NetOut::Room { to: Some(slot), r });
@@ -119,6 +164,18 @@ pub fn items_net_in(mut commands: Commands, time: Res<Time>, mut net: ResMut<Net
                 }
                 if let Some(f) = items.fire.clone() {
                     items.net_out.push(NetOut::Fire { to: Some(slot), f });
+                }
+                if let Some(d) = items.dig.news.clone() {
+                    items.net_out.push(NetOut::Dig { to: Some(slot), d });
+                }
+                if let Some(n) = items.dig.pockets.clone() {
+                    items.net_out.push(NetOut::Pockets { to: Some(slot), n });
+                }
+                if let Some(n) = items.fab.news {
+                    items.net_out.push(NetOut::Fab { to: Some(slot), n });
+                }
+                if let Some(n) = items.dispatch.news.clone() {
+                    items.net_out.push(NetOut::Dispatch { to: Some(slot), n });
                 }
                 let s = items.public.clone();
                 items.net_out.push(NetOut::Status { to: Some(slot), s });
@@ -130,20 +187,63 @@ pub fn items_net_in(mut commands: Commands, time: Res<Time>, mut net: ResMut<Net
                         items.ask_room(a);
                         true
                     }
+                    // `slot` is the authenticated sender (the peer the datagram came from). While the
+                    // crew trial runs, a guest's reactor ask must pass the host's checks first; a
+                    // refused ask is dropped here, so nothing is charged and nothing changes.
                     Some(ToHost::Reactor(a)) => {
-                        items.ask_reactor(a);
+                        if gate.reactor(slot, &a) {
+                            items.ask_reactor(a);
+                        }
                         true
                     }
                     Some(ToHost::Spray(a)) => {
                         items.spray_asks.push((slot, a));
                         true
                     }
+                    Some(ToHost::Cut(a)) => {
+                        items.dig.asks.push((slot, a));
+                        true
+                    }
+                    Some(ToHost::Tap(a)) => {
+                        items.dig.tap_asks.push((slot, a));
+                        true
+                    }
+                    Some(ToHost::Crate(a)) => {
+                        crate_net.asks.push((slot, a));
+                        true
+                    }
+                    Some(ToHost::Order(a)) => {
+                        ship.order_asks.push((slot, a));
+                        true
+                    }
+                    Some(ToHost::Machine(a)) => {
+                        ship.machine_asks.push((slot, a));
+                        true
+                    }
+                    Some(ToHost::Box(a)) => {
+                        ship.box_asks.push((slot, a));
+                        true
+                    }
+                    Some(ToHost::Ship(a)) => {
+                        ship.asks.push((slot, a));
+                        true
+                    }
+                    Some(ToHost::Fab(a)) => {
+                        items.fab.asks.push((slot, a));
+                        true
+                    }
+                    Some(ToHost::Dispatch(a)) => {
+                        items.dispatch.asks.push((slot, a));
+                        true
+                    }
                     Some(ToHost::Repair(a)) => {
                         items.repair_asks.push((slot, a));
                         true
                     }
-                    Some(ToHost::Pull) => {
-                        items.pull_asks.push(slot);
+                    Some(ToHost::Pull(from)) => {
+                        if gate.pull(slot, net.cfg.slot) {
+                            items.pull_asks.push((slot, from));
+                        }
                         true
                     }
                     Some(ToHost::Treat(t)) => {
@@ -152,6 +252,15 @@ pub fn items_net_in(mut commands: Commands, time: Res<Time>, mut net: ResMut<Net
                     }
                     Some(ToHost::Rescue(t)) => {
                         items.rescue_asks.push((slot, t));
+                        true
+                    }
+                    Some(ToHost::Refill(on)) => {
+                        items.refill_asks.push((slot, on));
+                        items.note_refill(slot, on);
+                        true
+                    }
+                    Some(ToHost::Using(s)) => {
+                        items.note_using(slot, s);
                         true
                     }
                     None => false,
@@ -172,8 +281,39 @@ pub fn items_net_in(mut commands: Commands, time: Res<Time>, mut net: ResMut<Net
                     Some(ToClient::Room(r)) => items.room = r,
                     Some(ToClient::Reactor(r)) => items.reactor = Some(r),
                     Some(ToClient::Fire(f)) => items.fire = Some(f),
+                    Some(ToClient::Dig(d)) => items.dig.news = Some(d),
+                    Some(ToClient::Pockets(n)) => items.dig.pockets = Some(n),
+                    Some(ToClient::Fab(n)) => items.fab.news = Some(n),
+                    Some(ToClient::Crate(n)) => crate_net.news.push(n),
+                    Some(ToClient::Dispatch(n)) => items.dispatch.news = Some(n),
+                    Some(ToClient::Order(n)) => {
+                        if ship.order_news.len() >= SHIP_NEWS_CAP {
+                            ship.order_news.remove(0);
+                        }
+                        ship.order_news.push(n);
+                    }
+                    Some(ToClient::Machine(n)) => {
+                        if ship.machine_news.len() >= SHIP_NEWS_CAP {
+                            ship.machine_news.remove(0);
+                        }
+                        ship.machine_news.push(n);
+                    }
+                    Some(ToClient::Box(n)) => {
+                        if ship.box_news.len() >= SHIP_NEWS_CAP {
+                            ship.box_news.remove(0);
+                        }
+                        ship.box_news.push(n);
+                    }
+                    Some(ToClient::Hold(n)) => ship.hold_news = Some(n),
+                    Some(ToClient::Ship(n)) => {
+                        if ship.news.len() >= SHIP_NEWS_CAP {
+                            ship.news.remove(0);
+                        }
+                        ship.news.push(n);
+                    }
                     Some(ToClient::RepairDone) | Some(ToClient::RepairRefused) => items.repair_done = true,
                     Some(ToClient::Status(s)) => items.public = s,
+                    Some(ToClient::GameOver) => items.game_over_seen = true,
                     None => net.st.invalid += 1,
                 }
             }
@@ -304,6 +444,30 @@ pub fn items_net_out(
             NetOut::SprayAsk(a) => {
                 net.send_reliable(None, &wire::encode(&ToHost::Spray(a)));
             }
+            NetOut::CutAsk(a) => {
+                net.send_reliable(None, &wire::encode(&ToHost::Cut(a)));
+            }
+            NetOut::TapAsk(a) => {
+                net.send_reliable(None, &wire::encode(&ToHost::Tap(a)));
+            }
+            NetOut::Pockets { to, n } => {
+                net.send_reliable(to, &wire::encode(&ToClient::Pockets(n)));
+            }
+            NetOut::FabAsk(a) => {
+                net.send_reliable(None, &wire::encode(&ToHost::Fab(a)));
+            }
+            NetOut::Fab { to, n } => {
+                net.send_reliable(to, &wire::encode(&ToClient::Fab(n)));
+            }
+            NetOut::DispatchAsk(a) => {
+                net.send_reliable(None, &wire::encode(&ToHost::Dispatch(a)));
+            }
+            NetOut::Dispatch { to, n } => {
+                net.send_reliable(to, &wire::encode(&ToClient::Dispatch(n)));
+            }
+            NetOut::Dig { to, d } => {
+                net.send_reliable(to, &wire::encode(&ToClient::Dig(d)));
+            }
             NetOut::RepairAsk(a) => {
                 net.send_reliable(None, &wire::encode(&ToHost::Repair(a)));
             }
@@ -313,8 +477,11 @@ pub fn items_net_out(
             NetOut::Status { to, s } => {
                 net.send_reliable(to, &wire::encode(&ToClient::Status(s)));
             }
-            NetOut::Pull => {
-                net.send_reliable(None, &wire::encode(&ToHost::Pull));
+            NetOut::GameOver => {
+                net.send_reliable(None, &wire::encode(&ToClient::GameOver));
+            }
+            NetOut::Pull(from) => {
+                net.send_reliable(None, &wire::encode(&ToHost::Pull(from)));
             }
             NetOut::Treat(t) => {
                 net.send_reliable(None, &wire::encode(&ToHost::Treat(t)));
@@ -322,8 +489,14 @@ pub fn items_net_out(
             NetOut::Rescue(t) => {
                 net.send_reliable(None, &wire::encode(&ToHost::Rescue(t)));
             }
+            NetOut::Refill(on) => {
+                net.send_reliable(None, &wire::encode(&ToHost::Refill(on)));
+            }
             NetOut::RepairRefused { to } => {
                 net.send_reliable(Some(to), &wire::encode(&ToClient::RepairRefused));
+            }
+            NetOut::Using(s) => {
+                net.send_reliable(None, &wire::encode(&ToHost::Using(s)));
             }
         }
     }
@@ -333,7 +506,13 @@ pub fn items_net_out(
 const HAND: Vec3 = Vec3::new(0.34, 1.0, -0.4);
 
 #[derive(Component)]
-struct HeldOnRemote(Option<String>);
+pub(crate) struct HeldOnRemote(Option<String>);
+
+impl HeldOnRemote {
+    pub(crate) fn kind(&self) -> Option<&str> {
+        self.0.as_deref()
+    }
+}
 
 #[allow(clippy::too_many_arguments)]
 fn remote_held(

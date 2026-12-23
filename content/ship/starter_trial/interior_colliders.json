@@ -1,0 +1,289 @@
+{
+ "_comment": "Starter-ship interior (#370): furniture colliders and local lights, ship body frame. Written by art/starter_ship/interior.py. Do not edit by hand.",
+ "version": 1,
+ "boxes": [
+  {
+   "name": "mess_table",
+   "centre": [
+    -5.365,
+    4.49,
+    -7.27
+   ],
+   "size": [
+    1.83,
+    0.78,
+    0.7
+   ],
+   "kind": "furniture",
+   "colour": "dark",
+   "draw": false
+  },
+  {
+   "name": "mess_bench_fwd",
+   "centre": [
+    -5.415,
+    4.335,
+    -8.28
+   ],
+   "size": [
+    1.73,
+    0.47,
+    0.4
+   ],
+   "kind": "furniture",
+   "colour": "dark",
+   "draw": false
+  },
+  {
+   "name": "mess_bench_aft",
+   "centre": [
+    -5.415,
+    4.335,
+    -6.48
+   ],
+   "size": [
+    1.73,
+    0.47,
+    0.4
+   ],
+   "kind": "furniture",
+   "colour": "dark",
+   "draw": false
+  },
+  {
+   "name": "coffee_counter",
+   "centre": [
+    -5.835,
+    4.48,
+    -3.61
+   ],
+   "size": [
+    0.83,
+    0.76,
+    0.26
+   ],
+   "kind": "furniture",
+   "colour": "dark",
+   "draw": false
+  },
+  {
+   "name": "coffee_machine",
+   "centre": [
+    -5.6,
+    5.3,
+    -3.0
+   ],
+   "size": [
+    1.5,
+    2.4,
+    0.96
+   ],
+   "kind": "furniture",
+   "colour": "dark",
+   "draw": false
+  },
+  {
+   "name": "bay_crate_0",
+   "centre": [
+    -3.0,
+    1.75,
+    12.9
+   ],
+   "size": [
+    1.1,
+    1.1,
+    1.1
+   ],
+   "kind": "furniture",
+   "colour": "dark",
+   "draw": false
+  },
+  {
+   "name": "bay_crate_1",
+   "centre": [
+    -3.1,
+    2.7,
+    12.95
+   ],
+   "size": [
+    0.8,
+    0.8,
+    0.8
+   ],
+   "kind": "furniture",
+   "colour": "dark",
+   "draw": false
+  },
+  {
+   "name": "bay_crate_2",
+   "centre": [
+    -3.22,
+    1.5,
+    13.635
+   ],
+   "size": [
+    0.6,
+    0.6,
+    0.33
+   ],
+   "kind": "furniture",
+   "colour": "dark",
+   "draw": false
+  },
+  {
+   "name": "svc_bench",
+   "centre": [
+    3.2,
+    1.66,
+    2.35
+   ],
+   "size": [
+    0.8,
+    0.92,
+    1.9
+   ],
+   "kind": "furniture",
+   "colour": "dark",
+   "draw": false
+  },
+  {
+   "name": "svc_locker_0",
+   "centre": [
+    -3.32,
+    2.2,
+    -1.575
+   ],
+   "size": [
+    0.54,
+    2.0,
+    0.65
+   ],
+   "kind": "furniture",
+   "colour": "dark",
+   "draw": false
+  },
+  {
+   "name": "svc_locker_1",
+   "centre": [
+    -3.32,
+    2.2,
+    -0.875
+   ],
+   "size": [
+    0.54,
+    2.0,
+    0.65
+   ],
+   "kind": "furniture",
+   "colour": "dark",
+   "draw": false
+  }
+ ],
+ "lights": [
+  {
+   "name": "bay_fwd",
+   "at": [
+    0.0,
+    6.3,
+    7.0
+   ],
+   "colour": "warm",
+   "lumens": 450000.0,
+   "range": 6.2,
+   "shadows": false
+  },
+  {
+   "name": "bay_aft",
+   "at": [
+    0.0,
+    6.3,
+    11.6
+   ],
+   "colour": "warm",
+   "lumens": 450000.0,
+   "range": 6.2,
+   "shadows": true
+  },
+  {
+   "name": "bay_door",
+   "at": [
+    0.0,
+    3.65,
+    4.4
+   ],
+   "colour": "warm",
+   "lumens": 90000.0,
+   "range": 3.5,
+   "shadows": false
+  },
+  {
+   "name": "service",
+   "at": [
+    0.0,
+    3.6,
+    3.3
+   ],
+   "colour": "warm",
+   "lumens": 220000.0,
+   "range": 3.5,
+   "shadows": false
+  },
+  {
+   "name": "deck_aft",
+   "at": [
+    0.0,
+    6.3,
+    3.0
+   ],
+   "colour": "warm",
+   "lumens": 280000.0,
+   "range": 5.0,
+   "shadows": false
+  },
+  {
+   "name": "deck_fwd",
+   "at": [
+    0.0,
+    6.3,
+    -5.0
+   ],
+   "colour": "warm",
+   "lumens": 280000.0,
+   "range": 5.0,
+   "shadows": false
+  },
+  {
+   "name": "mess",
+   "at": [
+    -5.3,
+    6.3,
+    -6.0
+   ],
+   "colour": "warm",
+   "lumens": 200000.0,
+   "range": 4.5,
+   "shadows": false
+  },
+  {
+   "name": "bridge",
+   "at": [
+    0.0,
+    6.3,
+    -12.4
+   ],
+   "colour": "cool",
+   "lumens": 300000.0,
+   "range": 4.2,
+   "shadows": false
+  }
+ ],
+ "model": {
+  "path": "ship/starter_trial/interior.glb",
+  "offset": [
+   0.0,
+   4.1,
+   0.0
+  ],
+  "turn_y_deg": 90
+ }
+}

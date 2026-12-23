@@ -1,8 +1,10 @@
 //! The hull is a solid obstacle for bodies; the ramp counts as ship: a crate on or over it stays a `CrateBody`.
-use crate::cargo::{bottom_world, CargoStats, Crate};
+use crate::precision::Wide;
+use crate::cargo::{bottom_world, CargoHull, CargoStats, Crate};
 use crate::env::PlanetRes;
+use crate::restraint::{Fragile, Impacts, Sturdy};
 use crate::ring::Ring;
-use crate::ship::{cabin_contains, Ship};
+use crate::ship::{in_cabin, CabinShape, Ship};
 use crate::walker::{cabin_frame, CabinFloor, Player};
 use crate::Layer;
 use avian3d::prelude::*;
@@ -54,13 +56,17 @@ const IMPACT_SETTLED: f64 = 0.3;
 /// the edge does not flip every tick.
 const RAMP_MARGIN: f64 = 0.4;
 
-type BodyParts = (AvianCrate, RigidBody, Collider, ColliderDensity, LinearVelocity, AngularVelocity, CollisionLayers, Friction, Restitution, SweptCcd);
+pub(crate) type BodyParts = (AvianCrate, RigidBody, Collider, ColliderDensity, LinearVelocity, AngularVelocity, CollisionLayers, Friction, Restitution, SweptCcd);
 
-/// True if a crate centre `p` (ship space) is on, over or at the ramp (the wedge of `add_hull`) or
-/// at the cabin's open end, within `margin` of it; `r` is the crate's largest half extent.
-fn over_ramp(p: DVec3, r: f64, margin: f64) -> bool {
+/// True if a crate centre `p` (ship space) is on, over or at the ramp (the wedge of `add_hull`, or
+/// the hull's `CargoHull` box) or at the cabin's open end, within `margin` of it; `r` is the crate's
+/// largest half extent.
+fn over_ramp(hull: Option<&CargoHull>, p: DVec3, r: f64, margin: f64) -> bool {
     let m = r + margin;
-    p.x.abs() < 1.5 + m && p.z > 3.0 && p.z < 6.6 + m && p.y > -1.5 - m && p.y < 3.5 + m
+    match hull {
+        None => p.x.abs() < 1.5 + m && p.z > 3.0 && p.z < 6.6 + m && p.y > -1.5 - m && p.y < 3.5 + m,
+        Some(h) => p.cmpgt(h.ramp_min - DVec3::splat(m)).all() && p.cmplt(h.ramp_max + DVec3::splat(m)).all(),
+    }
 }
 
 #[allow(clippy::type_complexity, clippy::too_many_arguments)]
@@ -70,22 +76,25 @@ pub fn avian_pre(
     ring: Res<Ring>,
     mut stats: ResMut<AvianStats>,
     players: Query<&Player>,
-    ships: Query<(Entity, &Position, &Rotation), With<Ship>>,
+    net: Option<Res<crate::net_live::Net>>,
+    ships: Query<(Entity, &Position, &Rotation, Option<&CargoHull>), With<Ship>>,
     floors: Query<(&ChildOf, &Position, &Rotation, &ColliderTransform), With<CabinFloor>>,
-    mut crates: Query<(Entity, &mut Crate, Option<&mut AvianCrate>, Option<Forces>), Without<crate::items_net::LooseView>>,
+    mut crates: Query<(Entity, &mut Crate, Option<&mut AvianCrate>, Option<Forces>), (Without<crate::items_net::LooseView>, Without<crate::cargo::Hung>)>,
 ) {
     let Ok(pl) = players.single() else { return };
-    let Some((ship_e, sp, sr)) = ships.iter().next() else { return };
+    let Some((ship_e, sp, sr, hull)) = ships.iter().next() else { return };
     let ship = cabin_frame(ship_e, (sp, sr), &floors);
     let wf = if pl.ship.is_some() { ship } else { Frame::IDENTITY };
     let walker = pl.world_pos(wf);
+    // The host simulates for its crew too: a case set down far from this walker still falls.
+    let crew: Vec<DVec3> = net.iter().flat_map(|n| n.peer_slots().into_iter().filter_map(|s| n.walker_pose_of(s))).map(|p| if p.aboard { ship.to_world(p.pos) } else { p.pos }).collect();
     stats.bodies = 0;
     for (e, mut c, marker, forces) in &mut crates {
         let outside = c.ship.is_none() && c.planet.is_none_or(|p| p == planet.id) && !c.locked;
-        let near = c.body.pos.distance(walker) < WAKE_RADIUS;
+        let near = std::iter::once(&walker).chain(&crew).any(|w| c.body.pos.distance(*w) < WAKE_RADIUS);
         let patch = ring.has_patch_near(c.body.pos);
         let r = c.body.half.max_element();
-        let at_ramp = |margin| over_ramp(ship.to_local(c.body.pos), r, margin);
+        let at_ramp = |margin| over_ramp(hull, ship.to_local(c.body.pos), r, margin);
         let up = planet.up(c.body.pos);
         let g = flight_core::PlanetEnv::gravity_at(planet.as_ref(), c.body.pos).length();
         match (marker, forces) {
@@ -98,13 +107,14 @@ pub fn avian_pre(
                     // Density so the box's own volume gives the crate's mass (and its inertia).
                     ColliderDensity((c.body.mass / (8.0 * c.body.half.x * c.body.half.y * c.body.half.z)) as f32),
                     Position(c.body.pos),
-                    Rotation(rot),
-                    LinearVelocity(c.body.vel),
+                    Rotation(rot.as_quat()),
+                    LinearVelocity(c.body.vel.as_vec3()),
                     AngularVelocity::ZERO,
                     CollisionLayers::new(Layer::Crate, [Layer::World, Layer::Ship, Layer::Crate]),
-                    Friction::new(FRICTION),
+                    Friction::new(FRICTION as f32),
                     Restitution::new(0.0),
-                    SweptCcd::default(),
+                    // Against the ship too, a dynamic body: the default filter leaves those out.
+                    SweptCcd::default().with_filter(CcdFilter::DEFAULT.union(CcdFilter::DYNAMIC)),
                 ));
                 c.body.wake();
                 c.g = g;
@@ -115,7 +125,7 @@ pub fn avian_pre(
                 stats.wake_heights.push((e, planet.above_ground(c.body.pos) - c.body.half.y));
             }
             (Some(mut m), Some(mut f)) => {
-                let moving = f.linear_velocity().length() > FREEZE_SPEED;
+                let moving = f.linear_velocity().length().wide() > FREEZE_SPEED;
                 if !outside || !patch || at_ramp(0.0) || (!near && !moving && c.push == DVec3::ZERO) {
                     commands.entity(e).remove::<BodyParts>();
                     stats.sleeps += 1;
@@ -125,19 +135,21 @@ pub fn avian_pre(
                 c.g = g;
                 // Game code that placed the crate or set its velocity since avian_post (a scenario
                 // hook, a throw) wins.
-                if f.position().0.distance(c.body.pos) > 1e-6 {
+                if f.position().distance(c.body.pos) > 1e-6 {
                     commands.entity(e).insert(Position(c.body.pos)).remove::<Sleeping>();
                 }
-                if (c.body.vel - f.linear_velocity()).length() > 1e-9 {
-                    *f.linear_velocity_mut() = c.body.vel;
+                // Compared in Avian's `f32`: the write wakes the body, so rounding must not count as a change.
+                let vel = c.body.vel.as_vec3();
+                if vel != f.linear_velocity() {
+                    *f.linear_velocity_mut() = vel;
                 }
-                m.v_pre = f.linear_velocity();
+                m.v_pre = f.linear_velocity().wide();
                 // Planet gravity (does not wake a sleeping body), then the hold (wakes it).
-                f.non_waking().apply_linear_acceleration(-up * g);
+                f.non_waking().apply_linear_acceleration((-up * g).as_vec3());
                 let (push, turn) = (std::mem::take(&mut c.push), std::mem::take(&mut c.turn));
                 if push != DVec3::ZERO || turn != 0.0 {
-                    f.apply_linear_acceleration(push);
-                    *f.angular_velocity_mut() = c.body.up.cross(up) * UPRIGHT_GAIN + up * turn;
+                    f.apply_linear_acceleration(push.as_vec3());
+                    *f.angular_velocity_mut() = (c.body.up.cross(up) * UPRIGHT_GAIN + up * turn).as_vec3();
                 }
             }
             _ => {}
@@ -152,28 +164,34 @@ pub fn avian_post(
     tuning: Res<crate::tuning::Tuning>,
     mut stats: ResMut<AvianStats>,
     mut cargo: ResMut<CargoStats>,
-    ships: Query<(Entity, &Position, &Rotation, &LinearVelocity), With<Ship>>,
+    ships: Query<(Entity, &Position, &Rotation, &LinearVelocity, Option<&CabinShape>), With<Ship>>,
     floors: Query<(&ChildOf, &Position, &Rotation, &ColliderTransform), With<CabinFloor>>,
-    mut crates: Query<(Entity, &mut Crate, &mut AvianCrate, &Position, &Rotation, &LinearVelocity, Has<Sleeping>)>,
+    time: Res<Time>,
+    mut impacts: Impacts,
+    grab: Res<crate::grab::Grab>,
+    mut crates: Query<(Entity, &mut Crate, &mut AvianCrate, &Position, &Rotation, &LinearVelocity, Has<Sleeping>, Option<&mut Fragile>, Has<Sturdy>)>,
 ) {
-    let Some((ship_e, sp, sr, sv)) = ships.iter().next() else { return };
+    let Some((ship_e, sp, sr, sv, shape)) = ships.iter().next() else { return };
     let ship = cabin_frame(ship_e, (sp, sr), &floors);
-    for (e, mut c, mut m, p, r, v, sleeping) in &mut crates {
+    for (e, mut c, mut m, p, r, v, sleeping, mut fragile, sturdy) in &mut crates {
         c.body.pos = p.0;
-        c.body.forward = r.0 * DVec3::NEG_Z;
-        c.body.up = r.0 * DVec3::Y;
-        c.body.vel = v.0;
+        c.body.forward = r.0.wide() * DVec3::NEG_Z;
+        c.body.up = r.0.wide() * DVec3::Y;
+        c.body.vel = v.0.wide();
         c.body.asleep = sleeping;
         c.body.grounded = false;
         // The speed lost along the way it was going: a hit starts when a step takes away more than
         // `IMPACT_STEP` and ends when the slowing stops (a landing is braked over a few steps by the
         // contact margin). Impact speed is what it lost in between; sliding and the hold lose less.
         c.body.impact = 0.0;
+        let held = grab.held.is_some_and(|h| h.crate_e == e);
         let speed = m.v_pre.length();
         match m.hit {
-            None if speed > 1e-6 && speed - v.0.dot(m.v_pre / speed) > IMPACT_STEP => m.hit = Some((m.v_pre / speed, speed, v.0.dot(m.v_pre / speed))),
+            // Held: the hold may drive the crate into geometry; no hit is tracked.
+            _ if held => m.hit = None,
+            None if speed > 1e-6 && speed - v.0.wide().dot(m.v_pre / speed) > IMPACT_STEP => m.hit = Some((m.v_pre / speed, speed, v.0.wide().dot(m.v_pre / speed))),
             Some((dir, into, along)) => {
-                let now = v.0.dot(dir);
+                let now = v.0.wide().dot(dir);
                 if along - now < IMPACT_SETTLED {
                     c.body.impact = (into - now.max(0.0)).max(0.0);
                     m.hit = None;
@@ -183,17 +201,20 @@ pub fn avian_post(
             }
             None => {}
         }
-        c.condition = (c.condition - grab_core::impact_loss(&tuning.grab, c.body.impact)).max(0.0);
+        impacts.apply(e, &mut c, held, fragile.as_deref_mut(), sturdy, &tuning.grab, time.delta_secs_f64(), time.elapsed_secs_f64());
         // Count sinking below the CPU height (no patch, tunnelling).
         stats.worst_sink = stats.worst_sink.max(-(planet.above_ground(p.0) - c.body.half.y * 0.5));
-        if cabin_contains(bottom_world(&ship, &c.body), -0.2) {
+        if in_cabin(shape, bottom_world(&ship, &c.body), -0.2) {
             stats.cabin_snaps.push(c.body.up.angle_between(ship.rot * DVec3::Y));
             let before = c.body.vel;
-            c.body.change_frame(&Frame::IDENTITY, &ship, -sv.0);
+            c.body.change_frame(&Frame::IDENTITY, &ship, -sv.0.wide());
+            if let Some(f) = fragile.as_deref_mut() {
+                f.0.note_frame_change();
+            }
             c.body.up = DVec3::Y;
             c.ship = Some(ship_e);
             c.planet = None;
-            cargo.handovers.push(crate::cargo::Handover { crate_e: e, out: false, before, after: sv.0 + ship.rot * c.body.vel, ship_vel: sv.0 });
+            cargo.handovers.push(crate::cargo::Handover { crate_e: e, out: false, before, after: sv.0.wide() + ship.rot * c.body.vel, ship_vel: sv.0.wide() });
             commands.entity(e).remove::<BodyParts>();
         }
     }

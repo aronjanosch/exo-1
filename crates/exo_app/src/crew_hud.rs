@@ -1,5 +1,6 @@
 //! The simulation half (`plugin`, headless too) fills `CrewHud` every fixed step from the world, so
 //! scenarios check what the player would read; the window half only draws it. The rules are in
+use crate::precision::Wide;
 use crate::controls::{Bindings, Controls, Tap};
 use crate::displays::DisplayLook;
 use crate::env::PlanetRes;
@@ -16,7 +17,7 @@ use avian3d::prelude::{Position, Rotation};
 use bevy::math::{DVec2, DVec3};
 use bevy::prelude::*;
 use display_core::hud::{
-    compass_ticks, credits_number, delta_text, heading_deg, heading_text, display_hints, hint_label, hints, north_at, prompt_anchor, reference, vital_lines, BarIdle, CreditsFlash, CreditsView, Hint, HintAction, HudLook,
+    compass_ticks, nav_label, nav_marker, NavEdge, NavMarker, credits_number, delta_text, heading_deg, heading_text, display_hints, hint_label, hints, north_at, prompt_anchor, reference, vital_lines, BarIdle, CreditsFlash, CreditsView, Hint, HintAction, HudLook,
     display_prompt_top, health_segments, PromptKind, Reference, TickLen, VitalKind, VitalLine, VitalSymbol, VitalsIn,
 };
 use display_core::hud::Costs;
@@ -58,17 +59,27 @@ pub struct CrewHud {
     /// Degrees 0..360 in `reference`'s frame.
     pub heading: f64,
     pub reference: Reference,
+    /// The strip shows: on foot outdoors, in the exterior view, and to a pilot with a tracked job.
+    pub compass: bool,
     pub vitals: Vec<VitalLine>,
     pub credits: Option<CreditsView>,
-    /// Contrast of every slot but the held one, 1 down to the idle level.
+    /// Contrast of the whole bar, 1 down to the idle level.
     pub contrast: f64,
     pub hints: Vec<Hint>,
     pub held_name: String,
+    /// The tracked job's destination on the strip, with its label; None when nothing is tracked.
+    pub nav: Option<NavView>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct NavView {
+    pub marker: NavMarker,
+    pub label: String,
 }
 
 impl Default for CrewHud {
     fn default() -> Self {
-        CrewHud { heading: 0.0, reference: Reference::True, vitals: Vec::new(), credits: None, contrast: 1.0, hints: Vec::new(), held_name: String::new() }
+        CrewHud { heading: 0.0, reference: Reference::True, compass: false, vitals: Vec::new(), credits: None, contrast: 1.0, hints: Vec::new(), held_name: String::new(), nav: None }
     }
 }
 
@@ -83,21 +94,32 @@ fn update_compass(
     players: Query<&Player>,
     ships: Query<(&Ship, &Position, &Rotation)>,
     mut hud: ResMut<CrewHud>,
+    gp: Option<Res<crate::gameplay::Gameplay>>,
+    look_theme: Option<Res<DisplayLook>>,
+    view: Option<Res<ViewState>>,
 ) {
+    let nav = gp.as_deref().and_then(|g| g.arrow.as_ref()).zip(look_theme.as_deref()).and_then(|(a, l)| Some(NavView { marker: nav_marker(a.bearing_deg, l.0.hud.compass.span_deg)?, label: nav_label(&a.name, a.dist_m) }));
+    if hud.nav != nav {
+        hud.nav = nav;
+    }
     let (Ok(pl), Some((ship, sp, sr))) = (players.single(), ships.iter().next()) else { return };
-    let frame = walker_core::Frame { origin: sp.0, rot: sr.0 };
+    let frame = walker_core::Frame { origin: sp.0, rot: sr.0.wide() };
     let near = |p: DVec3| (p - planet.centre).length() < crate::sky::impostor_from(planet.radius, planet.field.atmosphere_height);
     let inside = pl.ship.is_some() || pl.seated;
     let here = if inside { sp.0 } else { pl.w.pos };
     let r = reference(inside, ship.lag.landed, near(here));
-    let bow = sr.0 * DVec3::NEG_Z;
+    let compass = if pl.seated { hud.nav.is_some() || view.is_some_and(|v| v.exterior.on) } else { !inside };
+    if hud.compass != compass {
+        hud.compass = compass;
+    }
+    let bow = sr.0.wide() * DVec3::NEG_Z;
     let look = if pl.seated { bow } else { pl.world_look(frame) };
     let (up, fwd) = match r {
         Reference::True => {
             let up = planet.up(here);
             (up, north_at(up))
         }
-        Reference::Bow => (sr.0 * DVec3::Y, bow),
+        Reference::Bow => (sr.0.wide() * DVec3::Y, bow),
     };
     // Straight up or down has no heading: the compass keeps what it shows.
     if let Some(h) = heading_deg(look, up, fwd) {
@@ -139,6 +161,7 @@ fn update_bar(
     items: Res<Items>,
     grab: Res<Grab>,
     active: Res<crate::displays::ActiveDisplay>,
+    (inter, medic): (Res<Interaction>, Res<crate::health_view::MedicView>),
     mut ui: ResMut<InventoryUi>,
     mut idle: Local<BarIdle>,
     mut seen: Local<Option<BarState>>,
@@ -148,7 +171,9 @@ fn update_bar(
     let carrying = grab.held.map_or(0, |h| h.hands);
     let state: BarState = (view.selected, (0..item_core::BAR_SLOTS).map(|i| view.slot(i).map(|s| (s.item.kind.to_string(), s.count))).collect(), carrying, ui.open);
     let pressed = std::mem::take(&mut ui.touched);
-    if seen.as_ref() != Some(&state) || ui.open || pressed {
+    // Slots with something for the patient in view stay up: the medic panel outlines them.
+    let help = medic.view.is_some() && !medic.suitable.is_empty();
+    if seen.as_ref() != Some(&state) || ui.open || pressed || help {
         idle.touch();
     }
     *seen = Some(state);
@@ -160,7 +185,13 @@ fn update_bar(
     let held = items.in_hand(carrying);
     let usable = held.is_some_and(|s| items.defs.of(s).is_some_and(|d| d.use_effect.is_some()));
     // A display in use takes the hints: the one key that leaves it.
-    let want = if active.using().is_some() { display_hints() } else { hints(held.is_some(), usable, carrying > 0) };
+    let want = if active.using().is_some() {
+        display_hints()
+    } else if matches!(inter.target, Some(crate::interact::Target::StandUp)) {
+        vec![Hint { action: HintAction::LeaveSeat, dim: false }]
+    } else {
+        hints(held.is_some(), usable, carrying > 0)
+    };
     if hud.hints != want {
         hud.hints = want;
     }
@@ -357,7 +388,7 @@ pub fn window_plugin(app: &mut App) {
         Update,
         (
             build_hud,
-            (update_scrims, update_compass_ui, update_vitals_ui, update_prompt_ui, update_hints_ui, update_reticle, update_credits_ui, update_readout_row),
+            (update_scrims, update_compass_ui, update_nav_ui, update_vitals_ui, update_prompt_ui, update_hints_ui, update_reticle, update_credits_ui, update_readout_row),
         )
             .chain()
             .in_set(Frame::Hud),
@@ -389,12 +420,27 @@ const TICK_BOX: f32 = 44.0;
 
 #[derive(Component, Clone, Copy)]
 enum CompassPart {
+    Root,
     Heading,
     Tick(usize),
     Bar(usize),
     LabelBox(usize),
     Label(usize),
 }
+
+/// The navigation cue: a diamond on the strip (with a `<` or `>` when pinned to an edge) and
+/// the label under it.
+#[derive(Component, Clone, Copy, PartialEq, Eq)]
+enum NavPart {
+    Marker,
+    Arrow,
+    ArrowText,
+    Label,
+}
+
+/// Width of the marker's box (px); the diamond sits in its middle.
+const NAV_BOX: f32 = 24.0;
+const NAV_DIAMOND: f32 = 9.0;
 
 #[derive(Component, Clone, Copy, PartialEq, Eq)]
 enum VitalPart {
@@ -509,7 +555,7 @@ fn spawn_hud(commands: &mut Commands, theme: &display_core::Theme, fonts: &HudFo
 
     let c = &h.compass;
     commands
-        .spawn((HudPart, Node { top: px(c.top as f32), left: percent(50.0), margin: UiRect::left(px(-(c.width as f32) * 0.5)), width: px(c.width as f32), height: px(c.height as f32), ..abs() }))
+        .spawn((HudPart, CompassPart::Root, Node { display: Display::None, top: px(c.top as f32), left: percent(50.0), margin: UiRect::left(px(-(c.width as f32) * 0.5)), width: px(c.width as f32), height: px(c.height as f32), ..abs() }))
         .with_children(|root| {
             root.spawn(Node { left: px(0), top: px(0), width: percent(100.0), justify_content: JustifyContent::Center, ..abs() }).with_children(|b| {
                 b.spawn((CompassPart::Heading, hud_text(&fonts.mono, "000°", c.heading_size, col(k.fg_title), h)));
@@ -530,9 +576,29 @@ fn spawn_hud(commands: &mut Commands, theme: &display_core::Theme, fonts: &HudFo
                     });
                 });
             }
+            // Target marker: above the ticks, in the accent colour, so it reads against the strip.
+            let accent = col(k.accent);
+            let mid_y = c.line_y as f32;
+            root.spawn((NavPart::Marker, Node { top: px(0), left: px(0), width: px(NAV_BOX), height: percent(100.0), display: Display::None, ..abs() })).with_children(|m| {
+                // A diamond of one-pixel rows: an outline one row and one pixel wider, then the fill.
+                let d = NAV_DIAMOND as i32;
+                for (grow, colour) in [(2.0, dark(0.75)), (0.0, accent)] {
+                    for i in 0..2 * d {
+                        let rw = 2.0 * (i.min(2 * d - 1 - i) as f32) + 2.0 + grow;
+                        let top = mid_y - d as f32 + i as f32 - grow * 0.5;
+                        m.spawn((Node { position_type: PositionType::Absolute, left: px(NAV_BOX * 0.5 - rw * 0.5), top: px(top), width: px(rw), height: px(1.0 + grow), ..default() }, BackgroundColor(colour)));
+                    }
+                }
+                m.spawn((NavPart::Arrow, Node { left: px(0), top: px(mid_y - 11.0), width: px(NAV_BOX), justify_content: JustifyContent::Center, display: Display::None, ..abs() })).with_children(|a| {
+                    a.spawn((NavPart::ArrowText, hud_text(&fonts.bold, "", 18.0, accent, h)));
+                });
+            });
+            root.spawn(Node { left: px(0), top: px(c.height as f32 + 2.0), width: percent(100.0), justify_content: JustifyContent::Center, ..abs() }).with_children(|b| {
+                b.spawn((NavPart::Label, hud_caps(&fonts.semibold, "", 16.0, accent, h, 0.08)));
+            });
         });
 
-    // health bars; each only while it applies, the health always.
+    // health bars; each only while it applies.
     let v = &h.vitals;
     commands.spawn((HudPart, Node { left: px(edge), bottom: px(edge), width: px(v.width as f32), flex_direction: FlexDirection::Column, row_gap: px(v.gap as f32), ..abs() })).with_children(|root| {
         // The burn line sits on a dark plate: its warm text would vanish on the burning edge.
@@ -724,6 +790,7 @@ fn update_compass_ui(
     let marks = compass_ticks(hud.heading, hud.reference, c);
     for (part, mut n) in &mut nodes {
         match *part {
+            CompassPart::Root => set_display(&mut n, if hud.compass { Display::Flex } else { Display::None }),
             CompassPart::Tick(i) => match marks.get(i) {
                 Some(m) => edit(&mut n, |n| {
                     n.display = Display::Flex;
@@ -769,6 +836,47 @@ fn update_compass_ui(
                 set_text_colour(&mut tc, colour);
                 set_font(&mut f, font, size);
             }
+            _ => {}
+        }
+    }
+}
+
+fn update_nav_ui(
+    hud: Res<CrewHud>,
+    look: Res<DisplayLook>,
+    mut nodes: Query<(&NavPart, &mut Node)>,
+    mut texts: Query<(&NavPart, &mut Text)>,
+) {
+    let c = &look.0.hud.compass;
+    let nav = hud.nav.as_ref();
+    for (part, mut n) in &mut nodes {
+        match *part {
+            NavPart::Marker => match nav {
+                Some(v) => edit(&mut n, |n| {
+                    n.display = Display::Flex;
+                    n.left = px((c.width * (0.5 + v.marker.x)) as f32 - NAV_BOX * 0.5);
+                }),
+                None => set_display(&mut n, Display::None),
+            },
+            NavPart::Arrow => match nav.and_then(|v| v.marker.edge) {
+                // The arrow sits on the outer side of the diamond, pointing off the strip.
+                Some(e) => edit(&mut n, |n| {
+                    n.display = Display::Flex;
+                    n.left = px(if e == NavEdge::Left { -NAV_BOX * 0.75 } else { NAV_BOX * 0.75 });
+                }),
+                None => set_display(&mut n, Display::None),
+            },
+            _ => {}
+        }
+    }
+    for (part, mut t) in &mut texts {
+        match *part {
+            NavPart::ArrowText => set_text(&mut t, match nav.and_then(|v| v.marker.edge) {
+                Some(NavEdge::Left) => "<",
+                Some(NavEdge::Right) => ">",
+                None => "",
+            }),
+            NavPart::Label => set_text(&mut t, nav.map_or("", |v| v.label.as_str())),
             _ => {}
         }
     }
@@ -897,7 +1005,8 @@ fn update_prompt_ui(
     let (k, p) = (&theme.colours, &h.prompt);
     let soft = |a: f64| col_a(h.soft, a);
     // A display in use has the cursor free: no prompt then.
-    let show = !inter.prompt.is_empty() && !ui.open && active.using().is_none();
+    // The seat's leave key is a hint at the corner instead: the middle of the view is the landing zone.
+    let show = !inter.prompt.is_empty() && !ui.open && active.using().is_none() && !matches!(inter.target, Some(crate::interact::Target::StandUp));
     let project = |at: DVec3| {
         let (camera, wp) = cam.single().ok()?;
         let gt = GlobalTransform::from(Transform::from_translation((wp.pos - origin.origin).as_vec3()).with_rotation(wp.rot.as_quat()));
@@ -1013,6 +1122,7 @@ fn update_hints_ui(
                         HintAction::Drop => key_cap(&bindings, Tap::Drop),
                         HintAction::Throw => key_cap(&bindings, Tap::Throw),
                         HintAction::Leave => leave_keys(&key_cap(&bindings, Tap::DisplayLeave)),
+                        HintAction::LeaveSeat => key_cap(&bindings, Tap::Interact),
                     });
                     set_text_colour(&mut c, col_a(k.fg_title, if h.dim { 0.5 } else { 1.0 }));
                 }
@@ -1034,6 +1144,9 @@ fn update_reticle(
     controls: Res<Controls>,
     hold: Res<UseHold>,
     rescue: Res<crate::rescue::RescueHold>,
+    // Only the dev area has these two; a trial runs without it.
+    mask: Option<Res<crate::dev_area::gear::MaskHold>>,
+    coolant: Option<Res<crate::dev_area::engineering::coolant_tank::CoolantHold>>,
     look: Res<DisplayLook>,
     players: Query<&Player>,
     mut nodes: Query<(&ReticlePart, &mut Node)>,
@@ -1041,7 +1154,7 @@ fn update_reticle(
 ) {
     let seated = players.single().is_ok_and(|p| p.seated);
     let usable = inter.target.is_some() && inter.kind != PromptKind::Blocked;
-    let progress = hold.progress().or(rescue.progress()).filter(|p| *p > 0.0);
+    let progress = hold.progress().or(rescue.progress()).or(mask.and_then(|m| m.progress())).or(coolant.and_then(|c| c.progress())).filter(|p| *p > 0.0);
     for (part, mut n) in &mut nodes {
         match *part {
             ReticlePart::Root => set_display(&mut n, if seated || controls.free_cursor { Display::None } else { Display::Flex }),
@@ -1095,8 +1208,8 @@ fn update_credits_ui(
     }
 }
 
-fn update_readout_row(view: Res<ViewState>, players: Query<&Player>, mut row: Query<&mut Node, With<ReadoutRow>>) {
-    let show = view.debug_hud || players.single().is_ok_and(|p| p.seated);
+fn update_readout_row(view: Res<ViewState>, off: Option<Res<crate::hud::SeatOverlayOff>>, players: Query<&Player>, mut row: Query<&mut Node, With<ReadoutRow>>) {
+    let show = view.debug_hud || players.single().is_ok_and(|p| p.seated) && !off.is_some_and(|o| o.text);
     if let Ok(mut n) = row.single_mut() {
         set_display(&mut n, if show { Display::Flex } else { Display::None });
     }

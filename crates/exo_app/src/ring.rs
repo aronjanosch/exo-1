@@ -118,7 +118,7 @@ pub fn update_ring(mut commands: Commands, time: Res<Time>, planet: Res<PlanetRe
                 RigidBody::Static,
                 out.collider,
                 Position(centre),
-                Rotation(out.rot),
+                Rotation(out.rot.as_quat()),
                 CollisionLayers::new(Layer::World, LayerMask::ALL),
             ))
             .id();
@@ -164,7 +164,7 @@ pub fn update_ring(mut commands: Commands, time: Res<Time>, planet: Res<PlanetRe
                 let n = PATCH_SAMPLES;
                 let heights: Vec<Vec<f64>> = (0..n).map(|i| (0..n).map(|j| flat[j * n + i] as f64).collect()).collect();
                 let span = (n - 1) as f64;
-                let collider = Collider::heightfield(heights, DVec3::new(span, 1.0, span));
+                let collider = Collider::heightfield(heights, Vec3::new(span as f32, 1.0, span as f32));
                 PatchOut { up, rot: DQuat::from_mat3(&DMat3::from_cols(t, up, b)), collider, build_ms: t0.elapsed().as_secs_f64() * 1000.0 }
             });
             ring.pending.insert(key, task);

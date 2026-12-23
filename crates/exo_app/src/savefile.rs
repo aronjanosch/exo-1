@@ -4,10 +4,13 @@
 use bevy::math::{DQuat, DVec3};
 use bevy::prelude::*;
 use gameplay_core::save::{CratePlace, CrateSave, Envelope, SaveError, WorldSave};
+use reactor_core::engine_room::EngineSave;
 use gameplay_core::{ClientId, CrateId};
 use std::path::{Path, PathBuf};
 
 use crate::cargo::{crate_bundle, Crate, Crates};
+use crate::dev_area::hull::ShipAir;
+use crate::dev_area::ship::{apply_engine_section, engine_section, ReactorConfig, ReactorSim};
 use crate::env::PlanetRes;
 use crate::gameplay::{Gameplay, Goods};
 
@@ -132,7 +135,22 @@ pub fn snapshot<'a>(gp: &Gameplay, planet: &PlanetRes, crates: impl Iterator<Ite
 /// Saves now; the error is kept and printed, the game goes on.
 pub fn save_now(world: &mut World) -> Result<(), String> {
     let mut q = world.query::<(&Crate, &Goods)>();
-    let env = snapshot(world.resource::<Gameplay>(), world.resource::<PlanetRes>(), q.iter(world));
+    let mut env = snapshot(world.resource::<Gameplay>(), world.resource::<PlanetRes>(), q.iter(world));
+    if let (Some(sim), Some(air)) = (world.get_resource::<ReactorSim>(), world.get_resource::<ShipAir>()) {
+        engine_section(sim, air).save(&mut env);
+    }
+    if let Some(items) = world.get_resource::<crate::items::Items>() {
+        crate::ore_tub::save_section(items, &mut env);
+    }
+    if let Some(d) = world.get_resource::<crate::dev_area::dispatch::DispatchState>() {
+        crate::dev_area::dispatch::save_section(d, &mut env);
+    }
+    if let Some(d) = world.get_resource::<crate::dev_area::dig::DigState>() {
+        crate::dev_area::dig::save_section(d, &mut env);
+    }
+    if let Some(p) = world.get_resource::<crate::dev_area::sniffer::PocketHost>() {
+        crate::dev_area::sniffer::save_section(p, &mut env);
+    }
     let dir = world.resource::<SaveDir>().0.clone();
     write_slot(&dir, SLOT, &env.to_json()).map_err(|e| format!("save: {}: {e}", dir.display()))?;
     world.resource_mut::<Gameplay>().save_wanted = false;
@@ -140,7 +158,17 @@ pub fn save_now(world: &mut World) -> Result<(), String> {
     Ok(())
 }
 
+/// A guest on somebody else's starter ship has no world of its own to keep or bring back: a save
+/// would overwrite the trial's own (the host's, when both run from one folder) with a guest's view.
+fn is_trial_guest(world: &World) -> bool {
+    world.contains_resource::<crate::starter_ship::StarterShip>() && world.get_resource::<crate::net_live::Net>().is_some_and(|n| !n.cfg.host)
+}
+
 fn autosave(world: &mut World) {
+    // During GAME OVER the last save is the one to come back to: nothing overwrites it (#254).
+    if world.contains_resource::<crate::gameover::GameOver>() || is_trial_guest(world) {
+        return;
+    }
     let dt = world.resource::<Time>().delta_secs_f64();
     let wanted = world.resource::<Gameplay>().save_wanted;
     if !world.resource_mut::<Autosave>().due(dt, wanted) {
@@ -160,14 +188,49 @@ fn apply_pending_load(world: &mut World) {
         return;
     }
     let PendingLoad(env) = world.remove_resource::<PendingLoad>().unwrap();
+    if is_trial_guest(world) {
+        return;
+    }
     if let Err(e) = load(world, &env) {
         println!("save: not loaded: {e}");
     }
 }
 
 pub fn load(world: &mut World, env: &Envelope) -> Result<(), SaveError> {
+    // Read first: a refused section changes nothing. No section (an older save) keeps the start state.
+    let engine = EngineSave::load(env)?;
+    let tubs = crate::ore_tub::read_section(env)?;
+    let dispatch = crate::dev_area::dispatch::read_section(env)?;
+    let veins = crate::dev_area::dig::read_section(env)?;
+    let pockets = crate::dev_area::sniffer::read_section(env)?;
     let saved = WorldSave::load(env)?.unwrap_or_default();
     world.resource_mut::<Gameplay>().restore(env, saved.next_crate)?;
+    if let (Some(sec), Some(cfg)) = (engine, world.get_resource::<ReactorConfig>().map(|c| c.0.clone())) {
+        if world.contains_resource::<ReactorSim>() && world.contains_resource::<ShipAir>() {
+            world.resource_scope(|world, mut sim: bevy::ecs::change_detection::Mut<ReactorSim>| {
+                world.resource_scope(|_, mut air: bevy::ecs::change_detection::Mut<ShipAir>| apply_engine_section(&sec, &cfg, &mut sim, &mut air));
+            });
+        }
+    }
+    let now = world.resource::<Time>().elapsed_secs_f64();
+    if let Some(mut items) = world.get_resource_mut::<crate::items::Items>() {
+        crate::ore_tub::apply_section(&mut items, now, tubs);
+    }
+    if let Some(cfg) = world.get_resource::<crate::dev_area::dispatch::DispatchCfg>().map(|c| c.0.clone())
+        && let Some(mut st) = world.get_resource_mut::<crate::dev_area::dispatch::DispatchState>()
+    {
+        crate::dev_area::dispatch::apply_section(&mut st, &cfg, dispatch);
+    }
+    if let Some(cfg) = world.get_resource::<crate::dev_area::dig::DigCfg>().map(|c| c.0.clone())
+        && let Some(mut st) = world.get_resource_mut::<crate::dev_area::dig::DigState>()
+    {
+        crate::dev_area::dig::apply_section(&mut st, &cfg, veins);
+    }
+    if let Some(cfg) = world.get_resource::<crate::dev_area::sniffer::PocketCfg>().map(|c| c.0.clone())
+        && let Some(mut host) = world.get_resource_mut::<crate::dev_area::sniffer::PocketHost>()
+    {
+        crate::dev_area::sniffer::apply_section(&mut host, &cfg, pockets);
+    }
     let old: Vec<Entity> = world.query_filtered::<Entity, With<Goods>>().iter(world).collect();
     for e in old {
         world.despawn(e);
@@ -179,6 +242,10 @@ pub fn load(world: &mut World, env: &Envelope) -> Result<(), SaveError> {
     };
     for c in saved.crates {
         let Some(job) = c.job else { continue };
+        // A job the run left out (the starter trial's older jobs) brings no crates back.
+        if world.resource::<Gameplay>().jobs.get(jobs_core::JobId(job)).is_none() {
+            continue;
+        }
         let (pos, in_ship) = match c.place {
             CratePlace::Planet { planet, pos } if planet == here => (centre + DVec3::from_array(pos), None),
             CratePlace::Ship { pos } if ship.is_some() => (DVec3::from_array(pos), ship),
@@ -217,6 +284,36 @@ mod tests {
         let b = client_id(&d).unwrap();
         assert_eq!(a, b);
         assert!(a.0 >= 2, "never 0 nor the host's stand-in");
+    }
+
+    #[test]
+    fn an_engine_room_section_of_another_version_is_refused() {
+        let mut env = Envelope::new();
+        env.put(EngineSave::SECTION, 1, &0u32);
+        let e = EngineSave::load(&env).unwrap_err();
+        assert_eq!(e.to_string(), "save: section 'engine_room' has version 1, this build reads version 2");
+    }
+
+    #[test]
+    fn a_save_without_the_engine_room_section_has_none() {
+        assert_eq!(EngineSave::load(&Envelope::new()).unwrap(), None);
+    }
+
+    #[test]
+    fn the_engine_room_section_round_trips_through_the_envelope() {
+        let cfg = reactor_core::Tuning::default();
+        let mut sim = ReactorSim::created(&cfg, true);
+        let air = ShipAir::with_tuning(&cfg.airlock);
+        sim.room.battery_mut().set_charge_kwmin(2000.0);
+        let sec = engine_section(&sim, &air);
+        let mut env = Envelope::new();
+        sec.save(&mut env);
+        let back = EngineSave::load(&Envelope::from_json(&env.to_json()).unwrap()).unwrap().unwrap();
+        assert_eq!(back, sec);
+        let mut sim2 = ReactorSim::created(&cfg, true);
+        let mut air2 = ShipAir::new();
+        apply_engine_section(&back, &cfg, &mut sim2, &mut air2);
+        assert_eq!(engine_section(&sim2, &air2), sec);
     }
 
     #[test]

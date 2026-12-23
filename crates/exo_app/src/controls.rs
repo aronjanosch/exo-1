@@ -51,6 +51,8 @@ pub struct Controls {
     pub secondary_held: bool,
     /// The primary mouse button went down since the last fixed step (a tap: a press and release
     pub click: bool,
+    /// Mouse wheel since the last fixed step, in notches (up positive); scripts set it too.
+    pub wheel: f32,
     /// Actions fired without a key (`Tap::KEYLESS`): scripts, terminals later. Resolved with
     pub actions: Vec<Tap>,
 }
@@ -94,9 +96,15 @@ pub enum Tap {
     Warp,
     Decoupled,
     DebugHud,
+    /// The frame meter: fps and frame time in a corner (#377).
+    FrameMeter,
     /// Landing mode (K, SC model). TODO(initiator): the key (K for now).
     LandingMode,
+    /// Exterior view around the own hull while seated (#378). TODO(initiator): the key (L for now).
+    ExteriorView,
     TurnCap,
+    /// Crew trial (#345): the host starts the approach again.
+    TrialRetry,
     Help,
     DevMenu,
     Dev1,
@@ -108,6 +116,22 @@ pub enum Tap {
     Dev7,
     Dev8,
     Dev9,
+    Dev0,
+    DevMinus,
+    DevEquals,
+    /// The 13th dev command (`[`).
+    DevBracket,
+    /// The 14th and 15th dev commands (`]` and `\`, #328).
+    DevBracketRight,
+    DevBackslash,
+    /// The 16th dev command (`'`, #396).
+    DevQuote,
+    /// Sound takes A or B (starter-ship trial, dev builds, #396): F4..F7 and `;` (F11 is taken by macOS).
+    TakeSlam,
+    TakeLatch,
+    TakeEngines,
+    TakeCoffee,
+    TakeRamp,
     /// SC model: master mode SCM or NAV. TODO(initiator): the key (B for now).
     MasterMode,
     /// SC model: comstab on or off. TODO(initiator): the key (U for now).
@@ -121,15 +145,23 @@ pub enum Tap {
     LimiterUp,
     LimiterDown,
     CameraFx,
+    /// Starter ship trial (#399): today's seat overlay and landing scope instead of the terrain table.
+    OldLandingLook,
     SkipNotices,
     Decline,
     NextOffer,
     Map,
+    /// While the map is open (#383): zoom in, zoom out, fit the route or back to nearby detail.
+    MapZoomIn,
+    MapZoomOut,
+    MapFit,
     TrackJob,
     /// Drop the tracked job: the first press asks, a second within a few seconds drops it.
     AbandonJob,
     DisplayLeave,
     Drop,
+    /// Takes a standing ore tub in both hands (F opens it, #327). TODO(initiator): the key (Z for now).
+    Carry,
     Inventory,
     /// Take a slot of the action bar into the hand (1 to 8; while the dev menu is open the digits
     /// run its commands instead).
@@ -171,7 +203,7 @@ impl Button {
 }
 
 impl Tap {
-    pub const ALL: [Tap; 47] = [
+    pub const ALL: [Tap; 67] = [
         Tap::Help,
         Tap::DevMenu,
         Tap::Dev1,
@@ -183,6 +215,18 @@ impl Tap {
         Tap::Dev7,
         Tap::Dev8,
         Tap::Dev9,
+        Tap::Dev0,
+        Tap::DevMinus,
+        Tap::DevEquals,
+        Tap::DevBracket,
+        Tap::DevBracketRight,
+        Tap::DevBackslash,
+        Tap::DevQuote,
+        Tap::TakeSlam,
+        Tap::TakeLatch,
+        Tap::TakeEngines,
+        Tap::TakeCoffee,
+        Tap::TakeRamp,
         Tap::Interact,
         Tap::Throw,
         Tap::HoverAssist,
@@ -193,9 +237,13 @@ impl Tap {
         Tap::Warp,
         Tap::Decoupled,
         Tap::DebugHud,
+        Tap::FrameMeter,
         Tap::LandingMode,
+        Tap::ExteriorView,
         Tap::TurnCap,
+        Tap::TrialRetry,
         Tap::CameraFx,
+        Tap::OldLandingLook,
         Tap::MasterMode,
         Tap::Comstab,
         Tap::ProximityAssist,
@@ -206,10 +254,14 @@ impl Tap {
         Tap::Decline,
         Tap::NextOffer,
         Tap::Map,
+        Tap::MapZoomIn,
+        Tap::MapZoomOut,
+        Tap::MapFit,
         Tap::TrackJob,
         Tap::AbandonJob,
         Tap::DisplayLeave,
         Tap::Drop,
+        Tap::Carry,
         Tap::Inventory,
         Tap::Slot1,
         Tap::Slot2,
@@ -235,8 +287,11 @@ impl Tap {
             Tap::Warp => "warp",
             Tap::Decoupled => "decoupled",
             Tap::DebugHud => "debug_hud",
+            Tap::FrameMeter => "frame_meter",
             Tap::LandingMode => "landing_mode",
+            Tap::ExteriorView => "exterior_view",
             Tap::TurnCap => "turn_cap",
+            Tap::TrialRetry => "trial_retry",
             Tap::Help => "help",
             Tap::DevMenu => "dev_menu",
             Tap::Dev1 => "dev_1",
@@ -248,7 +303,20 @@ impl Tap {
             Tap::Dev7 => "dev_7",
             Tap::Dev8 => "dev_8",
             Tap::Dev9 => "dev_9",
+            Tap::Dev0 => "dev_0",
+            Tap::DevMinus => "dev_minus",
+            Tap::DevEquals => "dev_equals",
+            Tap::DevBracket => "dev_bracket",
+            Tap::DevBracketRight => "dev_bracket_right",
+            Tap::DevBackslash => "dev_backslash",
+            Tap::DevQuote => "dev_quote",
+            Tap::TakeSlam => "take_slam",
+            Tap::TakeLatch => "take_latch",
+            Tap::TakeEngines => "take_engines",
+            Tap::TakeCoffee => "take_coffee",
+            Tap::TakeRamp => "take_ramp",
             Tap::CameraFx => "camera_fx",
+            Tap::OldLandingLook => "old_landing_look",
             Tap::MasterMode => "master_mode",
             Tap::Comstab => "comstab",
             Tap::ProximityAssist => "proximity_assist",
@@ -259,10 +327,14 @@ impl Tap {
             Tap::Decline => "decline",
             Tap::NextOffer => "next_offer",
             Tap::Map => "map",
+            Tap::MapZoomIn => "map_zoom_in",
+            Tap::MapZoomOut => "map_zoom_out",
+            Tap::MapFit => "map_fit",
             Tap::TrackJob => "track_job",
             Tap::AbandonJob => "abandon_job",
             Tap::DisplayLeave => "display_leave",
             Tap::Drop => "drop",
+            Tap::Carry => "carry",
             Tap::Inventory => "inventory",
             Tap::Slot1 => "slot_1",
             Tap::Slot2 => "slot_2",
@@ -291,6 +363,9 @@ pub struct Actions {
     pub run: bool,
     pub jump: bool,
     pub warp_exit: bool,
+    /// Mouse wheel in notches (up positive). One owner takes it: the open map (#383, see
+    /// `map::owns_wheel`); whoever reads it after leaves it alone while the map owns it.
+    pub wheel: f32,
     taps: Vec<Tap>,
 }
 
@@ -452,13 +527,17 @@ impl Bindings {
                 (_, Some(v)) => keys(t.name(), v),
                 (_, None) if Tap::KEYLESS.contains(&t) => Ok(Vec::new()),
                 (Tap::Drop, None) => Ok(vec![Input::Key(KeyCode::KeyG)]),
+                (Tap::Carry, None) => Ok(vec![Input::Key(KeyCode::KeyZ)]),
                 (Tap::Inventory, None) => Ok(vec![Input::Key(KeyCode::Tab)]),
                 (_, None) if Tap::SLOTS.contains(&t) => Ok(vec![Input::Key([KeyCode::Digit1, KeyCode::Digit2, KeyCode::Digit3, KeyCode::Digit4, KeyCode::Digit5, KeyCode::Digit6, KeyCode::Digit7, KeyCode::Digit8][Tap::SLOTS.iter().position(|x| *x == t).unwrap()])]),
                 (Tap::Interact, None) if obj.contains_key("seat") => keys("seat", &obj["seat"]),
                 (Tap::Throw, None) => Ok(vec![Input::Key(KeyCode::KeyR)]),
                 (Tap::LandingMode, None) => Ok(vec![Input::Key(KeyCode::KeyK)]),
+                (Tap::ExteriorView, None) => Ok(vec![Input::Key(KeyCode::KeyL)]),
                 (Tap::TurnCap, None) => Ok(vec![Input::Key(KeyCode::F8)]),
+                (Tap::TrialRetry, None) => Ok(vec![Input::Key(KeyCode::F5)]),
                 (Tap::Help, None) => Ok(vec![Input::Key(KeyCode::F1)]),
+                (Tap::FrameMeter, None) => Ok(vec![Input::Key(KeyCode::Period), Input::Key(KeyCode::F2)]),
                 (Tap::DevMenu, None) => Ok(vec![Input::Key(KeyCode::F10)]),
                 (Tap::Dev1, None) => Ok(vec![Input::Key(KeyCode::Digit1)]),
                 (Tap::Dev2, None) => Ok(vec![Input::Key(KeyCode::Digit2)]),
@@ -469,7 +548,20 @@ impl Bindings {
                 (Tap::Dev7, None) => Ok(vec![Input::Key(KeyCode::Digit7)]),
                 (Tap::Dev8, None) => Ok(vec![Input::Key(KeyCode::Digit8)]),
                 (Tap::Dev9, None) => Ok(vec![Input::Key(KeyCode::Digit9)]),
+                (Tap::Dev0, None) => Ok(vec![Input::Key(KeyCode::Digit0)]),
+                (Tap::DevMinus, None) => Ok(vec![Input::Key(KeyCode::Minus)]),
+                (Tap::DevEquals, None) => Ok(vec![Input::Key(KeyCode::Equal)]),
+                (Tap::DevBracket, None) => Ok(vec![Input::Key(KeyCode::BracketLeft)]),
+                (Tap::DevBracketRight, None) => Ok(vec![Input::Key(KeyCode::BracketRight)]),
+                (Tap::DevBackslash, None) => Ok(vec![Input::Key(KeyCode::Backslash)]),
+                (Tap::DevQuote, None) => Ok(vec![Input::Key(KeyCode::Quote)]),
+                (Tap::TakeSlam, None) => Ok(vec![Input::Key(KeyCode::F4)]),
+                (Tap::TakeLatch, None) => Ok(vec![Input::Key(KeyCode::F5)]),
+                (Tap::TakeEngines, None) => Ok(vec![Input::Key(KeyCode::F6)]),
+                (Tap::TakeCoffee, None) => Ok(vec![Input::Key(KeyCode::F7)]),
+                (Tap::TakeRamp, None) => Ok(vec![Input::Key(KeyCode::Semicolon)]),
                 (Tap::CameraFx, None) => Ok(vec![Input::Key(KeyCode::F9)]),
+                (Tap::OldLandingLook, None) => Ok(vec![Input::Key(KeyCode::F12)]),
                 (Tap::MasterMode, None) => Ok(vec![Input::Key(KeyCode::KeyB)]),
                 (Tap::Comstab, None) => Ok(vec![Input::Key(KeyCode::KeyU)]),
                 (Tap::ProximityAssist, None) => Ok(vec![Input::Key(KeyCode::KeyP)]),
@@ -479,6 +571,9 @@ impl Bindings {
                 (Tap::SkipNotices, None) => Ok(vec![Input::Key(KeyCode::Enter)]),
                 (Tap::Decline, None) => Ok(vec![Input::Key(KeyCode::Backspace)]),
                 (Tap::Map, None) => Ok(vec![Input::Key(KeyCode::KeyM)]),
+                (Tap::MapZoomIn, None) => Ok(vec![Input::Key(KeyCode::Equal)]),
+                (Tap::MapZoomOut, None) => Ok(vec![Input::Key(KeyCode::Minus)]),
+                (Tap::MapFit, None) => Ok(vec![Input::Key(KeyCode::KeyZ)]),
                 (Tap::TrackJob, None) => Ok(vec![Input::Key(KeyCode::KeyT)]),
                 (Tap::AbandonJob, None) => Ok(vec![Input::Key(KeyCode::KeyY)]),
                 (Tap::DisplayLeave, None) => Ok(vec![Input::Key(KeyCode::Escape)]),
@@ -690,6 +785,7 @@ pub fn resolve(b: &Bindings, c: &Controls) -> Actions {
         run: button(Button::Run),
         jump: button(Button::Jump),
         warp_exit: button(Button::WarpExit),
+        wheel: c.wheel,
         taps: b.taps.iter().filter(|(_, ks)| ks.iter().any(tapped)).map(|(t, _)| *t).collect(),
     }
 }
@@ -703,6 +799,7 @@ pub fn resolve_actions(mut c: ResMut<Controls>, b: Res<Bindings>, mut a: ResMut<
     c.taps.clear();
     c.pad_taps.clear();
     c.mouse = Vec2::ZERO;
+    c.wheel = 0.0;
 }
 
 /// FixedLast: taps nobody consumed this step are dropped (a tap in the wrong context does not
@@ -717,6 +814,7 @@ pub fn read_input(
     keys: Res<ButtonInput<KeyCode>>,
     mouse_buttons: Res<ButtonInput<MouseButton>>,
     motion: Res<AccumulatedMouseMotion>,
+    scroll: Res<bevy::input::mouse::AccumulatedMouseScroll>,
     mut cursor: Query<&mut CursorOptions>,
     windows: Query<&Window, With<bevy::window::PrimaryWindow>>,
     pads: Query<&Gamepad>,
@@ -752,6 +850,11 @@ pub fn read_input(
         }
     }
     c.held = keys.get_pressed().copied().collect();
+    // A trackpad scrolls in pixels; about 40 make one wheel notch.
+    c.wheel += match scroll.unit {
+        bevy::input::mouse::MouseScrollUnit::Line => scroll.delta.y,
+        bevy::input::mouse::MouseScrollUnit::Pixel => scroll.delta.y / 40.0,
+    };
     for k in b.tap_keys() {
         if keys.just_pressed(k) && !c.taps.contains(&k) {
             c.taps.push(k);

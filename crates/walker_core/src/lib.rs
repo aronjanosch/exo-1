@@ -206,6 +206,8 @@ pub struct WalkInput {
 #[derive(Copy, Clone, Debug, Default)]
 pub struct StepInfo {
     pub hits: u32,
+    /// Hits on walls or too-steep surfaces (not floor), part of `hits`.
+    pub walls: u32,
     pub snapped: bool,
     pub depenetrated: f64,
 }
@@ -347,6 +349,7 @@ impl Walker {
                     self.vel -= into(self.vel);
                 }
             } else if n.dot(up) > -0.1 {
+                info.walls += 1;
                 // Wall or too steep (also in the air): slide along it, never upwards.
                 motion = rest - n * rest.dot(n).min(0.0);
                 motion -= up * motion.dot(up).max(0.0);

@@ -1,6 +1,7 @@
 //! Stage 4 of the SC step: the thrust the flight computer asks for (ship space, m/s²), inside the
 //! thrust box.
 use super::modes::{Master, Modes};
+use super::budget::Budget;
 use super::StepState;
 use crate::limits::{Dirs, G0, G_SAFE_MAX_G};
 use crate::{lerp, limit_length, smoothstep, Curve, FlightInput, Interp};
@@ -50,9 +51,9 @@ pub struct LinearTuning {
     pub nav: Caps,
     /// 1/s: coupled asks for this times the velocity error.
     pub decay: f64,
-    /// A3: the cap refuses the thrust along the velocity above it.
+    /// Refuse outward thrust at the speed cap (coupled: total speed; decoupled: local axes).
     pub refuse_thrust: bool,
-    /// Anti-drift: with an axis saturated, the velocity across the goal dies first.
+    /// Anti-drift: serve cross-goal correction before additional along-goal acceleration.
     pub anti_drift: bool,
     /// Share of the lateral and vertical thrust over forward speed / cruise cap, unboosted.
     pub strafe_taper: Curve,
@@ -142,9 +143,21 @@ impl Default for LinearTuning {
 }
 
 #[derive(Clone, Copy, Debug)]
+pub struct WeakLift {
+    /// m/s²: the upward thrust the supply gives at the ground.
+    pub lift: f64,
+    /// Share of the asked (G-limited) thrust that is given.
+    pub given: f64,
+    /// m/s²: the weight at the ground.
+    pub gravity: f64,
+}
+
+#[derive(Clone, Copy, Debug)]
 pub struct Env {
     /// m/s² per direction the thrusters can give this step (air and boost included).
     pub thrust_box: Dirs,
+    /// With weak power: what there is at the ground to end a descent with. `None` at full power.
+    pub weak: Option<WeakLift>,
     /// Boost strength 0..1.
     pub boost: f64,
     pub braking: bool,
@@ -177,8 +190,12 @@ pub struct LinearOut {
     /// m/s: the forward speed cap in force (master mode, boost, limiter, air, landing band).
     pub cap: f64,
     pub saturated: bool,
-    /// Ship-space acceleration reserved for holds and catching across-goal drift.
-    pub turn_reserve: DVec3,
+    /// Feasible ship-space compensation thrust, not an unmet correction request.
+    pub hold: DVec3,
+    /// Feasible higher-priority thrust, including holds and safety/cross-goal correction.
+    pub priority: DVec3,
+    /// Along-goal speed change, including automatic braking, served after turning.
+    pub secondary: DVec3,
 }
 
 /// The largest k that keeps `hold + u * k` inside the box: the weakest axis in that direction
@@ -198,39 +215,38 @@ fn brake_ceiling(b: &Dirs, hold: DVec3, u: DVec3) -> f64 {
 /// m/s: anti-drift acts only on an across speed above this.
 const ANTI_DRIFT_MIN: f64 = 0.5;
 
-/// Anti-drift (notes section 1, "Anti-drift"): with the velocity across the goal direction
-/// `g` (ship space), the thrust takes the direction of the velocity error at the most the box
-/// gives that way, so the path to the goal stays straight. `None` when the velocity has no part
-/// across the goal (the plain law then applies).
-fn anti_drift(b: &Dirs, lv: DVec3, g: DVec3, goal: DVec3, hold: DVec3, decay: f64) -> Option<DVec3> {
-    let across = lv - g * lv.dot(g);
-    let n = across.length();
-    // Below this the across speed is the ship settling, not drift.
-    if n < ANTI_DRIFT_MIN {
-        return None;
-    }
-    // along the goal throttles the across part to its share instead of every axis running full.
-    let err = goal - lv;
-    let l = err.length();
-    if l < 1e-9 {
-        return None;
-    }
-    let u = err / l;
-    // Fit the complete thrust, hold + correction, rather than fitting correction
-    // about zero and adding the hold afterwards. Otherwise entering saturation
-    // abruptly loses thrust when the gravity/air hold opposes the turn.
-    Some(u * brake_ceiling(b, hold, u).max(0.0).min(l * decay))
-}
-
-pub(super) fn motion_box(f: &StepState, m: &Modes, e: &Env, t: &LinearTuning) -> Dirs {
+fn safe_thrust_box(m: &Modes, e: &Env, t: &LinearTuning) -> Dirs {
     let mut b = e.thrust_box;
     if m.g_safe && !(t.boost_disables_g_safe && e.boost > 0.0) {
         b = b.min(&t.g_limit.scaled(G0));
     }
+    b
+}
+
+pub(super) fn motion_box(f: &StepState, m: &Modes, e: &Env, t: &LinearTuning) -> Dirs {
+    let b = safe_thrust_box(m, e, t);
     let cruise = t.caps(m.master).cruise * e.cap_scale * m.limiter;
     let x = (-f.lv.z).max(0.0) / cruise;
     let tap = lerp(t.strafe_taper.eval(x), t.strafe_taper_boost.eval(x), e.boost);
     Dirs { left: b.left * tap, right: b.right * tap, up: b.up * tap, down: b.down * tap, ..b }
+}
+
+/// Only refuse the pilot's outward push; rotating or lowering the limiter must never
+/// brake existing drift. Holds against gravity and air are not manual thrust.
+fn decoupled_push(b: &Dirs, stick: DVec3, f: &StepState, m: &Modes, t: &LinearTuning, caps: Dirs) -> DVec3 {
+    let mut push = (b.along(stick) * m.limiter).to_array();
+    if t.refuse_thrust {
+        let velocity = f.lv.to_array();
+        let caps = [caps.right, caps.up, if push[2] < 0.0 { caps.forward } else { caps.backward }];
+        for i in 0..3 {
+            if push[i] != 0.0 {
+                let direction = push[i].signum();
+                let allowed = ((caps[i] - velocity[i] * direction) / f.dt).max(0.0);
+                push[i] = direction * push[i].abs().min(allowed);
+            }
+        }
+    }
+    DVec3::from_array(push)
 }
 
 /// Limit the combined thrust without sacrificing a feasible gravity/air hold.
@@ -258,6 +274,7 @@ pub fn step(s: &mut LinearState, f: &StepState, input: &FlightInput, m: &Modes, 
     let cruise = c.cruise * scale;
     let forward = lerp(c.cruise, c.boost_forward, e.boost) * scale;
     let backward = lerp(c.cruise, c.boost_backward, e.boost) * scale;
+    let axis_caps = Dirs { forward, backward, ..Dirs::splat(cruise) };
 
     // Comstab: only a moving ship remembers its old heading. Update every resting step so a
     // turn on the spot, including the first thrust afterwards, uses the current nose.
@@ -278,10 +295,18 @@ pub fn step(s: &mut LinearState, f: &StepState, input: &FlightInput, m: &Modes, 
         s.fall += f.gravity * f.dt;
     }
 
-    let b = motion_box(f, m, e, t);
+    // Decoupled manual thrust and its brake do not use the coupled strafe taper:
+    // changing the limiter must not change the emergency brake's available thrust.
+    let b = if m.coupled { motion_box(f, m, e, t) } else { safe_thrust_box(m, e, t) };
 
     let sink = (-f.v.dot(f.up)).max(0.0);
-    let brake_up = (b.support(f.inv * f.up) - f.gravity.length()).max(1.0);
+    let up_box = b.support(f.inv * f.up);
+    let brake_up = match e.weak {
+        None => (up_box - f.gravity.length()).max(1.0),
+        // Nothing left over the weight: the descent stays near the touchdown speed. A floor as high
+        // as the full power's would promise a brake that is not there.
+        Some(w) => (w.lift.min(up_box * w.given) - w.gravity).max(0.02),
+    };
 
     if e.braking {
         // B2: one deceleration along the velocity, the weakest axis as the ceiling, gravity and air
@@ -296,7 +321,15 @@ pub fn step(s: &mut LinearState, f: &StepState, input: &FlightInput, m: &Modes, 
         };
         let accel = b.clamp(thrust);
         let accel = if m.g_safe { limit_g_load(accel, hold_l) } else { accel };
-        return LinearOut { accel, cap: forward, saturated: (thrust - accel).length() > 1e-6, turn_reserve: hold_l };
+        return LinearOut { accel, cap: forward, saturated: (thrust - accel).length() > 1e-6, hold: hold_l, priority: accel, secondary: DVec3::ZERO };
+    }
+
+    if !m.coupled {
+        let hold_l = f.inv * hold;
+        let asked = decoupled_push(&b, stick, f, m, t, axis_caps) + hold_l;
+        let accel = b.clamp(asked);
+        let accel = if m.g_safe && !(t.boost_disables_g_safe && e.boost > 0.0) { limit_g_load(accel, b.clamp(hold_l)) } else { accel };
+        return LinearOut { accel, cap: forward, saturated: (asked - accel).length() > 1e-6, hold: hold_l, priority: accel, secondary: DVec3::ZERO };
     }
 
     let mut goal = goal_stick + fall + e.drift;
@@ -334,21 +367,41 @@ pub fn step(s: &mut LinearState, f: &StepState, input: &FlightInput, m: &Modes, 
 
     let motion_l = f.inv * ((goal - f.v) * t.decay + descent);
     let hold_l = f.inv * hold;
-    let direction = (goal - fall - e.drift).normalize_or_zero();
-    let relative_v = f.v - fall - e.drift;
-    let across = if direction.length_squared() > 0.0 { relative_v - direction * relative_v.dot(direction) } else { DVec3::ZERO };
-    let correction = -across * t.decay;
-    let correction_dir = correction.normalize_or_zero();
-    let mut coupled = motion_l + hold_l;
-    if t.anti_drift && goal_stick.length_squared() > 1e-18 && b.clamp(coupled) != coupled {
-        let g = f.inv * goal_stick.normalize();
-        if let Some(biased) = anti_drift(&b, f.lv, g, f.inv * goal, hold_l, t.decay) {
-            coupled = biased + hold_l;
-        }
-    }
-    let decoupled = b.along(stick) + hold_l;
-    let k = m.coupling;
-    let mut asked = coupled * k + decoupled * (1.0 - k);
+    let budget = Budget { axes: b, g_safe: m.g_safe && !(t.boost_disables_g_safe && e.boost > 0.0) };
+    let hold_l = budget.limit(hold_l);
+    let automatic_braking = stick.length_squared() < 1e-18;
+    // Releasing translation requests zero speed, not zero direction authority.
+    // Keep the same heading reference for curve correction while slowing down.
+    // The heading is the goal the computer commands (proximity and landing limits applied), not the
+    // raw stick: a descent clipped by proximity assist is then along the goal, not drift, and does
+    // not win the up axis against the down key (the pre-#386 reference; a strafe-down near the
+    // ground climbed at about 1.3 g with the raw stick).
+    let heading = if automatic_braking { s.aim * DVec3::NEG_Z } else { (goal - fall - e.drift).normalize_or_zero() };
+    let direction = f.inv * heading;
+    let across = f.lv - direction * f.lv.dot(direction);
+    let turning = input.turn.length_squared() > 1e-18 || input.mouse.length_squared() > 1e-18 || f.w_local.truncate().length_squared() > 1e-18;
+    let secondary = if t.anti_drift && (across.length() >= ANTI_DRIFT_MIN || turning) {
+        let along = motion_l.dot(direction);
+        direction * if automatic_braking { along } else { along.max(0.0) }
+    } else {
+        DVec3::ZERO
+    };
+    // Anti-drift kills the velocity across the goal first, but never by pushing an axis against the
+    // velocity error: with W held and Space pressed the forward speed lies across the diagonal goal,
+    // and braking it is what neither key asks (it lost about 2.3 g forward per tap, #386).
+    let correction = motion_l - secondary;
+    let correction = DVec3::from_array(std::array::from_fn(|i| {
+        let (c, m) = (correction[i], motion_l[i]);
+        if c * m > 0.0 { c.signum() * c.abs().min(m.abs()) } else { 0.0 }
+    }));
+    let secondary = motion_l - correction;
+    // Feed the ongoing curve into the *delivered* translation request. It is not
+    // enough to reserve this thrust for rotation while spending it on forward speed.
+    let current_turn = DVec3::new(f.w_local.x, f.w_local.y, 0.0).cross(f.lv) * m.coupling;
+    let priority = budget.add(hold_l, motion_l - secondary + current_turn);
+    let mut asked = budget.add(priority, secondary);
+    let before_cap = asked;
+    let saturated = (motion_l + hold_l + current_turn - asked).length() > 1e-6;
 
     // A3: above the cap only the thrust along the velocity is refused (steering across it works).
     // The limit is the larger of the cap in that direction and the speed before the step, so a
@@ -373,13 +426,18 @@ pub fn step(s: &mut LinearState, f: &StepState, input: &FlightInput, m: &Modes, 
         }
     }
 
-    let accel = b.clamp(asked);
+    // Speed refusal is a real braking request, not an unbounded drift reservation.
+    let priority = budget.limit(priority + asked - before_cap);
+    let secondary = asked - priority;
+
+    // Limit each mode before blending back to coupled, so its total-speed refusal
+    // cannot brake the decoupled share of a sideways push during the transition.
+    let full_box = safe_thrust_box(m, e, t);
+    let decoupled = full_box.clamp(decoupled_push(&full_box, stick, f, m, t, axis_caps) + hold_l);
+    let requested = asked;
+    let asked = b.clamp(asked) * m.coupling + decoupled * (1.0 - m.coupling);
+    let accel = full_box.clamp(asked);
     let accel = if m.g_safe && !(t.boost_disables_g_safe && e.boost > 0.0) { limit_g_load(accel, b.clamp(hold_l)) } else { accel };
-    // Translation already supplies the ongoing curve's push. Only a correction
-    // that exceeds its delivered budget needs extra reserve; counting all of it
-    // again halves the usable curve acceleration.
-    let delivered = (f.rot * (accel - hold_l)).dot(correction_dir);
-    let extra = (correction.length() - delivered).max(0.0);
-    let turn_reserve = hold_l + f.inv * correction_dir * extra;
-    LinearOut { accel, cap: forward_cap, saturated: (asked - accel).length() > 1e-6, turn_reserve }
+    LinearOut { accel, cap: forward_cap, saturated: saturated || (requested - b.clamp(requested)).length() > 1e-6 || (asked - accel).length() > 1e-6,
+        hold: hold_l, priority: priority * m.coupling + decoupled * (1.0 - m.coupling), secondary: secondary * m.coupling }
 }

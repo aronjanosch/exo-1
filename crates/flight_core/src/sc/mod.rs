@@ -1,5 +1,5 @@
 //! The SC flight model. Built after the structure of Star Citizen's flight control as far as our research reaches
-//! (concept repo `docs/research/flight-feel.md`, `docs/research/flight-controller-notes.md`, the
+//! (concept repo `docs/research/flight/flight-feel.md`, `docs/research/flight/flight-controller-notes.md`, the
 //! IFCS switches of the local records); own names, code and values. Thrust is a force on the
 //! ship's mass, torque turns it against its inertia.
 //!
@@ -7,6 +7,7 @@
 //! Per-type values live in `content/ship/<type>/sc_*.json` (tuned by playtest).
 pub mod air;
 pub mod angular;
+mod budget;
 pub mod drive;
 pub mod linear;
 pub mod modes;
@@ -76,7 +77,7 @@ pub struct ScStatus {
     pub landing: bool,
     pub wind_comp: bool,
     pub master: Master,
-    /// Speed limiter as a share of the cap, 1 = off.
+    /// Share of the speed cap; also scales manual translation thrust while decoupled.
     pub limiter: f64,
     /// m/s: the speed cap that holds right now (master mode, boost, limiter, air, landing).
     pub cap: f64,
@@ -95,6 +96,12 @@ pub struct ScStatus {
     /// 0..1: how hard the air shakes the ship (camera trauma source).
     pub turbulence: f64,
     pub rate_capped: bool,
+    /// 0..1: the requested translational effort `u` of the last step, before the electrical limit
+    /// (`ScShip::set_power`): the largest per-axis share of the commanded powered acceleration
+    /// (automatic braking, assist, hover, boost, gravity compensation) over what the thrust box
+    /// gives that way at the current mode. Zero for an axis with no capacity, and for a skipped
+    /// step. Gravity, drag and stick input refused at the speed cap do not count.
+    pub effort: f64,
 }
 
 impl Default for ScStatus {
@@ -122,6 +129,7 @@ impl Default for ScStatus {
             wind: DVec3::ZERO,
             turbulence: 0.0,
             rate_capped: false,
+            effort: 0.0,
         }
     }
 }
@@ -149,6 +157,12 @@ pub struct ScShip {
     pub cargo_mass: f64,
     /// kg m² the cargo adds about the ship's axes (a point mass at `ShipBody::cargo_point`).
     pub cargo_inertia: Rot,
+    /// 0..1: share of the commanded powered linear acceleration the electrical supply delivers.
+    power: f64,
+    /// Whether a short supply serves the lift before everything else (`set_lift_first`).
+    lift_first: bool,
+    /// Per ship axis: the last step ended a push against the velocity at zero.
+    stopped: [bool; 3],
 }
 
 impl Default for ScShip {
@@ -169,7 +183,30 @@ impl ScShip {
             status: ScStatus::default(),
             cargo_mass: 0.0,
             cargo_inertia: Rot { pitch: 0.0, yaw: 0.0, roll: 0.0 },
+            power: 1.0,
+            lift_first: false,
+            stopped: [false; 3],
         }
+    }
+
+    /// The available power fraction for the next steps (0..1, default 1 = full authority).
+    /// Non-finite counts as 0. It scales the commanded powered linear acceleration once, brake
+    /// paths included, after the drive's spool and jerk state: that state keeps following the
+    /// request, so a returning supply gives the requested thrust at once, with no jump. Velocity,
+    /// gravity, air, collisions and angular motion are never scaled.
+    pub fn set_power(&mut self, fraction: f64) {
+        self.power = if fraction.is_finite() { fraction.clamp(0.0, 1.0) } else { 0.0 };
+    }
+
+    /// With a short supply the thrust against gravity comes first: up to `power` of what the
+    /// thrusters give upwards goes where the pilot or the hover asks for it, and only the rest of
+    /// the request is scaled. Without it a moving ship on batteries brakes with its lift and drops.
+    pub fn set_lift_first(&mut self, on: bool) {
+        self.lift_first = on;
+    }
+
+    pub fn power(&self) -> f64 {
+        self.power
     }
 
     /// Cargo locked on the plates, kg: the mass and the inertia of the cargo, as a
@@ -210,6 +247,7 @@ impl ScShip {
         self.status.saturated = false;
         self.status.braking = false;
         self.status.rate_capped = false;
+        self.status.effort = 0.0;
     }
 
     /// The thrust box per direction (m/s²): the thrusters' force over the mass, times what the air
@@ -225,6 +263,21 @@ impl ScShip {
         Rot { pitch: s.torque.pitch / i.pitch, yaw: s.torque.yaw / i.yaw, roll: s.torque.roll / i.roll }
     }
 
+    /// With weak power little is left over the weight, and less of it near the ground, where the
+    /// air is thick and the pull strongest: a descent planned with the brake of up here hits hard.
+    /// At full power there is plenty, and the plan stays as it always was.
+    fn weak_lift(&self, f: &StepState, thrust_box: &Dirs, thrust_scale: f64, env: &impl PlanetEnv) -> Option<linear::WeakLift> {
+        if self.power >= 1.0 {
+            return None;
+        }
+        let at_ground = self.tuning.air.thrust_share.min(thrust_scale) / thrust_scale.max(1e-6);
+        Some(linear::WeakLift {
+            lift: thrust_box.support(f.inv * f.up) * at_ground * self.power,
+            given: if self.lift_first { 1.0 } else { self.power },
+            gravity: env.gravity_at(f.pos - f.up * f.clearance.max(0.0)).length().max(f.gravity.length()),
+        })
+    }
+
     pub fn step(&mut self, body: &BodyState, input: &FlightInput, cmds: &ModeCmds, env: &impl PlanetEnv, dt: f64) -> ScOut {
         let f = StepState::new(body, env, dt);
         self.modes.update(cmds, &self.tuning.modes, dt);
@@ -232,33 +285,89 @@ impl ScShip {
         let boost = drive::begin(&mut self.drive, input.boost, braking, &self.tuning.drive, dt);
         let air = air::step(&mut self.air, &f, &self.modes, &self.tuning.air);
         let thrust_box = self.thrust_box(air.thrust_scale, if braking { 1.0 } else { boost });
-        let linear_env = linear::Env { thrust_box, boost, braking, air_accel: air.accel, passive_drag: air.passive_drag, cap_scale: air.cap_scale, drift: if self.modes.wind_comp { DVec3::ZERO } else { air.wind } };
-        let lin = linear::step(&mut self.linear, &f, input, &self.modes, &linear_env, &self.tuning.linear);
+        let linear_env = linear::Env { thrust_box, weak: self.weak_lift(&f, &thrust_box, air.thrust_scale, env), boost, braking, air_accel: air.accel, passive_drag: air.passive_drag, cap_scale: air.cap_scale, drift: if self.modes.wind_comp { DVec3::ZERO } else { air.wind } };
+        let mut lin = linear::step(&mut self.linear, &f, input, &self.modes, &linear_env, &self.tuning.linear);
         let turn_box = linear::motion_box(&f, &self.modes, &linear_env, &self.tuning.linear);
         let torque_box = self.torque_box();
-        let level = braking && f.v.length() < self.tuning.angular.brake_level_below && f.gravity.length_squared() > 1e-6;
+        // "Hold down and it lands" (#388): down is the ship's own, so a tilted ship slides away with
+        // the part of it along the ground. Any other steering but yaw keeps the attitude the
+        // pilot's, and on the ground it is the slope's.
+        let steers = input.thrust.x != 0.0 || input.thrust.z != 0.0 || input.roll != 0.0 || input.turn.x != 0.0 || input.mouse.y != 0.0;
+        let lands = input.piloted && input.thrust.y < 0.0 && !steers && !input.grounded && f.clearance < self.tuning.angular.down_level_below;
+        let t = &self.tuning.angular;
+        let level = if braking && f.v.length() < t.brake_level_below { Some(t.brake_level_gain) } else { lands.then_some(t.down_level_gain) };
+        let level = level.filter(|_| f.gravity.length_squared() > 1e-6);
         let mut angular_modes = self.modes;
         if self.tuning.linear.boost_disables_g_safe && boost > 0.0 {
             angular_modes.g_safe = false;
         }
-        let ang = angular::step(&mut self.angular, &f, input, &angular_modes, &angular::Env { accel_box: torque_box, boost, cap: lin.cap, thrust_box: turn_box, linear_hold: lin.turn_reserve, air_hold: air.angular_hold, level }, &self.tuning.angular);
+        let shared = self.modes.coupled && !braking;
+        let ang = angular::step(&mut self.angular, &f, input, &angular_modes, &angular::Env { accel_box: torque_box, boost, cap: lin.cap, thrust_box: turn_box, linear_hold: lin.hold,
+            priority: shared.then_some(lin.priority), air_hold: air.angular_hold, level }, &self.tuning.angular);
+        let shaped_angular = drive::shape_angular(&mut self.drive, ang.accel, &self.tuning.drive, dt);
+        if shared {
+            let budget = budget::Budget { axes: turn_box, g_safe: angular_modes.g_safe };
+            let current = DVec3::new(f.w_local.x, f.w_local.y, 0.0);
+            // Budget the turn this tick's torque can actually deliver, not an
+            // instantaneous jump to the pilot's target rate.
+            let next = f.w_local + (shaped_angular + air.angular + air.angular_hold) * dt;
+            let next = DVec3::new(next.x, next.y, 0.0);
+            let requested = lin.priority + (next - current).cross(f.lv) * self.modes.coupling;
+            let priority = budget.limit(requested);
+            lin.accel = budget.add(priority, lin.secondary);
+            lin.saturated |= (requested + lin.secondary - lin.accel).length() > 1e-6;
+        }
         let stick = if braking { DVec3::ZERO } else { limit_length(input.thrust, 1.0) };
-        let mut shaped = drive::shape(&mut self.drive, &drive::Asked { linear: lin.accel, angular: ang.accel, boost, thrust_box, velocity: f.lv, stick }, &self.tuning.drive, dt);
+        let linear = drive::shape_linear(&mut self.drive, &drive::Asked { linear: lin.accel, angular: ang.accel, boost, thrust_box, velocity: f.lv, stick }, &self.tuning.drive, dt);
+        let mut shaped = drive::Given { linear, angular: shaped_angular };
         if self.modes.g_safe && !(self.tuning.linear.boost_disables_g_safe && boost > 0.0 && !braking) {
             // A safety toggle must also constrain residual spool/jerk output immediately.
             shaped.linear = limit_length(shaped.linear, G_SAFE_MAX_G * G0);
+        }
+
+        // The request, before the electrical limit: the drive's own output measured against what
+        // the thrust box gives that way (full power at this mode). Max over axes, so a diagonal
+        // at the rated per-axis thrust is 1, not more.
+        let effort = effort_of(shaped.linear, &thrust_box);
+        // The one place the supply acts. `shaped.linear` becomes the powered thrust; the drive
+        // state above was advanced with the unscaled request.
+        let asked = shaped.linear;
+        shaped.linear *= self.power;
+        if self.lift_first {
+            let up = f.inv * f.up;
+            let mut lift = asked.dot(up);
+            // "Up" waits for its spool and, at speed, behind the braking that fills the G limit.
+            // The weak lift never wins back what falls meanwhile: on batteries the hold carries on
+            // unless the pilot pushes down, and "up" gets all the lift there is, to its speed cap.
+            let up_stick = stick.dot(up);
+            if self.power < 1.0 && up_stick > -0.5 {
+                let hold = lin.hold.dot(up);
+                let climb = self.tuning.linear.decay * (up_stick * lin.cap - f.v.dot(f.up));
+                // Let go in a climb the weight has to end it: a hold kept up would carry it on for ever.
+                let push = if up_stick > 0.0 { climb.min(up_stick * thrust_box.support(up) - hold).max(0.0) } else { climb.min(0.0) };
+                lift = lift.max(hold + push);
+            }
+            if lift > 0.0 {
+                shaped.linear += up * (lift.min(thrust_box.support(up) * self.power) - asked.dot(up) * self.power).max(0.0);
+            }
         }
 
         let (mass, inertia) = (self.mass(), self.inertia());
         let linear_world = f.rot * shaped.linear;
         let mut v = f.v + (linear_world + f.gravity + air.accel + air.push) * dt;
         // A push against the velocity on an axis lands on zero there, not one step past it; the
-        // next step the push is aligned and gets its full thrust.
+        // next step the push is aligned and gets its full thrust. Not on batteries: one step of the
+        // weak lift is less than what the turning ship takes back, and the climb stuck at zero.
+        let weak = self.lift_first && self.power < 1.0;
         let (before, mut after) = (f.lv.to_array(), (f.inv * v).to_array());
         let st = stick.to_array();
         let mut landed = false;
         for i in 0..3 {
-            if st[i] * before[i] < 0.0 && after[i] * before[i] < 0.0 {
+            let stops = !weak && st[i] * before[i] < 0.0 && after[i] * before[i] < 0.0;
+            // Once only: a turning ship carries a trace of its drift back into the axis every step,
+            // and stopping on each of them held it still against full thrust.
+            self.stopped[i] = stops && !self.stopped[i];
+            if self.stopped[i] {
                 after[i] = 0.0;
                 landed = true;
             }
@@ -307,7 +416,22 @@ impl ScShip {
             wind: air.wind,
             turbulence: air.turbulence,
             rate_capped: ang.rate_capped,
+            effort,
         };
         ScOut { lin_vel: v, ang_vel: w, force: linear_world * mass, torque: f.rot * torque_local }
     }
+}
+
+/// 0..1: the largest per-axis share of `accel` (ship space) over the box capacity in that
+/// direction; an axis with no (or non-finite) capacity gives 0.
+fn effort_of(accel: DVec3, b: &Dirs) -> f64 {
+    let share = |a: f64, pos: f64, neg: f64| {
+        let cap = if a >= 0.0 { pos } else { neg };
+        if cap > 0.0 && cap.is_finite() && a.is_finite() {
+            (a.abs() / cap).min(1.0)
+        } else {
+            0.0
+        }
+    };
+    share(accel.x, b.right, b.left).max(share(accel.y, b.up, b.down)).max(share(accel.z, b.backward, b.forward))
 }

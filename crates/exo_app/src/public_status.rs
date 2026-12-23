@@ -13,7 +13,7 @@ use crate::repair::RepairSessions;
 use bevy::prelude::*;
 use item_core::wire::{Doing, Injuries, PublicStatus};
 use item_core::PlayerId;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 pub fn plugin(app: &mut App) {
     use crate::phases::Fx;
@@ -27,6 +27,8 @@ pub fn plugin(app: &mut App) {
 struct TreatState {
     by_player: BTreeMap<PlayerId, Option<PlayerId>>,
     sent: Option<PlayerId>,
+    /// The players whose coolant refill hold runs (host side).
+    refilling: BTreeSet<PlayerId>,
 }
 
 #[derive(Component, Clone, Copy, Debug, Default, PartialEq)]
@@ -45,12 +47,19 @@ fn treat_out(mut items: ResMut<Items>, hold: Res<UseHold>, mut st: ResMut<TreatS
 
 /// exist with the dev area only.
 #[allow(clippy::too_many_arguments)]
-fn public_out(mut items: ResMut<Items>, st: Res<HealthState>, hold: Res<UseHold>, sprays: Option<Res<Sprays>>, repairs: Res<RepairSessions>, rescue: Res<Rescuers>, mut treat: ResMut<TreatState>) {
+fn public_out(mut items: ResMut<Items>, st: Res<HealthState>, hold: Res<UseHold>, sprays: Option<Res<Sprays>>, repairs: Res<RepairSessions>, rescue: Res<Rescuers>, mut treat: ResMut<TreatState>, masks: Option<Res<crate::dev_area::gear::MaskWorn>>, suits: Option<Res<crate::dev_area::gear::SuitWorn>>, lamps: Res<crate::hand_lamp::LampOn>, aboard: Option<Res<crate::starter_ship::hold_spray::Spraying>>) {
     if items.role != Role::Host {
         return;
     }
     for (who, target) in std::mem::take(&mut items.treat_asks) {
         treat.by_player.insert(who, target);
+    }
+    for (who, on) in std::mem::take(&mut items.refill_asks) {
+        if on {
+            treat.refilling.insert(who);
+        } else {
+            treat.refilling.remove(&who);
+        }
     }
     let me = items.me();
     treat.by_player.insert(me, hold.0.map(|h| h.target));
@@ -64,19 +73,25 @@ fn public_out(mut items: ResMut<Items>, st: Res<HealthState>, hold: Res<UseHold>
                 Doing::Nothing
             } else if let Some(s) = repairs.sessions.iter().find(|s| s.player == *id) {
                 Doing::Repairing(s.device)
-            } else if sprays.as_ref().is_some_and(|s| s.0.contains_key(id)) {
+            } else if sprays.as_ref().is_some_and(|s| s.0.contains_key(id)) || aboard.as_ref().is_some_and(|s| s.0.contains(id)) {
                 Doing::Spraying
             } else if let Some(patient) = rescue.by_rescuer.get(id) {
                 Doing::Reviving(*patient)
             } else if let Some(Some(target)) = treat.by_player.get(id) {
                 Doing::Treating(*target)
+            } else if treat.refilling.contains(id) {
+                Doing::Refilling
+            } else if suits.as_ref().is_some_and(|s| s.0.contains(id)) {
+                Doing::Suited
+            } else if masks.as_ref().is_some_and(|m| m.0.contains_key(id)) {
+                Doing::Masked
             } else {
                 Doing::Nothing
             };
             // The injuries the others see (the medic view): the same numbers as the owner's vitals.
             let v = crate::health::vitals_of(&st.tuning, b);
             let hurt = Injuries::from_shares(v.health, v.burn_level, v.radiation, v.oxygen.map_or(0.0, |air| 1.0 - air));
-            (*id, PublicStatus { burning: b.health.burning(), down, unconscious, doing, hurt })
+            (*id, PublicStatus { burning: b.health.burning(), down, unconscious, doing, hurt, lamp: lamps.0.contains_key(id) })
         })
         .collect();
     if now != items.public {
@@ -201,6 +216,9 @@ fn label_of(s: &PublicStatus) -> Option<(&'static str, Color)> {
         Doing::Repairing(_) => Some(("REPAIRING", Color::srgb(1.0, 0.85, 0.4))),
         Doing::Spraying => Some(("SPRAYING", Color::srgb(0.6, 0.85, 1.0))),
         Doing::Reviving(_) => Some(("REVIVING", Color::srgb(0.95, 0.5, 0.9))),
+        Doing::Refilling => Some(("REFILLING", Color::srgb(0.5, 0.9, 1.0))),
+        Doing::Masked => Some(("MASK", Color::srgb(0.55, 0.7, 1.0))),
+        Doing::Suited => Some(("SUIT", Color::srgb(0.95, 0.8, 0.35))),
         Doing::Nothing if s.burning => Some(("BURNING", Color::srgb(1.0, 0.5, 0.2))),
         Doing::Nothing => None,
     }

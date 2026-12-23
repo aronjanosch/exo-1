@@ -1,12 +1,14 @@
 //! The sounds can not be heard in a test: the window part is untested by ear (`TODO(initiator)`s
 //! below; the reactor's drone, beep and whoop are untested by ear: TODO(initiator), levels to tune).
 use crate::audio::{loop_volume, Sound, SynthAudio};
-use crate::dev_area::engine_room::source_at;
+use crate::dev_area::layout::source_at;
+use crate::dev_area::fire::EXTINGUISH;
 use crate::dev_area::DevArea;
 use crate::env::PlanetRes;
-use crate::dev_area::reactor::lamp_blink_on;
+use crate::dev_area::ship::lamp_blink_on;
 use crate::health::{OwnVitals, UseHold};
 use crate::items::Items;
+use crate::living_ship::LivingShipTrial;
 use crate::repair::{RepairHurt, RepairPlay};
 use crate::settings::Settings;
 use crate::walker::Player;
@@ -38,10 +40,16 @@ pub const HISS_VOL: f32 = 0.07;
 pub const ZAP_VOL: f32 = 0.09;
 pub const ZAP_EVERY_S: f64 = 2.0;
 pub const CLUNK_VOL: f32 = 0.09;
+/// The GN-01's shot (r40): the thud, louder than the clunk.
+pub const GUN_VOL: f32 = 0.14;
+/// The enemy's shot (r41), heard from far off: the thud at a low volume (TODO(initiator)).
+pub const ENEMY_BOOM_VOL: f32 = 0.04;
+/// The dry click of an extinguisher that ran empty: the clunk, quieter.
+pub const DRY_VOL: f32 = 0.05;
 pub const SWEEP_VOL: f32 = 0.08;
-pub const SCRAM_VOL: f32 = 0.12;
+pub const OFF_VOL: f32 = 0.12;
 pub const PUMP_VOL: f32 = 0.06;
-/// The reactor's drone at fission 100 (Barotrauma's reactor loop: base 0.02, here on our synth's
+/// The reactor's drone at injection 100 (Barotrauma's reactor loop: base 0.02, here on our synth's
 /// scale), audible within `REACTOR_RANGE_M` of the reactor. Its pitch rises from `REACTOR_PITCH.0`
 /// at `REACTOR_PITCH_T.0` degrees to `REACTOR_PITCH.1` at `REACTOR_PITCH_T.1`.
 pub const REACTOR_HUM_VOL: f32 = 0.05;
@@ -50,6 +58,12 @@ pub const REACTOR_PITCH: (f32, f32) = (1.0, 1.15);
 pub const REACTOR_PITCH_T: (f64, f64) = (50.0, 100.0);
 pub const REACTOR_BEEP_VOL: f32 = 0.08;
 pub const BOOST_WHOOP_VOL: f32 = 0.07;
+/// The room alarm's klaxon (r40, #165): the alarm beep repeats every `KLAXON_EVERY_S` while the
+/// room's alarm sounds, at `KLAXON_VOL` next to the room and falling to 0 at `KLAXON_RANGE_M` (the
+/// falloff is the only direction we have: the slice plays no positional sound). TODO(initiator): all three.
+pub const KLAXON_VOL: f32 = 0.10;
+pub const KLAXON_RANGE_M: f64 = 30.0;
+pub const KLAXON_EVERY_S: f64 = 1.2;
 /// A boost press moves the boost by the whole amount (25 degrees at the shipped tuning); the fade
 /// moves it a degree a second. A move of this many degrees between two snapshots is a press.
 pub const BOOST_JUMP_DEG: f64 = 10.0;
@@ -109,33 +123,33 @@ pub fn pump_speed(flow: f64) -> f32 {
     lo + (hi - lo) * flow.clamp(0.0, 1.0) as f32
 }
 
-/// The reactor's drone volume: the actual fission (0..100) of a powered reactor, falling off to
+/// The reactor's drone volume: the actual injection (0..100) of a powered reactor, falling off to
 /// silence at `REACTOR_RANGE_M`. Silent with the power off.
-pub fn reactor_hum_volume(fission: f64, power_on: bool, dist: f64) -> f32 {
+pub fn reactor_hum_volume(injection: f64, power_on: bool, dist: f64) -> f32 {
     if !power_on {
         return 0.0;
     }
-    REACTOR_HUM_VOL * (fission / 100.0).clamp(0.0, 1.0) as f32 * falloff(dist, REACTOR_RANGE_M)
+    REACTOR_HUM_VOL * (injection / 100.0).clamp(0.0, 1.0) as f32 * falloff(dist, REACTOR_RANGE_M)
 }
 
-/// The drone's level from the news: the actual fission (`ReactorNews::fission`), not the set
+/// The drone's level from the news: the actual injection (`ReactorNews::injection`), not the set
 /// point, so a set point the reactor has not reached yet is not heard.
 pub fn reactor_hum_level(r: &ReactorNews, dist: f64) -> f32 {
-    reactor_hum_volume(r.fission, r.power_on, dist)
+    reactor_hum_volume(r.injection, r.power_on, dist)
 }
 
-/// The reactor's drone speed for a core temperature in degrees: the pitch rises with the heat.
-pub fn reactor_hum_speed(temp: f64) -> f32 {
+/// The reactor's drone speed for a core heat in degrees: the pitch rises with the heat.
+pub fn reactor_hum_speed(heat: f64) -> f32 {
     let (t0, t1) = REACTOR_PITCH_T;
     let (lo, hi) = REACTOR_PITCH;
-    let k = ((temp - t0) / (t1 - t0)).clamp(0.0, 1.0) as f32;
+    let k = ((heat - t0) / (t1 - t0)).clamp(0.0, 1.0) as f32;
     lo + (hi - lo) * k
 }
 
-/// Whether a bad lamp of the status board is on: the core's critical heat or output, no fuel, or
-/// the meltdown. Those blink at 2 Hz (`lamp_blink_on`); the rest of the lamps are steady.
+/// Whether a bad lamp of the status board is on: the core's critical heat or output, no fill, or
+/// the implosion. Those blink at 2 Hz (`lamp_blink_on`); the rest of the lamps are steady.
 pub fn alarm_lamp_on(r: &ReactorNews) -> bool {
-    [Lamp::CritHeat, Lamp::CritOut, Lamp::NoFuel, Lamp::Meltdown].iter().any(|l| r.lamps[l.index()])
+    [Lamp::CritHeat, Lamp::CritOut, Lamp::NoFill, Lamp::Implosion].iter().any(|l| r.lamps[l.index()])
 }
 
 pub fn alarm_beep_due(bad_lamp: bool, blink_on: bool, prev_blink_on: bool) -> bool {
@@ -151,14 +165,16 @@ pub fn part_share(r: &ReactorNews, d: RepairDevice) -> f64 {
     match d {
         RepairDevice::Reactor => r.reactor.share,
         RepairDevice::CoolantPump => r.pump.share,
-        RepairDevice::JunctionBox => r.junction.share,
+        RepairDevice::JunctionBox(i) => r.junctions[i].share,
+        RepairDevice::OxygenGenerator => r.oxygen_generator.share,
+        RepairDevice::HullBreach => crate::repair::breach_share(&r.breaches),
     }
 }
 
 // ---- Resources and components ----
 
 #[derive(Resource)]
-struct SliceSounds {
+pub(crate) struct SliceSounds {
     thud: Handle<SynthAudio>,
     crackle: [Handle<SynthAudio>; 3],
     spray: Handle<SynthAudio>,
@@ -167,8 +183,9 @@ struct SliceSounds {
     blip: Handle<SynthAudio>,
     miss: Handle<SynthAudio>,
     chime: Handle<SynthAudio>,
-    zap: Handle<SynthAudio>,
+    pub(crate) zap: Handle<SynthAudio>,
     clunk: Handle<SynthAudio>,
+    click: Handle<SynthAudio>,
     sweep_down: Handle<SynthAudio>,
     sweep_up: Handle<SynthAudio>,
     pump: Handle<SynthAudio>,
@@ -208,6 +225,7 @@ fn setup(mut commands: Commands, mut assets: ResMut<Assets<SynthAudio>>) {
         chime: add(Sound::Chime),
         zap: add(Sound::Zap),
         clunk: add(Sound::Clunk),
+        click: add(Sound::Click),
         sweep_down: add(Sound::SweepDown),
         sweep_up: add(Sound::SweepUp),
         pump: add(Sound::PumpHum),
@@ -232,8 +250,39 @@ fn setup(mut commands: Commands, mut assets: ResMut<Assets<SynthAudio>>) {
     commands.insert_resource(s);
 }
 
-fn one_shot(commands: &mut Commands, h: &Handle<SynthAudio>, volume: f32) {
+pub(crate) fn one_shot(commands: &mut Commands, h: &Handle<SynthAudio>, volume: f32) {
     commands.spawn((AudioPlayer(h.clone()), PlaybackSettings { mode: PlaybackMode::Despawn, volume: Volume::Linear(volume), ..default() }));
+}
+
+/// The gun's shot (r40): the thud when the GN-01 fires (`crate::dev_area::turrets::shot_fired`), on every machine
+/// that gets the news, the host's and the clients'.
+fn gun_shot(mut commands: Commands, s: Res<SliceSounds>, items: Res<Items>, mut prev: Local<Option<u8>>, mut jammed: Local<bool>) {
+    let Some(news) = items.reactor else {
+        *prev = None;
+        *jammed = false;
+        return;
+    };
+    if crate::dev_area::turrets::shot_fired(*prev, &news) {
+        one_shot(&mut commands, &s.thud, GUN_VOL);
+    }
+    // The jam (r41): a clunk when the gun jams, once per jam (the news says it until it is cleared).
+    if news.weapon_jammed && !*jammed {
+        one_shot(&mut commands, &s.clunk, CLUNK_VOL);
+    }
+    *jammed = news.weapon_jammed;
+    *prev = Some(news.weapon_shots);
+}
+
+/// The enemy's shot (r41): a distant boom, the thud at `ENEMY_BOOM_VOL`, on every machine that gets the news.
+fn enemy_boom(mut commands: Commands, s: Res<SliceSounds>, items: Res<Items>, mut prev: Local<Option<u32>>) {
+    let Some(news) = items.reactor else {
+        *prev = None;
+        return;
+    };
+    if crate::dev_area::turrets::enemy_shot(*prev, &news) {
+        one_shot(&mut commands, &s.thud, ENEMY_BOOM_VOL);
+    }
+    *prev = news.enemy.map(|e| e.shots);
 }
 
 fn walker_pos(players: &Query<&Player>) -> Option<DVec3> {
@@ -247,7 +296,13 @@ fn fire_world(area: Option<&DevArea>, planet: &PlanetRes, p: [f64; 2]) -> Option
 // ---- Systems ----
 
 #[allow(clippy::too_many_arguments)]
-fn fire_loop(time: Res<Time>, players: Query<&Player>, items: Res<Items>, planet: Res<PlanetRes>, area: Option<Res<DevArea>>, settings: Res<Settings>, mut loops: Query<(&FireLoop, &mut AudioSink)>, mut now: Local<[f32; 3]>) {
+fn fire_loop(time: Res<Time>, players: Query<&Player>, items: Res<Items>, planet: Res<PlanetRes>, area: Option<Res<DevArea>>, settings: Res<Settings>, living_ship: Option<Res<LivingShipTrial>>, mut loops: Query<(&FireLoop, &mut AudioSink)>, mut now: Local<[f32; 3]>) {
+    if living_ship.is_some() {
+        for (_, mut sink) in &mut loops {
+            sink.set_volume(Volume::Linear(0.0));
+        }
+        return;
+    }
     let mut target = [0.0f32; 3];
     if let (Some(me), Some(news)) = (walker_pos(&players), items.fire.as_ref()) {
         for f in &news.fires {
@@ -269,7 +324,13 @@ fn fire_loop(time: Res<Time>, players: Query<&Player>, items: Res<Items>, planet
 }
 
 #[allow(clippy::too_many_arguments)]
-fn spray_loop(time: Res<Time>, players: Query<&Player>, items: Res<Items>, settings: Res<Settings>, mut loops: Query<&mut AudioSink, With<SprayLoop>>, mut now: Local<f32>) {
+fn spray_loop(time: Res<Time>, players: Query<&Player>, items: Res<Items>, settings: Res<Settings>, living_ship: Option<Res<LivingShipTrial>>, mut loops: Query<&mut AudioSink, With<SprayLoop>>, mut now: Local<f32>) {
+    if living_ship.is_some() {
+        for mut sink in &mut loops {
+            sink.set_volume(Volume::Linear(0.0));
+        }
+        return;
+    }
     let mut target = 0.0f32;
     if let (Some(me), Some(news)) = (walker_pos(&players), items.fire.as_ref()) {
         for s in &news.sprays {
@@ -284,7 +345,11 @@ fn spray_loop(time: Res<Time>, players: Query<&Player>, items: Res<Items>, setti
 }
 
 #[allow(clippy::too_many_arguments)]
-fn steam_puffs(mut commands: Commands, s: Res<SliceSounds>, time: Res<Time>, players: Query<&Player>, items: Res<Items>, planet: Res<PlanetRes>, area: Option<Res<DevArea>>, mut prev: Local<BTreeMap<u64, f64>>, mut last: Local<Option<f64>>) {
+fn steam_puffs(mut commands: Commands, s: Res<SliceSounds>, time: Res<Time>, players: Query<&Player>, items: Res<Items>, planet: Res<PlanetRes>, area: Option<Res<DevArea>>, living_ship: Option<Res<LivingShipTrial>>, mut prev: Local<BTreeMap<u64, f64>>, mut last: Local<Option<f64>>) {
+    if living_ship.is_some() {
+        prev.clear();
+        return;
+    }
     let Some(news) = items.fire.as_ref() else {
         prev.clear();
         return;
@@ -314,7 +379,13 @@ fn steam_puffs(mut commands: Commands, s: Res<SliceSounds>, time: Res<Time>, pla
 /// when the machine is full. Local only: the repair state does not reach the clients yet.
 /// TODO(initiator): remote repair loops (the co-op lane), once the repair state reaches clients.
 #[allow(clippy::too_many_arguments)]
-fn repair_sounds(mut commands: Commands, s: Res<SliceSounds>, play: Res<RepairPlay>, items: Res<Items>, settings: Res<Settings>, mut loops: Query<&mut AudioSink, With<RepairLoop>>, mut device: Local<Option<RepairDevice>>, mut age: Local<Option<f64>>) {
+fn repair_sounds(mut commands: Commands, s: Res<SliceSounds>, play: Res<RepairPlay>, items: Res<Items>, settings: Res<Settings>, living_ship: Option<Res<LivingShipTrial>>, mut loops: Query<&mut AudioSink, With<RepairLoop>>, mut device: Local<Option<RepairDevice>>, mut age: Local<Option<f64>>) {
+    if living_ship.is_some() {
+        for mut sink in &mut loops {
+            sink.set_volume(Volume::Linear(0.0));
+        }
+        return;
+    }
     let on = if play.0.is_some() { REPAIR_LOOP_VOL } else { 0.0 };
     for mut sink in &mut loops {
         sink.set_volume(Volume::Linear(loop_volume(on, &settings)));
@@ -347,7 +418,11 @@ fn repair_sounds(mut commands: Commands, s: Res<SliceSounds>, play: Res<RepairPl
 }
 
 #[allow(clippy::too_many_arguments)]
-fn electric_sounds(mut commands: Commands, s: Res<SliceSounds>, time: Res<Time>, items: Res<Items>, mut prev: Local<Option<ReactorNews>>, mut zap_at: Local<Option<f64>>) {
+fn electric_sounds(mut commands: Commands, s: Res<SliceSounds>, time: Res<Time>, items: Res<Items>, living_ship: Option<Res<LivingShipTrial>>, mut prev: Local<Option<ReactorNews>>, mut zap_at: Local<Option<f64>>) {
+    if living_ship.is_some() {
+        *prev = None;
+        return;
+    }
     let Some(now_r) = items.reactor else {
         *prev = None;
         return;
@@ -364,8 +439,8 @@ fn electric_sounds(mut commands: Commands, s: Res<SliceSounds>, time: Res<Time>,
         } else if !before.powered && now_r.powered {
             one_shot(&mut commands, &s.sweep_up, SWEEP_VOL);
         }
-        if before.power_on && !now_r.power_on && now_r.set_fission == 0.0 && now_r.set_turbine == 0.0 {
-            one_shot(&mut commands, &s.thud, SCRAM_VOL);
+        if before.power_on && !now_r.power_on && now_r.set_injection == 0.0 && now_r.set_converter == 0.0 {
+            one_shot(&mut commands, &s.thud, OFF_VOL);
         }
     }
     if zap_due(now_r.overvolt, now, *zap_at) {
@@ -376,7 +451,13 @@ fn electric_sounds(mut commands: Commands, s: Res<SliceSounds>, time: Res<Time>,
 }
 
 #[allow(clippy::too_many_arguments)]
-fn pump_loop(players: Query<&Player>, items: Res<Items>, planet: Res<PlanetRes>, area: Option<Res<DevArea>>, settings: Res<Settings>, mut loops: Query<&mut AudioSink, With<PumpLoop>>) {
+fn pump_loop(players: Query<&Player>, items: Res<Items>, planet: Res<PlanetRes>, area: Option<Res<DevArea>>, settings: Res<Settings>, living_ship: Option<Res<LivingShipTrial>>, mut loops: Query<&mut AudioSink, With<PumpLoop>>) {
+    if living_ship.is_some() {
+        for mut sink in &mut loops {
+            sink.set_volume(Volume::Linear(0.0));
+        }
+        return;
+    }
     let flow = items.reactor.map_or(0.0, |r| r.flow.clamp(0.0, 1.0));
     let dist = match (walker_pos(&players), fire_world(area.as_deref(), &planet, source_at(Source::Pump))) {
         (Some(me), Some(at)) => (at - me).length(),
@@ -389,8 +470,40 @@ fn pump_loop(players: Query<&Player>, items: Res<Items>, planet: Res<PlanetRes>,
     }
 }
 
+/// The room alarms' klaxons (r40, #165): one repeating beep per room whose alarm sounds, louder the
+/// nearer the walker is to the room. A silenced alarm sounds nothing (`ReactorNews::alarms`).
+fn room_klaxons(mut commands: Commands, s: Res<SliceSounds>, time: Res<Time>, players: Query<&Player>, items: Res<Items>, planet: Res<PlanetRes>, area: Option<Res<DevArea>>, mut next: Local<[f64; 3]>) {
+    let Some(r) = items.reactor else {
+        *next = [0.0; 3];
+        return;
+    };
+    let Some(me) = walker_pos(&players) else { return };
+    let now = time.elapsed_secs_f64();
+    let rooms = [crate::dev_area::layout::ROOM.centre, crate::dev_area::layout::CORRIDOR.centre, crate::dev_area::layout::BRIDGE.centre];
+    for (i, centre) in rooms.into_iter().enumerate() {
+        if !r.alarms[i].sounding {
+            next[i] = 0.0;
+            continue;
+        }
+        if now < next[i] {
+            continue;
+        }
+        next[i] = now + KLAXON_EVERY_S;
+        let Some(at) = fire_world(area.as_deref(), &planet, centre) else { continue };
+        let f = falloff((at - me).length(), KLAXON_RANGE_M);
+        if f > 0.0 {
+            one_shot(&mut commands, &s.alarm, KLAXON_VOL * f);
+        }
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
-fn reactor_alarms(mut commands: Commands, s: Res<SliceSounds>, time: Res<Time>, players: Query<&Player>, items: Res<Items>, planet: Res<PlanetRes>, area: Option<Res<DevArea>>, mut prev_blink: Local<bool>, mut prev_boost: Local<Option<f64>>) {
+fn reactor_alarms(mut commands: Commands, s: Res<SliceSounds>, time: Res<Time>, players: Query<&Player>, items: Res<Items>, planet: Res<PlanetRes>, area: Option<Res<DevArea>>, living_ship: Option<Res<LivingShipTrial>>, mut prev_blink: Local<bool>, mut prev_boost: Local<Option<f64>>) {
+    if living_ship.is_some() {
+        *prev_blink = false;
+        *prev_boost = None;
+        return;
+    }
     let Some(r) = items.reactor else {
         *prev_blink = false;
         *prev_boost = None;
@@ -414,14 +527,20 @@ fn reactor_alarms(mut commands: Commands, s: Res<SliceSounds>, time: Res<Time>, 
     }
 }
 
-/// The drone follows the actual fission (Barotrauma's `volumeproperty="FissionRate"`). TODO(initiator):
+/// The drone follows the actual injection (Barotrauma's `volumeproperty="InjectionRate"`). TODO(initiator):
 /// the level curve and the pitch are start values, to be tuned by ear.
 #[allow(clippy::too_many_arguments)]
-fn reactor_hum(players: Query<&Player>, items: Res<Items>, planet: Res<PlanetRes>, area: Option<Res<DevArea>>, settings: Res<Settings>, time: Res<Time>, mut loops: Query<&mut AudioSink, With<ReactorLoop>>, mut now: Local<f32>) {
+fn reactor_hum(players: Query<&Player>, items: Res<Items>, planet: Res<PlanetRes>, area: Option<Res<DevArea>>, settings: Res<Settings>, time: Res<Time>, living_ship: Option<Res<LivingShipTrial>>, mut loops: Query<&mut AudioSink, With<ReactorLoop>>, mut now: Local<f32>) {
+    if living_ship.is_some() {
+        for mut sink in &mut loops {
+            sink.set_volume(Volume::Linear(0.0));
+        }
+        return;
+    }
     let mut target = 0.0f32;
     let mut speed = 1.0f32;
     if let Some(r) = items.reactor {
-        speed = reactor_hum_speed(r.temp);
+        speed = reactor_hum_speed(r.heat);
         let dist = match (walker_pos(&players), fire_world(area.as_deref(), &planet, source_at(Source::Reactor))) {
             (Some(me), Some(at)) => (at - me).length(),
             _ => f64::MAX,
@@ -436,16 +555,23 @@ fn reactor_hum(players: Query<&Player>, items: Res<Items>, planet: Res<PlanetRes
     }
 }
 
-fn ecool_hiss(mut commands: Commands, s: Res<SliceSounds>, items: Res<Items>, mut seen: Local<Option<u32>>) {
+fn ecool_hiss(mut commands: Commands, s: Res<SliceSounds>, items: Res<Items>, living_ship: Option<Res<LivingShipTrial>>, mut seen: Local<Option<u32>>) {
+    if living_ship.is_some() {
+        return;
+    }
     let Some(r) = items.reactor else { return };
-    if crate::dev_area::reactor::counter_fresh(&mut seen, r.ecools) {
+    if crate::dev_area::ship::counter_fresh(&mut seen, r.ecools) {
         one_shot(&mut commands, &s.steam, HISS_VOL);
     }
 }
 
 /// The repair hurt (a miss this process made): the junction box's zap, the reactor's hiss (the
 /// steam), the pump's clank. A new hurt is a new `at`.
-fn repair_hurt_sounds(mut commands: Commands, s: Res<SliceSounds>, hurt: Res<RepairHurt>, mut prev: Local<Option<f64>>) {
+fn repair_hurt_sounds(mut commands: Commands, s: Res<SliceSounds>, hurt: Res<RepairHurt>, living_ship: Option<Res<LivingShipTrial>>, mut prev: Local<Option<f64>>) {
+    if living_ship.is_some() {
+        *prev = hurt.at;
+        return;
+    }
     if hurt.at.is_some() && hurt.at != *prev {
         match hurt.machine {
             Some(Machine::Electrical) => one_shot(&mut commands, &s.zap, ZAP_VOL),
@@ -457,9 +583,40 @@ fn repair_hurt_sounds(mut commands: Commands, s: Res<SliceSounds>, hurt: Res<Rep
     *prev = hurt.at;
 }
 
+/// The held extinguisher's condition went from above 0 to 0 in the same slot (only spraying wears
+/// it): one dry click. A slot change or a swap is no click.
+fn extinguisher_dry(mut commands: Commands, s: Res<SliceSounds>, items: Res<Items>, mut prev: Local<Option<(usize, f64)>>) {
+    let view = &items.client.view;
+    let slot = view.selected;
+    let held = view
+        .slot(slot)
+        .filter(|st| items.defs.of(st).and_then(|d| d.use_effect.as_deref()) == Some(EXTINGUISH))
+        .and_then(|st| st.item.condition)
+        .map(|c| (slot, c));
+    if let (Some((ps, pc)), Some((now_slot, c))) = (*prev, held) {
+        if ps == now_slot && pc > 0.0 && c <= 0.0 {
+            one_shot(&mut commands, &s.clunk, DRY_VOL);
+        }
+    }
+    *prev = held;
+}
+
+/// The hand lamp's own switch (#329): one click when it goes on or off. Another player's lamp is silent.
+fn lamp_click(mut commands: Commands, s: Res<SliceSounds>, items: Res<Items>, lamps: Res<crate::hand_lamp::LampOn>, mut prev: Local<Option<bool>>) {
+    let on = crate::hand_lamp::own_on(&items, &lamps);
+    if prev.is_some_and(|p| p != on) {
+        one_shot(&mut commands, &s.click, LAMP_CLICK_VOL);
+    }
+    *prev = Some(on);
+}
+
 /// TODO(initiator): the slide is not positional yet: it is the same in the whole ship.
-fn door_sound(mut commands: Commands, s: Res<SliceSounds>, items: Res<Items>, mut prev: Local<Option<bool>>) {
+fn door_sound(mut commands: Commands, s: Res<SliceSounds>, items: Res<Items>, living_ship: Option<Res<LivingShipTrial>>, mut prev: Local<Option<bool>>) {
     let open = items.room.door_open;
+    if living_ship.is_some() {
+        *prev = Some(open);
+        return;
+    }
     if prev.is_some_and(|p| p != open) {
         one_shot(&mut commands, &s.slide, SLIDE_VOL);
     }
@@ -467,7 +624,10 @@ fn door_sound(mut commands: Commands, s: Res<SliceSounds>, items: Res<Items>, mu
 }
 
 #[allow(clippy::too_many_arguments)]
-fn health_sounds(mut commands: Commands, s: Res<SliceSounds>, time: Res<Time>, own: Res<OwnVitals>, hold: Res<UseHold>, mut prev_hold: Local<Option<f64>>, mut burning: Local<Option<bool>>, mut down: Local<Option<bool>>, mut next_beat: Local<Option<f64>>) {
+fn health_sounds(mut commands: Commands, s: Res<SliceSounds>, time: Res<Time>, own: Res<OwnVitals>, hold: Res<UseHold>, living_ship: Option<Res<LivingShipTrial>>, mut prev_hold: Local<Option<f64>>, mut burning: Local<Option<bool>>, mut down: Local<Option<bool>>, mut next_beat: Local<Option<f64>>) {
+    if living_ship.is_some() {
+        return;
+    }
     let now = time.elapsed_secs_f64();
     if let Some(v) = own.last {
         let on_fire = v.burning;
@@ -503,9 +663,11 @@ fn health_sounds(mut commands: Commands, s: Res<SliceSounds>, time: Res<Time>, o
     *prev_hold = progress;
 }
 
+const LAMP_CLICK_VOL: f32 = 0.3;
+
 pub fn plugin(app: &mut App) {
     app.add_systems(Startup, setup);
-    app.add_systems(Update, (fire_loop, spray_loop, steam_puffs, repair_sounds, repair_hurt_sounds, electric_sounds, pump_loop, door_sound, health_sounds, reactor_hum, reactor_alarms, ecool_hiss).in_set(crate::phases::Frame::Input));
+    app.add_systems(Update, (fire_loop, spray_loop, steam_puffs, repair_sounds, repair_hurt_sounds, electric_sounds, pump_loop, door_sound, health_sounds, reactor_hum, reactor_alarms, room_klaxons, ecool_hiss, extinguisher_dry, lamp_click, gun_shot, enemy_boom).in_set(crate::phases::Frame::Input));
 }
 
 #[cfg(test)]
@@ -521,17 +683,17 @@ mod tests {
     }
 
     #[test]
-    fn the_reactor_drone_is_silent_at_no_fission_or_no_power() {
+    fn the_reactor_drone_is_silent_at_no_injection_or_no_power() {
         assert_eq!(reactor_hum_volume(0.0, true, 1.0), 0.0);
         assert_eq!(reactor_hum_volume(100.0, false, 1.0), 0.0);
         assert_eq!(reactor_hum_volume(100.0, true, 20.0), 0.0);
     }
 
     #[test]
-    fn the_drone_follows_the_actual_fission_not_the_set_point() {
-        let idle = ReactorNews { power_on: true, set_fission: 100.0, fission: 0.0, ..ReactorNews::default() };
+    fn the_drone_follows_the_actual_injection_not_the_set_point() {
+        let idle = ReactorNews { power_on: true, set_injection: 100.0, injection: 0.0, ..ReactorNews::default() };
         assert_eq!(reactor_hum_level(&idle, 0.0), 0.0, "the set point alone is silent");
-        let full = ReactorNews { power_on: true, set_fission: 0.0, fission: 100.0, ..ReactorNews::default() };
+        let full = ReactorNews { power_on: true, set_injection: 0.0, injection: 100.0, ..ReactorNews::default() };
         assert_eq!(reactor_hum_level(&full, 0.0), reactor_hum_volume(100.0, true, 0.0), "the actual 100 is the full level");
         let off = ReactorNews { power_on: false, ..full };
         assert_eq!(reactor_hum_level(&off, 0.0), 0.0, "the power off is silent");
@@ -552,8 +714,8 @@ mod tests {
         r.lamps[Lamp::Hot.index()] = true;
         r.lamps[Lamp::Scram.index()] = true;
         r.lamps[Lamp::LowOut.index()] = true;
-        assert!(!alarm_lamp_on(&r), "warn lamps and SCRAM are not the alarm");
-        for bad in [Lamp::CritHeat, Lamp::CritOut, Lamp::NoFuel, Lamp::Meltdown] {
+        assert!(!alarm_lamp_on(&r), "warn lamps and the SCRAM lamp are not the alarm");
+        for bad in [Lamp::CritHeat, Lamp::CritOut, Lamp::NoFill, Lamp::Implosion] {
             let mut one = ReactorNews::default();
             one.lamps[bad.index()] = true;
             assert!(alarm_lamp_on(&one), "{bad:?}");

@@ -1,4 +1,5 @@
 //! Avian's heightfield patches agree with planet_core's height function.
+use exo_app::precision::Wide;
 use avian3d::prelude::*;
 use bevy::ecs::system::SystemState;
 use bevy::math::DVec3;
@@ -42,7 +43,7 @@ fn collision_patches_match_height_function() {
                     misses += 1;
                     continue;
                 };
-                let p = from - up * hit.distance;
+                let p = from - up * hit.distance.wide();
                 let err = ((p - planet.centre).length() - planet.surface(p - planet.centre)).abs();
                 worst = worst.max(err);
                 n += 1;

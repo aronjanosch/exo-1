@@ -1,3 +1,4 @@
+use crate::precision::Wide;
 use crate::env::PlanetRes;
 use crate::walker::Player;
 use avian3d::prelude::*;
@@ -13,7 +14,7 @@ pub fn walker_quat(forward: DVec3, up: DVec3) -> DQuat {
 /// `frame_owner`: slot of the ship whose cabin the walker is in (the own slot, or the owner of a
 /// remote ship the walker boarded). Ignored while the walker is outside.
 pub fn build_snapshot(owner: u32, frame_owner: u32, planet_id: u32, t: f64, seq: u32, planet: &PlanetRes, ship: (&Position, &Rotation, &LinearVelocity), player: &Player) -> Snapshot {
-    let mut s = Snapshot::new(owner, t, ship.0.0 - planet.centre, ship.2.0, ship.1.0);
+    let mut s = Snapshot::new(owner, t, ship.0.0 - planet.centre, ship.2.0.wide(), ship.1.0.wide());
     s.planet = planet_id;
     s.seq = seq;
     if player.ship.is_some() {

@@ -39,7 +39,7 @@ fn pose_ship(w: &mut World, pos: DVec3, vel: DVec3) {
     let rot = DQuat::from_mat3(&bevy::math::DMat3::from_cols(fwd.cross(up), up, -fwd));
     teleport_ship(w, pl.centre + pos, rot);
     let e = ship_e(w);
-    w.get_mut::<LinearVelocity>(e).unwrap().0 = vel;
+    w.get_mut::<LinearVelocity>(e).unwrap().0 = vel.as_vec3();
 }
 
 /// The frame goal: p99 and worst frame (ms), LOD debt (%).
@@ -51,7 +51,7 @@ fn spikes(w: &mut World) -> Mut<'_, FrameSpikes> {
     w.resource_mut::<FrameSpikes>()
 }
 
-fn leg_report(c: &mut Ctx, name: &str, frames: &[FrameRec], threshold: f64) {
+pub(super) fn leg_report(c: &mut Ctx, name: &str, frames: &[FrameRec], threshold: f64) {
     let dt: Vec<f64> = frames.iter().map(|f| f.dt_ms).collect();
     let main: Vec<f64> = frames.iter().map(|f| f.main_ms).collect();
     let (p50, p99, max, over) = summary(&dt, threshold);
@@ -86,7 +86,7 @@ fn leg_report(c: &mut Ctx, name: &str, frames: &[FrameRec], threshold: f64) {
     }
 }
 
-fn write_csv(dir: &std::path::Path, frames: &[FrameRec]) {
+pub(super) fn write_csv(dir: &std::path::Path, frames: &[FrameRec], file: &str) {
     let mut s = String::from("frame,t,phase,dt_ms,main_ms,fixed_n,fixed_ms,update_ms,propagate_ms,terrain_up,terrain_up_ms,terrain_sys_ms,terrain_started,ring_up,ring_up_ms,ring_sys_ms,scatter_cells,scatter_inst,scatter_up_ms,scatter_sys_ms,shift_n,shift_ms,render_n,render_ms,r_assets,r_views,r_queue,r_prepare,r_graph,r_cleanup,lod_debt,terrain_pending,gpu_ms\n");
     for f in frames {
         let c = &f.cost;
@@ -98,7 +98,7 @@ fn write_csv(dir: &std::path::Path, frames: &[FrameRec]) {
         ));
     }
     let _ = std::fs::create_dir_all(dir);
-    let path = dir.join("frames-planet-flight.csv");
+    let path = dir.join(file);
     let _ = std::fs::write(&path, s);
     println!("frames: {}", path.display());
 }
@@ -173,7 +173,7 @@ pub(super) fn planet_flight_steps(s: &mut Vec<Step>, out_dir: &std::path::Path) 
     }
     let dir = out_dir.to_path_buf();
     s.push(Box::new(move |_, c| {
-        write_csv(&dir, &c.frames);
+        write_csv(&dir, &c.frames, "frames-planet-flight.csv");
         true
     }));
 }

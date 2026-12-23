@@ -33,6 +33,22 @@ pub struct DisplayPanel {
     pub rot: DQuat,
 }
 
+/// A screen that brings its own frame: no bezel box behind it, the model (a path under the asset
+/// root, origin at the wall surface behind the screen) stands in for it.
+#[derive(Component, Clone, Copy, Debug)]
+pub struct FramedBy(pub &'static str);
+
+/// A screen that needs no bezel box behind it: its model already has the recess (the reactor's `screen_main`).
+#[derive(Component, Clone, Copy, Debug)]
+pub struct Bare;
+
+/// A screen to read only: it is never a target of F (no cursor, no use), the reactor's `screen_supply`.
+#[derive(Component, Clone, Copy, Debug)]
+pub struct ReadOnly;
+
+/// How far in front of the model's origin the screen quad stands (m).
+pub const FRAMED_SCREEN_OFFSET: f64 = 0.003;
+
 #[derive(Resource, Default, Debug)]
 pub struct Panels(pub HashMap<PanelId, Panel>);
 
@@ -188,7 +204,7 @@ pub fn aim_off(w: &mut World) {
 
 pub fn window_plugin(app: &mut App) {
     use crate::phases::Frame;
-    app.add_systems(Update, (reload_look, load_fonts, update_view, add_quads, draw_world).chain().in_set(Frame::Hud));
+    app.add_systems(Update, (reload_look, load_fonts, update_view, add_quads, draw_world, animate).chain().in_set(Frame::Hud));
 }
 
 /// Dev builds: `content/ui/displays.json` is read every 250 ms of wall time; a changed file that

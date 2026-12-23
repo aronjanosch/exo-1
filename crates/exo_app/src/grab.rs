@@ -1,3 +1,4 @@
+use crate::precision::Wide;
 use crate::cargo::Crate;
 use crate::controls::{Actions, Tap};
 use crate::ship::Ship;
@@ -60,6 +61,10 @@ pub struct Grab {
     /// Throws: (crate, world velocity right after the throw).
     pub throws: Vec<(Entity, DVec3)>,
     pub last_hold: Option<HoldError>,
+    /// Share of the walk speed the held crate's load takes away (0..1; the ore tub, #327).
+    pub load_loss: f64,
+    /// Cases let go on purpose this tick (F set-down); `restraint_step` arms their meter.
+    pub set_down: Vec<Entity>,
 }
 
 impl Grab {
@@ -79,11 +84,14 @@ impl Grab {
     pub fn release(&mut self) {
         self.last_hold = self.held.map(|h| h.err);
         self.held = None;
+        self.load_loss = 0.0;
         self.reaction = DVec3::ZERO;
     }
 
     pub fn carry(&self, cfg: &GrabConfig) -> grab_core::Carry {
-        grab_core::carry(cfg, self.held.map_or(0, |h| h.hands))
+        let mut c = grab_core::carry(cfg, self.held.map_or(0, |h| h.hands));
+        c.speed_share *= 1.0 - self.load_loss.clamp(0.0, 1.0);
+        c
     }
 }
 
@@ -128,11 +136,11 @@ pub fn grab_step(
     }
     let wf = if pl.ship.is_some() { ship } else { Frame::IDENTITY };
     let cf = if c.ship.is_some() { ship } else { Frame::IDENTITY };
-    let cf_vel = if c.ship.is_some() { sv.0 } else { DVec3::ZERO };
+    let cf_vel = if c.ship.is_some() { sv.0.wide() } else { DVec3::ZERO };
     let up_w = pl.world_up(wf);
     let eye = pl.world_pos(wf) + up_w * EYE_HEIGHT;
     let look = pl.world_look(wf);
-    let walker_vel = if pl.ship.is_some() { sv.0 + ship.rot * pl.w.vel } else { pl.w.vel };
+    let walker_vel = if pl.ship.is_some() { sv.0.wide() + ship.rot * pl.w.vel } else { pl.w.vel };
     let to_local = cf.rot.inverse();
 
     if held.reach == Reach::Tool {
@@ -141,7 +149,19 @@ pub fn grab_step(
     // In the hands the crate sits a little low, its top about at eye height.
     let drop = if held.reach == Reach::Hands { c.body.half.y } else { 0.0 };
     let target = cf.to_local(eye + look * held.dist - up_w * drop);
-    let holder = Holder { target, target_vel: to_local * (walker_vel - cf_vel), source: cf.to_local(eye), reach: held.reach };
+    // Hands grip the near face, not the centre: the reach is measured from there, as the offer in
+    // `interact` is (hand range plus the crate's size). Measured from the centre, a case picked up at
+    // the edge of the offer (one released from the trial's floor clamp, eye 2.02 m from its centre)
+    // got no hold force at all and slid out of the hands.
+    let src = cf.to_local(eye);
+    let source = match held.reach {
+        Reach::Hands => {
+            let d = c.body.pos - src;
+            src + d.normalize_or_zero() * d.length().min(c.body.half.max_element())
+        }
+        Reach::Tool => src,
+    };
+    let holder = Holder { target, target_vel: to_local * (walker_vel - cf_vel), source, reach: held.reach };
     if c.locked {
         c.locked = false;
     }

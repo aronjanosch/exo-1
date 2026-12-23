@@ -1,4 +1,5 @@
 use crate::dev_area::hazards::{spicy_light, SPICY_ITEM};
+use std::collections::{BTreeMap, BTreeSet};
 use crate::cargo::{item_body_bundle, Crate};
 use crate::crew_hud::{Dash, DashFrame};
 use crate::controls::{Actions, Controls, Tap};
@@ -11,7 +12,7 @@ use bevy::math::DVec3;
 use bevy::prelude::*;
 use grab_core::CrateSize;
 use item_core::container::Stack;
-use item_core::wire::{FireNews, PublicStatus, ReactorAsk, ReactorNews, RepairAsk, RoomAsk, RoomNews, SprayAsk, Vitals};
+use item_core::wire::{BotStation, FireNews, PublicStatus, ReactorAsk, ReactorNews, RepairAsk, RoomAsk, RoomNews, SprayAsk, Vitals, CutAsk, DigNews, DispatchAsk, DispatchNews, FabAsk, FabNews, PocketNews, TapAsk};
 use item_core::{Action, Client, Event, FrameRef, Host, ItemDefs, LooseId, Placement, PlayerId, Reject, Request};
 use walker_core::Frame;
 
@@ -69,6 +70,22 @@ pub enum NetOut {
     ReactorAsk(ReactorAsk),
     Fire { to: Option<PlayerId>, f: FireNews },
     SprayAsk(SprayAsk),
+    /// Client to host: the welder's cut (#324).
+    CutAsk(CutAsk),
+    /// Host to the clients: the dig site's veins (#324).
+    Dig { to: Option<PlayerId>, d: DigNews },
+    /// Client to host: the sniffer's tap (#333).
+    TapAsk(TapAsk),
+    /// Host to the clients: the fizz pockets (#333).
+    Pockets { to: Option<PlayerId>, n: PocketNews },
+    /// Client to host: the fabricator's button (#326).
+    FabAsk(FabAsk),
+    /// Host to the clients: the fabricator's screen and glow (#326).
+    Fab { to: Option<PlayerId>, n: FabNews },
+    /// Client to host: the dispatch chute's lever (#334).
+    DispatchAsk(DispatchAsk),
+    /// Host to the clients: the dispatch slate (#334).
+    Dispatch { to: Option<PlayerId>, n: DispatchNews },
     RepairAsk(RepairAsk),
     /// Host to one client: its repair session ended, the machine is full.
     RepairDone { to: PlayerId },
@@ -77,9 +94,15 @@ pub enum NetOut {
     Treat(Option<PlayerId>),
     /// Client to host: the CPR hold on this player, or none.
     Rescue(Option<PlayerId>),
-    /// Client to host: the brake on the reactor; the host knows the sender.
-    Pull,
+    /// Client to host: the coolant refill hold is running (true) or has stopped (false).
+    Refill(bool),
+    /// Client to host: the brake on the reactor (the slot to pull from, None: the most life); the host knows the sender.
+    Pull(u8),
     RepairRefused { to: PlayerId },
+    /// Client to host: the station the active display shows, or none (r43, the bots' occupancy).
+    Using(Option<BotStation>),
+    /// Host to every client: the crew is dead (#254).
+    GameOver,
 }
 
 #[derive(Resource)]
@@ -96,8 +119,11 @@ pub struct Items {
     pub received: Vec<Event>,
     /// system applies the effect.
     pub used: Vec<(PlayerId, PlayerId, String)>,
-    pub refills: u32,
-    pub rod_loads: Vec<RodLoad>,
+    /// The players whose coolant canister the authority used up at the tank (`coolant::host_refills`).
+    pub refills: Vec<PlayerId>,
+    pub canister_loads: Vec<CanisterLoad>,
+    /// Fuses the host took out of a hand at a junction box (#328): the player and the box; `fuses::fit_fuses` fits them.
+    pub fuse_fits: Vec<(PlayerId, u8)>,
     pub vitals_in: Option<Vitals>,
     /// The engine room as the host has it: the host sets it, a client takes it from the wire.
     pub room: RoomNews,
@@ -110,28 +136,71 @@ pub struct Items {
     pub spray_asks: Vec<(PlayerId, SprayAsk)>,
     pub repair_asks: Vec<(PlayerId, RepairAsk)>,
     pub repair_done: bool,
+    /// The host said the crew is dead; `gameover` takes it (#254).
+    pub game_over_seen: bool,
     /// client takes it from the wire. Sorted by player.
     pub public: Vec<(PlayerId, PublicStatus)>,
     /// Treatment holds by player, to apply here (host and one process); a client sends its own.
     pub treat_asks: Vec<(PlayerId, Option<PlayerId>)>,
-    /// Brakes by player, to apply here; a client sends its own. The rod goes to that player.
-    pub pull_asks: Vec<PlayerId>,
+    /// Brakes by player, to apply here; a client sends its own. The canister goes to that player.
+    pub pull_asks: Vec<(PlayerId, u8)>,
     pub rescue_asks: Vec<(PlayerId, Option<PlayerId>)>,
+    /// Host: the coolant refill holds (the player, running or not), for the public status.
+    pub refill_asks: Vec<(PlayerId, bool)>,
+    /// The players whose refill hold runs (coolant or the O2 shelf), here, whatever the role.
+    pub refilling: BTreeSet<PlayerId>,
+    /// The station each player's active display shows (r43): a station with a player on it is not a
+    /// bot's. Host and local keep it; a client does not need it.
+    pub using: BTreeMap<PlayerId, BotStation>,
+    /// Host: the masks put on or taken off (the player, the slot the mask is in), from the uses.
+    pub mask_uses: Vec<(PlayerId, usize)>,
+    /// Host: the hand lamps switched on or off (the player, the slot the lamp is in), from the uses (#329).
+    pub lamp_uses: Vec<(PlayerId, usize)>,
+    pub dig: DigLink,
+    pub fab: FabLink,
+    pub dispatch: DispatchLink,
+}
+
+/// The dispatch chute's news and asks (#334): lever pulls come in as `asks`, the slate goes out as `news`.
+#[derive(Default)]
+pub struct DispatchLink {
+    pub news: Option<DispatchNews>,
+    pub asks: Vec<(PlayerId, DispatchAsk)>,
+}
+
+/// The fabricator's news and asks (#326): pushes come in as `asks`, the face goes out as `news`.
+#[derive(Default)]
+pub struct FabLink {
+    pub news: Option<FabNews>,
+    pub asks: Vec<(PlayerId, FabAsk)>,
+}
+
+/// The dig run's news and asks (#324): the host's cuts come in as `asks`, the veins go out as `news`.
+#[derive(Default)]
+pub struct DigLink {
+    /// The veins as the host has them; a client takes it from the wire. None until the first one.
+    pub news: Option<DigNews>,
+    pub asks: Vec<(PlayerId, CutAsk)>,
+    /// The fizz pockets as the host has them (#333); a client takes it from the wire.
+    pub pockets: Option<PocketNews>,
+    pub tap_asks: Vec<(PlayerId, TapAsk)>,
+    /// Jars the host took out of a hand at an open vent (#333): the player and the pocket; `sniffer::fill_jars` fills them.
+    pub jar_fills: Vec<(PlayerId, u8)>,
 }
 
 /// Whether the host can simulate an action's placement: a cabin is the host's ship. (Other
 /// players' ships are proxies here, with no body to rest an item on.)
 fn placement_ok(a: &Action) -> bool {
-    match &a.req {
-        Request::Drop { at, .. } | Request::Throw { at, .. } => !matches!(at.frame, FrameRef::Ship(n) if n != LOCAL),
-        _ => true,
+    match a.req.drop_at() {
+        Some(at) => !matches!(at.frame, FrameRef::Ship(n) if n != LOCAL),
+        None => true,
     }
 }
 
 impl Items {
     pub fn load() -> Items {
         let defs = load_defs();
-        Items { host: Host::new(defs.clone()), client: Client::new(LOCAL, defs.clone()), defs, delay: 0.0, role: Role::Local, outbox: Vec::new(), inbox: Vec::new(), net_out: Vec::new(), received: Vec::new(), used: Vec::new(), refills: 0, rod_loads: Vec::new(), vitals_in: None, room: RoomNews::default(), room_asks: Vec::new(), reactor: None, reactor_asks: Vec::new(), fire: None, spray_asks: Vec::new(), repair_asks: Vec::new(), repair_done: false, public: Vec::new(), treat_asks: Vec::new(), pull_asks: Vec::new(), rescue_asks: Vec::new() }
+        Items { host: Host::new(defs.clone()), client: Client::new(LOCAL, defs.clone()), defs, delay: 0.0, role: Role::Local, outbox: Vec::new(), inbox: Vec::new(), net_out: Vec::new(), received: Vec::new(), used: Vec::new(), refills: Vec::new(), canister_loads: Vec::new(), fuse_fits: Vec::new(), vitals_in: None, room: RoomNews::default(), room_asks: Vec::new(), reactor: None, reactor_asks: Vec::new(), fire: None, spray_asks: Vec::new(), repair_asks: Vec::new(), repair_done: false, public: Vec::new(), treat_asks: Vec::new(), pull_asks: Vec::new(), rescue_asks: Vec::new(), refill_asks: Vec::new(), refilling: BTreeSet::new(), using: BTreeMap::new(), mask_uses: Vec::new(), lamp_uses: Vec::new(), game_over_seen: false, dig: DigLink::default(), fab: FabLink::default(), dispatch: DispatchLink::default() }
     }
 
     pub fn me(&self) -> PlayerId {
@@ -164,13 +233,18 @@ impl Items {
     }
 
     /// The host puts an item into the world (level content). A client does not: the host's
-    /// events bring the world.
-    pub fn spawn(&mut self, now: f64, stack: Stack, at: Placement) {
+    /// events bring the world. The new item's id.
+    pub fn spawn(&mut self, now: f64, stack: Stack, at: Placement) -> Option<LooseId> {
         if self.role == Role::Client {
-            return;
+            return None;
         }
         let ev = self.host.spawn(stack, at, None);
+        let id = match &ev {
+            Event::Spawned { item, .. } => Some(*item),
+            _ => None,
+        };
         self.publish(now, ev, None);
+        id
     }
 
     pub fn ask_room(&mut self, a: RoomAsk) {
@@ -189,6 +263,38 @@ impl Items {
         }
     }
 
+    pub fn ask_cut(&mut self, a: CutAsk) {
+        if self.role == Role::Client {
+            self.net_out.push(NetOut::CutAsk(a));
+        } else {
+            self.dig.asks.push((self.me(), a));
+        }
+    }
+
+    pub fn ask_tap(&mut self, a: TapAsk) {
+        if self.role == Role::Client {
+            self.net_out.push(NetOut::TapAsk(a));
+        } else {
+            self.dig.tap_asks.push((self.me(), a));
+        }
+    }
+
+    pub fn ask_fab(&mut self, a: FabAsk) {
+        if self.role == Role::Client {
+            self.net_out.push(NetOut::FabAsk(a));
+        } else {
+            self.fab.asks.push((self.me(), a));
+        }
+    }
+
+    pub fn ask_dispatch(&mut self, a: DispatchAsk) {
+        if self.role == Role::Client {
+            self.net_out.push(NetOut::DispatchAsk(a));
+        } else {
+            self.dispatch.asks.push((self.me(), a));
+        }
+    }
+
     pub fn ask_repair(&mut self, a: RepairAsk) {
         if self.role == Role::Client {
             self.net_out.push(NetOut::RepairAsk(a));
@@ -197,11 +303,54 @@ impl Items {
         }
     }
 
-    pub fn ask_pull(&mut self) {
+    /// The brake on reactor slot `slot` (F at the slot, #316).
+    pub fn ask_pull_from(&mut self, slot: u8) {
         if self.role == Role::Client {
-            self.net_out.push(NetOut::Pull);
+            self.net_out.push(NetOut::Pull(slot));
         } else {
-            self.pull_asks.push(self.me());
+            self.pull_asks.push((self.me(), slot));
+        }
+    }
+
+    /// The coolant refill hold, running or stopped: only a networked role tells the others.
+    pub fn ask_refill(&mut self, running: bool) {
+        match self.role {
+            Role::Client => self.net_out.push(NetOut::Refill(running)),
+            Role::Host => {
+                self.refill_asks.push((self.me(), running));
+                self.note_refill(self.me(), running);
+            }
+            Role::Local => self.note_refill(self.me(), running),
+        }
+    }
+
+    /// Host: a player's refill hold runs or stopped (`refilling`, read by the mask's shelf).
+    pub fn note_refill(&mut self, who: PlayerId, running: bool) {
+        if running {
+            self.refilling.insert(who);
+        } else {
+            self.refilling.remove(&who);
+        }
+    }
+
+    /// The station this player's active display shows (r43), or none. Every role keeps its own entry; a
+    /// client also tells the host.
+    pub fn ask_using(&mut self, s: Option<BotStation>) {
+        match self.role {
+            Role::Client => self.net_out.push(NetOut::Using(s)),
+            Role::Host | Role::Local => self.note_using(self.me(), s),
+        }
+    }
+
+    /// Host: a player's station (`None` for no station). Read by the bots' occupancy.
+    pub fn note_using(&mut self, who: PlayerId, s: Option<BotStation>) {
+        match s {
+            Some(s) => {
+                self.using.insert(who, s);
+            }
+            None => {
+                self.using.remove(&who);
+            }
         }
     }
 
@@ -226,15 +375,19 @@ impl Items {
         self.net_out.push(NetOut::Vitals { to, v });
     }
 
-    pub fn take_refills(&mut self) -> u32 {
+    pub fn send_game_over(&mut self) {
+        self.net_out.push(NetOut::GameOver);
+    }
+
+    pub fn take_refills(&mut self) -> Vec<PlayerId> {
         std::mem::take(&mut self.refills)
     }
 
-    pub fn take_rod_loads(&mut self) -> Vec<RodLoad> {
-        std::mem::take(&mut self.rod_loads)
+    pub fn take_canister_loads(&mut self) -> Vec<CanisterLoad> {
+        std::mem::take(&mut self.canister_loads)
     }
 
-    /// Host: a stack goes into a player's inventory (a fuel rod the brake pulled, or one the
+    /// Host: a stack goes into a player's inventory (an antimatter canister the brake pulled, or one the
     /// reactor had no room for). Gives it back when the inventory has no room.
     pub fn give(&mut self, now: f64, player: PlayerId, stack: Stack) -> Result<(), Stack> {
         if self.role == Role::Client {
@@ -258,6 +411,26 @@ impl Items {
         self.publish(now, ev, None);
     }
 
+    /// Host: a cabinet (a container of the storage) stands with its stock. A client does not: the
+    /// host's events bring it.
+    pub fn add_container(&mut self, now: f64, id: item_core::RackId, contents: item_core::container::Container) {
+        if self.role == Role::Client {
+            return;
+        }
+        let ev = self.host.add_container(id, contents);
+        self.publish(now, ev, None);
+    }
+
+    /// Host: a player left; the containers it had open are free again.
+    pub fn release_locks(&mut self, now: f64, player: PlayerId) {
+        if self.role == Role::Client {
+            return;
+        }
+        for ev in self.host.release_player(player) {
+            self.publish(now, ev, None);
+        }
+    }
+
     /// Host: the item in a player's slot wears by `amount` percent (the spray); the change
     /// goes out when a whole percent changes or the item runs out.
     pub fn wear(&mut self, now: f64, player: PlayerId, slot: usize, amount: f64) {
@@ -265,6 +438,36 @@ impl Items {
             return;
         }
         if let Some(ev) = self.host.wear(player, slot, amount) {
+            self.publish(now, ev, None);
+        }
+    }
+
+    /// Host: the worn suit's canister drains by `amount` percent (the body breathes from it).
+    pub fn drain_worn(&mut self, now: f64, player: PlayerId, amount: f64) {
+        if self.role == Role::Client {
+            return;
+        }
+        if let Some(ev) = self.host.drain_worn(player, amount) {
+            self.publish(now, ev, None);
+        }
+    }
+
+    /// Host: the air canister in a container place fills by `amount` percent (a canister box).
+    pub fn fill_in_rack(&mut self, now: f64, rack: item_core::RackId, slot: usize, amount: f64) {
+        if self.role == Role::Client {
+            return;
+        }
+        if let Some(ev) = self.host.fill_in_rack(rack, slot, amount) {
+            self.publish(now, ev, None);
+        }
+    }
+
+    /// Host: a machine changes its own rack (see `Host::edit_rack`); the clients hear the result.
+    pub fn edit_rack(&mut self, now: f64, rack: item_core::RackId, f: impl FnOnce(&mut item_core::container::Container)) {
+        if self.role == Role::Client {
+            return;
+        }
+        if let Some(ev) = self.host.edit_rack(rack, f) {
             self.publish(now, ev, None);
         }
     }
@@ -307,22 +510,51 @@ impl Items {
                 self.net_out.push(NetOut::Action(a));
                 continue;
             }
-            // What the slot held before the use: a fuel rod's kind and life go with it.
+            // What the slot held before the use: an antimatter canister's kind and life go with it.
             let held = match &a.req {
-                Request::Use { slot, .. } => self.host.inventory(a.player).slot(*slot).map(|s| (s.item.kind.as_str().to_string(), s.item.condition.unwrap_or(0.0))),
+                Request::Use { slot, .. } | Request::Load { slot, .. } => self.host.inventory(a.player).slot(*slot).map(|s| (s.item.kind.as_str().to_string(), s.item.condition.unwrap_or(0.0))),
+                _ => None,
+            };
+            let used_slot = match &a.req {
+                Request::Use { slot, .. } | Request::Load { slot, .. } => Some(*slot),
+                _ => None,
+            };
+            // The reactor slot a load names (F at a slot); a plain use puts the canister into the first free one.
+            let load_into = match &a.req {
+                Request::Load { into, .. } => Some(*into),
                 _ => None,
             };
             let evs = if placement_ok(&a) { self.host.handle(&a) } else { vec![Event::Rejected { player: a.player, seq: a.seq, why: Reject::Invalid }] };
             for ev in evs {
                 if let Event::Used { player, target, effect } = &ev {
                     self.used.push((*player, *target, effect.clone()));
-                    if effect == crate::dev_area::coolant::REFILL {
-                        self.refills += 1;
+                    if effect == crate::dev_area::engineering::coolant::REFILL {
+                        self.refills.push(*player);
                     }
-                    if effect == crate::dev_area::rods::LOAD
+                    if crate::dev_area::gear::is_gear_use(effect)
+                        && let Some(slot) = used_slot
+                    {
+                        self.mask_uses.push((*player, slot));
+                    }
+                    if effect == crate::hand_lamp::USE
+                        && let Some(slot) = used_slot
+                    {
+                        self.lamp_uses.push((*player, slot));
+                    }
+                    if effect == crate::dev_area::engineering::fuses::FIT
+                        && let Some(into) = load_into
+                    {
+                        self.fuse_fits.push((*player, into));
+                    }
+                    if effect == crate::dev_area::sniffer::FILL_JAR
+                        && let Some(into) = load_into
+                    {
+                        self.dig.jar_fills.push((*player, into));
+                    }
+                    if effect == crate::dev_area::engineering::canisters::LOAD
                         && let Some((item, life)) = held.clone()
                     {
-                        self.rod_loads.push(RodLoad { player: *player, item, life });
+                        self.canister_loads.push(CanisterLoad { player: *player, item, life, into: load_into });
                     }
                 }
                 self.publish(now, ev, Some(a.player));
@@ -349,12 +581,14 @@ impl Items {
 }
 
 #[derive(Clone, Debug, PartialEq)]
-pub struct RodLoad {
+pub struct CanisterLoad {
     pub player: PlayerId,
-    /// The rod's item id (`fuel_rod`, `fuel_rod_hot`, `fuel_rod_spicy`).
+    /// The canister's item id (`antimatter_canister`, `antimatter_canister_hot`, `antimatter_canister_spicy`).
     pub item: String,
     /// Its life when it was loaded (0..100).
     pub life: f64,
+    /// The reactor slot it was loaded into (F at a slot, #316); None: the first free one.
+    pub into: Option<u8>,
 }
 
 /// A loose item entity: the host's id once known; a drop shown before the host confirmed it
@@ -404,7 +638,7 @@ pub fn slot_at(p: Vec2, open: bool, window: Vec2, look: &display_core::hud::BarL
 /// The shape of an item as a body (`grab_core`'s crate size; one holder).
 pub fn body_size(defs: &ItemDefs, id: &str) -> Option<CrateSize> {
     let d = defs.get(id)?;
-    Some(CrateSize { name: d.id.clone(), extents: d.shape.extents, mass: d.shape.mass, hands: d.hands, holders: 1 })
+    Some(CrateSize { name: d.id.clone(), extents: d.shape.extents, mass: d.shape.mass, hands: d.hands, holders: 1, standalone: false })
 }
 
 /// Where the walker's hand is, as a placement in its frame (the cabin or the planet), moving at
@@ -436,7 +670,7 @@ pub fn item_input(
     mut items: ResMut<Items>,
     mut ui: ResMut<InventoryUi>,
     mut grab: ResMut<Grab>,
-    (window, look): (Res<HudWindow>, Res<crate::displays::DisplayLook>),
+    (window, look, mut container): (Res<HudWindow>, Res<crate::displays::DisplayLook>, ResMut<crate::container_window::ContainerWindow>),
     dev: Option<Res<crate::dev::DevMenu>>,
     active: Res<crate::displays::ActiveDisplay>,
     players: Query<&Player>,
@@ -460,6 +694,12 @@ pub fn item_input(
     if busy {
         ui.open = false;
     }
+    // One Esc closes the Tab inventory and, with it, the container window (it closes on `!ui.open`),
+    // also mid-drag: a drag only moves on release, so the stack stays where it was.
+    if ui.open && actions.take_tap(Tap::DisplayLeave) {
+        ui.open = false;
+        ui.drag_from = None;
+    }
     if !dev.is_some_and(|d| d.open) {
         for (i, t) in Tap::SLOTS.iter().enumerate() {
             if actions.take_tap(*t) && !busy {
@@ -469,7 +709,30 @@ pub fn item_input(
         }
     }
     let carrying = grab.held.map_or(0, |h| h.hands);
-    let drop = actions.take_tap(Tap::Drop);
+    let mut drop = actions.take_tap(Tap::Drop);
+    // Drags that ended outside every panel, and G on the place under the pointer in the open window:
+    // that place's stack drops into the world in front of the walker.
+    let mut asks = std::mem::take(&mut container.drops);
+    if drop
+        && ui.open
+        && let Some(p) = container.hover
+        && crate::container_window::occupied(&items, container.rack, p)
+    {
+        asks.push((p, container.rack));
+        drop = false;
+    }
+    if !busy {
+        let at = hand_placement(pl, &frame, &planet, owner, None);
+        for (place, rack) in asks {
+            if let Some((req, def, count)) = crate::container_window::drop_of(&items, rack, place, at)
+                && let Ok(seq) = items.request(now, req)
+            {
+                ui.touched = true;
+                let li = LooseItem { id: None, def, count, pending: Some(seq) };
+                spawn_loose(&mut commands, &items.defs, li, &at, ship_e, items.role == Role::Client);
+            }
+        }
+    }
     // R throws the held crate first (`grab_step` takes it then).
     let throw = grab.held.is_none() && actions.take_tap(Tap::Throw);
     ui.touched |= drop || throw;
@@ -489,7 +752,8 @@ pub fn item_input(
     }
     controls.free_cursor |= ui.open;
     let down = controls.pointer_down || controls.click;
-    if ui.open {
+    // The container window (container_window) takes the pointer while it is open.
+    if ui.open && container.rack.is_none() {
         let under = controls.pointer.and_then(|p| slot_at(p, true, window.0, &look.0.hud.bar));
         if down && !ui.was_down {
             ui.drag_from = under;
@@ -500,11 +764,17 @@ pub fn item_input(
             let _ = match under {
                 Some(to) if to != from => items.request(now, Request::Move { from, to }),
                 Some(_) => items.request(now, Request::Select { slot: from }),
-                None => Ok(0),
+                // Let go outside the panel: the stack drops into the world.
+                None => {
+                    if controls.pointer.is_some_and(|p| crate::container_window::outside_bar_panel(p, window.0, &look.0.hud.bar)) {
+                        container.drops.push((crate::container_window::Place::Bar(from), None));
+                    }
+                    Ok(0)
+                }
             };
         }
         controls.click = false;
-    } else {
+    } else if !ui.open {
         ui.drag_from = None;
     }
     ui.was_down = ui.open && down;
@@ -567,16 +837,30 @@ pub fn visible(items: &Items, li: &LooseItem) -> bool {
     li.id.is_none_or(|id| !items.client.hidden.contains(&id))
 }
 
-fn dress_items(mut commands: Commands, items: Res<Items>, new: Query<(Entity, &LooseItem), Added<LooseItem>>, mut meshes: ResMut<Assets<Mesh>>, mut materials: ResMut<Assets<StandardMaterial>>) {
+/// The item's model (`ItemDef::model`) as a child of `e`: its origin is the item's end, so it sits half the box's length
+/// below the box centre (the long axis is +Y), at `k` times its size.
+fn dress_model(commands: &mut Commands, assets: &AssetServer, e: Entity, model: &str, length_m: f32, k: f32) {
+    let scene = assets.load(GltfAssetLabel::Scene(0).from_asset(model.to_string()));
+    let child = commands.spawn((bevy::world_serialization::WorldAssetRoot(scene), Transform::from_xyz(0.0, -0.5 * length_m * k, 0.0).with_scale(Vec3::splat(k)))).id();
+    commands.entity(e).add_child(child);
+}
+
+#[allow(clippy::too_many_arguments)]
+fn dress_items(mut commands: Commands, items: Res<Items>, new: Query<(Entity, &LooseItem), Added<LooseItem>>, mut meshes: ResMut<Assets<Mesh>>, mut materials: ResMut<Assets<StandardMaterial>>, assets: Option<Res<AssetServer>>) {
     for (e, li) in &new {
         let Some(d) = items.defs.get(&li.def) else { continue };
         let [x, y, z] = d.shape.extents.map(|v| v as f32);
         let [r, g, b] = d.shape.colour;
-        commands.entity(e).insert((
-            Mesh3d(meshes.add(Cuboid::new(x, y, z))),
-            MeshMaterial3d(materials.add(StandardMaterial { base_color: Color::srgb(r, g, b), perceptual_roughness: 0.6, ..default() })),
-            crate::origin::WorldPose::default(),
-        ));
+        if let (Some(model), Some(assets)) = (&d.model, &assets) {
+            commands.entity(e).insert((Visibility::default(), crate::origin::WorldPose::default()));
+            dress_model(&mut commands, &assets, e, model, y, 1.0);
+        } else {
+            commands.entity(e).insert((
+                Mesh3d(meshes.add(Cuboid::new(x, y, z))),
+                MeshMaterial3d(materials.add(StandardMaterial { base_color: Color::srgb(r, g, b), perceptual_roughness: 0.6, ..default() })),
+                crate::origin::WorldPose::default(),
+            ));
+        }
         if li.def == SPICY_ITEM {
             commands.entity(e).insert(spicy_light());
         }
@@ -593,7 +877,13 @@ pub(crate) fn hide_items(items: Res<Items>, mut q: Query<(&LooseItem, &mut Visib
 }
 
 #[derive(Component)]
-struct HeldModel(Option<String>);
+pub(crate) struct HeldModel(Option<String>);
+
+impl HeldModel {
+    pub(crate) fn kind(&self) -> Option<&str> {
+        self.0.as_deref()
+    }
+}
 
 #[allow(clippy::too_many_arguments)]
 fn held_item(
@@ -605,13 +895,15 @@ fn held_item(
     mut held: Query<(Entity, &mut HeldModel, &mut crate::origin::WorldPose, &mut Visibility)>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
+    assets: Option<Res<AssetServer>>,
 ) {
     let carrying = grab.held.map_or(0, |h| h.hands);
     let seated = players.single().map(|p| p.seated).unwrap_or(true);
     let want = if seated { None } else { items.in_hand(carrying).map(|s| s.item.kind.to_string()) };
     let Ok(c) = cam.single() else { return };
     let Some((e, mut m, mut pose, mut vis)) = held.iter_mut().next() else {
-        commands.spawn((HeldModel(None), crate::origin::WorldPose::default(), Transform::default(), Visibility::Hidden));
+        // No shadow of its own: the hand lamp's beam starts beside it (#329).
+        commands.spawn((HeldModel(None), bevy::light::NotShadowCaster, crate::origin::WorldPose::default(), Transform::default(), Visibility::Hidden));
         return;
     };
     if m.0 != want {
@@ -625,7 +917,13 @@ fn held_item(
             let k = held_scale(d.hands) as f32;
             let [x, y, z] = d.shape.extents.map(|v| v as f32 * k);
             let [r, g, b] = d.shape.colour;
-            commands.entity(e).insert((Mesh3d(meshes.add(Cuboid::new(x, y, z))), MeshMaterial3d(materials.add(StandardMaterial { base_color: Color::srgb(r, g, b), perceptual_roughness: 0.6, ..default() }))));
+            commands.entity(e).despawn_children();
+            if let (Some(model), Some(assets)) = (&d.model, &assets) {
+                commands.entity(e).remove::<(Mesh3d, MeshMaterial3d<StandardMaterial>)>();
+                dress_model(&mut commands, &assets, e, model, d.shape.extents[1] as f32, k);
+            } else {
+                commands.entity(e).insert((Mesh3d(meshes.add(Cuboid::new(x, y, z))), MeshMaterial3d(materials.add(StandardMaterial { base_color: Color::srgb(r, g, b), perceptual_roughness: 0.6, ..default() }))));
+            }
         }
     }
     *vis = if m.0.is_some() { Visibility::Inherited } else { Visibility::Hidden };
@@ -635,6 +933,17 @@ fn held_item(
 }
 
 /// How big a held item is drawn, against its own size: one hand at full size; two hands at 0.6,
+/// The item condition's tone on its slot bar (percent): warn below half, bad below a fifth.
+fn condition_tone(c: f64) -> display_core::Tone {
+    if c < 20.0 {
+        display_core::Tone::Bad
+    } else if c < 50.0 {
+        display_core::Tone::Warn
+    } else {
+        display_core::Tone::Normal
+    }
+}
+
 fn held_scale(hands: u8) -> f64 {
     if hands >= 2 { 0.6 } else { 1.0 }
 }
@@ -691,6 +1000,7 @@ pub(crate) fn spawn_bar(commands: &mut Commands, theme: &display_core::Theme, fo
             .spawn((
                 HudPart,
                 BarPart::Slot(i),
+                crate::hud::SeatOverlayPart,
                 Node { border: UiRect::all(Val::Px(cl.border as f32)), ..abs() },
                 BorderColor::all(soft(b.filled_border)),
                 BackgroundColor(col_a(k.bg_0, b.filled_bg)),
@@ -760,6 +1070,7 @@ fn draw_bar(
     grab: Res<Grab>,
     controls: Res<Controls>,
     (look, hud, bindings, fonts): (Res<crate::displays::DisplayLook>, Res<crate::crew_hud::CrewHud>, Res<crate::controls::Bindings>, Option<Res<crate::crew_hud::HudFonts>>),
+    container: Res<crate::container_window::ContainerWindow>,
     mut nodes: Query<(&BarPart, &mut Node)>,
     mut borders: Query<(&BarPart, &mut BorderColor)>,
     mut fills: Query<(&BarPart, &mut BackgroundColor)>,
@@ -769,7 +1080,7 @@ fn draw_bar(
     mut dashes: Query<(&Dash, &mut BackgroundColor), Without<BarPart>>,
     mut moved: Local<bool>,
 ) {
-    use crate::crew_hud::{col, col_a, dark, edit, set_bg, set_border, set_dashes, set_display, set_font, set_text, set_text_colour};
+    use crate::crew_hud::{col_a, dark, edit, set_bg, set_border, set_dashes, set_display, set_font, set_text, set_text_colour};
     use display_core::hud::{tab_hints, TabKey, TabMode};
     let Some(fonts) = fonts else { return };
     let (theme, b) = (&look.0, &look.0.hud.bar);
@@ -788,26 +1099,27 @@ fn draw_bar(
         *moved = false;
     }
     let drag = ui.drag_from.filter(|f| open && *moved && controls.pointer.is_some() && view.slot(*f).is_some());
-    let drop_on = drag.and(hover).filter(|h| Some(*h) != drag);
-    let contrast_of = |sel: bool| -> f64 {
-        if open {
-            1.0
-        } else if carrying > 0 {
-            b.carry_contrast
-        } else if sel {
-            1.0
-        } else {
-            hud.contrast
-        }
+    // With a container open the window draws the places under a drag (accept or refuse).
+    let drop_on = drag.and(hover).filter(|h| Some(*h) != drag).filter(|_| container.rack.is_none());
+    let contrast = if open {
+        1.0
+    } else if carrying > 0 {
+        b.carry_contrast * hud.contrast
+    } else {
+        hud.contrast
     };
+    // Faded out it is gone, not only clear: the text shadows have a colour of their own.
+    let bar = if contrast > 0.0 { Display::Flex } else { Display::None };
     let dashed_closed = carrying > 0 && !open;
     let selected = view.selected;
     let accent = |a: f64| col_a(k.accent, a);
     let stack_of = |i: usize| view.slot(i);
     let code_of = |i: usize| stack_of(i).and_then(|st| items.defs.of(st)).map(|d| d.short_code()).unwrap_or_default();
     let count_of = |i: usize| stack_of(i).filter(|st| st.count > 1).map(|st| format!("×{}", st.count)).unwrap_or_default();
-    let mode = if drag.is_some() {
+    let mode = if drag.is_some() || container.dragging() {
         TabMode::Drag
+    } else if container.rack.is_some() {
+        TabMode::Container
     } else if carrying > 0 {
         TabMode::Carrying
     } else {
@@ -825,6 +1137,7 @@ fn draw_bar(
                 let lift = if i == selected && !open { b.lift as f32 } else { 0.0 };
                 let border = if i == selected && open { sl.border_selected } else { sl.border } as f32;
                 edit(&mut n, |n| {
+                    n.display = bar;
                     n.left = Val::Px(at.x);
                     n.top = Val::Px(at.y - lift);
                     n.width = Val::Px(edge);
@@ -867,6 +1180,7 @@ fn draw_bar(
             BarPart::Row => {
                 let width = last.x + size - first.x;
                 edit(&mut n, |n| {
+                    n.display = bar;
                     n.left = Val::Px(first.x);
                     n.top = Val::Px(row_top);
                     n.width = Val::Px(width);
@@ -889,36 +1203,42 @@ fn draw_bar(
 
     for (part, mut border) in &mut borders {
         if let BarPart::Slot(i) = *part {
-            let c = contrast_of(i == selected);
             let want = if drag == Some(i) || dashed_closed {
                 Color::NONE
             } else if open && hover == Some(i) {
                 accent(1.0)
             } else if i == selected {
-                col(k.fg_title)
+                col_a(k.fg_title, contrast)
             } else if stack_of(i).is_some() {
-                soft(b.filled_border * c)
+                soft(b.filled_border * contrast)
             } else {
-                soft(b.empty_border * c)
+                soft(b.empty_border * contrast)
             };
             set_border(&mut border, want);
         }
     }
     for (part, mut bg) in &mut fills {
-        if let BarPart::Slot(i) = *part {
-            let c = contrast_of(i == selected);
+        if let BarPart::Condition(i) = *part {
+            let tone = stack_of(i).and_then(|st| st.item.condition).map_or(display_core::Tone::Normal, condition_tone);
+            let tone = match tone {
+                display_core::Tone::Warn => k.warn,
+                display_core::Tone::Bad => k.bad,
+                _ => k.accent,
+            };
+            set_bg(&mut bg, col_a(tone, contrast));
+        } else if let BarPart::Slot(i) = *part {
             let want = if drag == Some(i) {
                 ink(b.empty_bg)
             } else if dashed_closed {
-                ink(b.carry_bg * c)
+                ink(b.carry_bg * contrast)
             } else if open && hover == Some(i) {
                 accent(b.hover_bg)
             } else if i == selected {
-                col_a(k.fg_title, b.selected_bg)
+                col_a(k.fg_title, b.selected_bg * contrast)
             } else if stack_of(i).is_some() {
-                ink(b.filled_bg * c)
+                ink(b.filled_bg * contrast)
             } else {
-                ink(b.empty_bg * c)
+                ink(b.empty_bg * contrast)
             };
             set_bg(&mut bg, want);
         }
@@ -926,7 +1246,7 @@ fn draw_bar(
     for (part, mut shadow) in &mut shadows {
         if let BarPart::Slot(i) = *part {
             let want = if i == selected && !open && !dashed_closed {
-                vec![ShadowStyle { color: dark(0.55), x_offset: Val::Px(0.0), y_offset: Val::Px(4.0), spread_radius: Val::Px(0.0), blur_radius: Val::Px(10.0) }]
+                vec![ShadowStyle { color: dark(0.55 * contrast), x_offset: Val::Px(0.0), y_offset: Val::Px(4.0), spread_radius: Val::Px(0.0), blur_radius: Val::Px(10.0) }]
             } else {
                 Vec::new()
             };
@@ -938,12 +1258,20 @@ fn draw_bar(
     set_dashes(ORIGIN_DASHES, drag.is_some(), soft(b.origin_alpha), &mut frames, &mut dashes);
     set_dashes(DROP_DASHES, drop_on.is_some(), accent(1.0), &mut frames, &mut dashes);
     for i in 0..item_core::BAR_SLOTS {
-        set_dashes(i as u32, dashed_closed, soft(b.carry_border * contrast_of(i == selected)), &mut frames, &mut dashes);
+        set_dashes(i as u32, dashed_closed, soft(b.carry_border * contrast), &mut frames, &mut dashes);
     }
 
     let held_name = &hud.held_name;
+    let box_stack = |p: Option<crate::container_window::Place>| match (p, container.rack) {
+        (Some(crate::container_window::Place::Box(i)), Some(r)) => items.client.racks.get(&r).and_then(|c| c.slot(i)),
+        _ => None,
+    };
     let (shown, shown_accent) = if let Some(f) = drag {
         (stack_of(f).map(|st| items.name(st)).unwrap_or_default(), false)
+    } else if let Some(st) = box_stack(container.drag.filter(|_| container.dragging())) {
+        (items.name(st), false)
+    } else if let Some(st) = box_stack(container.hover) {
+        (items.name(st), true)
     } else if open && let Some(st) = hover.and_then(stack_of) {
         (items.name(st), hover != Some(selected))
     } else {
@@ -953,26 +1281,25 @@ fn draw_bar(
     for (part, mut t, mut tc, mut f) in &mut texts {
         match *part {
             BarPart::Key(i) => {
-                let c = contrast_of(i == selected);
                 set_font(&mut f, &fonts.mono, sl.num_size);
-                set_text_colour(&mut tc, if i == selected { col_a(k.fg_title, c) } else { soft(sl.num_alpha * c) });
+                set_text_colour(&mut tc, if i == selected { col_a(k.fg_title, contrast) } else { soft(sl.num_alpha * contrast) });
             }
             BarPart::Code(i) => {
                 let hidden = drag == Some(i);
                 set_text(&mut t, &code_of(i));
                 set_font(&mut f, &fonts.bold, sl.code_size);
-                set_text_colour(&mut tc, col_a(k.fg_title, if hidden { 0.0 } else { contrast_of(i == selected) }));
+                set_text_colour(&mut tc, col_a(k.fg_title, if hidden { 0.0 } else { contrast }));
             }
             BarPart::Count(i) => {
                 set_text(&mut t, &count_of(i));
                 set_font(&mut f, &fonts.mono, sl.tag_size);
-                set_text_colour(&mut tc, col_a(k.fg_1, if drag == Some(i) { 0.0 } else { contrast_of(i == selected) }));
+                set_text_colour(&mut tc, col_a(k.fg_1, if drag == Some(i) { 0.0 } else { contrast }));
             }
             BarPart::Hands(i) => {
                 let two = stack_of(i).and_then(|st| items.defs.of(st)).is_some_and(|d| d.hands == 2);
                 set_text(&mut t, if two { "2H" } else { "" });
                 set_font(&mut f, &fonts.mono, sl.tag_size);
-                set_text_colour(&mut tc, soft(0.85 * if drag == Some(i) { 0.0 } else { contrast_of(i == selected) }));
+                set_text_colour(&mut tc, soft(0.85 * if drag == Some(i) { 0.0 } else { contrast }));
             }
             BarPart::Name => {
                 set_text(&mut t, &shown.to_uppercase());
@@ -986,7 +1313,9 @@ fn draw_bar(
                         TabKey::Drop => crate::interact::key_cap(&bindings, crate::controls::Tap::Drop),
                         TabKey::Throw => crate::interact::key_cap(&bindings, crate::controls::Tap::Throw),
                         TabKey::Close => crate::interact::key_cap(&bindings, crate::controls::Tap::Inventory),
+                        TabKey::CloseAll => format!("{} / ESC / {}", crate::interact::key_cap(&bindings, crate::controls::Tap::Interact), crate::interact::key_cap(&bindings, crate::controls::Tap::Inventory)),
                         TabKey::Cancel => "ESC".to_string(),
+                        TabKey::Release => "RELEASE OUTSIDE".to_string(),
                     });
                 }
             }
@@ -1017,15 +1346,15 @@ mod tests {
     #[test]
     fn the_brake_is_asked_by_its_sender_not_by_the_message() {
         // A pull names no player; the host takes the sender (the local player's id here, a
-        // remote one's slot from its connection, `items_net`), so the rod goes to the one who asked.
+        // remote one's slot from its connection, `items_net`), so the canister goes to the one who asked.
         let mut host = Items::load();
         host.role = Role::Host;
-        host.ask_pull();
-        assert_eq!(host.pull_asks, vec![host.me()]);
+        host.ask_pull_from(1);
+        assert_eq!(host.pull_asks, vec![(host.me(), 1)]);
         let mut client = Items::load();
         client.role = Role::Client;
-        client.ask_pull();
+        client.ask_pull_from(1);
         assert!(client.pull_asks.is_empty(), "a client sends it, it does not apply it");
-        assert!(client.net_out.iter().any(|n| matches!(n, NetOut::Pull)));
+        assert!(client.net_out.iter().any(|n| matches!(n, NetOut::Pull(1))));
     }
 }

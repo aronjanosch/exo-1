@@ -1,0 +1,1 @@
+{ "_comment": "Test fixture: stands in for the terrain lane location.", "id": "ridge_relay", "name": "location.ridge_relay.name", "place": "ridge_relay", "pad": "broad", "tags": ["relay"] }

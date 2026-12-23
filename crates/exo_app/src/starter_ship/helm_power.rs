@@ -3,21 +3,22 @@
 //! pins drop and climb back on battery power, and the ship model's engines go out. The cabin's own lamps are
 //! `machines_view.rs`.
 use super::machines::{Mains, ShipMachines};
+use super::model_smoke::BoxSeen;
 use super::terrain_table::{PartsRoot, PinField};
-use super::StarterShip;
 use bevy::prelude::*;
 
 /// Seconds the pins lie dead after a STOP, and then take to climb back.
 const DEAD_S: f32 = 1.0;
 const CLIMB_S: f32 = 1.4;
 const HOP_S: f32 = 0.18;
+/// The model's engines with the engine group switched off at the junction box: weak but steady.
+const WEAK: f32 = 0.12;
 /// The cabin's share of light on batteries, as in `machines_view.rs`.
 const CABIN_ON_BATTERIES: f32 = 0.10;
 
-/// The four lamps by the toggles on the port console (seat space, over the unlit ones of
-/// `art/starter_ship/helm.py`).
-const LAMPS: [Vec3; 4] = [Vec3::new(-0.54, 0.781, -1.79), Vec3::new(-0.66, 0.781, -1.79), Vec3::new(-0.78, 0.781, -1.79), Vec3::new(-0.90, 0.781, -1.79)];
-const LAMP_R: f32 = 0.021;
+/// The four lamps in the speed dial's rim.
+const LAMP_BASE: LinearRgba = LinearRgba::rgb(0.02, 0.09, 0.03);
+const LAMP_GLOW: LinearRgba = LinearRgba::rgb(0.25, 2.5, 0.55);
 
 #[derive(Resource)]
 pub struct HelmPower {
@@ -68,26 +69,10 @@ pub struct Paints {
 
 pub fn window_plugin(app: &mut App) {
     app.init_resource::<HelmPower>().init_resource::<Paints>();
-    app.add_systems(PostStartup, spawn_lamps);
     app.add_systems(Update, (follow, bind, paint).chain().in_set(crate::phases::Frame::World).before(super::terrain_table::draw_pins));
 }
 
-fn spawn_lamps(mut commands: Commands, trial: Res<StarterShip>, mut meshes: ResMut<Assets<Mesh>>, mut mats: ResMut<Assets<StandardMaterial>>, mut paints: ResMut<Paints>) {
-    let Some(ship) = trial.ship else { return };
-    let seat = trial.geo.anchor("seat").at.as_vec3();
-    let mesh = meshes.add(Sphere::new(LAMP_R).mesh().ico(2).expect("two subdivisions fit"));
-    let base = LinearRgba::rgb(0.02, 0.09, 0.03);
-    let glow = LinearRgba::rgb(0.10, 1.0, 0.22) * 2.5;
-    let material = mats.add(StandardMaterial { base_color: base.into(), emissive: glow, perceptual_roughness: 0.35, ..default() });
-    commands.entity(ship).with_children(|c| {
-        for at in LAMPS {
-            c.spawn((Mesh3d(mesh.clone()), MeshMaterial3d(material.clone()), Transform::from_translation(seat + at), Name::new("helm lamp")));
-        }
-    });
-    paints.paints.push(Paint { material, base, glow, lit: Lit::Lamp });
-}
-
-fn follow(time: Res<Time>, machines: Option<Res<ShipMachines>>, mut power: ResMut<HelmPower>, mut interior: ResMut<crate::interior::Interior>) {
+pub(super) fn follow(time: Res<Time>, machines: Option<Res<ShipMachines>>, seen: Res<BoxSeen>, mut power: ResMut<HelmPower>, mut interior: ResMut<crate::interior::Interior>) {
     let Some(machines) = machines else { return };
     let (dt, now, r) = (time.delta_secs(), time.elapsed_secs(), &machines.reactor);
     let first = power.stops.is_none();
@@ -106,7 +91,17 @@ fn follow(time: Res<Time>, machines: Option<Res<ShipMachines>>, mut power: ResMu
     };
     let k = if first { 1.0 } else { 1.0 - (-dt / 0.04).exp() };
     power.mains += (mains - power.mains) * k;
-    power.engines += (r.glow as f32 - power.engines) * k;
+    // A damaged box lets the engines stutter: the less gets through, the longer they are out.
+    let wave = ((now * 11.0).sin() + (now * 4.7).sin() + (now * 2.3).sin()) / 3.0;
+    let gets = if !seen.engines_on {
+        WEAK
+    } else if seen.passes >= 0.99 || wave < 1.2 * seen.passes - 0.4 {
+        1.0
+    } else {
+        0.0
+    };
+    let engines = r.glow as f32 * gets;
+    power.engines += (engines - power.engines) * k;
     power.drop = 1.0 - ((power.since_stop - DEAD_S) / CLIMB_S).clamp(0.0, 1.0);
     interior.lamps = CABIN_ON_BATTERIES + (1.0 - CABIN_ON_BATTERIES) * power.mains;
 }
@@ -133,7 +128,8 @@ fn bind(
         let lit = match names.get(node).map(|n| n.as_str()) {
             Ok("ship_model_engine_p" | "ship_model_engine_s") => Lit::Engine,
             Ok("ship_model_windows") => Lit::Window,
-            Ok("dial_body") => Lit::Face,
+            Ok("dial_body" | "speed_body") => Lit::Face,
+            Ok("speed_lamps") => Lit::Lamp,
             _ => continue,
         };
         for e in std::iter::once(node).chain(children.iter_descendants(node)) {
@@ -142,8 +138,12 @@ fn bind(
                 continue;
             }
             let Some(own) = mats.get(&m.0).cloned() else { continue };
-            let base = LinearRgba::from(own.base_color);
-            let glow = if lit == Lit::Face { base * 0.10 } else { own.emissive };
+            let own_base = LinearRgba::from(own.base_color);
+            let (base, glow) = match lit {
+                Lit::Face => (own_base, own_base * 0.10),
+                Lit::Lamp => (LAMP_BASE, LAMP_GLOW),
+                _ => (own_base, own.emissive),
+            };
             let material = mats.add(own);
             commands.entity(e).insert(MeshMaterial3d(material.clone()));
             paints.paints.push(Paint { material, base, glow, lit });

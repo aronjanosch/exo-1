@@ -24,6 +24,7 @@ pub mod machines;
 mod machines_view;
 mod helm_power;
 pub mod mechanisms;
+pub mod model_smoke;
 pub mod shared;
 mod shove;
 pub mod sound;
@@ -120,6 +121,7 @@ pub fn window_plugin(app: &mut App) {
     dressing::window_plugin(app);
     machines_view::window_plugin(app);
     helm_power::window_plugin(app);
+    model_smoke::window_plugin(app);
     hold_fire_view::window_plugin(app);
     junction_box_view::window_plugin(app);
     delivery::window_plugin(app);

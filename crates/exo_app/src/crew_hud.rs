@@ -1208,7 +1208,7 @@ fn update_credits_ui(
 }
 
 fn update_readout_row(view: Res<ViewState>, off: Option<Res<crate::hud::SeatOverlayOff>>, players: Query<&Player>, mut row: Query<&mut Node, With<ReadoutRow>>) {
-    let show = view.debug_hud || players.single().is_ok_and(|p| p.seated) && !off.is_some_and(|o| o.0);
+    let show = view.debug_hud || players.single().is_ok_and(|p| p.seated) && !off.is_some_and(|o| o.text);
     if let Ok(mut n) = row.single_mut() {
         set_display(&mut n, if show { Display::Flex } else { Display::None });
     }

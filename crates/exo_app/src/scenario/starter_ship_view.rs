@@ -541,6 +541,60 @@ pub(super) fn helm_power_steps(s: &mut Vec<Step>, out_dir: &std::path::Path, win
     s.push(wait(1.0));
 }
 
+/// #399: the speed dial at the helm, fast and high, with the debug key, and slow near the ground.
+pub(super) fn speed_dial_steps(s: &mut Vec<Step>, out_dir: &std::path::Path, windowed: bool) {
+    let dir = out_dir.to_path_buf();
+    let shot = |tag: &'static str| shot_step(dir.clone(), windowed, tag);
+    s.push(settle());
+    s.extend(sit_at_helm());
+    let debug_key = || -> Step {
+        Box::new(|w, _| {
+            tap(w, KeyCode::F3);
+            true
+        })
+    };
+    s.push(hold_until("climb (Space)", &[KeyCode::Space], 40.0, |w| above_ground(w) > 260.0));
+    s.push(hold_until("full ahead (W)", &[KeyCode::KeyW], 20.0, |w| table(w).speed > 100.0));
+    s.push(shot("high-fast"));
+    s.push(wait(0.6));
+    s.push(debug_key());
+    s.push(wait(0.5));
+    s.push(shot("high-debug-key"));
+    s.push(wait(0.6));
+    s.push(debug_key());
+    s.push(wait(8.0));
+    s.push(switch("K: landing mode on", KeyCode::KeyK, false));
+    s.push(hold_until("down (Ctrl)", &[KeyCode::ControlLeft], 120.0, |w| above_ground(w) < 45.0));
+    s.push(shot("low-slow"));
+    s.push(wait(0.6));
+    s.push(Box::new(|w, c| {
+        let t = table(w);
+        check(c, t.cap.is_some_and(|c| c < 60.0) && t.speed < 30.0, format!("near the ground in landing mode: {:.1} m/s, full stick {:.0} m/s", t.speed, t.cap.unwrap_or(-1.0)));
+        true
+    }));
+    s.push(wait(1.0));
+}
+
+/// #399, #395: the junction box's damage on the ship model, set directly: thin smoke, a fire, the engine
+/// group switched off. Pictures only.
+pub(super) fn model_smoke_steps(s: &mut Vec<Step>, out_dir: &std::path::Path, windowed: bool) {
+    use crate::starter_ship::model_smoke::BoxSeen;
+    let dir = out_dir.to_path_buf();
+    s.push(settle());
+    s.extend(sit_at_helm());
+    s.push(switch("K: landing mode on", KeyCode::KeyK, false));
+    s.push(hold_until("lift off (Space)", &[KeyCode::Space], 20.0, |w| above_ground(w) > 30.0));
+    for (engines_on, passes, heat, burning, smoke, tag) in [(true, 0.6, 0.0, false, 0.0, "damaged"), (true, 0.6, 0.6, false, 0.0, "smoking"), (true, 0.4, 1.0, true, 0.5, "burning"), (false, 0.3, 0.3, false, 0.0, "switched-off")] {
+        s.push(Box::new(move |w, _| {
+            w.insert_resource(BoxSeen { engines_on, passes, heat, burning, smoke });
+            true
+        }));
+        s.push(wait(2.5));
+        s.push(shot_step(dir.clone(), windowed, tag));
+        s.push(wait(0.8));
+    }
+}
+
 /// #399: a gentle landing leaves the terrain table alone, a hard one jams a corner, and F at the frame frees
 /// it. The landings are told, not flown.
 pub(super) fn table_jam_steps(s: &mut Vec<Step>, out_dir: &std::path::Path, windowed: bool) {

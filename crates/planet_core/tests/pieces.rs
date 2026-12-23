@@ -4,7 +4,8 @@ use std::path::{Path, PathBuf};
 const HEARTH: &str = include_str!("../../../content/planet/hearth.json");
 const RADIUS_M: f64 = 30_000.0;
 const CEILING_M: f64 = 1000.0;
-const RELIEF: Pieces = Pieces { relief: true };
+const RELIEF: Pieces = Pieces { relief: true, plates: false };
+const PLATES: Pieces = Pieces { relief: true, plates: true };
 
 fn baked(text: &str, pieces: Pieces, ceiling: f64, threads: usize, cache: Option<&Path>) -> (Planet, BakeStats) {
     let text = text.replace("\"resolution\": 512", "\"resolution\": 128");
@@ -34,25 +35,67 @@ fn a_switched_off_piece_leaves_the_planet_alone() {
 }
 
 #[test]
-fn a_switched_on_piece_is_deterministic_and_its_heights_are_finite() {
-    let d = dir("deterministic");
-    let (a, _) = baked(HEARTH, RELIEF, CEILING_M, 1, None);
-    let (b, st) = baked(HEARTH, RELIEF, CEILING_M, 0, Some(&d));
-    assert!(!st.coarse_from_cache);
-    let (c, st) = baked(HEARTH, RELIEF, CEILING_M, 0, Some(&d));
-    assert!(st.coarse_from_cache);
-    let chunk = a.build_chunk(2, -0.3, 0.1, 0.0625).hash();
-    for p in [&b, &c] {
-        assert_eq!(a.coarse.hash(), p.coarse.hash());
-        assert_eq!(chunk, p.build_chunk(2, -0.3, 0.1, 0.0625).hash());
-    }
-    for face in 0..6 {
-        for j in 0..=40 {
-            for i in 0..=40 {
-                let d = cube_to_sphere(face, i as f64 / 20.0 - 1.0, j as f64 / 20.0 - 1.0);
-                let h = a.height_at(d);
-                assert!(h.is_finite() && h < CEILING_M, "{h} at {d:?}");
+fn switched_on_pieces_are_deterministic_and_their_heights_finite() {
+    for (name, pieces) in [("relief", RELIEF), ("plates", PLATES)] {
+        let d = dir(name);
+        let (a, _) = baked(HEARTH, pieces, CEILING_M, 1, None);
+        let (b, st) = baked(HEARTH, pieces, CEILING_M, 0, Some(&d));
+        assert!(!st.coarse_from_cache);
+        let (c, st) = baked(HEARTH, pieces, CEILING_M, 0, Some(&d));
+        assert!(st.coarse_from_cache);
+        let chunk = a.build_chunk(2, -0.3, 0.1, 0.0625).hash();
+        for p in [&b, &c] {
+            assert_eq!(a.coarse.hash(), p.coarse.hash(), "{name}");
+            assert_eq!(chunk, p.build_chunk(2, -0.3, 0.1, 0.0625).hash(), "{name}");
+        }
+        for face in 0..6 {
+            for j in 0..=40 {
+                for i in 0..=40 {
+                    let d = cube_to_sphere(face, i as f64 / 20.0 - 1.0, j as f64 / 20.0 - 1.0);
+                    let h = a.height_at(d);
+                    assert!(h.is_finite() && h < CEILING_M, "{name}: {h} at {d:?}");
+                }
             }
+        }
+    }
+}
+
+#[test]
+fn the_plates_leave_no_step_at_the_cube_s_edges() {
+    let (p, _) = baked(HEARTH, PLATES, CEILING_M, 0, None);
+    assert!(p.coarse.plates.chain.iter().any(|&c| c > 0) && p.coarse.plates.rift.iter().any(|&c| c > 0));
+    for face in 0..6 {
+        for side in 0..4 {
+            for k in 0..=400 {
+                let t = k as f64 / 200.0 - 1.0;
+                let edge = |e: f64| match side {
+                    0 => cube_to_sphere(face, e, t),
+                    1 => cube_to_sphere(face, -e, t),
+                    2 => cube_to_sphere(face, t, e),
+                    _ => cube_to_sphere(face, t, -e),
+                };
+                // Two points a few centimetres apart, one on each face.
+                let (inside, outside) = (edge(1.0 - 1e-6), edge(1.0 + 1e-6));
+                let step = (p.height_at(inside) - p.height_at(outside)).abs();
+                assert!(step < 0.5, "a step of {step} m at face {face}, side {side}, {t}");
+            }
+        }
+    }
+}
+
+#[test]
+fn rivers_cross_the_chains_to_the_sea_or_a_lake() {
+    use planet_core::drainage::Mouth;
+    let (p, _) = baked(HEARTH, PLATES, CEILING_M, 0, None);
+    let rivers = &p.coarse.rivers;
+    assert!(!rivers.is_empty());
+    for start in 0..rivers.len() {
+        let mut at = start;
+        let mut steps = 0;
+        while let Mouth::River(next) = rivers[at].next {
+            at = next as usize;
+            steps += 1;
+            assert!(steps <= rivers.len(), "river {start} runs in a circle");
         }
     }
 }
@@ -62,15 +105,19 @@ fn a_changed_switch_never_reads_the_old_bake() {
     let d = dir("switch");
     let run = |pieces, ceiling| baked(HEARTH, pieces, ceiling, 0, Some(&d)).1.coarse_from_cache;
     assert!(!run(Pieces::default(), CEILING_M));
-    assert!(!run(RELIEF, CEILING_M), "off, then on");
+    assert!(!run(RELIEF, CEILING_M), "off, then relief");
+    assert!(!run(PLATES, CEILING_M), "relief, then plates");
     assert!(!run(RELIEF, 900.0), "another ceiling: the cached sites hold ground heights");
     assert!(run(RELIEF, CEILING_M));
+    assert!(run(PLATES, CEILING_M));
     assert!(run(Pieces::default(), CEILING_M));
 }
 
 #[test]
 fn an_unknown_piece_is_refused() {
     assert_eq!(Pieces::parse("relief"), Ok(RELIEF));
+    assert_eq!(Pieces::parse("relief,plates"), Ok(PLATES));
+    assert!(Pieces::parse("plates").is_err(), "plates stand on the relief");
     assert_eq!(Pieces::parse(""), Ok(Pieces::default()));
     assert!(Pieces::parse("relief,plate").is_err());
 }

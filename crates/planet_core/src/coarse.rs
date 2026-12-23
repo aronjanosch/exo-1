@@ -1,6 +1,7 @@
 use crate::drainage::Mouth;
 use crate::math::*;
 use crate::planet::{Lake, River};
+use crate::plates::PlateGrid;
 use std::path::{Path, PathBuf};
 
 /// Bump when the bake's output changes for the same recipe, seed and radius: an old cache is then
@@ -34,6 +35,8 @@ pub struct Coarse {
     pub lakes: Vec<Lake>,
     /// The sites, once placed (the cache key includes the hand-placed places).
     pub sites: Option<SiteCache>,
+    /// The plates' chain and rift masks; empty without the piece.
+    pub plates: PlateGrid,
 }
 
 pub fn quantize_carve(m: f32) -> i16 {
@@ -145,7 +148,7 @@ fn get_mouth(r: &mut R) -> Result<Mouth, String> {
 
 impl Coarse {
     pub fn bytes(&self) -> usize {
-        self.carve.len() * 2 + self.water.len() * 2 + self.rivers.len() * std::mem::size_of::<River>() + self.lakes.len() * std::mem::size_of::<Lake>()
+        self.carve.len() * 2 + self.water.len() * 2 + self.rivers.len() * std::mem::size_of::<River>() + self.lakes.len() * std::mem::size_of::<Lake>() + self.plates.bytes()
     }
 
     /// The layer as bytes: header, payload, and a checksum of both.
@@ -208,6 +211,13 @@ impl Coarse {
                     w.u64(m.len() as u64);
                     w.0.extend(m.as_bytes());
                 }
+            }
+        }
+        // Last and only when there: without the piece the bytes are what they were.
+        if !self.plates.is_empty() {
+            w.u64(self.plates.n as u64);
+            for &c in self.plates.chain.iter().chain(&self.plates.rift) {
+                w.0.extend(c.to_le_bytes());
             }
         }
         let sum = fnv(&w.0, FNV_START);
@@ -280,7 +290,15 @@ impl Coarse {
         } else {
             None
         };
-        Ok(Coarse { n, sea, carve, water, rivers, lakes, sites })
+        let mut plates = PlateGrid::default();
+        if r.1 < body.len() {
+            plates.n = r.u64()? as usize;
+            let len = 6 * (plates.n + 1) * (plates.n + 1);
+            let mut grid = || -> Result<Vec<u16>, String> { Ok(r.take(len * 2)?.chunks_exact(2).map(|c| u16::from_le_bytes([c[0], c[1]])).collect()) };
+            plates.chain = grid()?;
+            plates.rift = grid()?;
+        }
+        Ok(Coarse { n, sea, carve, water, rivers, lakes, sites, plates })
     }
 
     /// Loads the layer cached under `key`, or None when there is none or it does not fit.

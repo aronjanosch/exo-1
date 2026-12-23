@@ -9,6 +9,7 @@ pub mod look;
 pub mod math;
 pub mod place;
 pub mod planet;
+pub mod plates;
 pub mod recipe;
 pub mod rivers;
 pub mod scatter;

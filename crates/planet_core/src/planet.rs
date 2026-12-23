@@ -6,6 +6,7 @@ use std::collections::BTreeMap;
 use std::path::Path;
 use std::time::Instant;
 use crate::coarse::{self, Coarse};
+use crate::plates::{PlateGrid, PlateModel};
 
 pub fn make_noise(spec: &NoiseSpec, seed: i32) -> FastNoiseLite {
     let mut n = FastNoiseLite::with_seed(seed + spec.seed_offset);
@@ -26,6 +27,9 @@ pub fn make_noise(spec: &NoiseSpec, seed: i32) -> FastNoiseLite {
 pub fn nz(n: &FastNoiseLite, p: [f32; 3]) -> f32 {
     n.get_noise_3d(p[0], p[1], p[2])
 }
+
+/// Cells per face edge of the plate masks at most: chains are kilometres wide.
+const PLATE_GRID: usize = 256;
 
 /// The ridged noise's values that count as no ridge and as a full ridge.
 const RIDGE_NOISE_LOW: f64 = -0.2;
@@ -109,6 +113,7 @@ pub struct BakeStats {
     pub stats_ms: f64,
     pub sites_ms: f64,
     pub drainage_ms: f64,
+    pub plates_ms: f64,
     pub threads: usize,
     pub sea_level_m: f64,
     pub land_fraction_macro: f64,
@@ -218,6 +223,8 @@ pub struct Planet {
     n_erosion: Option<FastNoiseLite>,
     /// The relief's ridge noise and its warp, when the recipe has `relief`.
     relief_rt: Option<ReliefRt>,
+    /// The plates of piece 2, when it is on.
+    pub plate_model: Option<PlateModel>,
     /// The factor on the climate's metres and temperature lapse: the relief's scale at
     /// this radius over the scale at `biome_space.tuned_radius_m`; 1 without relief.
     biome_scale: f64,
@@ -305,6 +312,10 @@ impl Planet {
             }),
             scale: r.scale_at(radius),
         });
+        let plate_model = match (&recipe.piece_data.plates, &recipe.relief) {
+            (Some(spec), Some(r)) if recipe.pieces.plates => Some(PlateModel::new(spec, seed, radius, r.scale_at(radius))),
+            _ => None,
+        };
         let n_erosion = m.erosion.as_ref().map(|e| make_noise(&e.noise, seed));
         let biome_scale = match &recipe.relief {
             Some(r) => r.scale_at(radius) / r.scale_at(recipe.biome_space.tuned_radius_m),
@@ -323,6 +334,7 @@ impl Planet {
             n_weird: make_noise(&m.weirdness.noise, seed),
             n_erosion,
             relief_rt,
+            plate_model,
             biome_scale,
             bands,
             scatter,
@@ -432,12 +444,12 @@ impl Planet {
     }
 
     /// The bands' height split into the part the coarse grid resolves and the finer relief.
-    fn bands_split(&self, p: [f32; 3], f: &Fields) -> (f64, f64) {
+    fn bands_split(&self, p: [f32; 3], f: &Fields, chain: f64) -> (f64, f64) {
         let sh = &self.recipe.shape;
         let stretch = sh.stretch.eval(f.get(sh.stretch.field));
         let rough = sh.roughness.eval(f.get(sh.roughness.field));
         let relief = self.recipe.relief.is_some();
-        let flat = self.flatness(f);
+        let flat = self.flatness(f).max(chain);
         let (mut lo, mut hi) = (0.0, 0.0);
         for b in &self.bands {
             let v = if let Some((w, wa)) = &b.warp {
@@ -489,8 +501,15 @@ impl Planet {
         }
     }
 
-    /// The relief's ridges (m): the part the coarse grid resolves, and the finer rest.
-    fn relief_ridge(&self, p: [f32; 3], f: &Fields) -> (f64, f64) {
+    /// The plates' (chain, rift) at face coordinates; nothing without the piece or before the bake.
+    pub fn plates_ab(&self, face: usize, a: f64, b: f64) -> (f64, f64) {
+        if self.coarse.plates.is_empty() { (0.0, 0.0) } else { self.coarse.plates.at(face, a, b) }
+    }
+
+    /// The relief's ridges (m): the part the coarse grid resolves, and the finer rest. With
+    /// plates the high ridges stand on the chains, only hills and lone massifs elsewhere, and
+    /// the rifts are cut here.
+    fn relief_ridge(&self, p: [f32; 3], f: &Fields, plates: (f64, f64)) -> (f64, f64) {
         let (Some(r), Some(rt)) = (&self.recipe.relief, &self.relief_rt) else {
             return (0.0, 0.0);
         };
@@ -507,16 +526,23 @@ impl Planet {
         };
         // The ridged fBm sits mostly between -0.2 and 0.8: that span is the ridge, 0..1.
         let unit = |v: f32| ((v as f64 - RIDGE_NOISE_LOW) / (RIDGE_NOISE_TOP - RIDGE_NOISE_LOW)).clamp(0.0, 1.0);
-        let ridge_m = r.ridge.eval(f.get(r.ridge.field));
         let gate = r.land_gate.eval(f.get(r.land_gate.field));
-        let k = rt.scale * ridge_m * gate * self.flatness(f);
+        let (k, base) = match &self.recipe.piece_data.plates {
+            Some(spec) if self.plate_model.is_some() => {
+                let (chain, rift) = plates;
+                let hills = spec.hills.eval(f.get(spec.hills.field)) * gate * self.flatness(f);
+                let on_chain = chain * gate.max(spec.sea_gate);
+                (rt.scale * (hills * (1.0 - chain) + spec.ridge_m * on_chain), rt.scale * (spec.core_m * on_chain - spec.rift_m * rift))
+            }
+            _ => (rt.scale * r.ridge.eval(f.get(r.ridge.field)) * gate * self.flatness(f), 0.0),
+        };
         let full = k * unit(nz(&rt.ridge, q));
         let lo = match &rt.ridge_split {
             RidgeSplit::AllCoarse => full,
             RidgeSplit::AllFine => 0.0,
             RidgeSplit::Coarse(n) => k * unit(nz(n, q)),
         };
-        (lo, full - lo)
+        (base + lo, full - lo)
     }
 
 
@@ -631,8 +657,9 @@ impl Planet {
 
     fn base_height_with(&self, face: usize, a: f64, b: f64, dir: V3, stamp_m: f64) -> (f64, Fields) {
         let f = self.fields_at(dir);
-        let (lo, hi) = self.bands_split(self.p32(dir), &f);
-        let (ridge_lo, ridge_hi) = self.relief_ridge(self.p32(dir), &f);
+        let plates = self.plates_ab(face, a, b);
+        let (lo, hi) = self.bands_split(self.p32(dir), &f, plates.0);
+        let (ridge_lo, ridge_hi) = self.relief_ridge(self.p32(dir), &f, plates);
         let hi = hi + ridge_hi;
         let g = self.shape_offset(&f) + ridge_lo + stamp_m + lo + self.carve_ab(face, a, b);
         if self.river_idx.is_empty() {
@@ -643,9 +670,11 @@ impl Planet {
     }
 
     /// The noise ground alone (shape, stamps, bands): what the drainage starts from.
-    fn noise_height_ab(&self, dir: V3) -> (f64, Fields) {
+    fn noise_height_ab(&self, face: usize, a: f64, b: f64) -> (f64, Fields) {
+        let dir = cube_to_sphere(face, a, b);
         let f = self.fields_at(dir);
-        (self.shape_offset(&f) + self.relief_ridge(self.p32(dir), &f).0 + self.stamp_height(dir).0 + self.bands_split(self.p32(dir), &f).0, f)
+        let plates = self.plates_ab(face, a, b);
+        (self.shape_offset(&f) + self.relief_ridge(self.p32(dir), &f, plates).0 + self.stamp_height(dir).0 + self.bands_split(self.p32(dir), &f, plates.0).0, f)
     }
 
     pub fn base_height_at(&self, dir: V3) -> f64 {
@@ -812,7 +841,7 @@ impl Planet {
         let t0 = Instant::now();
         let places_hash = coarse::fnv(format!("{:?}", self.places).as_bytes(), coarse::FNV_START);
         let key = self.cache_key(places_hash);
-        let cached = cache.and_then(|d| Coarse::load(d, key)).filter(|c| c.n == n && c.carve.len() == 6 * w * w && c.water.len() == 6 * w * w);
+        let cached = cache.and_then(|d| Coarse::load(d, key)).filter(|c| c.n == n && c.plates.is_empty() == self.plate_model.is_none() && c.carve.len() == 6 * w * w && c.water.len() == 6 * w * w);
         if let Some(c) = cached {
             self.sea = c.sea;
             self.coarse = c;
@@ -963,6 +992,12 @@ impl Planet {
         let n = self.recipe.macro_.resolution;
         let w = n + 1;
         let t0 = Instant::now();
+        // The plates come first: the sea level and the drainage see their chains.
+        self.coarse = Coarse::default();
+        if let Some(model) = &self.plate_model {
+            self.coarse.plates = PlateGrid::bake(model, n.min(PLATE_GRID), threads);
+        }
+        st.plates_ms = t0.elapsed().as_secs_f64() * 1e3;
         let parts = {
             let this = &*self;
             par_rows(6 * w, threads, |r0, r1| {
@@ -974,7 +1009,7 @@ impl Planet {
                         let a = -1.0 + i as f64 * 2.0 / n as f64;
                         let dir = cube_to_sphere(face, a, b);
                         let f = this.fields_at(dir);
-                        out.push(((this.shape_offset(&f) + this.relief_ridge(this.p32(dir), &f).0 + this.stamp_height(dir).0) as f32, this.area_weight(face, a, b) as f32));
+                        out.push(((this.shape_offset(&f) + this.relief_ridge(this.p32(dir), &f, this.plates_ab(face, a, b)).0 + this.stamp_height(dir).0) as f32, this.area_weight(face, a, b) as f32));
                     }
                 }
                 out
@@ -1002,7 +1037,8 @@ impl Planet {
         drop(pairs);
         st.sea_ms = t0.elapsed().as_secs_f64() * 1e3;
 
-        self.coarse = Coarse { n, sea: self.sea, carve: vec![0; 6 * w * w], water: vec![coarse::NO_WATER_RAW; 6 * w * w], ..Default::default() };
+        let plates = std::mem::take(&mut self.coarse.plates);
+        self.coarse = Coarse { n, sea: self.sea, carve: vec![0; 6 * w * w], water: vec![coarse::NO_WATER_RAW; 6 * w * w], plates, ..Default::default() };
         // rivers and lakes: cut into the noise ground before the sites look for space
         let t0 = Instant::now();
         if let Some(spec) = self.recipe.drainage.clone() {
@@ -1035,7 +1071,7 @@ impl Planet {
                             continue;
                         }
                         let a = -1.0 + i as f64 * 2.0 / n as f64;
-                        let (hh, f) = this.noise_height_ab(cube_to_sphere(face, a, b));
+                        let (hh, f) = this.noise_height_ab(face, a, b);
                         h.push(hh as f32);
                         rain.push((grid.area_m2(k) * (spec.rain_base + spec.rain_moisture_gain * f.moist).max(0.0)) as f32);
                     }
@@ -1306,7 +1342,9 @@ impl Planet {
             let d = v3(rr * phi.cos(), z, rr * phi.sin());
             // Land by the macro height (cheap; the sea level is the macro percentile).
             let f = self.fields_at(d);
-            if self.shape_offset(&f) + self.relief_ridge(self.p32(d), &f).0 + self.stamp_height(d).0 <= self.sea {
+            let face = face_of(d);
+            let (a, b) = sphere_to_face_ab(face, d);
+            if self.shape_offset(&f) + self.relief_ridge(self.p32(d), &f, self.plates_ab(face, a, b)).0 + self.stamp_height(d).0 <= self.sea {
                 continue;
             }
             cover.push(sites.iter().map(|s| dist(s, &d)).fold(f64::MAX, f64::min));

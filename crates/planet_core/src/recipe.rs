@@ -222,6 +222,8 @@ fn default_scale_exponent() -> f64 {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Pieces {
     pub relief: bool,
+    /// Needs `relief`.
+    pub plates: bool,
 }
 
 impl Pieces {
@@ -231,14 +233,18 @@ impl Pieces {
         for name in s.split(',').map(str::trim).filter(|n| !n.is_empty()) {
             match name {
                 "relief" => p.relief = true,
-                _ => return Err(format!("unknown terrain piece '{name}' (known: relief)")),
+                "plates" => p.plates = true,
+                _ => return Err(format!("unknown terrain piece '{name}' (known: relief, plates)")),
             }
+        }
+        if p.plates && !p.relief {
+            return Err("terrain piece 'plates' needs 'relief'".into());
         }
         Ok(p)
     }
 
     pub fn bits(&self) -> u8 {
-        self.relief as u8
+        self.relief as u8 | (self.plates as u8) << 1
     }
 }
 
@@ -254,6 +260,39 @@ pub struct PieceData {
     /// Look corrections that go with piece 1's taller ground.
     #[serde(default)]
     pub relief_look: Option<ReliefLook>,
+    /// Piece 2.
+    #[serde(default)]
+    pub plates: Option<PlateSpec>,
+}
+
+/// Piece 2: plates that raise chains and open rifts. Metres are as written at the relief's
+/// `radius_m` and scale with it, like the relief's own.
+#[derive(Deserialize, Clone, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct PlateSpec {
+    pub seed_offset: i32,
+    pub count: usize,
+    /// How far the borders are bent, in radii: broad curves and a finer jag.
+    pub warp: f64,
+    pub warp_fine: f64,
+    pub chain_half_width_m: f64,
+    pub rift_half_width_m: f64,
+    /// Height of the massive under a chain's crest, and of the ridged noise on it.
+    pub core_m: f64,
+    pub ridge_m: f64,
+    pub rift_m: f64,
+    pub crest_wavelength_m: f64,
+    /// Share of the height the crest loses at its low places (0..1).
+    pub crest_variation: f64,
+    pub pass_wavelength_m: f64,
+    pub pass_depth: f64,
+    /// The least land gate under a chain: chains out at sea show as islands.
+    pub sea_gate: f64,
+    /// In place of `drainage.lake_min_depth_m`: chains dam many valleys, and every dam would
+    /// hold a lake.
+    pub lake_min_depth_m: f64,
+    /// Ridges away from the chains, on the peaks field: in place of `relief.ridge`.
+    pub hills: Spline,
 }
 
 #[derive(Deserialize, Clone, Copy, Debug)]
@@ -923,6 +962,12 @@ impl Recipe {
     pub fn for_planet_with(s: &str, seed: i32, radius: f64, pieces: Pieces) -> Result<Recipe, String> {
         let mut r = Recipe::from_json(s)?;
         r.pieces = pieces;
+        if pieces.plates {
+            let p = r.piece_data.plates.as_ref().ok_or("pieces.plates: this recipe has no data for the piece")?;
+            if let Some(d) = &mut r.drainage {
+                d.lake_min_depth_m = p.lake_min_depth_m;
+            }
+        }
         if pieces.relief {
             r.relief = Some(r.piece_data.relief.clone().ok_or("pieces.relief: this recipe has no data for the piece")?);
             if let Some(l) = r.piece_data.relief_look {
@@ -1056,6 +1101,14 @@ impl Recipe {
         for (what, n) in &noises {
             if n.frequency <= 0.0 && n.wavelength_radii.is_none() {
                 return Err(format!("{what}: a frequency or a wavelength_radii"));
+            }
+        }
+        if let Some(p) = &r.piece_data.plates {
+            if p.hills.points.len() < 2 || p.hills.points.windows(2).any(|w| w[1][0] <= w[0][0]) {
+                return Err("pieces.plates.hills: at least two points with rising x".into());
+            }
+            if !(2..=32).contains(&p.count) {
+                return Err("pieces.plates.count: 2 to 32".into());
             }
         }
         for rl in r.relief.iter().chain(&r.piece_data.relief) {

@@ -337,7 +337,8 @@ pub(crate) fn shot(w: &mut World, c: &mut Ctx, script_dir: &std::path::Path, win
     c.shot_n += 1;
     let _ = std::fs::create_dir_all(script_dir);
     let path = script_dir.join(format!("shot-{:02}-{tag}.png", c.shot_n));
-    w.spawn(Screenshot::primary_window()).observe(save_to_disk(path));
+    let picture = w.get_resource::<crate::view::HiddenPicture>().map_or_else(Screenshot::primary_window, |p| Screenshot(p.0.clone()));
+    w.spawn(picture).observe(save_to_disk(path));
 }
 
 pub(crate) fn wait(sec: f64) -> Step {

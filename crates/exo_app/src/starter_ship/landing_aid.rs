@@ -77,7 +77,7 @@ pub fn under_feet(spatial: &SpatialQuery, pos: DVec3, rot: DQuat, up: DVec3, fee
     feet.iter()
         .map(|&f| {
             let dir = Dir3::new((-up).as_vec3()).ok()?;
-            spatial.cast_ray(pos + rot * f + up * 0.5, dir, RAY_M + 0.5, true, &filter).map(|h| h.distance - 0.5)
+            spatial.cast_ray(pos + rot * f + up * 0.5, dir, (RAY_M + 0.5) as f32, true, &filter).map(|h| h.distance.wide() - 0.5)
         })
         .collect()
 }

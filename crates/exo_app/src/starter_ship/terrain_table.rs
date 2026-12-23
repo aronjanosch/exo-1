@@ -14,6 +14,7 @@ use crate::cargo_motion::ShipTouchdown;
 use crate::controls::{Actions, Tap};
 use crate::env::PlanetRes;
 use crate::interact::Usable;
+use crate::precision::Wide;
 use crate::ship::{RemoteShip, Ship};
 use crate::tuning::Tuning;
 use crate::walker::Player;
@@ -167,11 +168,12 @@ fn measure(
         return;
     }
     let t = &mut *t;
+    let rot = rot.0.wide();
     let up = planet.up(pos.0);
     let feet = trial.geo.footprint();
-    let mut ground: Vec<Option<f64>> = feet.iter().map(|&f| Some(planet.above_ground(pos.0 + rot.0 * f))).collect();
+    let mut ground: Vec<Option<f64>> = feet.iter().map(|&f| Some(planet.above_ground(pos.0 + rot * f))).collect();
     if ground.iter().flatten().any(|h| *h < RAY_M) {
-        for (g, ray) in ground.iter_mut().zip(under_feet(&spatial, pos.0, rot.0, up, &feet)) {
+        for (g, ray) in ground.iter_mut().zip(under_feet(&spatial, pos.0, rot, up, &feet)) {
             *g = ray.or(*g);
         }
     }
@@ -179,16 +181,16 @@ fn measure(
     if pads.0 <= 0.0 {
         *pads = (1.0, nearest_pad(&planet, pos.0));
     }
-    let r = landing_aid::readout(&landing_aid::Input { pos: pos.0, rot: rot.0, vel: v.0, up, north: None, feet: &feet, ground: &ground, pad: pads.1 });
+    let r = landing_aid::readout(&landing_aid::Input { pos: pos.0, rot: rot, vel: v.0.wide(), up, north: None, feet: &feet, ground: &ground, pad: pads.1 });
     t.height = r.height.unwrap_or(f64::INFINITY);
-    t.attitude = table::attitude(&tuning.terrain_table, rot.0, up, t.height);
-    t.speed = v.0.length();
+    t.attitude = table::attitude(&tuning.terrain_table, rot, up, t.height);
+    t.speed = v.0.wide().length();
     t.cap = remote.is_none().then_some(ship.sc.status.cap);
     t.thrust = remote.map_or_else(|| ship.thrust_signal(), |r| r.bits.thrust);
     let near = t.height < if t.awake { tuning.terrain_table.sleep_m } else { tuning.terrain_table.wake_m };
     if near {
-        let centre = pos.0 + rot.0 * (feet.iter().copied().sum::<DVec3>() / feet.len().max(1) as f64);
-        let (right, nose) = landing_aid::horizon_basis(rot.0, up);
+        let centre = pos.0 + rot * (feet.iter().copied().sum::<DVec3>() / feet.len().max(1) as f64);
+        let (right, nose) = landing_aid::horizon_basis(rot, up);
         let at = |p: DVec2| planet.surface(centre + (right * p.x + nose * p.y) - planet.centre) - planet.radius;
         let lowest = r.feet.iter().filter(|f| f.clearance.is_some()).min_by(|a, b| a.clearance.partial_cmp(&b.clearance).unwrap_or(std::cmp::Ordering::Equal));
         t.base = at(lowest.map_or(DVec2::ZERO, |f| f.at));

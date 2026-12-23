@@ -5,7 +5,7 @@ use super::shared::is_guest;
 use super::StarterShip;
 use crate::controls::Controls;
 use crate::crew_trial::pump::eye_and_look;
-use crate::dev_area::fire::{extinguisher::ITEM, Sprays, EXTINGUISH};
+use crate::dev_area::fire::{Sprays, EXTINGUISH};
 use crate::displays::ActiveDisplay;
 use crate::grab::Grab;
 use crate::items::{Items, Role};

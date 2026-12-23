@@ -146,9 +146,10 @@ def main():
     tl = json.loads((content / 'coffee_machine.json').read_text())
     for name, o in V.load('coffee_machine').items():
         o.hide_render = name in tl['hidden_at_rest']
-    hook = bpy.data.objects.get('wrench_hook')
-    if hook and (content / 'wrench.glb').exists():
-        V.under(V.load('wrench'), hook.matrix_world.copy(), 'at_wrench')
+    for item in ('wrench', 'extinguisher'):           # the items on their hooks
+        hook = bpy.data.objects.get(f'{item}_hook')
+        if hook and (content / f'{item}.glb').exists():
+            V.under(V.load(item), hook.matrix_world.copy(), f'at_{item}')
     add_ambient()
     for l in json.loads((content / 'interior_colliders.json').read_text())['lights']:
         lamp(l)

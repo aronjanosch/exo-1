@@ -448,6 +448,7 @@ def check_aims(boxes, man):
     sight of a player standing on its spot: eye 1.65, within 2.2 m."""
     solid = boxes + boxes_from_manifest({'boxes': interior_layout.manifest()['boxes']})
     aims = {name: (use, own) for name, (_, _, use, own) in L.AIMS.items()}
+    aims['extinguisher_hook'] = ('extinguisher_use', ())
     aims.update({f'canister_{i + 1}': ('canister_use', ()) for i in range(len(L.SLOT_DEG))})
     for name, (use, own) in aims.items():
         at, spot = man['anchors'][name]['at'], man['anchors'][use]['at']
@@ -471,11 +472,11 @@ def check_wrench(man):
     """The fire must not cut off its remedy (#395), and F must not be a guess. Fire: the hold patch of
     fire_core::hold (deck x -3.6..-0.6, z 4.1..8.1) hurts 0.4 m beyond. F: grab.json, hand_range 2 m
     from the eye, cone half angle 25 deg."""
-    a = {k: man['anchors'][k]['at'] for k in ('wrench_hook', 'wrench_hook_use', 'extinguisher_grip', 'extinguisher_use')}
+    a = {k: man['anchors'][k]['at'] for k in ('wrench_hook', 'wrench_hook_use', 'extinguisher_hook', 'extinguisher_use')}
     x, _, z = a['wrench_hook_use']
     if x < -0.1 or (-4.0 <= x <= -0.2 and 3.7 <= z <= 8.5):
         problem(f'wrench_hook_use ({x}, {z}) is in the hold fire or left of x -0.1')
-    for mine, use, other in (('wrench_hook', 'wrench_hook_use', 'extinguisher_grip'), ('extinguisher_grip', 'extinguisher_use', 'wrench_hook')):
+    for mine, use, other in (('wrench_hook', 'wrench_hook_use', 'extinguisher_hook'), ('extinguisher_hook', 'extinguisher_use', 'wrench_hook')):
         eye = (a[use][0], a[use][1] + 1.65, a[use][2])
         u, v = ([a[n][i] - eye[i] for i in range(3)] for n in (mine, other))
         angle = math.degrees(math.acos(sum(p * q for p, q in zip(u, v)) / (math.hypot(*u) * math.hypot(*v))))

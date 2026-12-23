@@ -247,8 +247,18 @@ def wrench_hook():
     return e
 
 
+def extinguisher_hook():
+    """An empty where extinguisher.glb hangs: upright, its handle (+Z) out of the wall (ship -x)."""
+    e = bpy.data.objects.new('extinguisher_hook', None)
+    bpy.context.scene.collection.objects.link(e)
+    x, y, z = H.EXT_HOOK
+    e.matrix_world = Matrix(((-1, 0, 0, 0), (0, -1, 0, 0), (0, 0, 1, 0), (0, 0, 0, 1)))
+    e.location = H.g2b((x, y - 0.26, z))          # the model's origin: the item box's bottom
+    return e
+
+
 def export(obj, out):
-    return palette.export([obj, wrench_hook()], out / 'interior.glb')
+    return palette.export([obj, wrench_hook(), extinguisher_hook()], out / 'interior.glb')
 
 
 # ---------------------------------------------------------------- checks

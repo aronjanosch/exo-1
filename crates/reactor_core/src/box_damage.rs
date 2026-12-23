@@ -190,7 +190,7 @@ impl JunctionDamage {
 mod tests {
     use super::*;
 
-    const T: BoxTuning = BoxTuning { hit_from_j: 150.0, hit_full_j: 650.0, jolt_from_mps: 9.0, jolt_full_mps: 14.0, hit_least: 0.35, hit_most: 0.6, hit_again_s: 1.0, pass_least: 0.35, heat_full_s: 25.0, cool_s: 15.0, ease_load: 0.35, doused_heat: 0.4, again_s: 10.0 };
+    const T: BoxTuning = BoxTuning { hit_from_j: 150.0, hit_full_j: 650.0, jolt_from_mps: 9.0, jolt_full_mps: 14.0, hit_least: 0.35, hit_most: 0.6, hit_again_s: 1.0, pass_least: 0.35, heat_full_s: 25.0, cool_s: 60.0, ease_load: 0.35, doused_heat: 0.4, again_s: 10.0 };
 
     /// Seconds to `want` at a steady load, at most `limit`.
     fn time_to(b: &mut JunctionDamage, want: BoxEvent, load: f64, limit: f64) -> Option<f64> {
@@ -257,12 +257,12 @@ mod tests {
     #[test]
     fn broken_tuning_is_refused() {
         const GOOD: &str = r#"{"_comment": "", "hit_from_j": 150.0, "hit_full_j": 650.0, "jolt_from_mps": 9.0, "jolt_full_mps": 14.0,
-            "hit_least": 0.35, "hit_most": 0.6, "hit_again_s": 1.0, "pass_least": 0.35, "heat_full_s": 25.0, "cool_s": 15.0, "ease_load": 0.35, "doused_heat": 0.4, "again_s": 10.0}"#;
+            "hit_least": 0.35, "hit_most": 0.6, "hit_again_s": 1.0, "pass_least": 0.35, "heat_full_s": 25.0, "cool_s": 60.0, "ease_load": 0.35, "doused_heat": 0.4, "again_s": 10.0}"#;
         assert_eq!(BoxTuning::from_json(GOOD), Ok(T));
         for (good, bad) in [
             ("\"hit_most\": 0.6", "\"hit_most\": 0.0"),
             ("\"heat_full_s\": 25.0", "\"heat_full_s\": 0.0"),
-            ("\"cool_s\": 15.0", "\"cool_s\": -1.0"),
+            ("\"cool_s\": 60.0", "\"cool_s\": -1.0"),
             ("\"hit_full_j\": 650.0", "\"hit_full_j\": 100.0"),
             ("\"pass_least\": 0.35", "\"pass_least\": 1.5"),
             ("\"doused_heat\": 0.4", "\"doused_heat\": 0.6"),

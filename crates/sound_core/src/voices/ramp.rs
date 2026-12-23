@@ -42,7 +42,7 @@ impl Ramp {
         Ramp {
             seed,
             rng: Rng::new(seed),
-            path: Path::new(Default::default(), Carry::Deck),
+            path: Path::new(Default::default(), Carry::Deck).with_wet(0.6),
             moving: false,
             run: Smooth::new(0.0, 0.3, 0.05),
             n: 0,
@@ -69,7 +69,7 @@ impl Ramp {
         if self.active() {
             self.path.set(s.hear);
         } else {
-            self.path = Path::new(s.hear, Carry::Deck);
+            self.path = Path::new(s.hear, Carry::Deck).with_wet(0.6);
         }
         if !edges {
             self.run.snap(if s.moving { 1.0 } else { 0.0 });

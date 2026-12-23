@@ -6,7 +6,7 @@ use crate::hear::{Carry, Path};
 
 /// Below this the cabin field takes it all.
 const QUIET: f32 = 0.15;
-const LEVEL: f32 = 0.11;
+const LEVEL: f32 = 0.078;
 
 pub struct Hull {
     rng: Rng,
@@ -26,7 +26,7 @@ impl Hull {
     pub fn new(seed: u64) -> Hull {
         Hull {
             rng: Rng::new(seed),
-            path: Path::new(Default::default(), Carry::Deck),
+            path: Path::new(Default::default(), Carry::Deck).with_wet(0.5),
             stress: Smooth::new(0.0, 0.15, 0.4),
             strain: 0.0,
             due: 0.35,
@@ -44,7 +44,7 @@ impl Hull {
             self.path.set(s.hear);
         } else {
             self.stress.snap(stress);
-            self.path = Path::new(s.hear, Carry::Deck);
+            self.path = Path::new(s.hear, Carry::Deck).with_wet(0.5);
         }
     }
 

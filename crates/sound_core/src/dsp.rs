@@ -1,21 +1,23 @@
 //! Building blocks shared by the voices. All of them run per sample, so the output does not depend
 //! on the size of the chunks the game asks for.
 use crate::SAMPLE_RATE;
+use crate::reverb::ROOMS;
 use std::f32::consts::{PI, TAU};
 
 pub const SR: f32 = SAMPLE_RATE as f32;
 
-/// One sample for each ear.
+/// One sample for each ear, and what goes into each room's reverb.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Stereo {
     pub l: f32,
     pub r: f32,
+    pub send: [f32; ROOMS],
 }
 
 impl std::ops::Add for Stereo {
     type Output = Stereo;
     fn add(self, o: Stereo) -> Stereo {
-        Stereo { l: self.l + o.l, r: self.r + o.r }
+        Stereo { l: self.l + o.l, r: self.r + o.r, send: std::array::from_fn(|i| self.send[i] + o.send[i]) }
     }
 }
 
@@ -28,7 +30,7 @@ impl std::ops::AddAssign for Stereo {
 impl std::ops::Mul<f32> for Stereo {
     type Output = Stereo;
     fn mul(self, k: f32) -> Stereo {
-        Stereo { l: self.l * k, r: self.r * k }
+        Stereo { l: self.l * k, r: self.r * k, send: self.send.map(|x| x * k) }
     }
 }
 
@@ -156,6 +158,11 @@ impl Mode {
     /// Takes over the tuning of `to` and keeps ringing. Only for small steps.
     pub fn retune(&mut self, to: Mode) {
         (self.b, self.a1, self.a2) = (to.b, to.a1, to.a2);
+    }
+
+    /// Forgets what still rings.
+    pub fn silence(&mut self) {
+        (self.y1, self.y2) = (0.0, 0.0);
     }
 
     pub fn process(&mut self, x: f32) -> f32 {

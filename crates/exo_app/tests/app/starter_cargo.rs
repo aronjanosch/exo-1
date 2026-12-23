@@ -14,6 +14,7 @@ use exo_app::grab::Grab;
 use exo_app::items_net::LooseView;
 use exo_app::net_live::Net;
 use exo_app::ship::Ship;
+use exo_app::starter_ship::sound::CueLog;
 use exo_app::restraint::{CaseImpact, CaseStruck, SecureRequest, Secured, SecuredAt, ShipRails};
 use exo_app::walker::{Player, EYE_HEIGHT};
 use device_core::leaf::Motion;
@@ -993,6 +994,8 @@ fn a_crewmate_in_the_hold_catches_a_sliding_case_before_it_hits() {
         paced(&mut c, 30, id, &mut ht, &mut gt);
         (ht.events, gt.events) = (Vec::new(), Vec::new());
         (ht.caught, gt.caught) = (Vec::new(), Vec::new());
+        let cued = |c: &Crew| [&c.host, &c.guest].map(|app| app.world().resource::<CueLog>().count("caught case"));
+        let before = cued(&c);
         let (mut seen, mut pressed, mut caught, mut hurt) = (None, None, None, None);
         for tick in 0..360 {
             let t = tick as f64 / 60.0;
@@ -1039,6 +1042,16 @@ fn a_crewmate_in_the_hold_catches_a_sliding_case_before_it_hits() {
         let told = [&ht, &gt].map(|t| t.caught.iter().map(|x| (x.by, x.id, x.speed >= 1.0)).collect::<Vec<_>>());
         println!("CATCH told host and guest {told:?}");
         assert_eq!(told[0], told[1], "the same on both sides");
+        // Heard once on each side, catcher and pilot, and nothing of an accident after it.
+        let after = cued(&c);
+        assert_eq!([after[0] - before[0], after[1] - before[1]], [told[0].len(), told[1].len()]);
+        if !told[0].is_empty() {
+            for app in [&c.host, &c.guest] {
+                let lines = &app.world().resource::<CueLog>().lines;
+                let from = lines.iter().rposition(|l| l.contains("caught case")).expect("the cue");
+                assert!(lines.iter().skip(from).all(|l| !l.contains("slide start") && !l.contains(" impact case ")), "{lines:#?}");
+            }
+        }
         assert!(told[0].len() <= caught.is_some() as usize, "once, and only with the case in the hands: {told:?}");
         if reaction < 0.7 {
             assert_eq!(told[0], [(2, Some(id), true)], "an early F catches it in flight");
@@ -1099,6 +1112,9 @@ fn a_set_down_is_told_once_on_both_and_a_drop_is_none() {
         } else {
             who.world_mut().resource_mut::<Grab>().release();
         }
+        // And it is heard so: by the same count, on both.
+        let cued = |c: &Crew| [&c.host, &c.guest].map(|app| app.world().resource::<CueLog>().count("set down case"));
+        let before = cued(&c);
         let mut told = [0, 0];
         for _ in 0..120 {
             c.step();
@@ -1108,6 +1124,8 @@ fn a_set_down_is_told_once_on_both_and_a_drop_is_none() {
         }
         println!("by guest {by_guest}, on purpose {on_purpose}: told host and guest {told:?}");
         assert_eq!(told, [on_purpose as usize; 2], "by guest {by_guest}");
+        let after = cued(&c);
+        assert_eq!([after[0] - before[0], after[1] - before[1]], told, "by guest {by_guest}, on purpose {on_purpose}: {:#?}", c.guest.world().resource::<CueLog>().lines);
     }
 }
 

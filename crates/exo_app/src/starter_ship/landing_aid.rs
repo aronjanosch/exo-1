@@ -1,4 +1,4 @@
-//! The landing scope (#378): a small round instrument that rises out of the starboard console pod
+//! The landing scope (#378), since #399 only shown in the old look (F12, `terrain_table::OldLook`): a small round instrument that rises out of the starboard console pod
 //! while landing mode (K) is on and sinks back when it goes off. Not a screen: a dark dial with
 //! lamps and needles, drawn from a few primitive meshes, showing `flight_core::landing_aid`'s
 //! readout from local data (rays down from the feet, the nearest pad, the ship's own state).
@@ -15,7 +15,7 @@ use crate::env::{from_v3, PlanetRes};
 use crate::ship::Ship;
 use crate::Layer;
 use avian3d::prelude::*;
-use bevy::math::{DVec2, DVec3};
+use bevy::math::{DQuat, DVec2, DVec3};
 use bevy::prelude::*;
 use flight_core::landing_aid::{self, FootState, Readout};
 
@@ -71,6 +71,17 @@ pub fn nearest_pad(planet: &PlanetRes, at: DVec3) -> Option<(DVec3, f64)> {
         .min_by(|a, b| a.0.distance(at).total_cmp(&b.0.distance(at)))
 }
 
+/// Ground clearance of each foot (m) by a ray down along -up from 0.5 m above it; None when it missed.
+pub fn under_feet(spatial: &SpatialQuery, pos: DVec3, rot: DQuat, up: DVec3, feet: &[DVec3]) -> Vec<Option<f64>> {
+    let filter = SpatialQueryFilter::from_mask([Layer::World]);
+    feet.iter()
+        .map(|&f| {
+            let dir = Dir3::new((-up).as_vec3()).ok()?;
+            spatial.cast_ray(pos + rot * f + up * 0.5, dir, RAY_M + 0.5, true, &filter).map(|h| h.distance - 0.5)
+        })
+        .collect()
+}
+
 #[allow(clippy::too_many_arguments)]
 fn update_scope(
     time: Res<Time>,
@@ -97,17 +108,8 @@ fn update_scope(
         return;
     }
     let up = planet.up(pos.0);
-    // Feet: support points in the ship frame; a ray down along -up from 0.5 m above each.
     let feet = trial.geo.footprint();
-    let filter = SpatialQueryFilter::from_mask([Layer::World]);
-    let ground: Vec<Option<f64>> = feet
-        .iter()
-        .map(|&f| {
-            let at = pos.0 + rot.0.wide() * f + up * 0.5;
-            let dir = Dir3::new((-up).as_vec3()).ok()?;
-            spatial.cast_ray(at, dir, (RAY_M + 0.5) as f32, true, &filter).map(|h| h.distance.wide() - 0.5)
-        })
-        .collect();
+    let ground = under_feet(&spatial, pos.0, rot.0.wide(), up, &feet);
     // The pad list is a walk over the places: once a second is plenty.
     pads.0 -= dt;
     if pads.0 <= 0.0 {
@@ -153,7 +155,7 @@ fn lamp(mats: &mut Assets<StandardMaterial>, c: Color, glow: f32) -> Handle<Stan
 
 /// The dial's rotation in ship space: its face (+y of the meshes) towards the pilot's eye, the
 /// dial's nose at the top as the pilot sees it (the ship's up projected onto the face).
-fn dial_rot(eye: Vec3, centre: Vec3) -> Quat {
+pub(super) fn dial_rot(eye: Vec3, centre: Vec3) -> Quat {
     let n = (eye - centre).normalize_or(Vec3::Y);
     let fwd = (Vec3::Y - n * Vec3::Y.dot(n)).normalize_or(Vec3::NEG_Z);
     let right = fwd.cross(n).normalize_or(Vec3::X);
@@ -238,6 +240,7 @@ fn on_dial(p: DVec2) -> (Vec2, bool) {
 fn draw_dial(
     trial: Res<StarterShip>,
     look: Option<Res<DialLook>>,
+    old: Res<super::terrain_table::OldLook>,
     scopes: Query<&LandingScope>,
     mut parts: Query<(&Part, &mut Transform, &mut Visibility, Option<&mut MeshMaterial3d<StandardMaterial>>)>,
 ) {
@@ -260,7 +263,7 @@ fn draw_dial(
         match *part {
             Part::Root => {
                 tr.translation = seat + STOWED.lerp(DEPLOYED, s);
-                show = scope.deploy > 0.0;
+                show = scope.deploy > 0.0 && old.0;
             }
             Part::Foot(i) => match r.and_then(|r| r.feet.get(i)) {
                 Some(f) => {

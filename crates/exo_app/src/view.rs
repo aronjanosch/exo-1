@@ -152,7 +152,7 @@ pub fn setup_view(mut commands: Commands, sys: Option<Res<crate::warp::SystemRes
         });
     // TODO(initiator): the position, size and colours are placeholders.
     commands
-        .spawn(Node { position_type: PositionType::Absolute, top: px(36), left: px(8), column_gap: px(6), ..default() })
+        .spawn((crate::hud::SeatOverlayPart, Node { position_type: PositionType::Absolute, top: px(36), left: px(8), column_gap: px(6), ..default() }))
         .with_children(|c| {
             for i in 0..BADGE_SLOTS {
                 c.spawn((
@@ -180,6 +180,7 @@ pub fn setup_view(mut commands: Commands, sys: Option<Res<crate::warp::SystemRes
     ));
     commands.spawn((
         QuantumLine,
+        crate::hud::SeatOverlayPart,
         Text::new(""),
         TextFont { font_size: FontSize::Px(16.0), ..default() },
         TextColor(Color::srgb(0.55, 0.95, 1.0)),
@@ -265,7 +266,7 @@ fn spawn_flight_hud(commands: &mut Commands) {
                 margin: UiRect { left: px(left), top: px(-FL_TAPE_PX / 2.0), ..default() },
                 ..default()
             };
-            c.spawn((frame(-FL_SIDE_GAP - FL_TAPE_W), BorderColor::all(FL_LINE)))
+            c.spawn((crate::hud::SeatOverlayPart, frame(-FL_SIDE_GAP - FL_TAPE_W), BorderColor::all(FL_LINE)))
                 .with_children(|t| {
                     t.spawn((FlightPart::TapeFill, Node { position_type: PositionType::Absolute, left: px(0), bottom: px(0), width: percent(100), height: percent(0), ..default() }, BackgroundColor(FL_FILL)));
                     t.spawn((Node { position_type: PositionType::Absolute, left: px(-6), top: px(-1), ..line(FL_TAPE_W + 12.0, 1.0) }, BackgroundColor(FL_LINE)));
@@ -273,7 +274,7 @@ fn spawn_flight_hud(commands: &mut Commands) {
                     t.spawn((FlightPart::TapeLimiter, Node { position_type: PositionType::Absolute, left: px(-6), bottom: percent(0), display: Display::None, ..line(FL_TAPE_W + 12.0, 1.0) }, BackgroundColor(FL_MARK)));
                     t.spawn((FlightPart::TapeNumber, Text::new(""), TextFont { font_size: FontSize::Px(14.0), ..default() }, TextColor(FL_LINE), Node { position_type: PositionType::Absolute, left: px(-46), bottom: percent(0), ..default() }));
                 });
-            c.spawn((frame(FL_SIDE_GAP), BorderColor::all(FL_LINE)))
+            c.spawn((crate::hud::SeatOverlayPart, frame(FL_SIDE_GAP), BorderColor::all(FL_LINE)))
                 .with_children(|g| {
                     g.spawn((FlightPart::GFill, Node { position_type: PositionType::Absolute, left: px(0), bottom: px(0), width: percent(100), height: percent(0), ..default() }, BackgroundColor(FL_FILL)));
                     g.spawn((FlightPart::GMark, Node { position_type: PositionType::Absolute, left: px(-6), bottom: percent(0), ..line(FL_TAPE_W + 12.0, 1.0) }, BackgroundColor(FL_MARK)));
@@ -472,7 +473,7 @@ pub fn update_flight_panel(
 #[allow(clippy::too_many_arguments)]
 pub fn update_flight_visuals(
     readout: Res<crate::hud::HudReadout>,
-    view: Res<ViewState>,
+    (view, off): (Res<ViewState>, Option<Res<crate::hud::SeatOverlayOff>>),
     ships: Query<&BodyInterp, With<Ship>>,
     cam: Query<(&Camera, &WorldPose), With<MainCamera>>,
     (origin, fixed): (Res<RenderOrigin>, Res<Time<Fixed>>),
@@ -491,7 +492,7 @@ pub fn update_flight_visuals(
     let gt = GlobalTransform::from(Transform::from_translation((wp.pos - origin.origin).as_vec3()).with_rotation(wp.rot.as_quat()));
     let screen = |p: DVec3| c.world_to_viewport(&gt, (p - origin.origin).as_vec3()).ok();
     let nose = screen(ip + ir * DVec3::NEG_Z * 5000.0);
-    let Some(nose) = nose.filter(|_| !view.orbit) else {
+    let Some(nose) = nose.filter(|_| !view.orbit && !off.is_some_and(|o| o.flight)) else {
         vis.set_if_neq(Visibility::Hidden);
         return;
     };

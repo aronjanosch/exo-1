@@ -4,6 +4,7 @@
 mod dsp;
 mod hear;
 mod mixer;
+mod reverb;
 mod types;
 mod voices;
 

@@ -61,6 +61,80 @@ impl CaseMotion {
     }
 }
 
+/// How long after the crew is told of a set-down the case's contacts belong to it (s).
+const SETDOWN_S: f64 = 1.5;
+/// A case that has held still this long (s) with no contact heard sounds by itself: one put down
+/// from floor height touches nothing. A falling one never holds still.
+const REST_S: f64 = 0.1;
+/// Holding still: no further than this from where it was (m).
+const REST_M: f64 = 0.003;
+/// A second touch in that time slower than this is the case settling (m/s).
+const SETTLE_MPS: f64 = 2.0;
+/// The set-down has sounded without a contact: one this slow is that same landing, late (m/s).
+const LATE_MPS: f64 = 5.5;
+
+/// A case the crew has been told is being put down. It sounds exactly once.
+pub struct PutDown {
+    tick: u64,
+    /// Once sounded: a contact slower than this is silent (m/s).
+    silent_below: Option<f64>,
+    /// Where it has held still, and since which tick.
+    rest: Option<(DVec3, u64)>,
+}
+
+/// What a contact of such a case is.
+#[derive(Debug, PartialEq)]
+pub enum Contact {
+    SetDown,
+    /// The case settling after it has sounded: nothing to hear.
+    Settling,
+    /// Anything else, as any other hit.
+    Hit,
+}
+
+impl PutDown {
+    pub fn new(tick: u64) -> PutDown {
+        PutDown { tick, silent_below: None, rest: None }
+    }
+
+    fn since(&self, tick: u64, dt: f64) -> f64 {
+        tick.saturating_sub(self.tick) as f64 * dt
+    }
+
+    pub fn contact(&mut self, tick: u64, dt: f64, speed: f64) -> Contact {
+        if self.since(tick, dt) > SETDOWN_S {
+            return Contact::Hit;
+        }
+        match self.silent_below {
+            None => {
+                self.silent_below = Some(SETTLE_MPS);
+                Contact::SetDown
+            }
+            Some(below) if speed < below => Contact::Settling,
+            Some(_) => Contact::Hit,
+        }
+    }
+
+    /// True once, when the case has come to rest without a contact. Fed its position every tick.
+    pub fn untouched(&mut self, tick: u64, dt: f64, at: DVec3) -> bool {
+        if self.silent_below.is_some() || self.since(tick, dt) > SETDOWN_S {
+            return false;
+        }
+        let since = match self.rest {
+            Some((was, since)) if was.distance(at) <= REST_M => since,
+            _ => {
+                self.rest = Some((at, tick));
+                tick
+            }
+        };
+        let due = (tick - since) as f64 * dt >= REST_S - 1e-9;
+        if due {
+            self.silent_below = Some(LATE_MPS);
+        }
+        due
+    }
+}
+
 /// Airborne this long (s) and this high (support plane above the ground, m) before a touchdown counts.
 const AIRBORNE_S: f64 = 1.0;
 const AIRBORNE_M: f64 = 0.4;

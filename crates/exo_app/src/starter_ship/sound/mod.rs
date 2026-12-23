@@ -4,23 +4,30 @@
 //! It only reads the game; every cue is also a log line.
 mod coffee;
 mod cues;
+mod mix;
 mod output;
+mod takes;
+pub use mix::mix_from_json;
 
 use crate::precision::Wide;
 use super::helm::HelmView;
+use super::machines::ShipMachines;
 use super::mechanisms::{Mechanism, Which};
 use super::support::ShipSupport;
 use super::StarterShip;
 use crate::cargo::Crate;
+use crate::cargo_motion::{CaseCaught, CaseSetDown};
 use crate::crate_net::{CrateId, CrateNet};
 use crate::env::PlanetRes;
 use crate::interact::UseRequest;
+use crate::items::Items;
 use crate::origin::{BodyInterp, WorldPose};
 use crate::grab::Grab;
 use crate::net_live::Net;
 use crate::restraint::{CaseImpact, SecureResult, Secured, SecuredAt, ShipRails};
 use crate::scenario::Script;
 use crate::settings::Settings;
+use crate::tuning::Tuning;
 use crate::ship::{CabinShape, RemoteShip, Ship};
 use crate::view::MainCamera;
 use crate::walker::{cabin_frame, CabinFloor, Player, EYE_HEIGHT};
@@ -28,9 +35,9 @@ use avian3d::prelude::*;
 use bevy::ecs::system::SystemParam;
 use bevy::math::{DQuat, DVec3};
 use bevy::prelude::*;
-use cues::{HullLoad, CaseMotion, Steady, Touchdown};
+use cues::{HullLoad, CaseMotion, Contact, PutDown, Steady, Touchdown};
 use item_core::FrameRef;
-use sound_core::{Barrier, Engines, Event, Hear, Hull, Latch, Motor, ShipSound, ShipState, ShotId, Slide, SAMPLE_RATE};
+use sound_core::{Barrier, Engines, Event, Hear, Hull, Latch, Motor, Room, ShipSound, ShipState, ShotId, Slide, SAMPLE_RATE};
 use std::collections::{HashMap, VecDeque};
 use std::sync::{Arc, Mutex, PoisonError};
 
@@ -55,6 +62,8 @@ const CREAK_END: f64 = 0.08;
 const HULL_SIDE: f64 = 3.5;
 /// A case listed again this soon (ticks) does not knock again (`sound_core`'s slide memory).
 const SAME_SLIDE: u64 = 36;
+/// After a catch the case's contacts are part of the grab for this long (ticks).
+const CATCH_QUIET: u64 = 36;
 /// A late guest is told of every latched case at once; it stays quiet this long (ticks).
 const JOIN_QUIET: u64 = 90;
 const FRAMES_PER_TICK: usize = SAMPLE_RATE as usize / 60;
@@ -88,7 +97,10 @@ impl CueLog {
 pub fn plugin(app: &mut App) {
     app.insert_resource(ShipAudio { mixer: Arc::new(Mutex::new(ShipSound::new(0x396))) });
     app.init_resource::<CueLog>().init_resource::<Heard>().init_resource::<Recording>();
+    app.init_resource::<takes::TakeLine>();
+    app.add_message::<CaseCaught>().add_message::<CaseSetDown>();
     app.add_systems(Update, coffee::place);
+    app.add_systems(FixedUpdate, takes::switch.in_set(crate::phases::Fx::Effects));
     app.add_systems(FixedLast, (watch, speak.run_if(not(resource_exists::<Live>))).chain());
     app.add_systems(Last, save_recording.run_if(resource_exists::<Script>));
 }
@@ -96,6 +108,7 @@ pub fn plugin(app: &mut App) {
 pub fn window_plugin(app: &mut App) {
     app.insert_resource(Live);
     output::register(app);
+    app.add_systems(Update, takes::banner);
     app.add_systems(Update, speak.in_set(crate::phases::Frame::Camera).after(crate::view::update_camera));
 }
 
@@ -126,17 +139,26 @@ struct Cue {
     sound: Option<Noise>,
 }
 
+/// The terrain table's frame beside the chair, seat space (m).
+const TABLE_FRAME: DVec3 = DVec3::new(0.0, 0.62, -0.84);
+
 enum Noise {
     Impact { speed: f32, mass: f32 },
     Latch(Latch),
+    SetDown { mass: f32 },
+    Catch { speed: f32, mass: f32 },
     Landing { sink: f32 },
     Coffee,
+    Stop,
+    Thump,
 }
 
 /// What sounds now: written by `watch`, sent to the mixer by `speak`.
 #[derive(Resource, Default)]
 struct Heard {
     engines: Engines,
+    /// The reactor runs, its load, and the ship is dark without it.
+    reactor: (bool, f32, bool),
     slides: Vec<(u32, f32, f32, Spot)>,
     ramp: bool,
     door: bool,
@@ -158,6 +180,8 @@ struct Ears {
     look: DQuat,
     door: f32,
     ramp: f32,
+    /// The mess volume, ship space: its own room within the upper deck.
+    mess: (DVec3, DVec3),
 }
 
 impl Ears {
@@ -166,6 +190,12 @@ impl Ears {
             Place::Ramp if self.zone == Place::Outside => Place::Outside,
             Place::Ramp => Place::Hold,
             p => p,
+        };
+        let room = match zone {
+            Place::Outside => Room::Outside,
+            Place::Upper if from.at.cmpge(self.mess.0).all() && from.at.cmple(self.mess.1).all() => Room::Mess,
+            Place::Upper => Room::Corridor,
+            _ => Room::Hold,
         };
         let through = |open: f32| if open < 0.01 { Barrier::Hull } else { Barrier::Door { open } };
         let barrier = match (self.zone, zone) {
@@ -179,7 +209,7 @@ impl Ears {
         };
         // Direction from the camera that renders, distance from the player's head.
         let dir = self.look.inverse() * (from.at - self.eye);
-        Hear::new(self.body.distance(from.at) as f32, barrier).toward(dir.as_vec3().to_array())
+        Hear::new(self.body.distance(from.at) as f32, barrier).toward(dir.as_vec3().to_array()).in_room(room)
     }
 
     /// "20 deg left, 3.1 m" for the log.
@@ -197,6 +227,9 @@ struct Track {
     ended: Option<u64>,
     since: u64,
     top: f64,
+    put_down: Option<PutDown>,
+    /// The tick it was caught.
+    caught: Option<u64>,
 }
 
 #[derive(Default)]
@@ -211,6 +244,10 @@ struct Memory {
     ramp: Steady,
     door: Steady,
     joined: Option<u64>,
+    /// STOPs seen; a rise is the moment one worked.
+    stops: Option<u32>,
+    /// The terrain table's jammed corner as last seen.
+    table_jam: u8,
     hull: HullLoad,
     /// Since which tick the hull creaks, and its worst stress.
     creaking: Option<(u64, f64)>,
@@ -225,7 +262,9 @@ struct Game<'w, 's> {
     support: Res<'w, ShipSupport>,
     planet: Res<'w, PlanetRes>,
     grab: Res<'w, Grab>,
+    items: Res<'w, Items>,
     net: Option<Res<'w, Net>>,
+    machines: Option<Res<'w, ShipMachines>>,
     cargo_net: Option<Res<'w, CrateNet>>,
     buttons: Query<'w, 's, (), With<coffee::CoffeeButton>>,
 }
@@ -238,6 +277,8 @@ fn watch(
     mut latches: MessageReader<SecureResult>,
     mut impacts: MessageReader<CaseImpact>,
     mut uses: MessageReader<UseRequest>,
+    mut set_downs: MessageReader<CaseSetDown>,
+    mut catches: MessageReader<CaseCaught>,
     mut m: Local<Memory>,
     mut heard: ResMut<Heard>,
 ) {
@@ -275,7 +316,48 @@ fn watch(
     };
     glide(&mut m.effort, effort, 0.1, 0.15);
     glide(&mut m.jets, jets, 0.08, 0.3);
-    heard.engines = Engines { on: m.engines.on, effort: m.effort, jets: m.jets, hear: Hear::HERE };
+    let starve = w.machines.as_deref().map_or(0.0, |s| (1.0 - s.reactor.thrust) as f32);
+    heard.engines = Engines { on: m.engines.on, effort: m.effort, jets: m.jets, starve, hear: Hear::HERE };
+
+    // The reactor. A guest that has only just joined is hearing how it is, not what happens.
+    if guest && w.net.as_deref().is_some_and(Net::connected) {
+        m.joined.get_or_insert(tick);
+    }
+    let joining = |t: u64| tick - t < JOIN_QUIET;
+    if let Some(s) = w.machines.as_deref() {
+        let v = s.reactor;
+        // `glow` is gone at once with STOP and rises as it catches.
+        let running = v.glow > 0.0;
+        heard.reactor = (running, 0.3 + 0.5 * m.effort, !running);
+        if m.stops.is_some_and(|seen| v.stops > seen) && !(guest && m.joined.is_none_or(joining)) {
+            let from = inside(trial.geo.anchor("scram_button").at, true);
+            say(heard, "reactor STOP".into(), Some(from), Some(Noise::Stop));
+        }
+        m.stops = Some(v.stops);
+        // A jam gone is a thump: only the thump frees a corner, and a joiner starts from none.
+        if m.table_jam != 0 && s.table_jam == 0 {
+            let from = inside(trial.geo.anchor("seat").at + TABLE_FRAME, true);
+            say(heard, "table thump".into(), Some(from), Some(Noise::Thump));
+        }
+        m.table_jam = s.table_jam;
+    }
+
+    for told in set_downs.read() {
+        m.cases.entry(told.case).or_default().put_down = Some(PutDown::new(tick));
+    }
+
+    // Before the slides: a caught case is in somebody's hands, whatever the book says yet.
+    for c in catches.read() {
+        let track = m.cases.entry(c.case).or_default();
+        (track.caught, track.put_down) = (Some(tick), None);
+        track.motion.taken();
+        let (p, aboard) = match c.frame {
+            FrameRef::Ship(_) => (c.pos, true),
+            FrameRef::Planet(_) => (frame.to_local(c.pos), false),
+        };
+        let number = c.id.unwrap_or_else(|| c.case.index_u32());
+        say(heard, format!("caught case {number} at {:.2} m/s", c.speed), Some(inside(p, aboard)), Some(Noise::Catch { speed: c.speed as f32, mass: c.mass as f32 }));
+    }
 
     // Cargo sliding in this ship's cabin.
     heard.slides.clear();
@@ -288,6 +370,11 @@ fn watch(
         // The book says who holds it: on the host also the guests, on a guest the host.
         let held = w.grab.held.is_some_and(|h| h.crate_e == e) || id.is_some_and(|i| w.cargo_net.as_deref().is_some_and(|n| n.book.holder(i.0).is_some()));
         let was = track.motion.sliding;
+        // Back in somebody's hands. (A guest's book may still name itself just after its own F.)
+        let other = id.and_then(|i| w.cargo_net.as_deref().and_then(|n| n.book.holder(i.0))).is_some_and(|p| p != w.items.me());
+        if other || w.grab.held.is_some_and(|h| h.crate_e == e) {
+            track.put_down = None;
+        }
         let speed = if c.ship != Some(ship_e) || c.locked || secured || held {
             track.motion.taken();
             None
@@ -329,10 +416,7 @@ fn watch(
     }
 
     // Latches.
-    if guest && w.net.as_deref().is_some_and(Net::connected) {
-        m.joined.get_or_insert(tick);
-    }
-    let quiet = guest && m.joined.is_some_and(|t| tick - t < JOIN_QUIET);
+    let quiet = guest && m.joined.is_some_and(joining);
     for r in latches.read() {
         let (e, latch) = match *r {
             SecureResult::Secured(e) => (e, Latch::Secure),
@@ -361,8 +445,44 @@ fn watch(
             FrameRef::Planet(_) => (frame.to_local(hit.pos), false),
         };
         let number = hit.id.unwrap_or_else(|| hit.case.index_u32());
+        let track = m.cases.get_mut(&hit.case);
+        if let Some(t) = &track
+            && t.caught.is_some_and(|c| tick - c < CATCH_QUIET)
+        {
+            continue;
+        }
+        let contact = track.map_or(Contact::Hit, |t| {
+            let contact = t.put_down.as_mut().map_or(Contact::Hit, |p| p.contact(tick, dt, hit.speed));
+            if contact == Contact::Hit {
+                t.put_down = None;
+            } else {
+                // Put there: what it still moves is no slide, and no case breaking loose.
+                t.motion.taken();
+            }
+            contact
+        });
+        match contact {
+            Contact::SetDown => {
+                let text = format!("set down case {number} at {:.2} m/s {:.0} kg", hit.speed, hit.mass);
+                say(heard, text, Some(inside(p, aboard)), Some(Noise::SetDown { mass: hit.mass as f32 }));
+                continue;
+            }
+            Contact::Settling => continue,
+            Contact::Hit => {}
+        }
         let text = format!("impact case {number} {:.2} m/s {:.0} kg{}", hit.speed, hit.mass, if aboard { "" } else { " outside" });
         say(heard, text, Some(inside(p, aboard)), Some(Noise::Impact { speed: hit.speed as f32, mass: hit.mass as f32 }));
+    }
+
+    // Set down without a touch.
+    for (&e, track) in &mut m.cases {
+        let Ok((_, c, id, ..)) = w.crates.get(e) else { continue };
+        if !track.put_down.as_mut().is_some_and(|p| p.untouched(tick, dt, c.body.pos)) {
+            continue;
+        }
+        let p = if c.ship.is_some() { c.body.pos } else { frame.to_local(c.body.pos) };
+        let number = id.map_or(e.index_u32(), |i| i.0);
+        say(heard, format!("set down case {number} without a touch {:.0} kg", c.body.mass), Some(inside(p, c.ship.is_some())), Some(Noise::SetDown { mass: c.body.mass as f32 }));
     }
 
     // The coffee machine.
@@ -447,7 +567,8 @@ impl Head<'_, '_> {
                 }
             },
         };
-        Some(Ears { body, zone, eye, look, door, ramp })
+        let mess = trial.geo.volumes.iter().find(|v| v.name == "mess").map_or((DVec3::ZERO, DVec3::ZERO), |v| (v.min, v.max));
+        Some(Ears { body, zone, eye, look, door, ramp, mess })
     }
 }
 
@@ -459,6 +580,7 @@ fn speak(
     head: Head,
     trial: Res<StarterShip>,
     settings: Res<Settings>,
+    tuning: Res<Tuning>,
     audio: Res<ShipAudio>,
     mut log: ResMut<CueLog>,
     live: Option<Res<Live>>,
@@ -479,6 +601,12 @@ fn speak(
         hull: Hull { stress: heard.stress, hear: ears.hear(Spot { at: flank, place: ears.zone }) },
         engines: Engines { hear: ears.hear(Spot { at: DRIVE_AT, place: Place::Drive }), ..heard.engines },
         slides: heard.slides.iter().map(|&(case, speed_mps, mass_kg, from)| Slide { case, speed_mps, mass_kg, hear: ears.hear(from) }).collect(),
+        reactor: {
+            let (running, load, dark) = heard.reactor;
+            let at = trial.geo.anchor("reactor").at;
+            let place = if at.y < (trial.geo.lower_deck + trial.geo.main_deck) * 0.5 { Place::Hold } else { Place::Upper };
+            sound_core::Reactor { running, load, dark, hear: ears.hear(Spot { at, place }), hull: ears.hear(Spot { at: flank, place: ears.zone }) }
+        },
         ramp: motor(Which::Ramp, heard.ramp),
         door: motor(Which::Door, heard.door),
         ..Default::default()
@@ -486,6 +614,7 @@ fn speak(
     let who = net.as_deref().map_or("", |n| if n.cfg.host { "[host]" } else { "[guest]" });
     let heard = &mut *heard;
     let mut mixer = audio.mixer.lock().unwrap_or_else(PoisonError::into_inner);
+    mixer.set_mix(tuning.sound);
     mixer.set_state(&state);
     heard.shots.retain(|&(id, from)| mixer.update_shot(id, ears.hear(from)));
     for cue in heard.cues.drain(..) {
@@ -493,8 +622,12 @@ fn speak(
             let hear = ears.hear(from);
             let id = mixer.event(match *noise {
                 Noise::Coffee => Event::Coffee { hear },
+                Noise::Stop => Event::Scram { hear },
+                Noise::Thump => Event::TableThump { hear },
                 Noise::Impact { speed, mass } => Event::Impact { speed_mps: speed, mass_kg: mass, hear },
                 Noise::Latch(latch) => Event::Latch { latch, hear },
+                Noise::SetDown { mass } => Event::SetDown { mass_kg: mass, hear },
+                Noise::Catch { speed, mass } => Event::Catch { speed_mps: speed, mass_kg: mass, hear },
                 Noise::Landing { sink } => Event::Landing { sink_mps: sink, hear },
             });
             // A press during a brew does nothing.

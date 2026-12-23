@@ -126,6 +126,12 @@ pub enum Tap {
     DevBackslash,
     /// The 16th dev command (`'`, #396).
     DevQuote,
+    /// Sound takes A or B (starter-ship trial, dev builds, #396): F4..F7 and `;` (F11 is taken by macOS).
+    TakeSlam,
+    TakeLatch,
+    TakeEngines,
+    TakeCoffee,
+    TakeRamp,
     /// SC model: master mode SCM or NAV. TODO(initiator): the key (B for now).
     MasterMode,
     /// SC model: comstab on or off. TODO(initiator): the key (U for now).
@@ -139,6 +145,8 @@ pub enum Tap {
     LimiterUp,
     LimiterDown,
     CameraFx,
+    /// Starter ship trial (#399): today's seat overlay and landing scope instead of the terrain table.
+    OldLandingLook,
     SkipNotices,
     Decline,
     NextOffer,
@@ -195,7 +203,7 @@ impl Button {
 }
 
 impl Tap {
-    pub const ALL: [Tap; 61] = [
+    pub const ALL: [Tap; 67] = [
         Tap::Help,
         Tap::DevMenu,
         Tap::Dev1,
@@ -214,6 +222,11 @@ impl Tap {
         Tap::DevBracketRight,
         Tap::DevBackslash,
         Tap::DevQuote,
+        Tap::TakeSlam,
+        Tap::TakeLatch,
+        Tap::TakeEngines,
+        Tap::TakeCoffee,
+        Tap::TakeRamp,
         Tap::Interact,
         Tap::Throw,
         Tap::HoverAssist,
@@ -230,6 +243,7 @@ impl Tap {
         Tap::TurnCap,
         Tap::TrialRetry,
         Tap::CameraFx,
+        Tap::OldLandingLook,
         Tap::MasterMode,
         Tap::Comstab,
         Tap::ProximityAssist,
@@ -296,7 +310,13 @@ impl Tap {
             Tap::DevBracketRight => "dev_bracket_right",
             Tap::DevBackslash => "dev_backslash",
             Tap::DevQuote => "dev_quote",
+            Tap::TakeSlam => "take_slam",
+            Tap::TakeLatch => "take_latch",
+            Tap::TakeEngines => "take_engines",
+            Tap::TakeCoffee => "take_coffee",
+            Tap::TakeRamp => "take_ramp",
             Tap::CameraFx => "camera_fx",
+            Tap::OldLandingLook => "old_landing_look",
             Tap::MasterMode => "master_mode",
             Tap::Comstab => "comstab",
             Tap::ProximityAssist => "proximity_assist",
@@ -535,7 +555,13 @@ impl Bindings {
                 (Tap::DevBracketRight, None) => Ok(vec![Input::Key(KeyCode::BracketRight)]),
                 (Tap::DevBackslash, None) => Ok(vec![Input::Key(KeyCode::Backslash)]),
                 (Tap::DevQuote, None) => Ok(vec![Input::Key(KeyCode::Quote)]),
+                (Tap::TakeSlam, None) => Ok(vec![Input::Key(KeyCode::F4)]),
+                (Tap::TakeLatch, None) => Ok(vec![Input::Key(KeyCode::F5)]),
+                (Tap::TakeEngines, None) => Ok(vec![Input::Key(KeyCode::F6)]),
+                (Tap::TakeCoffee, None) => Ok(vec![Input::Key(KeyCode::F7)]),
+                (Tap::TakeRamp, None) => Ok(vec![Input::Key(KeyCode::Semicolon)]),
                 (Tap::CameraFx, None) => Ok(vec![Input::Key(KeyCode::F9)]),
+                (Tap::OldLandingLook, None) => Ok(vec![Input::Key(KeyCode::F12)]),
                 (Tap::MasterMode, None) => Ok(vec![Input::Key(KeyCode::KeyB)]),
                 (Tap::Comstab, None) => Ok(vec![Input::Key(KeyCode::KeyU)]),
                 (Tap::ProximityAssist, None) => Ok(vec![Input::Key(KeyCode::KeyP)]),

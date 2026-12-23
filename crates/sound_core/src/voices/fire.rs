@@ -34,7 +34,7 @@ impl Fire {
         Fire {
             seed,
             rng: Rng::new(seed),
-            path: Path::new(Default::default(), Carry::Air),
+            path: Path::new(Default::default(), Carry::Air).with_wet(0.5),
             intensity: Smooth::new(0.0, 0.3, 0.6),
             n: 0,
             roar: Default::default(),
@@ -55,7 +55,7 @@ impl Fire {
         if self.active() {
             self.path.set(s.hear);
         } else {
-            self.path = Path::new(s.hear, Carry::Air);
+            self.path = Path::new(s.hear, Carry::Air).with_wet(0.5);
         }
         self.intensity.target = sane(s.intensity, 0.0, 1.0);
         if !edges {

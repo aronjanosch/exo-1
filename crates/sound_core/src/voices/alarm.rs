@@ -41,7 +41,7 @@ impl Alarm {
         Alarm {
             seed,
             rng: Rng::new(seed),
-            path: Path::new(Default::default(), Carry::Conduit),
+            path: Path::new(Default::default(), Carry::Conduit).with_wet(0.4),
             level: AlarmLevel::Off,
             sounding: AlarmLevel::Off,
             n: 0,
@@ -62,7 +62,7 @@ impl Alarm {
         if self.active() {
             self.path.set(s.hear);
         } else {
-            self.path = Path::new(s.hear, Carry::Conduit);
+            self.path = Path::new(s.hear, Carry::Conduit).with_wet(0.4);
         }
         if s.level != self.level && s.level != AlarmLevel::Off {
             // A new level speaks at once.

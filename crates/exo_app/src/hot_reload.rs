@@ -15,7 +15,7 @@ pub fn plugin(dir: PathBuf) -> impl Plugin {
     }
 }
 
-const FILES: [&str; 19] = [
+const FILES: [&str; 22] = [
     "tuning/ground.json",
     "tuning/walker.json",
     "tuning/suit.json",
@@ -31,7 +31,10 @@ const FILES: [&str; 19] = [
     "ship/kackfass_1/sc_air.json",
     "ship/kackfass_1/type.json",
     "tuning/cabin_field.json",
+    "tuning/cabin_light.json",
+    "tuning/terrain_table.json",
     "tuning/ship_machines.json",
+    "tuning/sound.json",
     "tuning/junction_box.json",
     "tuning/junction_box_repair.json",
     "tuning/hold_fire.json",
@@ -54,7 +57,10 @@ impl HotReload {
         loaded.extend(crate::tuning::SC.map(String::from));
         loaded.push(crate::tuning::SHIP_MODEL.to_string());
         loaded.push(crate::tuning::CABIN_FIELD.to_string());
+        loaded.push(crate::tuning::CABIN_LIGHT.to_string());
+        loaded.push(crate::tuning::TERRAIN_TABLE.to_string());
         loaded.push(crate::tuning::SHIP_MACHINES.to_string());
+        loaded.push(crate::tuning::SOUND.to_string());
         loaded.push(crate::tuning::JUNCTION_BOX.to_string());
         loaded.push(crate::tuning::JUNCTION_BOX_REPAIR.to_string());
         loaded.push(crate::tuning::HOLD_FIRE.to_string());
@@ -75,11 +81,14 @@ fn parse(texts: &[String]) -> Result<(Tuning, Bindings), String> {
             camera: flight_core::camera::CameraTuning::from_json(&texts[3])?,
             grab: grab_core::GrabConfig::from_json(&texts[5])?,
             cabin_field: grab_core::cabin_field::CabinField::from_json(&texts[14])?,
-            ship_machines: reactor_core::aboard::AboardTuning::from_json(&texts[15])?,
-            junction_box: reactor_core::box_damage::BoxTuning::from_json(&texts[16])?,
-            junction_box_repair: crate::starter_ship::junction_box::RepairTuning::from_json(&texts[17])?,
-            hold_fire: fire_core::hold::HoldTuning::from_json(&texts[18])?,
+            ship_machines: reactor_core::aboard::AboardTuning::from_json(&texts[17])?,
+            sound: crate::starter_ship::sound::mix_from_json(&texts[18])?,
+            junction_box: reactor_core::box_damage::BoxTuning::from_json(&texts[19])?,
+            junction_box_repair: crate::starter_ship::junction_box::RepairTuning::from_json(&texts[20])?,
+            hold_fire: fire_core::hold::HoldTuning::from_json(&texts[21])?,
             hud: crate::hud::HudTuning::from_json(&texts[6])?,
+            cabin_light: flight_core::cabin_light::CabinLight::from_json(&texts[15])?,
+            terrain_table: flight_core::terrain_table::TableTuning::from_json(&texts[16])?,
             ship_type: flight_core::ship_type::ShipType::from_json(&texts[13], [&texts[7], &texts[8], &texts[9], &texts[10], &texts[11], &texts[12]])?,
         },
         Bindings::from_json(&texts[4])?,

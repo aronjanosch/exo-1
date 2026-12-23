@@ -8,6 +8,8 @@ its mesh origin is the pivot the game drives it by:
   ship_model_arm: the model end of the rod (the game puts it in the nose, 0.045 above the soles)
   table_frame, table_brackets: centre of the pin field, on the plane the pins stand on
   speed_body, speed_lamps, hand_speed, hand_cap: the same for the speed dial
+  ship_model_dent_1..4: centre of the dent on the ship model (bow port, bow starboard, stern port, stern
+    starboard, as `hit_corner`)
   speed_foot: seat space, standing on the port console
   dial_body, hand_height, hand_sink: centre of the dial face (face +Z, 12 o'clock +Y, viewer's right +X)
   dial_clamp: centre of the rail (rail along Y)
@@ -26,7 +28,8 @@ from mathutils.bvhtree import BVHTree
 PROBLEMS = []
 NODES = ('ship_model_body', 'ship_model_legs', 'ship_model_engine_p', 'ship_model_engine_s', 'ship_model_windows', 'ship_model_alarm', 'ship_model_arm', 'ship_model_flame_p', 'ship_model_flame_s',
          'table_frame', 'table_brackets', 'dial_body', 'dial_clamp', 'hand_height', 'hand_sink',
-         'speed_body', 'speed_lamps', 'speed_foot', 'hand_speed', 'hand_cap')
+         'speed_body', 'speed_lamps', 'speed_foot', 'hand_speed', 'hand_cap',
+         'ship_model_dent_1', 'ship_model_dent_2', 'ship_model_dent_3', 'ship_model_dent_4')
 SHIP_MODEL = NODES[:6]
 
 
@@ -328,6 +331,28 @@ def ship_model_engine(s):
         for x in (-86, -70):
             n.box('dark', mm(x, y - 15, z - 17), mm(3.5, 12, 11), 0.0006)
     return n.finish()
+
+
+# Where hard landings leave their dents (mm): on the wing roofs in front, on the nacelles' outer shoulders aft.
+DENTS = {1: (36, 50, 74.6), 2: (36, -50, 74.6), 3: (-80, 93 + 14.6, 63 + 14.6), 4: (-80, -93 - 14.6, 63 + 14.6)}
+
+
+def ship_model_dent(k):
+    """A crushed panel: dark hollow, bare metal where the paint tore, one corner curled up."""
+    n = Node(f'ship_model_dent_{k}')
+    s = 1 if k in (1, 3) else -1
+    wide = 1.0 if k <= 2 else 0.72
+    ring = [(-14, -6), (-9, -11), (2, -9), (12, -11), (15, -2), (10, 9), (1, 7), (-7, 11), (-13, 5)]
+    torn = [(x * 1.16, y * 1.18) for x, y in ring]
+    n.prism('metal', [mm(x, s * y * wide) for x, y in torn], 'z', -0.0012, 0.0007)
+    n.prism('dark', [mm(x, s * y * wide) for x, y in ring], 'z', -0.0012, 0.0013)
+    for x, y, l, a in ((-4, -3, 15, 0.5), (4, 3, 12, 0.25), (-6, 5, 8, 0.9)):
+        n.box('metal', mm(x, s * y * wide, 1.4), mm(l, 1.5, 0.8), 0.0, Matrix.Rotation(s * a, 4, 'Z'))
+    n.box('metal', mm(12, s * 7 * wide, 4.2), mm(10, 8 * wide, 1.0), 0.0, Matrix.Rotation(-0.75, 4, 'Y') @ Matrix.Rotation(s * 0.3, 4, 'Z'))
+    o = n.finish()
+    if k > 2:
+        o.data.transform(Matrix.Rotation(-s * math.radians(45), 4, 'X'))
+    return o
 
 
 def ship_model_alarm():
@@ -722,6 +747,7 @@ def build(repo):
     check_print()
     PRINTS.clear()
     # The orange hand rests on 150 most of the time: short enough to leave the number readable.
+    objs += [ship_model_dent(k) for k in DENTS]
     objs += [speed_body(font), speed_lamps(), speed_foot(),
              shrink(hand('hand_speed', 'ink', 0.160, 0.024, 0.034, 1.0, 0.019, 0.016, 0.024, 'ink')),
              shrink(hand('hand_cap', 'glow', 0.080, 0.042, 0.028, 0.8, 0.028, 0.006, 0.013, 'glow'))]
@@ -969,6 +995,13 @@ def renders(objs, rdir, repo, only):
         s.sun(3.0, (38, -22, -30))
         s.point(2.0, (0.25, 0.4, 0.25), size=0.15)
 
+    if want('ship_model_dents'):
+        s.sun(3.2, (14, 10, 0), 3)
+        s.ship_model((0, 0, 0))
+        for k, at in DENTS.items():
+            s.put(f'ship_model_dent_{k}', at=mm(*at))
+        s.plane(0.0)
+        s.shoot(rdir / 'ship_model_dents.png', orbit((0.008, 0, 0.05), 180, 40, 0.86), (0.008, 0, 0.05), lens=62)
     if want('ship_model_three_quarter'):
         studio()
         s.ship_model((0, 0, 0))

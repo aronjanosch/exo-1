@@ -594,6 +594,15 @@ pub(super) fn model_smoke_steps(s: &mut Vec<Step>, out_dir: &std::path::Path, wi
         s.push(shot_step(dir.clone(), windowed, tag));
         s.push(wait(0.8));
     }
+    // One dent per corner, two hits at the bow's port side.
+    s.push(Box::new(|w, _| {
+        w.insert_resource(BoxSeen::default());
+        w.resource_mut::<crate::starter_ship::helm_power::HelmPower>().dents = [2, 1, 1, 1];
+        true
+    }));
+    s.push(wait(2.5));
+    s.push(shot_step(dir.clone(), windowed, "dents"));
+    s.push(wait(1.0));
 }
 
 /// #399: a gentle landing leaves the terrain table alone, a hard one jams a corner, and F at the frame frees

@@ -32,6 +32,8 @@ pub struct HelmPower {
     pub jam: u8,
     /// The hop of all pins under a thump, 1 at the blow and gone soon after.
     pub hop: f32,
+    /// Hard landings per corner since the game started; both players count the same jams.
+    pub dents: [u8; 4],
     /// STOPs seen so far; None before the first look, so a cold start is not taken for one.
     stops: Option<u32>,
     since_stop: f32,
@@ -39,7 +41,7 @@ pub struct HelmPower {
 
 impl Default for HelmPower {
     fn default() -> Self {
-        HelmPower { mains: 1.0, engines: 1.0, drop: 0.0, jam: 0, hop: 0.0, stops: None, since_stop: f32::INFINITY }
+        HelmPower { mains: 1.0, engines: 1.0, drop: 0.0, jam: 0, hop: 0.0, dents: [0; 4], stops: None, since_stop: f32::INFINITY }
     }
 }
 
@@ -48,6 +50,8 @@ enum Lit {
     Engine,
     Window,
     Face,
+    /// The speed dial's: it stands in the shade, so it must not go as dark.
+    ShadedFace,
     Pins,
     Lamp,
 }
@@ -82,6 +86,9 @@ pub(super) fn follow(time: Res<Time>, machines: Option<Res<ShipMachines>>, seen:
         power.since_stop += dt;
     }
     power.hop = if power.jam != 0 && machines.table_jam == 0 { 1.0 } else { (power.hop - dt / HOP_S).max(0.0) };
+    if machines.table_jam != power.jam && let Some(n) = (machines.table_jam as usize).checked_sub(1).and_then(|i| power.dents.get_mut(i)) {
+        *n = n.saturating_add(1);
+    }
     power.jam = machines.table_jam;
     let mains = match machines.mains {
         Mains::On => 1.0,
@@ -128,19 +135,20 @@ fn bind(
         let lit = match names.get(node).map(|n| n.as_str()) {
             Ok("ship_model_engine_p" | "ship_model_engine_s") => Lit::Engine,
             Ok("ship_model_windows") => Lit::Window,
-            Ok("dial_body" | "speed_body") => Lit::Face,
+            Ok("dial_body") => Lit::Face,
+            Ok("speed_body") => Lit::ShadedFace,
             Ok("speed_lamps") => Lit::Lamp,
             _ => continue,
         };
         for e in std::iter::once(node).chain(children.iter_descendants(node)) {
             let Ok((m, name)) = meshes.get(e) else { continue };
-            if lit == Lit::Face && name.is_none_or(|n| n.0 != "cui_cream") {
+            if matches!(lit, Lit::Face | Lit::ShadedFace) && name.is_none_or(|n| n.0 != "cui_cream") {
                 continue;
             }
             let Some(own) = mats.get(&m.0).cloned() else { continue };
             let own_base = LinearRgba::from(own.base_color);
             let (base, glow) = match lit {
-                Lit::Face => (own_base, own_base * 0.10),
+                Lit::Face | Lit::ShadedFace => (own_base, own_base * 0.10),
                 Lit::Lamp => (LAMP_BASE, LAMP_GLOW),
                 _ => (own_base, own.emissive),
             };
@@ -165,6 +173,7 @@ fn paint(power: Res<HelmPower>, mut paints: ResMut<Paints>, mut mats: ResMut<Ass
             Lit::Engine => (power.engines, 0.03, 0.0),
             Lit::Window => (power.mains, 0.10, 0.0),
             Lit::Face => (power.mains, 0.32, 0.0),
+            Lit::ShadedFace => (power.mains, 0.6, 0.0),
             // The marks must stay readable: the landing goes on.
             Lit::Pins => (power.mains, 1.0, 0.4),
             Lit::Lamp => (power.mains, 1.0, 0.0),

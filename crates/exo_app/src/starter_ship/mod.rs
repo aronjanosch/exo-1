@@ -22,7 +22,7 @@ mod junction_box_view;
 pub mod landing_aid;
 pub mod machines;
 mod machines_view;
-mod helm_power;
+pub mod helm_power;
 pub mod mechanisms;
 pub mod model_smoke;
 pub mod shared;

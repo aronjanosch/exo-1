@@ -13,6 +13,7 @@ pub mod home_run;
 pub mod hud;
 pub mod map;
 pub mod monitor;
+pub mod mx03;
 pub mod reactor_main;
 pub mod reactor_supply;
 pub mod raster;

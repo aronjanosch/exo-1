@@ -11,19 +11,27 @@ use reactor_core::StartStage;
 use std::collections::HashMap;
 
 /// (model file, anchor, its lamps and glows).
-const MODELS: [(&str, &str, &[&str]); 3] = [
-    ("reactor.glb", "reactor", &["starter_reactor_core", "starter_reactor_ring_glow", "starter_reactor_vent", "starter_reactor_beacon"]),
-    ("start_stand.glb", "start_stand", &["lamp_prime_1", "lamp_prime_2", "lamp_prime_3", "lamp_prime_4", "lamp_prime_5"]),
-    ("scram.glb", "scram", &[]),
-];
+const MODELS: [(&str, &str, &[&str]); 1] = [(
+    "reactor.glb",
+    "reactor",
+    &["core_glow", "ring_glow", "trim_glow", "mx03_ink", "mx03_amber", "canister_glow", "lamp_slot_1", "lamp_slot_2", "lamp_prime_1", "lamp_prime_2", "lamp_prime_3", "lamp_prime_4", "lamp_prime_5"],
+)];
 /// The cabin's lamps and the power bands of `interior.glb`.
 const CABIN: &[&str] = &["starter_int_power", "starter_int_lamp_cool", "starter_int_lamp_warm"];
 
 const BLUE: Vec3 = Vec3::new(0.11, 0.58, 1.0);
 const DEEP_BLUE: Vec3 = Vec3::new(0.03, 0.10, 0.75);
-const GREEN: Vec3 = Vec3::new(0.15, 1.0, 0.35);
-const RED: Vec3 = Vec3::new(1.0, 0.08, 0.04);
-const AMBER: Vec3 = Vec3::new(1.0, 0.45, 0.08);
+const CYAN: Vec3 = Vec3::new(0.10, 0.90, 1.0);
+const GREEN: Vec3 = Vec3::new(0.10, 0.92, 0.40);
+const AMBER: Vec3 = Vec3::new(1.0, 0.42, 0.04);
+const INK: Vec3 = Vec3::new(0.47, 0.94, 1.0);
+/// The shells round the core: per half this many slide, each this much farther than the one outside
+/// it (`mx03.py`, `shield_travel`). The rings come in from their park by RING_TRAVEL.
+const SHELLS: usize = 5;
+const SHELL_TRAVEL: f32 = 0.204;
+const RING_TRAVEL: f32 = 0.38;
+/// How far the shells open while the trap charges.
+const PRIME_GAP: f32 = 0.35;
 /// What the batteries leave of the cabin's light: enough to run by.
 const BATTERY_LIGHT: f32 = 0.10;
 /// The red pulse after a STOP (s).
@@ -47,6 +55,7 @@ struct Shown {
     trap: f32,
     cabin: f32,
     spin: f32,
+    open: f32,
     stops: Option<u32>,
     alarm: f32,
 }
@@ -126,6 +135,10 @@ fn animate(
     ease(&mut shown.cabin, cabin, dt, if first { 1e-6 } else { 0.04 });
     let power = shown.glow.max(0.45 * shown.trap);
     shown.spin += dt * 1.6 * power;
+    // Slow to open, quick to shut: a STOP is seen from the corridor above.
+    let open = shown.glow.max(PRIME_GAP * shown.trap);
+    let pace = if first { 1e-6 } else if open < shown.open { 0.18 } else { 0.5 };
+    ease(&mut shown.open, open, dt, pace);
     let alarm = if shown.alarm > 0.0 { 0.5 + 0.5 * (now * 9.0).cos() } else { 0.0 };
 
     let mut pose = |name: &str, f: &dyn Fn(Transform) -> Transform| {
@@ -137,23 +150,23 @@ fn animate(
     };
     let turn_x = |deg: f32| move |t: Transform| t.with_rotation(t.rotation * Quat::from_rotation_x(deg.to_radians()));
     for (i, name) in ["toggle_boot_1", "toggle_boot_2", "toggle_boot_3"].into_iter().enumerate() {
-        pose(name, &turn_x(-50.0 * shown.switches[i]));
+        pose(name, &turn_x(-40.0 * shown.switches[i]));
     }
     pose("lever_start", &turn_x(35.0 * shown.lever));
     pose("cover_scram", &turn_x(-110.0 * shown.cover));
-    let press = 0.045 * shown.pressed;
-    pose("button_scram", &|t| Transform { translation: t.translation - Vec3::Y * press, ..t });
-    let beat = 1.0 + 0.04 * (now * 5.0).sin() * shown.glow;
-    pose("core_glow", &|t| Transform { scale: t.scale * (0.4 + 0.6 * power) * beat, ..t });
-    let drop = 0.95 * (1.0 - power);
-    pose("damper", &|t| Transform { translation: t.translation - Vec3::Y * drop, ..t });
-    let spin = shown.spin;
-    pose("ring_1", &|t| t.with_rotation(t.rotation * Quat::from_rotation_y(spin)));
-    pose("ring_2", &|t| t.with_rotation(t.rotation * Quat::from_rotation_y(-spin * 0.8)));
-    // The flaps let the heat out while the reactor stands.
-    let vent = if machines.mains == Mains::Off && r.stops > 0 { -70.0 } else { -28.0 * shown.trap };
-    for name in ["vent_flap_1", "vent_flap_2", "vent_flap_3"] {
-        pose(name, &turn_x(vent));
+    // Into the desk, along the button's own axis.
+    let press = 0.015 * shown.pressed;
+    pose("button_scram", &|t| Transform { translation: t.translation - t.rotation * Vec3::Z * press, ..t });
+    let girth = (0.35 + 0.65 * power) * (1.0 + 0.03 * (now * 5.0).sin() * shown.glow);
+    pose("core_glow", &|t| Transform { scale: t.scale * Vec3::new(girth, 1.0, girth), ..t });
+    let (spin, gap) = (shown.spin, shown.open);
+    for j in 1..=SHELLS {
+        let slide = SHELL_TRAVEL * j as f32 * gap;
+        pose(&format!("shield_low_{j}"), &|t| Transform { translation: t.translation - Vec3::Y * slide, ..t });
+        pose(&format!("shield_high_{j}"), &|t| Transform { translation: t.translation + Vec3::Y * slide, ..t });
+    }
+    for (name, way, turn) in [("ring_1", 1.0, -1.0), ("ring_2", -1.0, 0.8)] {
+        pose(name, &|t| Transform { translation: t.translation + Vec3::Y * RING_TRAVEL * gap * way, rotation: t.rotation * Quat::from_rotation_y(spin * turn), ..t });
     }
 
     let mut lamp = |name: &str, colour: Vec3, strength: f32| {
@@ -167,13 +180,20 @@ fn animate(
         }
     };
     let blue = DEEP_BLUE.lerp(BLUE, power);
-    lamp("starter_reactor_core", blue, 6.0 * power);
-    lamp("starter_reactor_ring_glow", blue, 5.0 * power);
-    lamp("starter_reactor_vent", AMBER, if vent < -30.0 { 1.5 } else { 0.0 });
-    lamp("starter_reactor_beacon", RED, 8.0 * alarm);
+    lamp("core_glow", blue, 1.7 * power);
+    lamp("ring_glow", blue, 2.6 * power);
+    lamp("trim_glow", BLUE, 1.6 * shown.cabin.max(power));
+    // The lettering hangs on the batteries: the stand is found in the dark.
+    let ink = shown.cabin.max(0.3);
+    lamp("mx03_ink", INK, 1.9 * ink);
+    lamp("mx03_amber", AMBER, 2.0 * ink);
+    lamp("canister_glow", BLUE, 3.0 * shown.cabin);
+    for (name, cell) in ["lamp_slot_1", "lamp_slot_2"].into_iter().zip(machines.readings.cells) {
+        lamp(name, GREEN, if cell.is_some() { 2.2 * ink } else { 0.0 });
+    }
     let level = if machines.mains == Mains::On || r.glow > 0.0 { 5.0 } else { shown.trap * 5.0 };
     for (i, name) in ["lamp_prime_1", "lamp_prime_2", "lamp_prime_3", "lamp_prime_4", "lamp_prime_5"].into_iter().enumerate() {
-        lamp(name, GREEN, if level >= i as f32 + 0.98 { 4.0 } else { 0.0 });
+        lamp(name, CYAN, if level >= i as f32 + 0.98 { 4.0 } else { 0.0 });
     }
     lamp("starter_int_power", Vec3::new(0.50, 0.09, 1.0), shown.glow);
     lamp("starter_int_lamp_cool", Vec3::new(0.69, 0.83, 1.0), shown.cabin);

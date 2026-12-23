@@ -359,8 +359,8 @@ def power():
     W = HW
     up = LC - 0.16              # under the lower ceiling and its ribs
     bulk = H.BULK
-    x_gland = H.REACTOR_AT[0] - H.REACTOR_R - 0.16
-    gland = H.polar(H.GLAND_R, H.GLAND_DEG, H.GLAND_Y)
+    x_gland = -1.58
+    gland = (H.GLAND[0], LOWER + H.GLAND[1], H.GLAND[2])
     y0, z0 = gland[1], gland[2]
     jx = H.JB_AT[0]
     top = LOWER + 1.35          # JB-1's top
@@ -578,10 +578,12 @@ def walkways():
         ('port_of_shaft', MAIN, (-2.4, 3.6), (-2.4, H.OPEN_Z[0] - 1.2)),
     ]
     lanes = [(*lane, 0.6) for lane in lanes]
-    lanes += [(n, LOWER, door, P(f'{n}_use'), 0.4) for n in ('start_stand', 'scram')]
-    # Starboard of the reactor, between it and the SCRAM pedestal: to the canisters and the pump.
-    lanes += [('to_canister', LOWER, P('reactor_service'), (1.05, 1.55), 0.4), ('canister', LOWER, (1.05, 1.55), P('canister_use'), 0.4),
-              ('to_pump', LOWER, P('reactor_service'), (1.3, 1.3), 0.4), ('coolant_pump', LOWER, (1.3, 1.3), P('coolant_pump_use'), 0.4),
+    # Port past the console to the start stand; starboard past the workbench to the cartridges and the pump.
+    corner = (-2.37, 2.62)
+    lanes += [('scram', LOWER, door, P('scram_use'), 0.4),
+              ('to_start_stand', LOWER, (0.0, 3.38), corner, 0.35), ('start_stand', LOWER, corner, P('start_stand_use'), 0.35)]
+    lanes += [('to_canister', LOWER, (0.0, 3.38), (2.04, 2.53), 0.35), ('canister', LOWER, (2.24, 1.05), P('canister_use'), 0.35),
+              ('to_pump', LOWER, (2.04, 2.53), (2.24, 1.05), 0.35), ('coolant_pump', LOWER, (2.24, 1.05), P('coolant_pump_use'), 0.35),
               ('junction_box', LOWER, bay_in, P('junction_box_1_use'), 0.4),
               ('extinguisher', LOWER, bay_in, (0.35, 4.9), 0.35)]
     return lanes

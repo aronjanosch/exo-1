@@ -430,6 +430,12 @@ pub fn build_app(o: &Options) -> App {
             }),
             ..default()
         }));
+        if o.hidden {
+            // Nothing is presented, so no vsync paces it: unpaced frames have wedged the macOS
+            // graphics driver (every command buffer in flight, the submit never returned).
+            let paced = bevy::winit::UpdateMode::reactive(TICK);
+            app.insert_resource(bevy::winit::WinitSettings { focused_mode: paced, unfocused_mode: paced });
+        }
     }
     app.insert_resource(Time::<Fixed>::from_duration(TICK));
     app.add_plugins(PhysicsPlugins::default())

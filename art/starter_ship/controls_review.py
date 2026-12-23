@@ -2,7 +2,6 @@
 night views of the model alone, and the view from its standing spot in the ship.
 """
 import json
-import math
 
 import bpy
 import numpy as np
@@ -10,31 +9,14 @@ from mathutils import Vector
 
 import controls
 import hull_layout as H
-import reactor
 import service_review as S
 
-LIT = controls.LIT_GLOW
-SLOT_POSES = {'empty': {'pose': {}, 'glow': {}}, 'seated': {'pose': {}, 'glow': {'lamp_slot_1': LIT}}}   # slot 1 takes the canister
 # Lens from the standing spot and of the three-quarter view.
-LENS = {'start_stand': (12.5, 30), 'scram': (27, 45), 'coolant_pump': (22, 38), 'slots': (28, 45)}
+LENS = {'coolant_pump': (22, 38)}
 # model: (stand-off anchor, centre of interest in the model's frame (game axes), radius to frame, poses)
 SETS = {
-    'start_stand': ('start_stand_use', (0.0, 1.2, 0.0), 1.05, controls.POSES['start_stand']),
-    'scram': ('scram_use', (0.0, 1.05, -0.05), 0.55, controls.POSES['scram']),
     'coolant_pump': ('coolant_pump_use', (0.05, 0.85, 0.1), 0.6, controls.POSES['coolant_pump']),
-    'slots': ('canister_use', None, 0.55, SLOT_POSES),
 }
-
-
-def slot_centre(geo):
-    a, b = geo['anchors']['canister_1']['at'], geo['anchors']['canister_2']['at']
-    return [(p + q) / 2 for p, q in zip(a, b)]
-
-
-def canisters(parts, on):
-    objs = [o for o in bpy.data.objects if o.name.startswith('canister_antimatter')]
-    for o in objs:
-        o.hide_render = not on
 
 
 def view(name, eye, tgt, **kw):
@@ -53,22 +35,15 @@ def run(content, rdir):
     geo, parts = S.load_scene(content)
     S.setup(content)
     for name, (use, centre, radius, poses) in SETS.items():
-        model = 'reactor' if name == 'slots' else name
-        objs = parts[model]
-        if name == 'slots':
-            tgt = slot_centre(geo)
-            front = Vector((math.sin(math.radians(60)), 0.0, math.cos(math.radians(60))))
-        else:
-            at = geo['anchors'][model]['at']
-            tgt = [at[i] + centre[i] for i in range(3)]
-            front = Vector((0.0, 0.0, 1.0))
+        objs = parts[name]
+        at = geo['anchors'][name]['at']
+        tgt = [at[i] + centre[i] for i in range(3)]
+        front = Vector((0.0, 0.0, 1.0))
         spot = geo['anchors'][use]['at']
         eye = (spot[0], spot[1] + S.EYE, spot[2])
-        # The prime column stands tall behind the desk: look a little higher there.
-        eye_cam = view(f'{name}_eye', eye, (tgt[0], tgt[1] + (0.2 if name == 'start_stand' else 0.0), tgt[2]), lens=LENS[name][0])
+        eye_cam = view(f'{name}_eye', eye, tgt, lens=LENS[name][0])
         # The model alone for the other views.
-        others = [o for o in bpy.context.scene.objects if o.type == 'MESH' and not o.hide_render
-                  and o not in objs and not o.name.startswith('canister_antimatter')]
+        others = [o for o in bpy.context.scene.objects if o.type == 'MESH' and not o.hide_render and o not in objs]
         side = Vector((front.z, 0.0, -front.x))
         d = radius * 3.0
         three = view(f'{name}_34', Vector(tgt) + front * d * 0.75 + side * d * 0.6 + Vector((0, d * 0.45, 0)), tgt, lens=LENS[name][1])
@@ -77,7 +52,6 @@ def run(content, rdir):
 
         def shot(tag, cam, pose=None, alone=False):
             rest = S.pose(objs, pose) if pose else None
-            canisters(parts, name == 'slots' and tag in ('seated', 'three_quarter', 'top', 'night'))
             for o in others:
                 o.hide_render = alone
             path = rdir / f'{name}_{tag}.png'

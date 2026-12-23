@@ -14,8 +14,8 @@ use crate::walker::{cabin_frame, CabinFloor, EYE_HEIGHT};
 use avian3d::prelude::*;
 use bevy::prelude::*;
 use device_core::operate::{reach_margin, reaches};
-use item_core::machine_wire::{MachineAsk, MachineNews, ReactorState};
-use item_core::wire::{self, ToClient, ToHost};
+use item_core::machine_wire::{MachineAsk, MachineNews, ReactorReadings, ReactorState};
+use item_core::wire::{self, ControlGauge, ToClient, ToHost, GRAPH_POINTS};
 pub use reactor_core::aboard::{Control, Mains, View, Want};
 use reactor_core::aboard::{AboardTuning, ShipReactor};
 use reactor_core::StartStage;
@@ -26,6 +26,8 @@ const REACH: f64 = 2.2;
 const SEED: u64 = 0x394;
 /// While something moves the guests hear of it this often (s).
 const NEWS_EVERY_S: f64 = 0.1;
+/// And of the screens' numbers this often (s).
+const READINGS_EVERY_S: f64 = 0.5;
 
 /// The ship's machines as this process knows them, the same on host and guest.
 #[derive(Resource, Debug)]
@@ -33,6 +35,8 @@ pub struct ShipMachines {
     /// Main power: lights, screens and sound follow this.
     pub mains: Mains,
     pub reactor: View,
+    /// What the reactor's screens show.
+    pub readings: ReactorReadings,
     /// The terrain table's jammed corner (#399): 0 free, 1 bow port, 2 bow starboard, 3 stern port,
     /// 4 stern starboard. Not saved.
     pub table_jam: u8,
@@ -40,6 +44,7 @@ pub struct ShipMachines {
     sim: ShipReactor,
     /// Host: what the guests heard last, and when.
     told: Option<(View, f64)>,
+    readings_told: Option<(ReactorReadings, f64)>,
     jam_told: u8,
     /// Another host's ship: its state is only shown here.
     guest: bool,
@@ -63,8 +68,8 @@ pub fn plugin(app: &mut App, cold: bool) {
     // The loaded tuning follows with the first tick (`step`).
     let tuning = AboardTuning::from_json(crate::tuning::SHIP_MACHINES).unwrap_or_else(|e| panic!("{e}"));
     let sim = new_sim(tuning, cold);
-    let reactor = sim.view();
-    app.insert_resource(ShipMachines { mains: reactor.mains(), reactor, table_jam: 0, sim, told: None, jam_told: 0, guest: false }).init_resource::<TrialPower>();
+    let (reactor, readings) = (sim.view(), read(&sim));
+    app.insert_resource(ShipMachines { mains: reactor.mains(), reactor, readings, table_jam: 0, sim, told: None, readings_told: None, jam_told: 0, guest: false }).init_resource::<TrialPower>();
     app.add_systems(PostStartup, spawn);
     app.add_systems(FixedUpdate, step.after(crate::items_net::items_net_in).in_set(Fx::Input));
     app.add_systems(
@@ -131,6 +136,10 @@ fn step(time: Res<Time>, tuning: Res<crate::tuning::Tuning>, net: Option<Res<Net
 }
 
 impl ShipMachines {
+    pub fn state(&self) -> ReactorState {
+        state_of(&self.reactor)
+    }
+
     /// Scenarios and tests: the control itself, without a player at it.
     pub fn direct(&mut self, want: Want) -> Result<(), &'static str> {
         let done = self.sim.ask(want);
@@ -155,6 +164,7 @@ impl ShipMachines {
 
     fn refresh(&mut self) {
         self.reactor = self.sim.view();
+        self.readings = read(&self.sim);
         self.note_mains();
     }
 
@@ -241,6 +251,7 @@ fn guest_news(net: Option<Res<Net>>, link: Option<ResMut<ShipLink>>, mut machine
                 machines.reactor = view_of(&s);
                 machines.note_mains();
             }
+            MachineNews::Readings(r) => machines.readings = r,
             MachineNews::TableJam(corner) => machines.table_jam = corner,
             MachineNews::OutOfReach => super::mechanisms::toast(&mut gp, "starter_ship.machine", "Out of reach".into()),
             // Somebody else was faster; the state says so by itself.
@@ -270,12 +281,18 @@ fn host_news(time: Res<Time>, net: Option<ResMut<Net>>, link: Option<Res<ShipLin
         still != v || ended(was.trap, v.trap) || ended(was.glow, v.glow) || (was != v && now - at >= NEWS_EVERY_S)
     });
     let news = wire::encode(&ToClient::Machine(MachineNews::Reactor(state_of(&v))));
+    let r = machines.readings;
+    let moved = machines.readings_told.is_none_or(|(was, at)| was != r && now - at >= READINGS_EVERY_S);
+    let readings = wire::encode(&ToClient::Machine(MachineNews::Readings(r)));
     let jammed = machines.table_jam != machines.jam_told;
     let jam = wire::encode(&ToClient::Machine(MachineNews::TableJam(machines.table_jam)));
     for slot in net.peer_slots() {
         let new = link.new_peers.contains(&slot);
         if changed || new {
             net.send_reliable(Some(slot), &news);
+        }
+        if moved || new {
+            net.send_reliable(Some(slot), &readings);
         }
         if jammed || new {
             net.send_reliable(Some(slot), &jam);
@@ -286,6 +303,9 @@ fn host_news(time: Res<Time>, net: Option<ResMut<Net>>, link: Option<Res<ShipLin
     }
     if changed {
         machines.told = Some((v, now));
+    }
+    if moved {
+        machines.readings_told = Some((r, now));
     }
 }
 
@@ -307,6 +327,34 @@ fn from_wire(a: MachineAsk) -> Option<Want> {
         MachineAsk::Stop => Want::Stop,
         MachineAsk::Thump => return None,
     })
+}
+
+/// The screens' numbers off the sim, rounded to what a screen can show.
+fn read(sim: &ShipReactor) -> ReactorReadings {
+    let room = sim.room();
+    let (r, b, battery) = (room.reactor(), room.reactor().bands(), room.battery());
+    let (injection, converter) = r.targets();
+    let near = |v: f64, step: f64| (v / step).round() * step;
+    let pair = |lo: f64, hi: f64| [near(lo, 0.5), near(hi, 0.5)];
+    let kw = |row: &[f64]| std::array::from_fn(|i| row.get(i).map_or(0, |v| v.round().clamp(0.0, f64::from(u16::MAX)) as u16));
+    let mut cells = r.canister_lives().into_iter().map(|v| near(v, 1.0) as f32);
+    ReactorReadings {
+        heat: near(r.heat(), 0.1) as f32,
+        injection: ControlGauge { setting: near(injection, 0.5), actual: near(r.injection(), 0.5), optimal: pair(b.injection_optimal.lo, b.injection_optimal.hi), allowed: pair(b.injection_allowed.lo, b.injection_allowed.hi) },
+        converter: ControlGauge { setting: near(converter, 0.5), actual: near(r.converter(), 0.5), optimal: pair(b.converter_optimal.lo, b.converter_optimal.hi), allowed: pair(b.converter_allowed.lo, b.converter_allowed.hi) },
+        output_kw: r.output_kw().round() as f32,
+        demand_kw: room.main_load_kw().round() as f32,
+        battery: near(battery.fraction(), 0.01) as f32,
+        battery_kw: (battery.output_kw() - battery.input_kw()).round() as f32,
+        prime_need: near(room.prime_need_fraction(), 0.01) as f32,
+        coolant: near(room.pump().tank(), 1.0) as f32,
+        flow: near(room.flow(), 0.01) as f32,
+        cells: [cells.next(), cells.next()],
+        lamps: crate::dev_area::ship::lamps_of(&room.warnings()),
+        graph_points: room.history().size().min(GRAPH_POINTS) as u8,
+        graph_output: kw(&room.history().output),
+        graph_load: kw(&room.history().load),
+    }
 }
 
 fn state_of(v: &View) -> ReactorState {

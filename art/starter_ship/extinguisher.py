@@ -21,7 +21,7 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import hull_layout as H  # noqa: E402
 import palette  # noqa: E402
-import reactor as K  # noqa: E402
+import mesh_kit as K  # noqa: E402
 
 EXTENTS = (0.18, 0.52, 0.18)                 # content/items/extinguisher.json
 K.R.MATERIALS.update({

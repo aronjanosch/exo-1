@@ -110,6 +110,24 @@ pub fn far_plane(sys: Option<&crate::warp::SystemRes>) -> f32 {
     (r * 2.5).max(120_000.0) as f32
 }
 
+/// `--hidden`: the picture the main camera and the UI draw into. The window's own would stay black:
+/// macOS gives no frame to a window nobody can see.
+#[derive(Resource)]
+pub struct HiddenPicture(pub bevy::camera::RenderTarget);
+
+const HIDDEN_SCALE: f32 = 1.2;
+
+fn draw_hidden(mut commands: Commands, windows: Query<&Window>, cam: Query<Entity, With<MainCamera>>, mut images: ResMut<Assets<Image>>) {
+    use bevy::render::render_resource::{TextureFormat, TextureUsages};
+    let (Some(win), Ok(cam)) = (windows.iter().find(|w| !w.visible), cam.single()) else { return };
+    let size = (win.size() * HIDDEN_SCALE).as_uvec2();
+    let mut image = Image::new_target_texture(size.x, size.y, TextureFormat::Bgra8UnormSrgb, None);
+    image.texture_descriptor.usage |= TextureUsages::COPY_SRC;
+    let target = bevy::camera::RenderTarget::Image(bevy::camera::ImageRenderTarget { handle: images.add(image), scale_factor: HIDDEN_SCALE });
+    commands.entity(cam).insert((target.clone(), IsDefaultUiCamera));
+    commands.insert_resource(HiddenPicture(target));
+}
+
 pub fn setup_view(mut commands: Commands, sys: Option<Res<crate::warp::SystemRes>>) {
     let far = far_plane(sys.as_deref());
     commands.spawn((
@@ -120,6 +138,9 @@ pub fn setup_view(mut commands: Commands, sys: Option<Res<crate::warp::SystemRes
         WorldPose::default(),
         DistanceFog { color: Color::srgb(0.72, 0.82, 0.95), falloff: FogFalloff::Exponential { density: 0.00025 }, ..default() },
     ));
+    commands.queue(|w: &mut World| {
+        let _ = w.run_system_cached(draw_hidden);
+    });
     commands.spawn((
         crate::daynight::SunLight,
         DirectionalLight { illuminance: 9000.0, shadow_maps_enabled: false, ..default() },

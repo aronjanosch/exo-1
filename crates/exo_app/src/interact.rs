@@ -3,7 +3,7 @@ use crate::dev_area::{hull::doors::{BridgeDoor, BridgeSlab, EngineDoor, EquipDoo
 use crate::dev_area::DevBox;
 use crate::dev_area::engineering::{canisters::holds_canister, fuses, reactor_room};
 use crate::controls::{Actions, Bindings, Input, Tap};
-use crate::displays::{ActiveDisplay, DisplayPanel, USE_RANGE};
+use crate::displays::{Aboard, ActiveDisplay, DisplayPanel, USE_RANGE};
 use crate::grab::Grab;
 use crate::restraint::{self, CaseLook, SecureRequest, Secured, ShipRails, ShipRestraint};
 use crate::home_run::flow::{DeskAction, Flow, FlowRequest, DESK_REACH, RECEIVER_REACH};
@@ -234,7 +234,7 @@ pub fn interaction(
     remotes: Query<(&Position, &Rotation), With<crate::ship::RemoteShip>>,
     crates: Query<(Entity, &Crate), Without<LooseItem>>,
     mut gp: ResMut<crate::gameplay::Gameplay>,
-    (mut active, displays, spatial, restraints, case_q, mut secure_out, flow, mut flow_out, usables, mut use_out): (ResMut<ActiveDisplay>, Query<(Entity, &DisplayPanel), Without<crate::displays::ReadOnly>>, SpatialQuery, Query<&ShipRestraint>, Query<(Option<&CaseLook>, Has<Secured>, Has<crate::crate_net::RemoteHeld>)>, MessageWriter<SecureRequest>, Option<Res<Flow>>, MessageWriter<FlowRequest>, Query<(Entity, &Usable)>, MessageWriter<UseRequest>),
+    (mut active, displays, spatial, restraints, case_q, mut secure_out, flow, mut flow_out, usables, mut use_out): (ResMut<ActiveDisplay>, Query<(Entity, &DisplayPanel, Option<&Aboard>), Without<crate::displays::ReadOnly>>, SpatialQuery, Query<&ShipRestraint>, Query<(Option<&CaseLook>, Has<Secured>, Has<crate::crate_net::RemoteHeld>)>, MessageWriter<SecureRequest>, Option<Res<Flow>>, MessageWriter<FlowRequest>, Query<(Entity, &Usable)>, MessageWriter<UseRequest>),
     (time, mut items, loose, door, doors, bridge_door, bridge_doors, rails): (Res<Time>, ResMut<Items>, Query<(Entity, &Crate, &LooseItem)>, Option<Res<EngineDoor>>, Query<&Position, With<Slab>>, Option<Res<BridgeDoor>>, Query<&BridgeSlab>, Query<&ShipRails>),
     (boxes, supply, airlock_doors, equip_door, equip_doors, mut cw, mut ui, specs, reactor_rooms, junction_rooms, fab_machines, tubs, dispatch_machines): (Query<(&DevBox, &Position)>, Option<Res<crate::dev_area::fire::extinguisher::Supply>>, Query<(&crate::dev_area::hull::airlock::AirlockSlab, &Position)>, Option<Res<EquipDoor>>, Query<&Position, With<EquipSlab>>, ResMut<crate::container_window::ContainerWindow>, ResMut<crate::items::InventoryUi>, Res<crate::container_window::ContainerSpecs>, Query<(&crate::dev_area::engineering::reactor_room::ReactorRoom, &crate::controls_kit::Machine)>, Query<&crate::dev_area::engineering::junction_boxes::JunctionRoom>, Query<&crate::dev_area::fabricator::FabMachine>, Res<crate::ore_tub::TubSpots>, Query<&crate::dev_area::dispatch::DispatchMachine>),
 ) {
@@ -391,16 +391,17 @@ pub fn interaction(
         let at_seat = pl.ship == Some(ship_e) && pl.w.pos.distance(helm.seat_point()) < SEAT_RANGE;
         // A display: looked at straight (the view ray meets its quad) or inside the cone, in reach,
         // from the front. The nearer to the view's centre wins against a crate.
-        let panel = crate::displays::eye_on_foot(&pl).filter(|_| own_frame).and_then(|(eye, look)| {
+        let panel = own_frame.then(|| {
             displays
                 .iter()
-                .filter(|(_, d)| (eye - d.centre).dot(d.rot * DVec3::Z) > 0.0)
-                .filter_map(|(e, d)| match display_core::ray_to_panel(eye, look, d.centre, d.rot, d.size_m) {
+                .filter_map(|(e, d, aboard)| crate::displays::eye_for(&pl, aboard).map(|(eye, look)| (e, d, eye, look)))
+                .filter(|(_, d, eye, _)| (*eye - d.centre).dot(d.rot * DVec3::Z) > 0.0)
+                .filter_map(|(e, d, eye, look)| match display_core::ray_to_panel(eye, look, d.centre, d.rot, d.size_m) {
                     Some(h) if h.distance <= USE_RANGE => Some((0.0, e)),
                     _ => in_cone(eye, look, d.centre, half, USE_RANGE).map(|_| ((d.centre - eye).angle_between(look), e)),
                 })
                 .min_by(|a, b| a.0.total_cmp(&b.0))
-        });
+        }).flatten();
         if let Some((a, e)) = panel
             && best.is_none_or(|(c, ..)| a <= c)
             && item_angle.is_none_or(|i| a < i)
@@ -422,6 +423,9 @@ pub fn interaction(
                 in_cone(eye, look, at, half, u.reach).map(|_| ((at - eye).angle_between(look), e))
             })
             .min_by(|a, b| a.0.total_cmp(&b.0));
+        // Beside a cabin's screen too the one nearer the view's centre is meant.
+        let screen_angle = panel.filter(|_| panel_pick.is_some() && pl.ship.is_some()).map(|(a, _)| a);
+        let use_pick = use_pick.filter(|(a, _)| screen_angle.is_none_or(|p| *a <= p));
         // An item nearer the view's centre than the control is what is meant (the wrench over the
         // door's manual release). Not at the seat: there F without a control sits down.
         let use_pick = use_pick.filter(|(a, _)| at_seat || item_target.and(item_angle).is_none_or(|i| *a <= i));
@@ -488,9 +492,9 @@ pub fn interaction(
         let corner = |u: f64| display_core::panel_point(d.centre, d.rot, d.size_m, DVec2::new(u, 1.0));
         [corner(0.0), corner(1.0)]
     };
-    let screen_of = |id| displays.iter().find(|(_, d)| d.id == id).map(|(_, d)| corners(d));
+    let screen_of = |id| displays.iter().find(|(_, d, _)| d.id == id).map(|(_, d, _)| corners(d));
     inter.edge = match &target {
-        Some(Target::Panel(e)) => displays.get(*e).ok().map(|(_, d)| corners(d)),
+        Some(Target::Panel(e)) => displays.get(*e).ok().map(|(_, d, _)| corners(d)),
         Some(Target::Desk(_)) => screen_of(crate::home_run::port::DISPATCH_PANEL),
         Some(Target::Receiver) => screen_of(crate::home_run::relay::RECEIVER_PANEL),
         _ => None,
@@ -498,7 +502,7 @@ pub fn interaction(
     inter.at = match &target {
         Some(Target::Crate(e, _) | Target::Secure(e) | Target::Release(e)) => crates.get(*e).ok().map(|(_, c)| crate_world(c, &frame).0),
         Some(Target::Item(e)) => loose.get(*e).ok().map(|(_, c, _)| crate_world(c, &frame).0),
-        Some(Target::Panel(e)) => displays.get(*e).ok().map(|(_, d)| d.centre),
+        Some(Target::Panel(e)) => displays.get(*e).ok().map(|(_, d, _)| d.centre),
         Some(Target::Seat | Target::SeatLocked | Target::SeatTaken) => Some(frame.to_world(helm.seat_point())),
         Some(Target::Use(e)) => usables.get(*e).ok().map(|(_, u)| match u.ship {
             Some(_) => frame.to_world(u.at),
@@ -542,7 +546,7 @@ pub fn interaction(
                 Target::SeatTaken => p.push_str(&format!(" ({SEAT_TAKEN})")),
                 Target::StandUp if exit_refused.is_some() => p.push_str(&format!(" ({})", exit_refused.as_deref().unwrap_or_default())),
                 Target::Counter(g) => p.push_str(&gp.jobs_content.givers.get(g).map(|g| gp.text(&g.record.name)).unwrap_or_default()),
-                Target::Panel(e) => p.push_str(&displays.get(*e).map(|(_, d)| d.name.clone()).unwrap_or_default()),
+                Target::Panel(e) => p.push_str(&displays.get(*e).map(|(_, d, _)| d.name.clone()).unwrap_or_default()),
                 Target::JunctionToggle(i, k) => p.push_str(&crate::dev_area::engineering::junction_boxes::describe(*i, *k, &items).name),
                 Target::FabButton => p.push_str("Fabricator start"),
                 Target::DispatchLever => p.push_str("Dispatch SEND lever"),
@@ -569,7 +573,7 @@ pub fn interaction(
                     }
                 }
                 Target::LeavePanel(e) => {
-                    p.push_str(&displays.get(*e).map(|(_, d)| d.name.clone()).unwrap_or_default());
+                    p.push_str(&displays.get(*e).map(|(_, d, _)| d.name.clone()).unwrap_or_default());
                     p.push_str(&format!("  [{}] leave", key_label(&bindings, Tap::DisplayLeave)));
                 }
                 Target::Accept(j) => {
@@ -750,9 +754,9 @@ pub fn interaction(
                         .collect();
                     note = (hints.join(" · "), Tone::Normal);
                 }
-                Target::Panel(e) => set("Use", displays.get(*e).map(|(_, d)| d.name.clone()).unwrap_or_default()),
+                Target::Panel(e) => set("Use", displays.get(*e).map(|(_, d, _)| d.name.clone()).unwrap_or_default()),
                 Target::LeavePanel(e) => {
-                    set("Leave", displays.get(*e).map(|(_, d)| d.name.clone()).unwrap_or_default());
+                    set("Leave", displays.get(*e).map(|(_, d, _)| d.name.clone()).unwrap_or_default());
                     note = (format!("or {}", key_cap(&bindings, Tap::DisplayLeave)), Tone::Normal);
                 }
                 Target::Item(e) => {

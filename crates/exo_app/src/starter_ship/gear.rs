@@ -36,7 +36,7 @@ pub fn plugin(app: &mut App, cold: bool) {
     if cold {
         app.add_systems(PostStartup, start_cold);
     }
-    app.add_systems(FixedUpdate, (keys, step, move_colliders).chain().before(crate::ship::ship_control).in_set(Fx::Walker));
+    app.add_systems(FixedUpdate, (keys, step, move_colliders).chain().before(crate::ship::ship_control).in_set(Fx::Ship));
 }
 
 pub fn window_plugin(app: &mut App) {

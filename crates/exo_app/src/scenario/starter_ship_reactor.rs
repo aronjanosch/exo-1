@@ -276,6 +276,11 @@ pub(super) fn host_steps(s: &mut Vec<Step>) {
         c.t > 2.5 && ship_agl(w) < 0.5
     }));
     s.push(until("host: the guest brings the mains up", 60.0, |w, _| mains(w) == Mains::On));
+    s.push(Box::new(|w, _| {
+        tap(w, KeyCode::KeyR);
+        true
+    }));
+    s.push(until("host: START releases the drive", 2.0, |w, _| with_ship(w, |s| s.drive.on)));
     s.push(hold_until("host: take off (Space)", &[KeyCode::Space], 20.0, |w| ship_agl(w) > CRUISE));
     s.push(until("host: the power goes", 60.0, |w, c| {
         c.v.insert("cut_agl", ship_agl(w));

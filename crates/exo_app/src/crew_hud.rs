@@ -153,6 +153,9 @@ fn update_credits(time: Res<Time>, gp: Res<Gameplay>, look: Res<DisplayLook>, mu
     }
 }
 
+/// How long the seat's leave key shows after sitting down (s).
+const LEAVE_SEAT_HINT_S: f64 = 6.0;
+
 type BarState = (usize, Vec<Option<(String, u32)>>, u8, bool);
 
 fn update_bar(
@@ -165,6 +168,7 @@ fn update_bar(
     mut ui: ResMut<InventoryUi>,
     mut idle: Local<BarIdle>,
     mut seen: Local<Option<BarState>>,
+    mut seated_s: Local<f64>,
     mut hud: ResMut<CrewHud>,
 ) {
     let view = &items.client.view;
@@ -184,11 +188,14 @@ fn update_bar(
     }
     let held = items.in_hand(carrying);
     let usable = held.is_some_and(|s| items.defs.of(s).is_some_and(|d| d.use_effect.is_some()));
+    let seated = matches!(inter.target, Some(crate::interact::Target::StandUp));
+    *seated_s = if seated { *seated_s + time.delta_secs_f64() } else { 0.0 };
     // A display in use takes the hints: the one key that leaves it.
     let want = if active.using().is_some() {
         display_hints()
-    } else if matches!(inter.target, Some(crate::interact::Target::StandUp)) {
-        vec![Hint { action: HintAction::LeaveSeat, dim: false }]
+    } else if seated {
+        // It lies over the helm's switches, so it leaves again once read.
+        if *seated_s < LEAVE_SEAT_HINT_S { vec![Hint { action: HintAction::LeaveSeat, dim: false }] } else { Vec::new() }
     } else {
         hints(held.is_some(), usable, carrying > 0)
     };

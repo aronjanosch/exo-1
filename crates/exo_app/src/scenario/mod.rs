@@ -72,6 +72,7 @@ mod airlock;
 mod space;
 mod starter_ship;
 mod starter_ship_access;
+mod starter_ship_desk;
 mod starter_ship_helm;
 mod starter_ship_cargo;
 mod starter_ship_delivery;
@@ -631,6 +632,7 @@ pub fn build(name: &str, out_dir: &std::path::Path, windowed: bool, swap_rounds:
     };
     let mut s: Vec<Step> = vec![settle()];
     match name {
+        "starter_ship_desk" => starter_ship_desk::steps(&mut s, &shot_step),
         "starter_ship_look" => starter_ship_look::look_steps(&mut s, &shot_step),
         "starter_ship_quiet_hud" => starter_ship_look::quiet_hud_steps(&mut s, &shot_step),
         "starter_ship_light" => starter_ship_look::light_steps(&mut s, &shot_step),

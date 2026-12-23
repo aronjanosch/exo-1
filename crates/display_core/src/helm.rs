@@ -143,7 +143,8 @@ pub fn drive_panel(d: &DriveIn, deg: impl Fn(f64) -> f64) -> Panel {
 }
 
 pub fn land_panel(l: &LandIn, deg: impl Fn(f64) -> f64) -> Panel {
-    let low = l.height < GEAR_WARN_M;
+    // Red only on the way down: a climb with the gear up is how it should be.
+    let low = l.height < GEAR_WARN_M && fin(l.descent) > 0.3;
     let (state, ink) = match l.gear {
         _ if l.landed => ("LANDED".to_string(), MINT),
         Gear::Down => ("GEAR DOWN".to_string(), MINT),

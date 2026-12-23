@@ -48,9 +48,10 @@ impl HelmView {
     }
 
     /// Eye and view rotation in ship space; `look` is the flight camera's look-ahead (x pitch, y yaw, rad).
-    pub fn local_pose(&self, look: DVec2) -> (DVec3, DQuat) {
+    /// `head` is where the pilot turned their head (x pitch, y yaw to port, rad, `hands.rs`).
+    pub fn local_pose(&self, look: DVec2, head: DVec2) -> (DVec3, DQuat) {
         let base = walker_core::look_rot(walker_core::look_dir(self.forward, DVec3::Y, self.pitch), DVec3::Y);
-        (self.eye, base * DQuat::from_rotation_y(look.y) * DQuat::from_rotation_x(look.x))
+        (self.eye, DQuat::from_rotation_y(head.y) * base * DQuat::from_rotation_x(head.x) * DQuat::from_rotation_y(look.y) * DQuat::from_rotation_x(look.x))
     }
 }
 
@@ -317,7 +318,7 @@ mod tests {
     fn the_seated_eye_sits_above_the_seat_and_looks_forward_and_down() {
         let h = HelmView::for_helm(&Helm { seat: SEAT, stand: STAND, forward: DVec3::NEG_Z });
         assert!((h.eye.y - SEAT.y - EYE_ABOVE_DECK).abs() < 1e-9);
-        let (_, r) = h.local_pose(DVec2::ZERO);
+        let (_, r) = h.local_pose(DVec2::ZERO, DVec2::ZERO);
         let look = r * DVec3::NEG_Z;
         assert!(look.z < -0.9 && look.y < 0.0, "look {look}");
         assert!(((r * DVec3::Y).dot(DVec3::Y)) > 0.99);

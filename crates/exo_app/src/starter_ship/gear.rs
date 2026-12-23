@@ -9,8 +9,10 @@ use super::StarterShip;
 use crate::controls::{Actions, Tap};
 use crate::env::PlanetRes;
 use crate::phases::Fx;
+use crate::precision::Wide;
 use crate::ship::{RemoteShip, Ship};
 use avian3d::prelude::*;
+use bevy::math::DVec3;
 use bevy::prelude::*;
 use flight_core::gear::STROKE_M;
 
@@ -68,10 +70,24 @@ fn keys(mut actions: ResMut<Actions>, trial: Res<StarterShip>, support: Res<Ship
     }
 }
 
-fn step(time: Res<Time>, planet: Res<PlanetRes>, trial: Res<StarterShip>, support: Res<ShipSupport>, machines: Res<ShipMachines>, mut ships: Query<(&mut Ship, &Position, Has<RemoteShip>)>) {
-    let Some((mut ship, pos, copy)) = trial.ship.and_then(|e| ships.get_mut(e).ok()) else { return };
-    let clearance = ship.ground.clearance_at(planet.as_ref(), pos.0);
-    ship.gear.step(time.delta_secs_f64(), clearance);
+#[allow(clippy::type_complexity)]
+fn step(
+    time: Res<Time>,
+    planet: Res<PlanetRes>,
+    trial: Res<StarterShip>,
+    support: Res<ShipSupport>,
+    machines: Res<ShipMachines>,
+    feet: Query<&GearCollider, With<LandingFoot>>,
+    mut ships: Query<(&mut Ship, &Position, &Rotation, Has<RemoteShip>)>,
+) {
+    let Some((mut ship, pos, rot, copy)) = trial.ship.and_then(|e| ships.get_mut(e).ok()) else { return };
+    // Under every foot, not under the middle: on its belly the ship may lie nose down, and a foot
+    // driven through the terrain holds it from below.
+    let room = feet
+        .iter()
+        .map(|g| ship.ground.clearance_at(planet.as_ref(), pos.0 + rot.0.wide() * DVec3::new(g.at.x.into(), 0.0, g.at.z.into())))
+        .fold(f64::INFINITY, f64::min);
+    ship.gear.step(time.delta_secs_f64(), room);
     if !copy {
         ship.drive.step(machines.mains != Mains::Off, support.landed());
     }

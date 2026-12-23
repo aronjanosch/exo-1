@@ -195,7 +195,7 @@ fn update_bar(
         display_hints()
     } else if seated {
         // It lies over the helm's switches, so it leaves again once read.
-        if *seated_s < LEAVE_SEAT_HINT_S { vec![Hint { action: HintAction::LeaveSeat, dim: false }] } else { Vec::new() }
+        if *seated_s < LEAVE_SEAT_HINT_S { vec![Hint { action: HintAction::LookAround, dim: false }, Hint { action: HintAction::LeaveSeat, dim: false }] } else { Vec::new() }
     } else {
         hints(held.is_some(), usable, carrying > 0)
     };
@@ -1130,6 +1130,7 @@ fn update_hints_ui(
                         HintAction::Throw => key_cap(&bindings, Tap::Throw),
                         HintAction::Leave => leave_keys(&key_cap(&bindings, Tap::DisplayLeave)),
                         HintAction::LeaveSeat => key_cap(&bindings, Tap::Interact),
+                        HintAction::LookAround => "ALT / RMB".to_string(),
                     });
                     set_text_colour(&mut c, col_a(k.fg_title, if h.dim { 0.5 } else { 1.0 }));
                 }

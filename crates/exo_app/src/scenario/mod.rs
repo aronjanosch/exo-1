@@ -135,7 +135,7 @@ pub fn plugin(name: &str, headless: bool) -> impl Plugin {
             starter_ship_helm::headless_camera(app);
         }
         if name == "first-person-settings" && headless {
-            app.init_resource::<ViewState>().init_resource::<ClearColor>().init_resource::<bevy::light::GlobalAmbientLight>();
+            app.init_resource::<ViewState>().init_resource::<crate::starter_ship::hands::Hands>().init_resource::<ClearColor>().init_resource::<bevy::light::GlobalAmbientLight>();
             app.add_systems(Startup, |mut commands: Commands| {
                 commands.spawn((crate::view::MainCamera, crate::origin::WorldPose::default(), bevy::pbr::DistanceFog::default(), Projection::Perspective(default())));
             });

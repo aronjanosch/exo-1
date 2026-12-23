@@ -135,7 +135,7 @@ Scenarios (`--scenario=<name>`), reports and screenshots go to `--out=<dir>` (de
 | `starter_ship_model_smoke` | #399: the junction box's damage on the ship model at the helm (stuttering engines, smoke, fire, group off) and its dents; pictures only. |
 | `starter_ship_speed_dial` | #399: the speed dial at the helm, high and fast, with the debug key, low and slow. |
 | `starter_ship_table_jam` | #399: a hard landing jams a corner of the terrain table, F at its frame frees it. |
-| `starter_ship_desk` | #399, #162: START and the landing gear through the pilot's keys: no take-off without START, a belly landing, feet that wait for room, and a landing on them. |
+| `starter_ship_desk` | #399, #162: START and the landing gear through the pilot's keys: no take-off without START, a belly landing, feet that wait for room, and a landing on them; looking around in the seat and clicking the GEAR switch. |
 | `starter_ship_helm_power` | #399: a reactor STOP seen from the helm in the air: running, the pins down, on batteries, running again, and on batteries by night; pictures only. |
 | `starter_ship_table`, `starter_ship_table_night` | #399: one landing on the pad with the terrain table, switched (F12) against the old overlay and scope at 40, 10 and 3 m and on the ground. |
 | `starter_ship_view`, `starter_ship_approach` | #378: L (exterior view) and K (landing scope) keep the flight controls, free look does not steer; a fixed approach to the pad with the first-person, scope and exterior views over it, then touchdown. |

@@ -162,7 +162,7 @@ CLAMP = Vector((1.17, 0.70, 0.705))        # on the port grab rail (helm.py: x 1
 DOCK_YAW = math.degrees(math.atan2(EYE.y - MUG_AT.y, EYE.x - MUG_AT.x)) - 180.0 + 360.0   # print to the pilot
 PRONGS = (40.0, -40.0, -95.0)             # mug-frame degrees: clear of the print (180) and the handle (90)
 
-DECK = 0.7655          # pale instrument deck top (helm.py)
+DECK = 0.6605          # pale instrument deck top (helm.py)
 # The console's left dial (another team's part, not modelled here): centre, radius, tilt to the pilot.
 DIAL, DIAL_R, DIAL_TILT = Vector((1.42, 0.64, 0.93)), 0.17, 30.0
 
@@ -252,8 +252,8 @@ def build_holder(coll):
     s = Mesh()
     wall_splat(s, STAIN_RIM, 1.2845, 0.875, 0.55, 0.090, 4.0)
     wall_splat(s, STAIN, 1.2827, 0.875, 0.55, 0.072, 4.0)
-    run_down(s, 1.2810, 0.89, 0.53, 0.26, 0.034, 'x')
-    run_down(s, 1.36, 0.438, DECK, 0.34, 0.040, 'y')                  # down the cheek into the gap
+    run_down(s, 1.2810, 0.89, 0.53, 0.12, 0.034, 'x')
+    run_down(s, 1.36, 0.438, DECK, 0.22, 0.040, 'y')                  # down the cheek into the gap
     for y, r in ((0.60, 0.034), (0.79, 0.028)):                       # over the grab rail
         K.tube(s, STAIN, [(1.17, y - r, 0.705), (1.17, y + r, 0.705)], 0.0335, n=10)
         run_down(s, 1.138, y, 0.700, 0.085, 0.018, 'x')
@@ -266,12 +266,12 @@ def build_holder(coll):
     s = Mesh()
     # The big one: a surprised splat on the front face, and a lake under the mug.
     run_down(s, 1.2806, 0.70, 0.62, 0.22, 0.085, 'x')
-    wall_splat(s, STAIN_RIM, 1.2800, 0.70, 0.44, 0.125, 7.0)
-    wall_splat(s, STAIN, 1.2782, 0.70, 0.44, 0.104, 7.0)
+    wall_splat(s, STAIN_RIM, 1.2800, 0.70, 0.53, 0.100, 7.0)
+    wall_splat(s, STAIN, 1.2782, 0.70, 0.53, 0.082, 7.0)
     for dy, r in ((-0.038, 0.027), (0.036, 0.020)):
-        wall_splat(s, FOAM, 1.2764, 0.70 + dy, 0.467, r, 0.0, lumpy=False)
-        wall_splat(s, STAIN, 1.2746, 0.70 + dy - 0.004, 0.461, r * 0.42, 0.0, lumpy=False)
-    wall_splat(s, FOAM, 1.2764, 0.694, 0.398, 0.019, 0.0, lumpy=False)
+        wall_splat(s, FOAM, 1.2764, 0.70 + dy, 0.557, r, 0.0, lumpy=False)
+        wall_splat(s, STAIN, 1.2746, 0.70 + dy - 0.004, 0.551, r * 0.42, 0.0, lumpy=False)
+    wall_splat(s, FOAM, 1.2764, 0.694, 0.492, 0.019, 0.0, lumpy=False)
     splat(s, STAIN_RIM, 0.82, 0.72, 0.0050, 0.20, 7.0, n=28)
     splat(s, STAIN, 0.81, 0.715, 0.0066, 0.165, 7.0, n=28)
     for x, y, r in ((0.55, 0.62, 0.03), (0.66, 0.98, 0.022), (1.10, 0.60, 0.035), (0.99, 0.55, 0.018)):

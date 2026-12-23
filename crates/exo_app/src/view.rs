@@ -18,7 +18,7 @@ use warp_core::PlanetId;
 
 pub fn plugin(app: &mut App) {
     use crate::phases::{Frame, Fx};
-    app.init_resource::<ViewState>().insert_resource(ClearColor(Color::BLACK));
+    app.init_resource::<ViewState>().init_resource::<crate::starter_ship::hands::Hands>().insert_resource(ClearColor(Color::BLACK));
     app.add_systems(Startup, setup_view);
     app.add_systems(Startup, setup_warp_view.after(setup_view));
     app.add_systems(FixedLast, record_player_view);
@@ -1056,7 +1056,7 @@ pub fn update_camera(
     tuning: Res<crate::tuning::Tuning>,
     settings: Res<crate::settings::Settings>,
     sun: Res<crate::daynight::Sun>,
-    mut jolt: ResMut<crate::cargo_motion::CatchJolt>,
+    (mut jolt, hands): (ResMut<crate::cargo_motion::CatchJolt>, Res<crate::starter_ship::hands::Hands>),
 ) {
     let f = fixed.overstep_fraction_f64();
     let Ok((pl, pi)) = players.single() else { return };
@@ -1094,7 +1094,7 @@ pub fn update_camera(
         let (pos, rot) = match helm_view {
             Some(hv) => {
                 let (sp, sr) = si.at(f);
-                let (eye, look) = hv.local_pose(fx.0.look);
+                let (eye, look) = hv.local_pose(fx.0.look, hands.head);
                 (sp + sr * eye, sr * look)
             }
             None => first_person_pose(pl, pi, f, frame),

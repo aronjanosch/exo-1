@@ -81,6 +81,8 @@ pub enum Button {
     Run,
     Jump,
     WarpExit,
+    /// Held at the helm: the mouse turns the head and clicks the switches (`starter_ship/hands.rs`).
+    LookAround,
 }
 
 /// One-shot actions. A tap lives until the end of the next fixed step; unconsumed it is dropped.
@@ -194,7 +196,7 @@ impl Axis {
 }
 
 impl Button {
-    pub const ALL: [Button; 5] = [Button::Boost, Button::Brake, Button::Run, Button::Jump, Button::WarpExit];
+    pub const ALL: [Button; 6] = [Button::Boost, Button::Brake, Button::Run, Button::Jump, Button::WarpExit, Button::LookAround];
     pub fn name(self) -> &'static str {
         match self {
             Button::Boost => "boost",
@@ -202,6 +204,7 @@ impl Button {
             Button::Run => "run",
             Button::Jump => "jump",
             Button::WarpExit => "warp_exit",
+            Button::LookAround => "look_around",
         }
     }
 }
@@ -367,6 +370,7 @@ pub struct Actions {
     /// Mouse movement in pixels. Taken by whoever uses it; left over it carries to the next step
     pub look: Vec2,
     pub boost: bool,
+    pub look_around: bool,
     pub brake: bool,
     pub run: bool,
     pub jump: bool,
@@ -378,6 +382,10 @@ pub struct Actions {
 }
 
 impl Actions {
+    /// The same as the tap's key: a switch in the cockpit, clicked.
+    pub fn press(&mut self, t: Tap) {
+        self.taps.push(t);
+    }
     pub fn take_tap(&mut self, t: Tap) -> bool {
         if let Some(i) = self.taps.iter().position(|&x| x == t) {
             self.taps.remove(i);
@@ -795,6 +803,7 @@ pub fn resolve(b: &Bindings, c: &Controls) -> Actions {
         run: button(Button::Run),
         jump: button(Button::Jump),
         warp_exit: button(Button::WarpExit),
+        look_around: button(Button::LookAround),
         wheel: c.wheel,
         taps: b.taps.iter().filter(|(_, ks)| ks.iter().any(tapped)).map(|(t, _)| *t).collect(),
     }

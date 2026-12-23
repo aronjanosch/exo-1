@@ -1,6 +1,6 @@
-//! The ship model over the terrain table (#399): the maths of the landing picture on the helm, without
-//! render. A small model of the ship hangs over a field of pins that copies the ground below; the
-//! model sinks as the ship sinks, and its feet meet the pins when the ship's feet meet the ground.
+//! The landing picture at the helm (#399): its maths, without render. A small ship of light hangs over a
+//! field of heights (`PINS` x `PINS`) that copies the ground below; it sinks as the ship sinks, and its
+//! feet meet the field when the ship's feet meet the ground.
 //!
 //! Table frame (m): x starboard, y up (the planet's up), z aft; the origin lies under the centre of
 //! the ship's feet. The picture is level and turns with the ship's heading, nose away from the pilot.
@@ -98,47 +98,6 @@ pub fn lift(t: &TableTuning, attitude: DQuat, height: f64, pin: impl Fn(DVec2) -
     under + t.rise(height.max(0.0))
 }
 
-/// Marks on a pin, each 0..1 (between them a mark is moving from pin to pin).
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub struct Marks {
-    /// Inside the pad.
-    pub pad: f64,
-    /// The pad's edge; or, for a pad off the table, the pins at the rim towards it.
-    pub ring: f64,
-    /// The cross over the point the ship drifts to within `lead_s`.
-    pub cross: f64,
-    /// Straight below the model, as if lit from above: the gap between the two is the height.
-    pub shadow: bool,
-}
-
-/// The shadow's half width and its ends ahead and behind (m on the table).
-const SHADOW: (f64, f64, f64) = (0.105, 0.095, -0.115);
-
-/// The marks of the pin at `p` (table, m).
-pub fn marks(t: &TableTuning, p: DVec2, r: &Readout) -> Marks {
-    let near = |d: f64, half: f64| ((half - d.abs()) / PITCH + 0.5).clamp(0.0, 1.0);
-    let rim = FIELD * 0.5 - PITCH * 0.5;
-    let mut m = Marks { shadow: p.x.abs() < SHADOW.0 && p.y < SHADOW.1 && p.y > SHADOW.2, ..Default::default() };
-    if let Some(pad) = r.pad {
-        let (at, radius) = (pad.at * SCALE, pad.radius * SCALE);
-        let d = p.distance(at);
-        let beyond = at.abs().max_element() - rim;
-        if beyond > radius * 0.5 {
-            // Most of the ring is off the table: a bar of pins at the rim says where.
-            let edge = at * (rim / at.abs().max_element());
-            m.ring = near(p.distance(edge), PITCH * 1.6);
-        } else {
-            m.pad = near((d - radius).max(0.0), 0.0) * 2.0;
-            m.pad = m.pad.min(1.0);
-            m.ring = near(d - radius, PITCH * 0.5);
-        }
-    }
-    let ahead = (r.drift * t.lead_s * SCALE).clamp(DVec2::splat(-rim), DVec2::splat(rim));
-    let off = p - ahead;
-    m.cross = near(off.x, PITCH * 0.5).max(near(off.y, PITCH * 0.5));
-    m
-}
-
 /// The corner a hard landing jams: 1 bow port, 2 bow starboard, 3 stern port, 4 stern starboard. It is the
 /// foot that hit first; a ship that came down flat jams the corner it drifted towards.
 pub fn hit_corner(r: &Readout) -> u8 {
@@ -165,23 +124,6 @@ pub fn jam(corner: u8, i: usize) -> (f64, f64) {
     // Any fixed scatter will do: the same crooked pins on every screen.
     let scatter = ((i as u32).wrapping_mul(2_654_435_761) >> 16) as f64 / 65_535.0;
     (stuck, scatter * 0.095 - 0.045)
-}
-
-/// The height dial's hand (deg clockwise from 12 o'clock) at `h` metres: 0 at -130, 200 at +130.
-pub fn dial_deg(h: f64) -> f64 {
-    let h = if h.is_finite() { h.clamp(0.0, 200.0) } else { 200.0 };
-    -130.0 + 260.0 * (1.0 + h / 2.0).ln() / 101f64.ln()
-}
-
-/// The speed dial's hand at `v` m/s: 0 at -130, 800 (the travel mode's top) at +130, wide below 20.
-pub fn speed_deg(v: f64) -> f64 {
-    let v = if v.is_finite() { v.clamp(0.0, 800.0) } else { 800.0 };
-    -130.0 + 260.0 * (1.0 + v / 5.0).ln() / 161f64.ln()
-}
-
-/// Height `lead_s` from now at the present sink rate (m): the dial's orange hand.
-pub fn height_ahead(t: &TableTuning, height: f64, descent: f64) -> f64 {
-    (height - descent * t.lead_s).max(0.0)
 }
 
 #[cfg(test)]
@@ -235,7 +177,7 @@ mod tests {
                 assert!(q.is_finite() && lift(&t(), q, h, |_| 0.0).is_finite());
                 assert_eq!((q * DVec3::Y).y > 1e-9, (rot * DVec3::Y).y > 1e-9);
             }
-            assert!(t().rise(f64::NAN).is_finite() && dial_deg(f64::NAN).is_finite() && speed_deg(f64::NAN).is_finite());
+            assert!(t().rise(f64::NAN).is_finite());
         }
     }
 

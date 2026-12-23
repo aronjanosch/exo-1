@@ -77,6 +77,7 @@ def make_materials():
         if key in ALPHA:
             p.inputs['Alpha'].default_value = ALPHA[key]
             m.surface_render_method = 'BLENDED'
+            m.use_backface_culling = True       # seen from outside only (`glazing.one_way`)
             m.diffuse_color = (*lin, ALPHA[key])
         else:
             m.diffuse_color = (*lin, 1)

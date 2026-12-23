@@ -69,6 +69,7 @@ const SUIT: &[Entry] = &[
 ];
 
 const SHIP: &[Entry] = &[
+    (&[Slot::Button(Button::LookAround)], "Hold (or right mouse): look around, click the switches"),
     (&[Slot::Tap(Tap::DriveStart)], "START: release the drive"),
     (&[Slot::Tap(Tap::Gear)], "Landing gear"),
     (&MOVE, "Thrust: forward, strafe"),

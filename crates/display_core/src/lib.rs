@@ -421,6 +421,8 @@ pub struct Panel {
     pub plate: Option<Plate>,
     /// The ground colour inside a plateless panel's border (`Ink::Bg0` by default).
     pub ground: Ink,
+    /// See-through: drawn over a faint smoke, without border or ground.
+    pub glass: bool,
     pub root: Item,
 }
 
@@ -437,12 +439,12 @@ impl Panel {
 
     /// A panel of `w` by `h` panel pixels with 16 px padding and no plate.
     pub fn new(w: f64, h: f64, root: Item) -> Panel {
-        Panel { size: DVec2::new(w, h), padding: 16.0, plate: None, ground: Ink::Bg0, root }
+        Panel { size: DVec2::new(w, h), padding: 16.0, plate: None, ground: Ink::Bg0, glass: false, root }
     }
 
     /// A screen of a tier, on a plate with a title and machine tag, 12 px padding in the well.
     pub fn screen(tier: Tier, title: impl Into<String>, tag: impl Into<String>, root: Item) -> Panel {
-        Panel { size: tier.canvas(), padding: 12.0, plate: Some(Plate { title: title.into(), tag: tag.into(), status: None }), ground: Ink::Bg0, root }
+        Panel { size: tier.canvas(), padding: 12.0, plate: Some(Plate { title: title.into(), tag: tag.into(), status: None }), ground: Ink::Bg0, glass: false, root }
     }
 
     /// The plate's status word at the right of the header ("STABLE", "RUN"); no plate: ignored.
@@ -455,6 +457,11 @@ impl Panel {
 
     pub fn with_ground(mut self, ink: Ink) -> Panel {
         self.ground = ink;
+        self
+    }
+
+    pub fn on_glass(mut self) -> Panel {
+        self.glass = true;
         self
     }
 
@@ -513,7 +520,7 @@ impl Panel {
             };
             Item { widget, size: i.size }
         }
-        Panel { size: self.size, padding: self.padding, plate: self.plate.clone(), ground: self.ground, root: item(&self.root) }
+        Panel { size: self.size, padding: self.padding, plate: self.plate.clone(), ground: self.ground, glass: self.glass, root: item(&self.root) }
     }
 
     /// Every vector picture's prims, in the order of `layout` and then of the canvas's shapes.

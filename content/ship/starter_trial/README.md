@@ -98,8 +98,8 @@ that spot, within 2.2 m (the canister mouths too).
 | `hull.glb` | #366 | structure, glass, static hull; the gear as its own nodes `gear_pads`, `gear_strut_fwd`, `gear_strut_aft`, moved by `starter_ship/gear.rs` |
 | `ramp.glb`, `door.glb` | #368 | moving leaves, origin on their hinge |
 | `ramp_control.glb` | #376 | outside ramp panel on the stern plating, origin on the panel face centre, face aft |
-| `helm.glb` | #369 | pilot chair, console, grab rail |
-| `cockpit_ui.glb` | #399 | the helm's moving parts, each node placed by `starter_ship/terrain_table.rs`: ship model, frame of the terrain table (the game draws the pins); and by `starter_ship/desk.rs`: the `desk` with its two screens, their pointers (`hand_*`), START and the three rockers with their lamps; from `art/starter_ship/cockpit_ui.py` |
+| `helm.glb` | #369 | pilot chair, two slim side pods, grab rail |
+| `cockpit_ui.glb` | #399 | the helm's moving parts, placed by `starter_ship/terrain_table.rs`: the `holo_*` ship of light (the game paints it and draws the terrain), its flames and dents, the `projector`; the `desk` with the rails of its two see-through panes, START and the three rockers with their lamps (poses in `starter_ship/desk.rs`); from `art/starter_ship/cockpit_ui.py` |
 | `interior.glb` | #370 | dressing, lamps, signs |
 | `interior_colliders.json` | #370 | furniture colliders, same `boxes[]` format |
 | `reactor.glb` | #393 | the reactor MX-03 with its own controls and screens, from `art/starter_ship/mx03.py` |

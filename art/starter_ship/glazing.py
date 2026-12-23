@@ -164,17 +164,41 @@ def glaze(objs, mats):
                 continue
             glass.face(quad if side > 0 else quad[::-1], 'glass')
     # Blade posts: 25 cm deep for the load, their narrow side to the eye.
-    for y, w in ((0.6, 0.05), (L.NOSE_HW, 0.085)):
+    # Only at the corners: nothing stands in the pilot's picture between them.
+    for y, w in ((L.NOSE_HW, 0.085),):
         for side in (1, -1):
             yaw = math.atan2(side * y, NOSE + 0.12 - EYE.x)
             m = Matrix.Translation((NOSE + 0.13, side * y, 1.275)) @ Matrix.Rotation(yaw, 4, 'Z')
-            parts.box(m, (0.25, w, 2.48), 'ochre')
+            parts.box(m, (0.25, w, 2.48), 'dark')
             parts.box(m @ Matrix.Translation((-0.129, 0, 0)), (0.012, w * 0.62, 2.36), 'dark')
             for z in (-1.13, 1.1):
                 parts.box(m @ Matrix.Translation((-0.095, 0, z)), (0.1, w + 0.03, 0.075), 'dark')
+    one_way(gm)
     for mesh, o in ((bm, hull), (gm, panes)):
         mesh.to_mesh(o.data)
         mesh.free()
+
+
+def one_way(gm):
+    """Glass is drawn from outside only. A lit pane greys out the view behind it and mirrors every cabin
+    lamp, so each keeps just its outer face; the material culls the back and the crew looks through air."""
+    gm.normal_update()
+    dead = []
+    for f in gm.faces:
+        c = f.calc_center_median()
+        inside = Vector((c.x - 1.0, 0.0, max(c.z, 1.2)))
+        if min(e.calc_length() for e in f.edges) < 0.1 and f.calc_area() < 0.2:
+            dead.append(f)          # the edges of a pane
+        elif f.normal.dot(c - inside) < 0:
+            dead.append(f)
+    # A single sheet has no second face to fall back on: turn it instead.
+    for f in [f for f in dead if f.calc_area() >= 0.2 or len({l for e in f.edges for l in e.link_faces}) == 1]:
+        twin = any(o is not f and o not in dead and (o.calc_center_median() - f.calc_center_median()).length < 0.12 and abs(o.normal.dot(f.normal)) > 0.95 for o in gm.faces)
+        if not twin and min(e.calc_length() for e in f.edges) >= 0.1:
+            f.normal_flip()
+            dead.remove(f)
+    bmesh.ops.delete(gm, geom=dead, context='FACES')
+    print(f'glass: {len(gm.faces)} outer faces kept, {len(dead)} dropped')
 
 
 def clear_view(objs):

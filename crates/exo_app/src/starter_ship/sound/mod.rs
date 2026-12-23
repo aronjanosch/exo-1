@@ -605,7 +605,7 @@ impl Head<'_, '_> {
                 (turned.inverse() * (c.pos - at), turned.inverse() * c.rot)
             }
             None => match helm {
-                Some(h) => (h.eye, h.local_pose(default()).1),
+                Some(h) => (h.eye, h.local_pose(default(), default()).1),
                 None => {
                     let (forward, up) = if aboard { (pl.w.forward, pl.cabin_up) } else { (frame.rot.inverse() * pl.w.forward, frame.rot.inverse() * pl.up) };
                     (body, walker_core::look_rot(walker_core::look_dir(forward, up, pl.pitch), up))

@@ -15,7 +15,7 @@ pub mod scatter;
 pub mod shape_stats;
 pub mod site;
 pub use landform::PlacedStamp;
-pub use look::{Atlas, AtlasLayer, Spot, TimeShot, Viewpoint, Viewpoints};
+pub use look::{Atlas, AtlasLayer, LandingPlain, Spot, TimeShot, Viewpoint, Viewpoints};
 pub use ceilings::Ceilings;
 pub use chunk::{ChunkOut, GRID, M};
 pub use place::{PadAt, PadSpec, Place};

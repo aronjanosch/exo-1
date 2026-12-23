@@ -52,7 +52,7 @@ pub fn camera_pose(planet: &PlanetRes, vp: &Viewpoint) -> Option<(DVec3, DQuat, 
         let rot = walker_core::look_rot(look, from);
         return Some((pos, rot, from));
     }
-    let spot = planet.pgen.spot(&vp.spot)?;
+    let spot = planet.pgen.spot(&spot_kind(vp))?;
     let cam_dir = from_v3(walk(spot.dir, -spot.facing, vp.back_m, planet.radius));
     let up = cam_dir;
     let facing = from_v3(spot.facing);
@@ -60,21 +60,39 @@ pub fn camera_pose(planet: &PlanetRes, vp: &Viewpoint) -> Option<(DVec3, DQuat, 
     let f = DQuat::from_axis_angle(up, -vp.turn_deg.to_radians()) * f;
     let p = vp.pitch_deg.to_radians();
     let look = f * p.cos() + up * p.sin();
-    let pos = planet.centre + cam_dir * (planet.surface(cam_dir) + vp.height_m);
+    let mut pos = planet.centre + cam_dir * (planet.surface(cam_dir) + vp.height_m);
+    let spot_dir = from_v3(spot.dir);
+    if vp.aim {
+        let ground = planet.surface(spot_dir);
+        pos = planet.centre + cam_dir * (ground + vp.height_m).max(planet.surface(cam_dir) + 50.0);
+        let look = (planet.centre + spot_dir * ground - pos).normalize();
+        return Some((pos, walker_core::look_rot(look, up), spot_dir));
+    }
     Some((pos, walker_core::look_rot(look, up), from_v3(spot.dir)))
 }
 
+/// The spot a viewpoint stands at. `EXO_LOOK_PLAIN=<index>:<bearing>` pins the landing plain.
+fn spot_kind(vp: &Viewpoint) -> String {
+    match std::env::var("EXO_LOOK_PLAIN") {
+        Ok(pin) if vp.spot == "plain" && !pin.is_empty() => format!("plain:{pin}"),
+        _ => vp.spot.clone(),
+    }
+}
+
 /// Sun direction (towards the sun) for a viewpoint pose: the same angles in every spot's frame.
-fn sun_for(vps: &Viewpoints, vp: &Viewpoint, pos: DVec3, rot: DQuat, centre: DVec3) -> DVec3 {
-    let up = (pos - centre).normalize();
+fn sun_for(vps: &Viewpoints, vp: &Viewpoint, pos: DVec3, rot: DQuat, centre: DVec3, aimed_at: Option<DVec3>) -> DVec3 {
+    let mut up = (pos - centre).normalize();
     let fwd = rot * DVec3::NEG_Z;
+    if let Some(spot) = aimed_at {
+        up = spot;
+    }
     if vp.spot == "orbit" {
         let left = rot * DVec3::NEG_X;
         return (up * 0.8 + left * 0.5 + (rot * DVec3::Y) * 0.3).normalize();
     }
     let f = (fwd - up * fwd.dot(up)).normalize();
     let right = f.cross(up);
-    let (el, az) = (vps.sun_elevation_deg.to_radians(), vps.sun_azimuth_deg.to_radians());
+    let (el, az) = (vp.sun_elevation_deg.unwrap_or(vps.sun_elevation_deg).to_radians(), vps.sun_azimuth_deg.to_radians());
     up * el.sin() + (f * az.cos() + right * az.sin()) * el.cos()
 }
 
@@ -208,7 +226,7 @@ fn shoot(out: PathBuf, vps: Viewpoints, k: usize, time: Option<TimeShot>) -> Ste
                 w.resource_mut::<crate::daynight::Sun>().fixed = None;
                 *w.resource_mut::<crate::daynight::DayClock>() = crate::daynight::DayClock { t, rate: 0.0 };
             } else {
-                set_sun(w, sun_for(&vps, vp, pos, rot, pl.centre));
+                set_sun(w, sun_for(&vps, vp, pos, rot, pl.centre, vp.aim.then_some(ground)));
             }
             w.resource_mut::<ViewState>().look = Some((pos, rot));
             place_walker(w, pl.centre + ground * pl.surface(ground));
@@ -217,6 +235,14 @@ fn shoot(out: PathBuf, vps: Viewpoints, k: usize, time: Option<TimeShot>) -> Ste
             c.phase = "look settle".into();
             let s = pl.pgen.sample(to_v3(ground));
             println!("look {name} {}: spot biome {}, {:.1} m above sea, slope {:.1} deg", vp.id, s.biome, s.height_above_sea, s.slope_deg);
+            if vp.spot == "plain" {
+                let kind = spot_kind(vp);
+                let pin = match kind.strip_prefix("plain:") {
+                    Some(pin) => format!("pinned to {pin}"),
+                    None => pl.pgen.landing_plain().map_or_else(String::new, |p| format!("chosen {}:{:.1}", p.index, p.bearing_deg)),
+                };
+                println!("look {name} {}: landing plain {pin}", vp.id);
+            }
             return false;
         }
         let stage = c.v["look_stage"];

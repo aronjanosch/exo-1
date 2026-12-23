@@ -3,6 +3,7 @@
 use crate::math::*;
 use crate::landform::ShapeRt;
 use crate::planet::*;
+use crate::recipe::FieldName;
 use serde::Deserialize;
 
 /// A fixed viewpoint (`content/look/viewpoints.json`). `spot` names a place from
@@ -28,6 +29,13 @@ pub struct Viewpoint {
     pub from: Option<[f64; 3]>,
     #[serde(default)]
     pub radii: Option<f64>,
+    /// The camera looks down at the spot from `back_m` behind it, `height_m` above the SPOT's
+    /// ground (50 m over its own at least); the sun stands in the spot's frame.
+    #[serde(default)]
+    pub aim: bool,
+    /// This viewpoint's sun elevation instead of the file's.
+    #[serde(default)]
+    pub sun_elevation_deg: Option<f64>,
 }
 
 #[derive(Deserialize, Clone, Debug)]
@@ -64,7 +72,7 @@ pub struct TimeShot {
 impl Viewpoints {
     pub fn from_json(s: &str) -> Result<Viewpoints, String> {
         let v: Viewpoints = serde_json::from_str(s).map_err(|e| e.to_string())?;
-        let known = ["orbit", "basin", "rim", "plateau", "crater", "canyon", "mesa", "spire", "caldera", "signature", "site", "forest_edge", "coast", "river", "lake"];
+        let known = ["orbit", "basin", "rim", "plateau", "crater", "canyon", "mesa", "spire", "caldera", "signature", "site", "forest_edge", "coast", "river", "lake", "plain"];
         for p in &v.viewpoints {
             if !known.contains(&p.spot.as_str()) && !p.spot.starts_with("site:") && p.spot != "landmark" {
                 return Err(format!("viewpoint {}: unknown spot {}", p.id, p.spot));
@@ -402,6 +410,15 @@ impl Planet {
                 let d = walk(s.dir, e, s.footprint_m + if s.category == SiteCategory::Landmark { 120.0 } else { 12.0 }, r);
                 Some(Spot { dir: d, facing: (s.dir - d * s.dir.dot(d)).normalized() })
             }
+            "plain" => self.landing_plain().map(|p| p.spot),
+            // A pinned plain, `plain:<lattice index>:<bearing>`: the same camera on two planets.
+            _ if kind.starts_with("plain:") => {
+                let (i, b) = kind["plain:".len()..].split_once(':')?;
+                let (i, b) = (i.parse().ok().filter(|&i| i < PLAIN_LATTICE)?, b.parse::<f64>().ok()?.to_radians());
+                let d = plain_candidate(i);
+                let (e, n) = tangent_frame(d);
+                Some(Spot { dir: d, facing: e * b.cos() + n * b.sin() })
+            }
             "river" => {
                 use crate::drainage::Mouth;
                 let downstream = |i: usize, steps: usize| {
@@ -493,6 +510,93 @@ impl Planet {
             }
             _ => None,
         }
+    }
+}
+
+/// Lattice of the landing plain's candidates.
+const PLAIN_LATTICE: usize = 6000;
+
+fn plain_candidate(i: usize) -> V3 {
+    let golden = std::f64::consts::PI * (3.0 - 5f64.sqrt());
+    let y = 1.0 - 2.0 * (i as f64 + 0.5) / PLAIN_LATTICE as f64;
+    let k = (1.0 - y * y).sqrt();
+    let th = golden * i as f64;
+    v3(k * th.cos(), y, k * th.sin())
+}
+
+/// The landing plain a planet picks: its lattice index and the bearing of its skyline (degrees
+/// from east towards north) pin it for another run.
+#[derive(Copy, Clone, Debug)]
+pub struct LandingPlain {
+    pub index: usize,
+    pub bearing_deg: f64,
+    pub spot: Spot,
+}
+
+impl Planet {
+    /// Flat inland ground next to rugged country, facing the highest thing on its skyline.
+    /// Candidates are judged by fields the terrain pieces leave alone (continentalness, erosion,
+    /// weirdness); "dry and level" and the skyline are read off the ground itself, so another
+    /// planet may pick another plain: pin it (`plain:<index>:<bearing>`) to compare.
+    pub fn landing_plain(&self) -> Option<LandingPlain> {
+        let r = self.radius;
+        let ring = |c: V3, m: f64, k: usize| {
+            let (e, n) = tangent_frame(c);
+            let a = k as f64 * std::f64::consts::TAU / 16.0;
+            walk(c, e * a.cos() + n * a.sin(), m, r)
+        };
+        let mut candidates: Vec<(f64, usize)> = (0..PLAIN_LATTICE)
+            .filter_map(|i| {
+                let d = plain_candidate(i);
+                let f = self.fields_at(d);
+                if d.y.abs() > 0.6 || f.erosion < 0.4 || !(0.08..0.6).contains(&f.elev) {
+                    return None;
+                }
+                let mut rugged = 0.0;
+                for m in [2000.0, 3500.0, 5000.0] {
+                    for k in 0..16 {
+                        let f = self.fields_at(ring(d, m, k));
+                        if f.erosion < 0.2 && f.elev > 0.0 {
+                            rugged += f.get(FieldName::Peaks).max(0.0);
+                        }
+                    }
+                }
+                Some((rugged, i))
+            })
+            .collect();
+        candidates.sort_by(|a, b| b.0.total_cmp(&a.0).then(a.1.cmp(&b.1)));
+        let level = |d: V3| {
+            let h = self.height_at(d);
+            h - self.sea > 3.0
+                && [60.0, 250.0].iter().all(|&m| {
+                    (0..16).step_by(2).all(|k| {
+                        let p = ring(d, m, k);
+                        (self.height_at(p) - h).abs() < m * 0.1 && self.sample(p).water_depth <= 0.0
+                    })
+                })
+        };
+        let index = candidates.iter().map(|c| c.1).find(|&i| level(plain_candidate(i)))?;
+        let d = plain_candidate(index);
+        // The skyline: the bearing whose ground stands highest above the eye's horizontal.
+        let eye = r + self.height_at(d) + 1.7;
+        let (e, n) = tangent_frame(d);
+        let mut best = (f64::MIN, e);
+        for k in 0..72 {
+            let a = k as f64 * std::f64::consts::TAU / 72.0;
+            let t = e * a.cos() + n * a.sin();
+            let mut m = 500.0;
+            while m <= 8000.0 {
+                let top = r + self.height_at(walk(d, t, m, r));
+                let th = m / r;
+                let angle = (top * th.cos() - eye).atan2(top * th.sin());
+                if angle > best.0 {
+                    best = (angle, t);
+                }
+                m += 100.0;
+            }
+        }
+        let bearing_deg = best.1.dot(n).atan2(best.1.dot(e)).to_degrees();
+        Some(LandingPlain { index, bearing_deg, spot: Spot { dir: d, facing: best.1 } })
     }
 }
 

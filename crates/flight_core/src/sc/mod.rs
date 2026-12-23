@@ -161,6 +161,8 @@ pub struct ScShip {
     power: f64,
     /// Whether a short supply serves the lift before everything else (`set_lift_first`).
     lift_first: bool,
+    /// Per ship axis: the last step ended a push against the velocity at zero.
+    stopped: [bool; 3],
 }
 
 impl Default for ScShip {
@@ -183,6 +185,7 @@ impl ScShip {
             cargo_inertia: Rot { pitch: 0.0, yaw: 0.0, roll: 0.0 },
             power: 1.0,
             lift_first: false,
+            stopped: [false; 3],
         }
     }
 
@@ -360,7 +363,11 @@ impl ScShip {
         let st = stick.to_array();
         let mut landed = false;
         for i in 0..3 {
-            if !weak && st[i] * before[i] < 0.0 && after[i] * before[i] < 0.0 {
+            let stops = !weak && st[i] * before[i] < 0.0 && after[i] * before[i] < 0.0;
+            // Once only: a turning ship carries a trace of its drift back into the axis every step,
+            // and stopping on each of them held it still against full thrust.
+            self.stopped[i] = stops && !self.stopped[i];
+            if self.stopped[i] {
                 after[i] = 0.0;
                 landed = true;
             }

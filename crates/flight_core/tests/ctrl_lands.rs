@@ -119,3 +119,28 @@ fn the_pilot_wins_at_once_and_high_up_nothing_changes() {
     }
     assert!(same(400.0, &down()), "high up");
 }
+
+/// A hover is never exact: a hair of tilt and drift is left. The levelling turn then carries a trace
+/// of the drift into "up" every step, and the stop at zero held the ship in the air for good.
+#[test]
+fn a_hovering_ship_with_a_trace_of_tilt_and_drift_sinks() {
+    let env = Round(Field::default());
+    let mut stuck = Vec::new();
+    for tilt in [-2.5e-4, 2.5e-4, -0.02, 0.02] {
+        for drift in [-0.5, -0.01, 0.0, 0.01, 0.5] {
+            for rise in [0.0, 0.002, 0.5] {
+                let (mut s, mut b) = (ScShip::new(tuning()), body_at(DVec3::Y * (R + 80.0)));
+                b.rot = DQuat::from_rotation_z(tilt);
+                b.lin_vel = b.rot * DVec3::new(drift, rise, 0.0);
+                for _ in 0..180 {
+                    tick(&mut s, &mut b, &down(), &env);
+                }
+                let sink = -b.lin_vel.dot(b.pos.normalize());
+                if sink < 2.0 {
+                    stuck.push(format!("tilt {tilt}, drift {drift}, rise {rise}: sinks at {sink:.4} m/s after 3 s"));
+                }
+            }
+        }
+    }
+    assert!(stuck.is_empty(), "{}", stuck.join("\n"));
+}

@@ -8,7 +8,7 @@ the manifest's `seat` anchor (the floor point under the seat). The game places t
 at that anchor with a +90 deg turn about up (glTF +X -> ship -z, the bow).
 
 The console's two pods sit in the manifest's `helm_console_p`/`_s` collider boxes (seat-relative x 1.3..2.1,
-|y| 0.45..1.0, top 0.765, just around the collider boxes of top 0.75, so the hull's placeholder blocks stay hidden); the chair fits the game's chair collider (helm.rs `CHAIR_HALF`).
+|y| 0.45..1.0, top 0.765), as flat pods on narrow feet; the chair fits the game's chair collider (helm.rs `CHAIR_HALF`).
 Every check prints one line; real failures start with PROBLEM:.
 """
 import argparse
@@ -28,6 +28,7 @@ CHAIR_MIN = Vector((-0.44, -0.36, 0.0))
 CHAIR_MAX = Vector((0.30, 0.36, 1.34))
 CONSOLE_MIN = Vector((1.29, -1.01, 0.0))
 CONSOLE_MAX = Vector((2.11, 1.01, 0.765))
+POD_H = 0.2               # height of the pods; below them only their feet
 CONSOLE_GAP_HW = 0.45     # hull_layout.CONSOLE_GAP_HW: the clear slot on the nose line
 # Sight notch on the bow glass's lower frame (hull_layout BOW - 0.12 and BOW_SILL + 0.07, seat space).
 SIGHT_X = 14.0 + 0.12 - 11.8
@@ -168,19 +169,22 @@ def build(mats):
     b.rod('throttle', (0.12, 0.33, 0.78), (0.2, 0.33, 0.9), 0.016, 'metal')
     b.ball('throttle_knob', (0.2, 0.33, 0.92), 0.04, 'accent')
 
-    # ---- console (#378): two orange pods just around the hull's `helm_console_p`/`_s` colliders
+    # ---- console (#378): two orange pods in the hull's `helm_console_p`/`_s` colliders
     # (1.3..2.1 ahead, |y| 0.45..1.0, top 0.75), with a clear gap on the nose line: the pilot looks
     # down over the bow between them. Pale instrument decks on top, tilted gauge pods, kept low.
     x0, x1, top = CONSOLE_MIN.x, CONSOLE_MAX.x, CONSOLE_MAX.z
     gap, hw = CONSOLE_GAP_HW, CONSOLE_MAX.y - 0.01
     for side in (1, -1):
         yc, w = side * (gap + hw) / 2, hw - gap
-        b.box(f'console_body_{side}', ((x0 + x1) / 2, yc, (top - 0.01) / 2), (x1 - x0, w + 0.02, top - 0.01), 'hull')
-        b.box(f'console_kick_{side}', (x0 + 0.04, yc, 0.05), (0.1, w - 0.1, 0.1), 'dark')
+        # The pod hangs on a narrow inboard foot: the pilot looks under it through the deck window.
+        b.box(f'console_body_{side}', ((x0 + x1) / 2, yc, top - 0.01 - POD_H / 2), (x1 - x0, w + 0.02, POD_H), 'hull')
+        b.box(f'console_belly_{side}', ((x0 + x1) / 2, yc, top - POD_H - 0.02), (x1 - x0 - 0.08, w - 0.06, 0.03), 'dark')
+        b.box(f'console_foot_{side}', (1.74, side * 0.535, (top - POD_H) / 2), (0.56, 0.13, top - POD_H), 'dark')
+        b.box(f'console_shoe_{side}', (1.74, side * 0.535, 0.02), (0.66, 0.17, 0.04), 'metal')
         b.box(f'deck_{side}', ((x0 + x1) / 2, yc, top - 0.005), (x1 - x0 - 0.02, w, 0.01), 'rib')
         b.box(f'deck_lip_{side}', (x1 - 0.02, yc, top + 0.01), (0.04, w + 0.02, 0.02), 'dark')
         # Pod cheeks on the gap side: dark, so the gap reads as a slot to look through.
-        b.box(f'console_cheek_{side}', ((x0 + x1) / 2, side * (gap + 0.005), (top - 0.01) / 2), (x1 - x0, 0.01, top - 0.01), 'dark')
+        b.box(f'console_cheek_{side}', ((x0 + x1) / 2, side * (gap + 0.005), top - 0.01 - POD_H / 2), (x1 - x0, 0.01, POD_H), 'dark')
     # Mismatched repair plate on the port pod, with toggles and lamps.
     rp = Vector((1.75, 0.72, top + 0.002))
     b.box('repair_plate', rp, (0.36, 0.5, 0.008), 'repair', rot=Matrix.Rotation(0.04, 4, 'Z'))
@@ -204,7 +208,7 @@ def build(mats):
         b.rod(f'grab_rail_{side}', (rx, side * (gap + 0.05), rz), (rx, side * 0.95, rz), 0.03, 'accent')
         for y in (gap + 0.05, 0.95):
             b.rod(f'rail_standoff_{side}_{y}', (rx, side * y, rz), (x0 + 0.01, side * y, rz - 0.04), 0.018, 'dark')
-        b.rod(f'side_handle_{side}', (x0 + 0.08, side * 1.04, 0.15), (x0 + 0.08, side * 1.04, 0.55), 0.025, 'accent')
+        b.rod(f'side_handle_{side}', (x0 + 0.1, side * 1.03, top - 0.1), (x0 + 0.5, side * 1.03, top - 0.1), 0.02, 'accent')
     # Sight notch: a small yellow/black V on the bow glass's lower frame, on the nose line: the
     # reference the pilot lines the pad up with.
     nx, nz = SIGHT_X, SIGHT_Z

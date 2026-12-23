@@ -24,6 +24,7 @@ from mathutils.bvhtree import BVHTree
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import hull_layout as L
+import glazing  # noqa: E402
 import palette  # noqa: E402
 import interior_layout  # noqa: E402  (furniture colliders, for the machines' standing spots)
 
@@ -54,7 +55,9 @@ MATS = {
     'stripe_dark': ((0.18, 0.19, 0.21), 0.6),
     'ochre': ((0.60, 0.47, 0.20), 0.6),     # bridge window frames: quieter than the helm
     'glass': ((0.55, 0.78, 0.85), 0.05),
+    'glass_deck': ((0.55, 0.78, 0.85), 0.05),   # clearer: the pilot looks through it and the chin pane
 }
+ALPHA = {'glass': 0.25, 'glass_deck': 0.08}
 MAT_ALIAS = {'stripe': 'accent', 'stripe_dark': 'dark'}
 
 
@@ -71,10 +74,10 @@ def make_materials():
         p.inputs['Base Color'].default_value = (*lin, 1)
         p.inputs['Roughness'].default_value = rough
         p.inputs['Metallic'].default_value = 0.0
-        if key == 'glass':
-            p.inputs['Alpha'].default_value = 0.25
+        if key in ALPHA:
+            p.inputs['Alpha'].default_value = ALPHA[key]
             m.surface_render_method = 'BLENDED'
-            m.diffuse_color = (*lin, 0.25)
+            m.diffuse_color = (*lin, ALPHA[key])
         else:
             m.diffuse_color = (*lin, 1)
         out[key] = m
@@ -293,7 +296,7 @@ def check(objs, man, glb):
                 if t is None or o[1] - t < lo[1] - 0.05:
                     holes.append((v['name'], round(x, 2), round(z, 2)))
                 elif b['kind'] in ('floor', 'stair'):
-                    tm = ray_mesh(bvh, o, (0, -1, 0))
+                    tm = ray_mesh(bvh_g, o, (0, -1, 0))     # the deck window is floor too
                     near_rail = tm is not None and tm < t and inside_any(boxes, (o[0], o[1] - tm, o[2]), kinds=('rail',), pad=0.12)
                     if (tm is None or abs(tm - t) > 0.02) and not near_rail:
                         mismatch.append((v['name'], round(x, 2), round(z, 2), round(o[1] - t, 3), None if tm is None else round(o[1] - tm, 3), b['name']))
@@ -764,6 +767,8 @@ def main():
     man = L.manifest()
     mats = make_materials()
     objs = build_objects(mats)
+    glazing.glaze(objs, mats)
+    print(f'seated view: {glazing.clear_view(objs) * 100:.1f} % clear of the hull')
     glb = export(objs, out)
     (out / 'geometry.json').write_text(json.dumps(man, indent=1) + '\n')
     print('wrote', out / 'geometry.json', f'({len(man["boxes"])} boxes, {len(man["volumes"])} volumes, {len(man["anchors"])} anchors)')

@@ -3,6 +3,7 @@
 //! carries it without a velocity of its own). Leaving or entering the cabin keeps the world pose
 //! and hands over the velocity. While the warp drive holds the ship, crates in its cabin are held
 //! too (the drive sets the ship pose at up to 1e6 m/s).
+use crate::precision::Wide;
 use crate::env::PlanetRes;
 use crate::ring::Ring;
 use crate::ship::{in_cabin, CabinShape, RemoteShip, Ship};
@@ -135,7 +136,7 @@ pub fn crate_bundle(table: &CrateTable, size: &str, ship: Option<Entity>, pos: D
     let body = CrateBody::new(s, pos, forward);
     let rot = body.rot();
     (
-        Crate { size: i, shape: Collider::cuboid(s.extents[0], s.extents[1], s.extents[2]), body, ship, push: DVec3::ZERO, turn: 0.0, locked: false, planet: None, touched: None, g: 0.0, condition: 1.0, item: false },
+        Crate { size: i, shape: Collider::cuboid(s.extents[0] as f32, s.extents[1] as f32, s.extents[2] as f32), body, ship, push: DVec3::ZERO, turn: 0.0, locked: false, planet: None, touched: None, g: 0.0, condition: 1.0, item: false },
         CrateInterp { prev: (pos, rot), curr: (pos, rot) },
         Transform::default(),
         Visibility::default(),
@@ -147,7 +148,7 @@ pub fn item_body_bundle(shape: &CrateSize, ship: Option<Entity>, pos: DVec3, vel
     body.vel = vel;
     let rot = body.rot();
     (
-        Crate { size: 0, shape: Collider::cuboid(shape.extents[0], shape.extents[1], shape.extents[2]), body, ship, push: DVec3::ZERO, turn: 0.0, locked: false, planet: None, touched: None, g: 0.0, condition: 1.0, item: true },
+        Crate { size: 0, shape: Collider::cuboid(shape.extents[0] as f32, shape.extents[1] as f32, shape.extents[2] as f32), body, ship, push: DVec3::ZERO, turn: 0.0, locked: false, planet: None, touched: None, g: 0.0, condition: 1.0, item: true },
         CrateInterp { prev: (pos, rot), curr: (pos, rot) },
         Transform::default(),
         Visibility::default(),
@@ -184,13 +185,13 @@ impl BoxWorld for AvianBoxWorld<'_, '_, '_> {
     fn sweep(&self, center: DVec3, _half: DVec3, rot: DQuat, motion: DVec3) -> Option<Hit> {
         let len = motion.length();
         let dir = Dir3::new((motion / len).as_vec3()).ok()?;
-        let cfg = ShapeCastConfig { max_distance: len, ignore_origin_penetration: true, ..default() };
-        let hit = self.mas.spatial_query.cast_shape(self.shape, center, rot, dir, &cfg, &self.filter)?;
-        Some(Hit { distance: hit.distance, normal: hit.normal1, velocity: DVec3::ZERO })
+        let cfg = ShapeCastConfig { max_distance: len as f32, ignore_origin_penetration: true, ..default() };
+        let hit = self.mas.spatial_query.cast_shape(self.shape, center, rot.as_quat(), dir, &cfg, &self.filter)?;
+        Some(Hit { distance: hit.distance.wide(), normal: hit.normal1.wide(), velocity: DVec3::ZERO })
     }
     fn depenetrate(&self, center: DVec3, _half: DVec3, rot: DQuat) -> DVec3 {
         let cfg = DepenetrationConfig { skin_width: 0.002, ..default() };
-        self.mas.depenetrate(self.shape, center, rot, &cfg, &self.filter)
+        self.mas.depenetrate(self.shape, center, rot.as_quat(), &cfg, &self.filter).wide()
     }
 }
 
@@ -364,12 +365,12 @@ pub fn crate_step(
     // the acceleration there and rotation adds the rest by the distance from that point.
     // No differences while the drive holds the ship (it sets the pose) or on the first step after.
     let (accel, alpha) = match *prev_vel {
-        Some((v, w)) if !held => ((sv.0 - v) / dt, (sw.0 - w) / dt),
+        Some((v, w)) if !held => ((sv.0.wide() - v) / dt, (sw.0.wide() - w) / dt),
         _ => (DVec3::ZERO, DVec3::ZERO),
     };
-    *prev_vel = (!held).then_some((sv.0, sw.0));
+    *prev_vel = (!held).then_some((sv.0.wide(), sw.0.wide()));
     let to_ship = ship_frame.rot.inverse();
-    let (accel, omega, alpha, com) = (to_ship * accel, to_ship * sw.0, to_ship * alpha, com.0.as_dvec3());
+    let (accel, omega, alpha, com) = (to_ship * accel, to_ship * sw.0.wide(), to_ship * alpha, com.0.as_dvec3());
     // The trial ship stays a dynamic body on its landing feet after touchdown (#367): its velocity
     // jitters by contact noise, and that noise as an "acceleration" shoved held
     // cases out of the hands and loose ones across the deck. A grounded ship is at rest.
@@ -381,7 +382,7 @@ pub fn crate_step(
     let resting = held || ship.parked || last_grounded.is_some_and(|t| now - t < 0.5);
     // The touchdown itself reaches loose cargo as one bounded jolt, not through the noisy
     // accelerations. A parked ship is static and reports no contact, yet stands on the ground.
-    let landing = if held { None } else { touchdown.step(&tuning.cabin_field, ship.grounded || ship.parked, -sv.0.dot(planet.up(sp.0)), dt) };
+    let landing = if held { None } else { touchdown.step(&tuning.cabin_field, ship.grounded || ship.parked, -sv.0.wide().dot(planet.up(sp.0)), dt) };
     let jolt = landing.map_or(0.0, |sink| tuning.cabin_field.jolt_speed(sink));
     *motion = ShipMotion { accel, omega, alpha, com, resting };
     // Another process's ship: its stress and touchdowns come from that process.
@@ -464,13 +465,13 @@ pub fn crate_step(
                 }
                 if in_cabin(shape, bottom_world(&ship_frame, &c.body), -0.2) {
                     let before = c.body.vel;
-                    c.body.change_frame(&Frame::IDENTITY, &ship_frame, -sv.0);
+                    c.body.change_frame(&Frame::IDENTITY, &ship_frame, -sv.0.wide());
                     if let Some(f) = fragile.as_deref_mut() {
                         f.0.note_frame_change();
                     }
                     c.ship = Some(ship_e);
                     c.planet = None;
-                    stats.handovers.push(Handover { crate_e: e, out: false, before, after: sv.0 + ship_frame.rot * c.body.vel, ship_vel: sv.0 });
+                    stats.handovers.push(Handover { crate_e: e, out: false, before, after: sv.0.wide() + ship_frame.rot * c.body.vel, ship_vel: sv.0.wide() });
                 }
             }
             Some(_) => {
@@ -494,14 +495,14 @@ pub fn crate_step(
                     stats.wall_catches += 1;
                 }
                 if !in_cabin(shape, bottom(&c.body), 0.3) {
-                    let before = sv.0 + ship_frame.rot * c.body.vel;
-                    c.body.change_frame(&ship_frame, &Frame::IDENTITY, sv.0);
+                    let before = sv.0.wide() + ship_frame.rot * c.body.vel;
+                    c.body.change_frame(&ship_frame, &Frame::IDENTITY, sv.0.wide());
                     if let Some(f) = fragile.as_deref_mut() {
                         f.0.note_frame_change();
                     }
                     c.ship = None;
                     c.planet = Some(planet.id);
-                    stats.handovers.push(Handover { crate_e: e, out: true, before, after: c.body.vel, ship_vel: sv.0 });
+                    stats.handovers.push(Handover { crate_e: e, out: true, before, after: c.body.vel, ship_vel: sv.0.wide() });
                 } else if old_cabin && c.body.asleep && push == DVec3::ZERO && !c.item {
                     let corners = footprint(&c.body);
                     if corners.iter().all(|p| on_grid(*p)) && snap_to_grid(&mut c.body) {

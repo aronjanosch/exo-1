@@ -1,4 +1,5 @@
 //! Flight feel: the virtual joystick, boost, decoupled, camera effects (the SC model).
+use crate::precision::Wide;
 use super::*;
 use crate::ship::basis_for_up;
 
@@ -13,7 +14,7 @@ fn stick_to(w: &mut World, target: DVec2) {
 /// Yaw rate of the ship about its own up (rad/s, left positive).
 fn yaw_rate(w: &mut World) -> f64 {
     let e = ship_e(w);
-    let (r, av) = (w.get::<Rotation>(e).unwrap().0, w.get::<AngularVelocity>(e).unwrap().0);
+    let (r, av) = (w.get::<Rotation>(e).unwrap().0.wide(), w.get::<AngularVelocity>(e).unwrap().0.wide());
     av.dot(r * DVec3::Y)
 }
 
@@ -246,9 +247,9 @@ pub(super) fn coupled_loop_steps(s: &mut Vec<Step>) {
                 c.v.insert("loop_throttle", 1.0);
             }
             let e = ship_e(w);
-            let rot = w.get::<Rotation>(e).unwrap().0;
-            let av = w.get::<AngularVelocity>(e).unwrap().0;
-            let velocity = w.get::<LinearVelocity>(e).unwrap().0;
+            let rot = w.get::<Rotation>(e).unwrap().0.wide();
+            let av = w.get::<AngularVelocity>(e).unwrap().0.wide();
+            let velocity = w.get::<LinearVelocity>(e).unwrap().0.wide();
             let pitch = -(rot.inverse() * av).x;
             let was_released = c.v["loop_throttle"] == 2.0;
             if release_at.is_some_and(|at| c.t >= at) && c.v["loop_throttle"] == 1.0 {

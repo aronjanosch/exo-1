@@ -1,3 +1,4 @@
+use crate::precision::Wide;
 use crate::controls::{Actions, Bindings, ShipMouse, Tap};
 use crate::env::PlanetRes;
 use crate::Layer;
@@ -246,7 +247,7 @@ pub fn spawn_ship_body(commands: &mut Commands, tuning: &crate::tuning::Tuning, 
             Name::new(definition.model.name.clone()),
             RigidBody::Static,
             Position(pos),
-            Rotation(rot),
+            Rotation(rot.as_quat()),
             Transform::default(),
             // Explicit mass: the ramp and the visuals must not add any.
             Mass(m),
@@ -302,7 +303,7 @@ fn add_kackfass_1_hull(commands: &mut Commands, ship: Entity, layer: Layer) {
             }
             if collides {
                 e.insert((
-                    Collider::cuboid(size.x as f64, size.y as f64, size.z as f64),
+                    Collider::cuboid(size.x, size.y, size.z),
                     // Crate bodies hit the hull too (walls, roof, front, underside); only the ramp is out of their contact.
                     CollisionLayers::new(layer, [Layer::World, Layer::Ship, Layer::Crate]),
                 ));
@@ -315,7 +316,7 @@ fn add_kackfass_1_hull(commands: &mut Commands, ship: Entity, layer: Layer) {
         }
         c.spawn((
             Transform::default(),
-            Collider::convex_hull(pts).expect("ramp hull"),
+            Collider::convex_hull(&pts).expect("ramp hull"),
             CollisionLayers::new(Layer::Ramp, LayerMask::NONE),
         ));
         c.spawn((
@@ -382,7 +383,7 @@ pub fn ship_control(
         let clearance = ship.ground.clearance_at(planet.as_ref(), pos.0);
         // A parked ship is static: no contacts with the static terrain, but it stands on it.
         let grounded = ship.grounded || ship.parked;
-        ship.lag.step(grounded, clearance, lv.0.length(), dt);
+        ship.lag.step(grounded, clearance, lv.0.wide().length(), dt);
         // Nobody flying, or the game does not have the mouse (menu, free cursor): the stick centres.
         if !ship.piloted || controls.released {
             ship.stick = VirtualStick::default();
@@ -390,8 +391,8 @@ pub fn ship_control(
         // The trial's ramp interlock (#368): an unsecured ramp keeps the ship where it stands.
         let launch_hold = hold.is_some_and(|h| h.0) && !ship.parked;
         if launch_hold {
-            lv.0 = DVec3::ZERO;
-            av.0 = DVec3::ZERO;
+            lv.0 = Vec3::ZERO;
+            av.0 = Vec3::ZERO;
         }
         if ship.parked || launch_hold || warp.drive.phase.holds_ship() {
             if ship.piloted {
@@ -441,13 +442,13 @@ pub fn ship_control(
             Some(s) => FlightInput { thrust: feet_hold.step(s.feet.iter().any(|f| f.contact), input.thrust, dt), ..input },
             None => input,
         };
-        let body = BodyState { pos: pos.0, rot: rot.0, lin_vel: lv.0, ang_vel: av.0 };
+        let body = BodyState { pos: pos.0, rot: rot.0.wide(), lin_vel: lv.0.wide(), ang_vel: av.0.wide() };
         let ship = &mut *ship;
         // The SC model has no landing gear yet: resting on the ground with gravity
         // compensation on and no thrust but down, the ground rules (settle, hold on a slope,
         // turning on the ground) keep the ship in place.
         let still = input.thrust.x.abs() < 1e-5 && input.thrust.z.abs() < 1e-5 && input.thrust.y <= 1e-5;
-        let ground = input.grounded && still && lv.0.length() < GroundRules::GROUND_HOLD_SPEED && ship.sc.modes.grav_comp;
+        let ground = input.grounded && still && lv.0.wide().length() < GroundRules::GROUND_HOLD_SPEED && ship.sc.modes.grav_comp;
         // Cargo locked on this ship's plates is part of the ship: its mass and inertia
         // count in the SC model. The locks of the last step (the crates step after the ship).
         let (v, w) = if ground {
@@ -457,16 +458,16 @@ pub fn ship_control(
         } else {
             // Thrust, gravity compensation off or speed ends the ground state. A one-step loss of
             // contact while still does not (the ground rules let it through).
-            if !still || !ship.sc.modes.grav_comp || lv.0.length() >= GroundRules::GROUND_HOLD_SPEED {
+            if !still || !ship.sc.modes.grav_comp || lv.0.wide().length() >= GroundRules::GROUND_HOLD_SPEED {
                 ship.ground.release();
             }
             let out = ship.sc.step(&body, &input, &cmds, planet.as_ref(), dt);
-            let settling = feet.is_some_and(|f| clearance < f.settle_reach) && still && !input.grounded && ship.sc.modes.grav_comp && lv.0.length() < GroundRules::GROUND_HOLD_SPEED;
+            let settling = feet.is_some_and(|f| clearance < f.settle_reach) && still && !input.grounded && ship.sc.modes.grav_comp && lv.0.wide().length() < GroundRules::GROUND_HOLD_SPEED;
             let v = if settling { LandingFeet::settle(out.lin_vel, planet.up(pos.0)) } else { out.lin_vel };
             (v, out.ang_vel)
         };
-        lv.0 = v;
-        av.0 = w;
+        lv.0 = v.as_vec3();
+        av.0 = w.as_vec3();
         if let Some(p) = trial_power.as_deref_mut()
             && linked
         {
@@ -500,15 +501,15 @@ pub fn camera_fx(
     let up = planet.up(pos.0);
     let local = rot.0.inverse() * av.0;
     let accel = match *prev_vel {
-        Some(p) if dt > 0.0 && !ship.grounded => rot.0.inverse() * ((lv.0 - p) / dt),
+        Some(p) if dt > 0.0 && !ship.grounded => rot.0.wide().inverse() * ((lv.0.wide() - p) / dt),
         _ => DVec3::ZERO,
     };
-    *prev_vel = Some(lv.0);
+    *prev_vel = Some(lv.0.wide());
     let cabin = players.single().is_ok_and(|p| p.ship.is_some() && !p.seated);
     let input = flight_core::camera::FxInput {
-        speed: lv.0.length(),
-        turn: DVec2::new(local.x, local.y),
-        approach: -lv.0.dot(up),
+        speed: lv.0.wide().length(),
+        turn: DVec2::new(local.x.wide(), local.y.wide()),
+        approach: -lv.0.wide().dot(up),
         grounded: ship.grounded,
         accel,
         thrust: ship.thrust_signal().length().min(1.0),

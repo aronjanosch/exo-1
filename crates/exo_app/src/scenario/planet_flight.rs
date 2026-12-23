@@ -39,7 +39,7 @@ fn pose_ship(w: &mut World, pos: DVec3, vel: DVec3) {
     let rot = DQuat::from_mat3(&bevy::math::DMat3::from_cols(fwd.cross(up), up, -fwd));
     teleport_ship(w, pl.centre + pos, rot);
     let e = ship_e(w);
-    w.get_mut::<LinearVelocity>(e).unwrap().0 = vel;
+    w.get_mut::<LinearVelocity>(e).unwrap().0 = vel.as_vec3();
 }
 
 /// The frame goal: p99 and worst frame (ms), LOD debt (%).

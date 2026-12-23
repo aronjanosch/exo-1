@@ -1097,7 +1097,7 @@ pub fn rules_steps(s: &mut Vec<Step>) {
                 p.0 = at;
             }
             if let Some(mut v) = w.get_mut::<LinearVelocity>(e) {
-                v.0 = DVec3::ZERO;
+                v.0 = Vec3::ZERO;
             }
             let mut k = w.get_mut::<Crate>(e).unwrap();
             k.ship = None;

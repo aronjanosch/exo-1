@@ -3,6 +3,7 @@
 //! Binds pure `device_core::controls` state machines to the authored `pump_panel.glb`
 //! and `preview_kit.glb` assemblies without modifying `interact.rs`.
 
+use crate::precision::Wide;
 use crate::controls::{Actions, Bindings, Tap};
 /// The old pump housing's hit-box id (gone since round/all has no pump housing): the lever's
 /// ray test ignores it, which is a no-op now.
@@ -462,9 +463,9 @@ fn spawn_stand_collider(
     let e = commands
         .spawn((
             RigidBody::Static,
-            Collider::cuboid(size.x, size.y, size.z),
+            Collider::cuboid(size.x as f32, size.y as f32, size.z as f32),
             Position(centre),
-            Rotation(rot),
+            Rotation(rot.as_quat()),
             CollisionLayers::new(Layer::World, LayerMask::ALL),
             DevBox {
                 id: PREVIEW_STAND_ID.into(),
@@ -519,7 +520,7 @@ fn controls_pre_interact(
         .map(|(b, p, r)| OccluderBox {
             id: b.id.clone(),
             center: p.0,
-            rot: r.0,
+            rot: r.0.wide(),
             half: b.size * 0.5,
         })
         .collect();

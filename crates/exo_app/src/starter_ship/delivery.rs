@@ -112,9 +112,9 @@ fn build(mut commands: Commands, planet: Res<PlanetRes>, trial: Res<StarterShip>
         let at = on_ground(&planet, pos, rot, DVec3::new(local.x, 0.0, local.z), local.y);
         commands.spawn((
             RigidBody::Static,
-            Collider::cuboid(c.half[0] * 2.0, c.half[2] * 2.0, c.half[1] * 2.0),
+            Collider::cuboid((c.half[0] * 2.0) as f32, (c.half[2] * 2.0) as f32, (c.half[1] * 2.0) as f32),
             Position(at),
-            Rotation(rot * DQuat::from_rotation_y(c.turn_deg.to_radians())),
+            Rotation((rot * DQuat::from_rotation_y(c.turn_deg.to_radians())).as_quat()),
             CollisionLayers::new(Layer::World, LayerMask::ALL),
         ));
     }
@@ -149,7 +149,7 @@ fn build(mut commands: Commands, planet: Res<PlanetRes>, trial: Res<StarterShip>
     for b in relay_blocks(&relay.0.colliders) {
         let at = frame.world_point(&planet, b.centre);
         let r = frame.world_rot(&planet, SitePose { at: b.centre, heading_deg: b.turn_deg });
-        commands.spawn((RigidBody::Static, Collider::cuboid(b.half.x * 2.0, b.half.z * 2.0, b.half.y * 2.0), Position(at), Rotation(r), CollisionLayers::new(Layer::World, LayerMask::ALL)));
+        commands.spawn((RigidBody::Static, Collider::cuboid((b.half.x * 2.0) as f32, (b.half.z * 2.0) as f32, (b.half.y * 2.0) as f32), Position(at), Rotation(r.as_quat()), CollisionLayers::new(Layer::World, LayerMask::ALL)));
     }
     let (panel, rscreen) = crate::home_run::display_at(&planet, &frame, ra.screen, crate::home_run::RELAY_SCREEN_LIFT, RECEIVER_PANEL, "Receiver");
     commands.spawn(panel);

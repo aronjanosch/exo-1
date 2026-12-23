@@ -1,6 +1,7 @@
 //! A crate is on a pad when it rests outside any cabin, not held, within the pad's radius. Leaving
 //! a pad is a pickup, coming to rest on one a delivery (the jobs system decides whether it counts).
 
+use crate::precision::Wide;
 use bevy::math::{DQuat, DVec3};
 use bevy::prelude::*;
 use gameplay_core::notice::{Arg, Notice, NoticeKind, NoticeQueue};
@@ -755,7 +756,7 @@ pub fn update_readout(
     // Seated, the compass shows the bow, so the cue is measured from the bow as well.
     let view = players.single().ok().zip(ships.iter().next()).map(|(pl, (p, r))| {
         let f = crate::walker::ship_frame(p, r);
-        (pl.world_pos(f), if pl.seated { r.0 * DVec3::NEG_Z } else { pl.world_look(f) })
+        (pl.world_pos(f), if pl.seated { r.0.wide() * DVec3::NEG_Z } else { pl.world_look(f) })
     });
     let point = |gp: &Gameplay, l: &LocationId| -> Option<String> {
         let (pos, look) = view?;

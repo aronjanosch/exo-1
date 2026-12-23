@@ -81,9 +81,9 @@ pub(crate) fn spawn_colliders(commands: &mut Commands, planet: &PlanetRes, frame
         // The rotation's axes are glTF's: x east, y up, z south, so the box swaps y and z.
         commands.spawn((
             RigidBody::Static,
-            Collider::cuboid(c.half[0] * 2.0, c.half[2] * 2.0, c.half[1] * 2.0),
+            Collider::cuboid((c.half[0] * 2.0) as f32, (c.half[2] * 2.0) as f32, (c.half[1] * 2.0) as f32),
             Position(frame.world_point(planet, at)),
-            Rotation(rot),
+            Rotation(rot.as_quat()),
             CollisionLayers::new(Layer::World, LayerMask::ALL),
             HomeRunCollider,
         ));

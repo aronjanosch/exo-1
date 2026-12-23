@@ -1,5 +1,6 @@
 //! Junction box 1 in the running starter ship (#395): damage, heat, the engine switch and the
 //! wrench, alone and in co-op. The load is set as the flight would have written it.
+use exo_app::precision::Wide;
 use crate::starter_cargo::face;
 use crate::starter_crew::*;
 use avian3d::prelude::*;
@@ -266,9 +267,9 @@ fn the_wrench_hangs_through_a_hard_flight_until_the_guest_takes_it() {
     let ship = trial_ship(&c.host);
     let parked = (*c.host.world().get::<Position>(ship).unwrap(), *c.host.world().get::<Rotation>(ship).unwrap(), *c.host.world().get::<RigidBody>(ship).unwrap());
     fly_host(&mut c.host, 300.0, DVec3::ZERO);
-    let ahead = parked.1.0 * DVec3::NEG_Z;
+    let ahead = parked.1.0.wide() * DVec3::NEG_Z;
     for speed in [80.0, 0.0] {
-        c.host.world_mut().get_mut::<LinearVelocity>(ship).unwrap().0 = ahead * speed;
+        c.host.world_mut().get_mut::<LinearVelocity>(ship).unwrap().0 = (ahead * speed).as_vec3();
         for i in 0..60 {
             c.step();
             assert!(on_hook(&mut c.host) && on_hook(&mut c.guest), "tick {i} at {speed} m/s");

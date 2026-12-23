@@ -2,6 +2,7 @@
 //! a walker standing in the cabin while the ship rolls and yaws hard; runs into the side wall in
 //! flight; repeated take-offs and landings that end resting on the feet; a landing with the walker
 //! standing; stepping off the ramp onto the ground. Every check polls state, no fixed waits on physics.
+use crate::precision::Wide;
 use super::starter_ship::{anchor, anchor_or, feet_local, go_to};
 use super::*;
 use crate::starter_ship::geometry::Kind;
@@ -69,7 +70,7 @@ fn collider_truth() -> Step {
         let filter = SpatialQueryFilter::from_mask(Layer::Ship);
         let cast = |o: DVec3, d: DVec3, max: f64| {
             let dir = Dir3::new((f.rot * d).as_vec3()).ok()?;
-            sq.cast_ray(f.to_world(o), dir, max, true, &filter).map(|h| (h.distance, kinds.get(&h.entity).copied()))
+            sq.cast_ray(f.to_world(o), dir, max as f32, true, &filter).map(|h| (h.distance.wide(), kinds.get(&h.entity).copied()))
         };
         let s = hull::survey(&geo, cast);
         let n = kinds.len();
@@ -107,8 +108,8 @@ fn level_ship() -> Step {
         }
         let flat = flat.normalize();
         let rot = DQuat::from_mat3(&bevy::math::DMat3::from_cols(flat.cross(up), up, -flat));
-        w.get_mut::<Rotation>(e).unwrap().0 = rot;
-        w.get_mut::<AngularVelocity>(e).unwrap().0 = DVec3::ZERO;
+        w.get_mut::<Rotation>(e).unwrap().0 = rot.as_quat();
+        w.get_mut::<AngularVelocity>(e).unwrap().0 = Vec3::ZERO;
         with_ship(w, |s| s.test_input = FlightInput::default());
         check(c, true, "level the ship (test shortcut)".into());
         true

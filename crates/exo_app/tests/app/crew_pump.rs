@@ -77,7 +77,7 @@ impl Rig {
         app.finish();
         app.cleanup();
         let (p, r) = ship_pose(0.0);
-        let ship = app.world_mut().spawn((Position(p), Rotation(r))).id();
+        let ship = app.world_mut().spawn((Position(p), Rotation(r.as_quat()))).id();
         exo_app::crew_trial::pump::plugin(&mut app);
         let mut rig = Rig { app, ship, t: 0.0, pose: None, away: false, others: Vec::new(), still: false };
         // The dev area's walker and bodies come up first.
@@ -166,7 +166,7 @@ impl Rig {
         let (ship, pose, away, others) = (self.ship, self.pose, self.away, self.others.clone());
         let w = self.app.world_mut();
         *w.get_mut::<Position>(ship).unwrap() = Position(p);
-        *w.get_mut::<Rotation>(ship).unwrap() = Rotation(r);
+        *w.get_mut::<Rotation>(ship).unwrap() = Rotation(r.as_quat());
         let own = w.resource::<Pin>().pos;
         let mut aboard = others;
         if !away {

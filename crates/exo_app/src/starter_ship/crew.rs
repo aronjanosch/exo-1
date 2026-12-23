@@ -1,6 +1,7 @@
 //! Co-op on the one starter ship (#390). The host flies it. A guest owns no ship: its trial ship
 //! becomes the picture of the host's (`Net::adopt`), so walker, camera, rails and ramp work on
 //! "the ship" as they do alone.
+use crate::precision::Wide;
 use super::{geometry::Geometry, on_ground, StarterShip};
 use crate::env::PlanetRes;
 use crate::net_live::{Net, SessionHull};
@@ -50,15 +51,13 @@ fn adopt(
     ship.piloted = false;
     ship.parked = true;
     pos.0 = park;
-    r.0 = rot;
-    v.0 = DVec3::ZERO;
-    w.0 = DVec3::ZERO;
+    r.0 = rot.as_quat();
+    v.0 = Vec3::ZERO;
+    w.0 = Vec3::ZERO;
     net.adopt(1, e);
     commands
         .entity(e)
-        .insert((RemoteShip { owner: 1, lag: ship.lag.level, bits: ShipBits { parked: true, ..Default::default() } }, RigidBody::Kinematic, AwaitingHost))
-        // A posed body: its jumps must not be swept for contacts.
-        .remove::<SweptCcd>();
+        .insert((RemoteShip { owner: 1, lag: ship.lag.level, bits: ShipBits { parked: true, ..Default::default() } }, RigidBody::Kinematic, AwaitingHost));
     stand_on_apron(&mut pl, &planet, &trial.geo, park, rot);
 }
 
@@ -94,5 +93,5 @@ fn board(
     let spot = trial.geo.anchors.get("mess").copied().unwrap_or_else(|| trial.geo.anchor("seat_stand"));
     let mut w = Walker::new(spot.at + DVec3::Y * 0.02, DVec3::NEG_Z);
     w.cfg = pl.w.cfg;
-    *pl = Player { w, ship: Some(e), seated: false, pitch: 0.0, fly: false, noclip: false, body: None, cabin_up: DVec3::Y, up: pl.up, view_up: rot.0 * DVec3::Y };
+    *pl = Player { w, ship: Some(e), seated: false, pitch: 0.0, fly: false, noclip: false, body: None, cabin_up: DVec3::Y, up: pl.up, view_up: rot.0.wide() * DVec3::Y };
 }

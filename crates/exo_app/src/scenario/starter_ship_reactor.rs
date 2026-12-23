@@ -96,7 +96,7 @@ fn fall(f: Fall) -> Step {
             let up = planet(w).up(frame.origin);
             let ahead = (frame.rot * DVec3::NEG_Z).reject_from(up).normalize_or_zero();
             let e = ship_e(w);
-            w.get_mut::<LinearVelocity>(e).unwrap().0 = ahead * f.speed;
+            w.get_mut::<LinearVelocity>(e).unwrap().0 = (ahead * f.speed).as_vec3();
             return false;
         }
         let t = c.t - LEVEL_S;

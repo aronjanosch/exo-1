@@ -6,6 +6,7 @@
 //! Lane #384 (or any job) shows a destination by setting [`MapRoute`]; without one the tracked
 //! job's next stop is the destination. While the map is open it owns the mouse wheel
 //! ([`owns_wheel`]).
+use crate::precision::Wide;
 use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 use std::sync::{mpsc, Arc, Mutex};
 use std::time::Instant;
@@ -234,7 +235,7 @@ fn player_pose(players: &Query<&crate::walker::Player>, ships: &Query<(&avian3d:
     let pl = players.single().ok()?;
     let (p, r) = ships.iter().next()?;
     let f = crate::walker::ship_frame(p, r);
-    let look = if pl.seated { r.0 * DVec3::NEG_Z } else { pl.world_look(f) };
+    let look = if pl.seated { r.0.wide() * DVec3::NEG_Z } else { pl.world_look(f) };
     Some((pl.world_pos(f), look))
 }
 

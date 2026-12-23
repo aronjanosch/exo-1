@@ -1,4 +1,5 @@
 //! The SC model's linear law: caps, brake, gravity compensation, master modes, limiter.
+use crate::precision::Wide;
 use crate::controls::Controls;
 use crate::scenario::{altitude, begin, check, end, keys, planet, put_at_seat, ship_e, ship_vel, sit, tap, teleport_ship, with_ship, wait, Ctx, Step};
 use crate::ship::basis_for_up;
@@ -186,13 +187,13 @@ pub fn sc_linear_steps(s: &mut Vec<Step>) {
         if c.t == 0.0 {
             begin(w, c, "comstab off: turn on the spot, 2 s");
             let e = ship_e(w);
-            old_nose = w.get::<Rotation>(e).unwrap().0 * DVec3::NEG_Z;
+            old_nose = w.get::<Rotation>(e).unwrap().0.wide() * DVec3::NEG_Z;
             w.resource_mut::<Controls>().pad_axes.insert(GamepadAxis::RightStickX, 1.0);
         }
         if c.t >= 2.0 {
             w.resource_mut::<Controls>().pad_axes.remove(&GamepadAxis::RightStickX);
             let e = ship_e(w);
-            let nose = w.get::<Rotation>(e).unwrap().0 * DVec3::NEG_Z;
+            let nose = w.get::<Rotation>(e).unwrap().0.wide() * DVec3::NEG_Z;
             let turn = nose.angle_between(old_nose).to_degrees();
             end(w, c, format!("{turn:.2} deg"));
             return true;

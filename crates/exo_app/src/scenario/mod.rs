@@ -1,4 +1,5 @@
 //! Scripted runs: a list of steps, each called once per fixed tick until it returns true.
+use crate::precision::Wide;
 use crate::controls::{Bindings, Controls};
 use crate::env::PlanetRes;
 use crate::origin::RenderOrigin;
@@ -140,7 +141,7 @@ pub fn plugin(name: &str, headless: bool) -> impl Plugin {
             app.add_systems(FixedLast, (
                 |mut commands: Commands, ships: Query<(Entity, &Position, &Rotation), (With<Ship>, Without<crate::origin::BodyInterp>)>| {
                     for (e, p, r) in &ships {
-                        commands.entity(e).insert(crate::origin::BodyInterp { prev: (p.0, r.0), curr: (p.0, r.0) });
+                        commands.entity(e).insert(crate::origin::BodyInterp { prev: (p.0, r.0.wide()), curr: (p.0, r.0.wide()) });
                     }
                 },
                 crate::view::record_player_view,
@@ -204,7 +205,7 @@ pub(crate) fn ship_frame_of(w: &mut World) -> Frame {
 }
 pub(crate) fn ship_vel(w: &mut World) -> DVec3 {
     let e = ship_e(w);
-    w.get::<LinearVelocity>(e).unwrap().0
+    w.get::<LinearVelocity>(e).unwrap().0.wide()
 }
 pub(crate) fn with_ship<R>(w: &mut World, f: impl FnOnce(&mut Ship) -> R) -> R {
     let e = ship_e(w);

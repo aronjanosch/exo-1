@@ -1,4 +1,5 @@
 //! Camera, light, sky, HUD and ship visuals. Nothing here feeds back into the simulation.
+use crate::precision::Wide;
 use crate::env::PlanetRes;
 use crate::origin::{BodyInterp, RenderOrigin, WorldPose};
 use crate::ring::Ring;
@@ -820,7 +821,7 @@ pub fn update_speed_dust(
         return;
     }
     let cam = origin.view;
-    let rot = DQuat::from_rotation_arc(DVec3::NEG_Z, v.normalize());
+    let rot = DQuat::from_rotation_arc(DVec3::NEG_Z, v.normalize().wide());
     let len = (v.length() / 30.0).clamp(0.3, 15.0);
     let thick = (level / 0.2).min(1.0);
     for (mut d, mut pose, mut tf, mut vis) in &mut q {
@@ -1065,7 +1066,7 @@ pub fn update_camera(
         shaken = true;
     } else {
         let frame = pl.ship.and_then(|e| cabins.get(e).ok()).map_or(walker_core::Frame::IDENTITY, |(p, r, interp)| {
-            let (origin, rot) = interp.map_or((p.0, r.0), |i| i.at(f));
+            let (origin, rot) = interp.map_or((p.0, r.0.wide()), |i| i.at(f));
             walker_core::Frame { origin, rot }
         });
         let (pos, rot) = match helm_view {
@@ -1187,11 +1188,11 @@ pub fn update_hud(
         let height = if near(sp.0) { format!("  ground {:.0} m  alt {:.0} m", planet.above_ground(sp.0), (sp.0 - planet.centre).length() - planet.radius) } else { String::new() };
         let s = &ship.sc.status;
         let flags = format!("{}{}{}", if s.saturated { "  sat" } else { "" }, if s.rate_capped { "  g-cap" } else { "" }, if s.braking { "  BRAKE (X)" } else { "" });
-        format!("SHIP {}  {}  {} m/s  cap {:.0}  {:.1} g{flags}{height}", ship.model.name, lag_text(ship), speed_text(sv.0.length()), s.cap, s.felt_g)
+        format!("SHIP {}  {}  {} m/s  cap {:.0}  {:.1} g{flags}{height}", ship.model.name, lag_text(ship), speed_text(sv.0.wide().length()), s.cap, s.felt_g)
     } else {
         // Velocity relative to the planet centre, and its part along "up" (negative = towards the
         // planet): the cabin carries the ship's velocity (own ship), outside it is the walker's own.
-        let (v, pos) = if pl.ship.is_some() { (sv.0 + sr.0 * pl.w.vel, sp.0) } else { (pl.w.vel, pl.w.pos) };
+        let (v, pos) = if pl.ship.is_some() { (sv.0.wide() + sr.0.wide() * pl.w.vel, sp.0) } else { (pl.w.vel, pl.w.pos) };
         let speed = if near(pos) {
             let radial = v.dot(planet.up(pos));
             format!("speed {} m/s, vertical {:+.2} m/s, altitude {:.0} m", speed_text(v.length()), radial, (pos - planet.centre).length() - planet.radius)

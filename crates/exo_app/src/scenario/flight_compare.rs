@@ -8,6 +8,7 @@
 //! helm's stand spot, the test cargo is spawned and locked. Measured values go to the report as
 //! `METRIC <manoeuvre>.<value> <number>`; checks only guard broken rules (non-finite state, stale
 //! input after standing up, authority after the reseat).
+use crate::precision::Wide;
 use super::*;
 use crate::cargo::{crate_bundle, Crate, Crates};
 use crate::ship::{basis_for_up, helm_of, Helm};
@@ -61,13 +62,13 @@ fn local_vel(w: &mut World) -> DVec3 {
 
 fn local_ang(w: &mut World) -> DVec3 {
     let e = ship_e(w);
-    let a = w.get::<AngularVelocity>(e).unwrap().0;
+    let a = w.get::<AngularVelocity>(e).unwrap().0.wide();
     rot(w).inverse() * a
 }
 
 fn ang_speed(w: &mut World) -> f64 {
     let e = ship_e(w);
-    w.get::<AngularVelocity>(e).unwrap().0.length()
+    w.get::<AngularVelocity>(e).unwrap().0.length().wide()
 }
 
 /// Position, rotation and both velocities are finite.
@@ -76,7 +77,7 @@ fn finite(w: &mut World) -> bool {
     let p = w.get::<Position>(e).unwrap().0;
     let r = w.get::<Rotation>(e).unwrap().0;
     let v = w.get::<LinearVelocity>(e).unwrap().0;
-    let a = w.get::<AngularVelocity>(e).unwrap().0;
+    let a = w.get::<AngularVelocity>(e).unwrap().0.wide();
     p.is_finite() && r.is_finite() && v.is_finite() && a.is_finite()
 }
 

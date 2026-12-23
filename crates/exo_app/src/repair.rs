@@ -2,6 +2,7 @@
 //! reticle. No repair screen.
 //! - Values: `content/gameplay/repair/repair.json` (`device_core::minigame::Tuning`, strict loader).
 //!   TODO(initiator): starting values.
+use crate::precision::Wide;
 use crate::controls::{Actions, Controls, Tap};
 use crate::crew_trial::pump::{trial_aim, PumpAim};
 use crate::crew_trial::{CrewPoses, CrewTrial, Denied, StationId, TrialStations};
@@ -295,7 +296,7 @@ fn aimed_section(eye: DVec3, look: DVec3, machines: &Query<(&DevBox, &Position, 
     machines.iter().find_map(|(b, p, r)| {
         let id: &str = &b.id;
         let i = BREACH_IDS.iter().position(|&x| x == id).or_else(|| BREACH_OUT_IDS.iter().position(|&x| x == id))?;
-        let inv = r.0.inverse();
+        let inv = r.0.wide().inverse();
         let o = inv * (eye - p.0);
         let v = inv * dir;
         ray_hits_box(o.to_array(), v.to_array(), (b.size * 0.5).to_array(), reach).then_some(i)
@@ -306,7 +307,7 @@ pub(crate) fn aimed(eye: DVec3, look: DVec3, machines: &Query<(&DevBox, &Positio
     let dir = look.normalize_or_zero();
     machines.iter().find_map(|(b, p, r)| {
         let d = device_of(&b.id)?;
-        let inv = r.0.inverse();
+        let inv = r.0.wide().inverse();
         let o = inv * (eye - p.0);
         let v = inv * dir;
         ray_hits_box(o.to_array(), v.to_array(), (b.size * 0.5).to_array(), reach).then_some(d)

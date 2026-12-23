@@ -142,9 +142,9 @@ pub(super) fn spawn_doors(mut commands: Commands, planet: Res<PlanetRes>, mut ar
     let e = commands
         .spawn((
             RigidBody::Kinematic,
-            Collider::cuboid(size.x, size.y, size.z),
+            Collider::cuboid(size.x as f32, size.y as f32, size.z as f32),
             Position(shut + frame.east * (DOOR_SLIDE * progress)),
-            Rotation(rot),
+            Rotation(rot.as_quat()),
             CollisionLayers::new(Layer::World, LayerMask::ALL),
             DevBox { id: DOOR.into(), colour: [0.55, 0.42, 0.2], size },
             Slab { shut, slide: frame.east * DOOR_SLIDE, progress },
@@ -163,9 +163,9 @@ pub(super) fn spawn_doors(mut commands: Commands, planet: Res<PlanetRes>, mut ar
     let e = commands
         .spawn((
             RigidBody::Kinematic,
-            Collider::cuboid(size.x, size.y, size.z),
+            Collider::cuboid(size.x as f32, size.y as f32, size.z as f32),
             Position(shut + sink * progress),
-            Rotation(rot),
+            Rotation(rot.as_quat()),
             CollisionLayers::new(Layer::World, LayerMask::ALL),
             DevBox { id: BRIDGE_DOOR.into(), colour: [0.55, 0.42, 0.2], size },
             BridgeSlab { shut, sink, progress },
@@ -184,9 +184,9 @@ pub(super) fn spawn_doors(mut commands: Commands, planet: Res<PlanetRes>, mut ar
     let e = commands
         .spawn((
             RigidBody::Kinematic,
-            Collider::cuboid(size.x, size.y, size.z),
+            Collider::cuboid(size.x as f32, size.y as f32, size.z as f32),
             Position(shut + sink * progress),
-            Rotation(rot),
+            Rotation(rot.as_quat()),
             CollisionLayers::new(Layer::World, LayerMask::ALL),
             DevBox { id: EQUIP_DOOR.into(), colour: [0.55, 0.42, 0.2], size },
             EquipSlab { shut, sink, progress },

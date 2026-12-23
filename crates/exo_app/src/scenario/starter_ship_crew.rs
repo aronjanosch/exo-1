@@ -14,6 +14,7 @@
 //!   cargo dev --headless --trial=starter_ship --net-connect=127.0.0.1:17441 --slot=2 --scenario=starter_ship_crew_guest --out=<dir>/guest
 //! The delivery pair takes the same two commands with its own scenario names (they imply
 //! `--delivery`).
+use crate::precision::Wide;
 use super::starter_ship::{anchor, feet_local, go_to, tap_f};
 use super::starter_ship_delivery as delivery;
 use super::cargo::{held, look_at, prompt};
@@ -108,7 +109,7 @@ pub(super) fn ship_agl(w: &mut World) -> f64 {
 
 fn ship_rate(w: &mut World) -> f64 {
     let e = ship_e(w);
-    w.get::<AngularVelocity>(e).unwrap().0.length()
+    w.get::<AngularVelocity>(e).unwrap().0.length().wide()
 }
 
 /// Turn the view onto a ship-frame point.

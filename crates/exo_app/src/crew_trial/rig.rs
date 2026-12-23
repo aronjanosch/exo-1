@@ -11,6 +11,7 @@
 //! request: `CrewPoses` is rebuilt every fixed tick from the host's walker and the snapshots.
 //!
 //! Everything is inert without a `CrewTrial` resource.
+use crate::precision::Wide;
 use super::{CrewPoses, CrewTrial, Denied, StationId, TrialStations};
 use crate::items::{Items, Role, LOCAL};
 use crate::net_live::Net;
@@ -246,7 +247,7 @@ fn host_tick(
         pl.w.pos = HELM_POS;
         pl.w.halt();
         pl.cabin_up = DVec3::Y;
-        pl.view_up = rot.0 * DVec3::Y;
+        pl.view_up = rot.0.wide() * DVec3::Y;
         ship.piloted = true;
         if ship.parked {
             ship.parked = false;
@@ -347,7 +348,7 @@ fn guest_tick(
         pl.w.forward = DVec3::NEG_Z;
         pl.pitch = 0.0;
         pl.cabin_up = DVec3::Y;
-        pl.view_up = rot.0 * DVec3::Y;
+        pl.view_up = rot.0.wide() * DVec3::Y;
     }
 }
 

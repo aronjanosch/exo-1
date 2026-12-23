@@ -1,15 +1,20 @@
 // Water surface (#67): the planet's surface colour, more opaque at grazing angles, and a
 // gentle moving ripple in the normal (two layers of solid noise in planet space). No
 // reflections, no simulation. Colours come from the recipe (uniform).
-#import bevy_pbr::{
+import bevy_pbr::render::{
     pbr_fragment::pbr_input_from_standard_material,
     mesh_view_bindings::globals,
-}
-#ifdef PREPASS_PIPELINE
-#import bevy_pbr::{prepass_io::{VertexOutput, FragmentOutput}, pbr_deferred_functions::deferred_output}
-#else
-#import bevy_pbr::{forward_io::{VertexOutput, FragmentOutput}, pbr_functions::{apply_pbr_lighting, main_pass_post_lighting_processing}}
-#endif
+};
+@if(PREPASS_PIPELINE)
+import bevy_pbr::{
+    prepass::io::{VertexOutput, FragmentOutput},
+    deferred::functions::deferred_output,
+};
+@else
+import bevy_pbr::render::{
+    forward_io::{VertexOutput, FragmentOutput},
+    pbr_functions::{apply_pbr_lighting, main_pass_post_lighting_processing},
+};
 
 struct WaterLook {
     // xyz planet centre in render space
@@ -20,7 +25,7 @@ struct WaterLook {
     ripple: vec4<f32>,
 }
 
-@group(#{MATERIAL_BIND_GROUP}) @binding(100) var<uniform> water: WaterLook;
+@group(constants::MATERIAL_BIND_GROUP) @binding(100) var<uniform> water: WaterLook;
 
 fn hash3(p: vec3<f32>) -> f32 {
     let q = fract(p * 0.1031);
@@ -64,12 +69,12 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     let facing = clamp(dot(n, pbr_input.V), 0.0, 1.0);
     let alpha = mix(water.surface.a, 1.0, pow(1.0 - facing, 4.0));
     pbr_input.material.base_color = vec4(water.surface.rgb, alpha);
-#ifdef PREPASS_PIPELINE
-    let out = deferred_output(in, pbr_input);
-#else
     var out: FragmentOutput;
+@if(PREPASS_PIPELINE) {
+    out = deferred_output(in, pbr_input);
+} @else {
     out.color = apply_pbr_lighting(pbr_input);
     out.color = main_pass_post_lighting_processing(pbr_input, out.color);
-#endif
+}
     return out;
 }

@@ -2,6 +2,7 @@
 //! and yaw, stand up while the ship moves, walk, come back and sit again; a blocked exit is
 //! refused; a reseat after a large translation and render-origin shifts. Headless runs also run
 //! the camera, so the seated eye and the sit/stand transitions are measured.
+use crate::precision::Wide;
 use super::starter_ship::{anchor, anchor_or, feet_local, go_to};
 use super::*;
 use crate::origin::{BodyInterp, WorldPose};
@@ -25,7 +26,7 @@ pub(super) fn headless_camera(app: &mut App) {
         (
             |mut commands: Commands, ships: Query<(Entity, &Position, &Rotation), (With<Ship>, Without<BodyInterp>)>| {
                 for (e, p, r) in &ships {
-                    commands.entity(e).insert(BodyInterp { prev: (p.0, r.0), curr: (p.0, r.0) });
+                    commands.entity(e).insert(BodyInterp { prev: (p.0, r.0.wide()), curr: (p.0, r.0.wide()) });
                 }
             },
             crate::view::record_player_view,

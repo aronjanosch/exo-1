@@ -19,6 +19,7 @@
 //!   `+Y` so the figure faces Bevy `-Z` (matching `RemoteWalker` / `look_rot` /
 //!   `FIGURE_PARTS`), and conjugate every joint rotation via `to_gltf_node_rot`.
 
+use crate::precision::Wide;
 use super::contract::{
     CrewPoseKind, LivingShipMode, LivingShipReset, LivingShipTrial, ObservedActorState,
     ObservedActors, PresentationCues, DEFAULT_FIRE_SOURCE, PLAYBACK_ACTOR_START,
@@ -987,7 +988,7 @@ fn update_crew_simulation(
     // Collect ship frames for actor-relative velocity computation.
     let ships: Vec<(Entity, DVec3, DQuat)> = ships_q
         .iter()
-        .map(|(e, p, r)| (e, p.0, r.0))
+        .map(|(e, p, r)| (e, p.0, r.0.wide()))
         .collect();
 
     // 1. Live RemoteWalkers (never invent held-item state: has_extinguisher = None).

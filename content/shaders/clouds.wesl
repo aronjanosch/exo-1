@@ -1,7 +1,7 @@
 // Cloud shell (#224): a sphere around the planet, seen from inside and outside. Cheap on purpose:
 // 3 octaves of value noise on the direction from the planet centre, drifting slowly, one more
 // sample towards the sun for the shading of the thick parts, alpha blended. No volumetrics.
-#import bevy_pbr::{forward_io::VertexOutput, mesh_view_bindings::{view, globals}}
+import bevy_pbr::render::{forward_io::VertexOutput, mesh_view_bindings::{view, globals}};
 
 struct CloudLook {
     // rgb cloud colour, w coverage 0..1
@@ -12,7 +12,7 @@ struct CloudLook {
     misc: vec4<f32>,
 }
 
-@group(#{MATERIAL_BIND_GROUP}) @binding(0) var<uniform> look: CloudLook;
+@group(constants::MATERIAL_BIND_GROUP) @binding(0) var<uniform> look: CloudLook;
 
 fn hash3(p: vec3<f32>) -> f32 {
     let q = fract(p * 0.1031);

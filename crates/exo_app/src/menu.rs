@@ -1,11 +1,18 @@
 //! Main menu and pause menu: Host, Join (address, slot), Settings, Quit; Escape in game
+#![expect(deprecated, reason = "Interaction: the picking widgets block clicks differently, a step of its own")]
+
 use crate::controls::{input_name, Bindings, Slot};
 use crate::net_live::{Net, NetConfig};
 use crate::settings::{Settings, SettingsDir, FOV_RANGE, MOUSE_RANGE};
 use bevy::input::keyboard::{Key, KeyboardInput};
 use bevy::prelude::*;
-use bevy::ui::RelativeCursorPosition;
+use bevy::ui::{FocusPolicy, RelativeCursorPosition};
 use bevy::window::{CursorGrabMode, CursorOptions};
+
+/// Bevy's button up to 0.19; 0.20 keeps `Interaction` but no longer lets a crate spawn its button.
+#[derive(Component, Default)]
+#[require(Node, FocusPolicy::Block, Interaction)]
+struct Button;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Screen {

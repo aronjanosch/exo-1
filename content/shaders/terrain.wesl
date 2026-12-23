@@ -4,16 +4,21 @@
 // noise in planet space: no projection, so no seams at chunk or cube-face edges and no
 // stretching on cliffs (what triplanar mapping is for with textures). No colour constants here:
 // every colour comes from the recipe (vertex palette and the uniform).
-#import bevy_pbr::{
+import bevy_pbr::render::{
     pbr_fragment::pbr_input_from_standard_material,
     pbr_functions::alpha_discard,
     mesh_view_bindings::view,
-}
-#ifdef PREPASS_PIPELINE
-#import bevy_pbr::{prepass_io::{VertexOutput, FragmentOutput}, pbr_deferred_functions::deferred_output}
-#else
-#import bevy_pbr::{forward_io::{VertexOutput, FragmentOutput}, pbr_functions::{apply_pbr_lighting, main_pass_post_lighting_processing}}
-#endif
+};
+@if(PREPASS_PIPELINE)
+import bevy_pbr::{
+    prepass::io::{VertexOutput, FragmentOutput},
+    deferred::functions::deferred_output,
+};
+@else
+import bevy_pbr::render::{
+    forward_io::{VertexOutput, FragmentOutput},
+    pbr_functions::{apply_pbr_lighting, main_pass_post_lighting_processing},
+};
 
 struct TerrainLook {
     // xyz planet centre in render space, w base radius
@@ -36,7 +41,7 @@ struct TerrainLook {
     shore: vec4<f32>,
 }
 
-@group(#{MATERIAL_BIND_GROUP}) @binding(100) var<uniform> look: TerrainLook;
+@group(constants::MATERIAL_BIND_GROUP) @binding(100) var<uniform> look: TerrainLook;
 
 fn hash3(p: vec3<f32>) -> f32 {
     let q = fract(p * 0.1031);
@@ -73,32 +78,29 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     let n = normalize(in.world_normal);
     let slope = degrees(acos(clamp(dot(n, up), -1.0, 1.0)));
 
-#ifdef VERTEX_COLORS
-#ifdef VERTEX_TANGENTS
+    var ground = vec3(0.5);
+    var cap_share = 0.0;
+    var inland = 0.0;
+@if(VERTEX_COLORS) {
+    ground = in.color.rgb;
+    // Below 0 the alpha marks ground under a lake or river (#72; no cap there).
+    cap_share = max(in.color.a, 0.0);
+    inland = clamp(-in.color.a, 0.0, 1.0);
+}
+@if(VERTEX_COLORS && VERTEX_TANGENTS) {
     // The biome border (#235): the vertex colour is the lower id's ground, the tangent slot the
     // higher id's and its share (0.5 on the border, interpolated across the triangle). Each pixel
     // takes one of the two, the line frayed by noise on two scales, a narrow soft edge between.
     let fray = (value_noise(rel * 0.004) - 0.5) * 0.3 + (value_noise(rel * 0.03) - 0.5) * 0.15;
     let pick = smoothstep(0.45, 0.55, in.world_tangent.w + fray);
-    let ground = mix(in.color.rgb, in.world_tangent.rgb, pick);
-#else
-    let ground = in.color.rgb;
-#endif
-    // Below 0 the alpha marks ground under a lake or river (#72; no cap there).
-    let cap_share = max(in.color.a, 0.0);
-    let inland = clamp(-in.color.a, 0.0, 1.0);
-#else
-    let ground = vec3(0.5);
-    let cap_share = 0.0;
-    let inland = 0.0;
-#endif
-#ifdef VERTEX_UVS_B
-    let rock = vec3(in.uv.x, in.uv.y, in.uv_b.x);
-    let strata_share = in.uv_b.y;
-#else
-    let rock = ground;
-    let strata_share = 0.0;
-#endif
+    ground = mix(in.color.rgb, in.world_tangent.rgb, pick);
+}
+    var rock = ground;
+    var strata_share = 0.0;
+@if(VERTEX_UVS_B) {
+    rock = vec3(in.uv.x, in.uv.y, in.uv_b.x);
+    strata_share = in.uv_b.y;
+}
 
     // Rock on steep faces; a little noise so the line between them is not a contour.
     let wobble = (value_noise(rel * 0.08) - 0.5) * 8.0;
@@ -147,14 +149,14 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     col = mix(col, look.shore.rgb, shore_t * 0.6 * (1.0 - inland));
 
     pbr_input.material.base_color = vec4(col, 1.0);
-    pbr_input.material.base_color = alpha_discard(pbr_input.material, pbr_input.material.base_color);
+    pbr_input.material.base_color = alpha_discard(pbr_input.material.flags, pbr_input.material.alpha_cutoff, pbr_input.material.base_color);
 
-#ifdef PREPASS_PIPELINE
-    let out = deferred_output(in, pbr_input);
-#else
     var out: FragmentOutput;
+@if(PREPASS_PIPELINE) {
+    out = deferred_output(in, pbr_input);
+} @else {
     out.color = apply_pbr_lighting(pbr_input);
     out.color = main_pass_post_lighting_processing(pbr_input, out.color);
-#endif
+}
     return out;
 }

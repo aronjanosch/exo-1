@@ -6,6 +6,7 @@ mod coffee;
 mod cues;
 mod output;
 
+use crate::precision::Wide;
 use super::helm::HelmView;
 use super::mechanisms::{Mechanism, Which};
 use super::support::ShipSupport;
@@ -263,8 +264,8 @@ fn watch(
         say(heard, format!("engines {}", if m.engines.on { "on" } else { "off" }), Some(drive), None);
     }
     let thrust = ship.thrust_signal();
-    let turning = m.spin.map_or(0.0, |s| (spin.0 - s).length() / dt);
-    m.spin = Some(spin.0);
+    let turning = m.spin.map_or(0.0, |s| (spin.0.wide() - s).length() / dt);
+    m.spin = Some(spin.0.wide());
     let effort = if ship.boost_active() { 1.0 } else { thrust.y.abs().max(thrust.z.abs()) as f32 };
     let jets = (thrust.x.abs().max((turning - 0.05).max(0.0))) as f32;
     let glide = |from: &mut f32, to: f32, up_s: f64, down_s: f64| {
@@ -373,12 +374,12 @@ fn watch(
 
     // The frame under hard flying.
     let contact = grounded || w.support.landed() || w.support.feet.iter().any(|f| f.contact);
-    let (stress, accel) = m.hull.step(vel.0, spin.0, parked || contact, dt);
+    let (stress, accel) = m.hull.step(vel.0.wide(), spin.0.wide(), parked || contact, dt);
     heard.stress = stress as f32;
     match m.creaking {
         None if stress > CREAK_FROM => {
             // The side the hull is pushed from; straight ahead or astern: the other one than last time.
-            let lateral = (rot.0.inverse() * accel).x;
+            let lateral = (rot.0.wide().inverse() * accel).x;
             heard.side = if lateral.abs() > 5.0 { -lateral.signum() } else if heard.side > 0.0 { -1.0 } else { 1.0 };
             m.creaking = Some((tick, stress));
             let side = if heard.side > 0.0 { "starboard" } else { "port" };
@@ -435,7 +436,7 @@ impl Head<'_, '_> {
         let (eye, look) = match camera {
             // The camera is placed against the ship as drawn, between the ticks.
             Some(c) => {
-                let (at, turned) = interp.map_or((pos.0, rot.0), |i| i.at(self.fixed.overstep_fraction_f64()));
+                let (at, turned) = interp.map_or((pos.0, rot.0.wide()), |i| i.at(self.fixed.overstep_fraction_f64()));
                 (turned.inverse() * (c.pos - at), turned.inverse() * c.rot)
             }
             None => match helm {

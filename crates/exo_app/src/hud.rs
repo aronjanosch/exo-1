@@ -1,5 +1,6 @@
 //! TODO(initiator): which elements, their words (one decimal on the speed, "SHIP  DECOUPLED")
 //! and the gauge look are starting points.
+use crate::precision::Wide;
 use crate::env::PlanetRes;
 use crate::ship::Ship;
 use crate::walker::Player;
@@ -373,9 +374,9 @@ pub fn update_readout(
         };
         let (cap, t) = (&ship.sc.drive.boost, &ship.sc.tuning.drive.boost_capacitor);
         let boost = if t.drain_time <= 0.0 { Boost::Stage(cap.active) } else { Boost::Ship { charge: cap.charge, active: cap.active, ready: cap.ready(t) } };
-        (mode, sv.0, sp.0, boost)
+        (mode, sv.0.wide(), sp.0, boost)
     } else if pl.ship.is_some() {
-        (Mode::Cabin, sv.0 + sr.0 * pl.w.vel, sp.0, Boost::None)
+        (Mode::Cabin, sv.0.wide() + sr.0.wide() * pl.w.vel, sp.0, Boost::None)
     } else if pl.fly || pl.noclip {
         (Mode::Fly, pl.w.vel, pl.w.pos, Boost::None)
     } else if pl.body.is_some() {
@@ -418,8 +419,8 @@ pub fn update_readout(
         // The planet's up at the ship: the horizon shows only in the atmosphere (initiator: off in
         // space).
         let in_air = flight_core::PlanetEnv::density_at(planet.as_ref(), sp.0) > 0.0;
-        let horizon = altitude.filter(|_| in_air).map(|_| horizon_angles(sr.0, (sp.0 - planet.centre).normalize_or_zero()));
-        let lv = sr.0.inverse() * sv.0;
+        let horizon = altitude.filter(|_| in_air).map(|_| horizon_angles(sr.0.wide(), (sp.0 - planet.centre).normalize_or_zero()));
+        let lv = sr.0.wide().inverse() * sv.0.wide();
         new.flight = Some(flight_hud(&FlightIn { lv, thrust, cruise, boost, limiter, felt_g, g_limit, horizon }, &tuning.hud));
     }
     if *out != new {

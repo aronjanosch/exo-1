@@ -375,8 +375,8 @@ fn sight_blocker(w: &mut World, eye: DVec3, centre: DVec3, clear: f64) -> String
         let Ok(dir) = Dir3::new((centre - eye).as_vec3()) else { return "no direction".to_string() };
         let filter = SpatialQueryFilter::from_mask([crate::Layer::World, crate::Layer::Ship]);
         let top = centre + DVec3::Y * 0.4;
-        let top_clear = Dir3::new((top - eye).as_vec3()).ok().is_some_and(|d| spatial.cast_ray(eye, d, eye.distance(top) - 0.05, false, &filter).is_none());
-        match spatial.cast_ray(eye, dir, clear.max(0.0), false, &filter) {
+        let top_clear = Dir3::new((top - eye).as_vec3()).ok().is_some_and(|d| spatial.cast_ray(eye, d, (eye.distance(top) - 0.05) as f32, false, &filter).is_none());
+        match spatial.cast_ray(eye, dir, clear.max(0.0) as f32, false, &filter) {
             None => format!("centre clear over {clear:.2} m"),
             Some(h) if top_clear => format!("centre line HIT '{}' at {:.2} m, a point 0.4 m above the centre is in clear view", names.get(h.entity).map_or("?".to_string(), |n| n.to_string()), h.distance),
             Some(h) => {

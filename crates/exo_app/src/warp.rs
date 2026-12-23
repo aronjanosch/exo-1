@@ -2,6 +2,7 @@
 //! Holding J during the flight drops out early (emergency exit). J works for whoever is aboard:
 //! the pilot, or a walker in the cabin who stood up mid-warp (standing up stays allowed,
 //! initiator 2026-10-09).
+use crate::precision::Wide;
 use crate::controls::{Actions, Tap};
 use crate::env::PlanetRes;
 use crate::ring::Ring;
@@ -230,7 +231,7 @@ pub fn warp_input(
     }
     if j && aboard {
         if wd.drive.phase == Phase::Idle {
-            let view = ShipView { pos: pos.0, forward: rot.0 * DVec3::NEG_Z, speed: lv.0.length() };
+            let view = ShipView { pos: pos.0, forward: rot.0.wide() * DVec3::NEG_Z, speed: lv.0.wide().length() };
             match wd.drive.begin(sys.effective_target(wd.selected, pos.0), &view, sys, &obstacles) {
                 Ok(()) => {
                     wd.last_abort = None;
@@ -269,7 +270,7 @@ pub fn warp_drive(
     let sys = &sys.0;
     let wd = wd.as_mut();
     let Ok((e, mut ship, mut pos, mut rot, mut lv, mut av)) = ships.single_mut() else { return };
-    let view = ShipView { pos: pos.0, forward: rot.0 * DVec3::NEG_Z, speed: lv.0.length() };
+    let view = ShipView { pos: pos.0, forward: rot.0.wide() * DVec3::NEG_Z, speed: lv.0.wide().length() };
     let obstacles = obstacles(&remotes, tel.as_deref());
     let stepped = wd.drive.step(dt, &view, sys, &obstacles);
     wd.events.extend(stepped);
@@ -278,7 +279,8 @@ pub fn warp_drive(
         match ev {
             Event::Aborted(why) => wd.last_abort = Some(*why),
             Event::Phase(Phase::RampUp) => {
-                commands.entity(e).remove::<SweptCcd>();
+                // Without the component Avian sweeps every fast body; only an empty filter turns it off.
+                commands.entity(e).insert(SweptCcd::default().with_filter(CcdFilter::NONE));
             }
             Event::Phase(Phase::PostRampDown) => {
                 commands.entity(e).insert(SweptCcd::default());
@@ -292,16 +294,16 @@ pub fn warp_drive(
     // anywhere near the path, other ships are checked before the start).
     if let Some((p, v)) = wd.drive.pose() {
         if wd.drive.phase.on_rails() {
-            rot.0 = course_quat(rot.0, v.normalize_or_zero(), RAILS_TURN_RATE * dt);
-            lv.0 = DVec3::ZERO;
+            rot.0 = course_quat(rot.0.wide(), v.normalize_or_zero(), RAILS_TURN_RATE * dt).as_quat();
+            lv.0 = Vec3::ZERO;
         } else {
             // Hand-over at the end point: the pilot gets the exit velocity back, nose along it
             // (at an arrival: at the target's centre).
-            rot.0 = course_quat(rot.0, v.normalize_or_zero(), std::f64::consts::PI);
-            lv.0 = v;
+            rot.0 = course_quat(rot.0.wide(), v.normalize_or_zero(), std::f64::consts::PI).as_quat();
+            lv.0 = v.as_vec3();
         }
         pos.0 = p;
-        av.0 = DVec3::ZERO;
+        av.0 = Vec3::ZERO;
         ship.parked = false;
     }
     if wd.drive.phase.on_rails() {

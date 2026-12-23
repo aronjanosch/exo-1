@@ -248,7 +248,7 @@ pub(super) fn support_steps(s: &mut Vec<Step>, out_dir: &std::path::Path) {
         let rot = f.rot;
         // Top 0.95 m above the ground: the keel (0.55 m above the support plane) rests on it with the
         // support plane 0.4 m up, under the old rule's 0.6 m.
-        w.spawn((RigidBody::Static, Collider::cuboid(4.0, 1.15, 4.0), Position(ground + up * 0.375), Rotation(rot), CollisionLayers::new(Layer::World, LayerMask::ALL), Name::new("test:rock")));
+        w.spawn((RigidBody::Static, Collider::cuboid(4.0, 1.15, 4.0), Position(ground + up * 0.375), Rotation(rot.as_quat()), CollisionLayers::new(Layer::World, LayerMask::ALL), Name::new("test:rock")));
         check(c, true, "rock 0.95 m high under the keel (test fixture)".into());
         true
     }));

@@ -2,6 +2,7 @@
 //! (`home_run::flow`) and holds the jobs, the payment and the wallet. A crewmate's F or screen
 //! button is an ask; the host checks reach from its own picture of the asker. What the screens,
 //! prompts and map show goes to the crewmate whenever it changes, and in full to one who joins.
+use crate::precision::Wide;
 use super::delivery::Delivery;
 use super::mechanisms::toast;
 use crate::displays::{DisplayAction, Panels, USE_RANGE};
@@ -57,7 +58,7 @@ fn host_asks(
     let (Some(mut net), Some(mut link)) = (net.filter(|n| n.cfg.host), link) else { return };
     for (slot, ask) in std::mem::take(&mut link.order_asks) {
         let pose = net.walker_pose_of(slot);
-        let feet = pose.and_then(|p| if p.aboard { ships.iter().next().map(|(sp, sr)| sp.0 + sr.0 * p.pos) } else { Some(p.pos) });
+        let feet = pose.and_then(|p| if p.aboard { ships.iter().next().map(|(sp, sr)| sp.0 + sr.0.wide() * p.pos) } else { Some(p.pos) });
         let age = pose.map_or(f64::INFINITY, |p| p.age_s);
         let margin = reach_margin(age, tuning.walker.walk_speed);
         let near = |from: Option<DVec3>, to: Option<DVec3>, reach: f64| reaches(from.map(|p| p.to_array()), age, to.map_or([f64::NAN; 3], |p| p.to_array()), reach + margin);

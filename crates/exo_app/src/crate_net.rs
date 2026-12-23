@@ -27,6 +27,7 @@
 //! Not covered: crates in a client's own cabin (the host cannot simulate another ship's frame:
 //! a crate set down there stays where it was set), and a client holding a crate in another
 //! player's cabin (the grab does not work there anyway).
+use crate::precision::Wide;
 use crate::avian_crates::BodyParts;
 use crate::restraint::{CaseKind, CaseLook, Fragile, Secured, ShipRails, Sturdy, SETDOWN_WINDOW_S};
 use crate::starter_ship::cargo::TrialCase;
@@ -223,7 +224,7 @@ impl Frames<'_, '_> {
             FrameRef::Planet(n) => (n == self.planet.id.0 as u32).then_some(pos),
             FrameRef::Ship(n) => {
                 let e = if n == HOST { self.own() } else { net.proxy_of(n) };
-                e.and_then(|e| self.ships.get(e).ok()).map(|(_, p, r, _)| p.0 + r.0 * pos)
+                e.and_then(|e| self.ships.get(e).ok()).map(|(_, p, r, _)| p.0 + r.0.wide() * pos)
             }
         }
     }
@@ -705,8 +706,8 @@ pub fn view_colliders(
             Some((_, c, _)) => {
                 have.insert(vc.0);
                 pos.0 = c.body.pos;
-                rot.0 = c.body.rot();
-                vel.0 = c.body.vel;
+                rot.0 = c.body.rot().as_quat();
+                vel.0 = c.body.vel.as_vec3();
             }
             None => commands.entity(e).despawn(),
         }
@@ -720,8 +721,8 @@ pub fn view_colliders(
             RigidBody::Kinematic,
             c.collider(),
             Position(c.body.pos),
-            Rotation(c.body.rot()),
-            LinearVelocity(c.body.vel),
+            Rotation(c.body.rot().as_quat()),
+            LinearVelocity(c.body.vel.as_vec3()),
             CollisionLayers::new(crate::Layer::Crate, [crate::Layer::World, crate::Layer::Ship, crate::Layer::Crate]),
         ));
     }
@@ -755,13 +756,14 @@ pub fn cabin_solids(
     let Some((ship_e, sp, sr)) = ships.iter().next() else { return };
     let held = grab.held.map(|h| h.crate_e);
     let live = |e: Entity, c: &Crate| c.ship == Some(ship_e) && !c.item && held != Some(e);
-    let pose = |c: &Crate| (sp.0 + sr.0 * c.body.pos, sr.0 * c.body.rot());
+    let pose = |c: &Crate| (sp.0 + sr.0.wide() * c.body.pos, sr.0.wide() * c.body.rot());
     let mut have: HashSet<Entity> = HashSet::new();
     for (e, solid, mut p, mut r) in &mut solids {
         match crates.get(solid.0).ok().filter(|(ce, c)| live(*ce, c)) {
             Some((_, c)) => {
                 have.insert(solid.0);
-                (p.0, r.0) = pose(c);
+                let (at, turned) = pose(c);
+                (p.0, r.0) = (at, turned.as_quat());
             }
             None => commands.entity(e).despawn(),
         }
@@ -770,7 +772,7 @@ pub fn cabin_solids(
     let clear = |c: &Crate| own.is_none_or(|p| !stands_in(p.w.pos, &p.w.cfg, c));
     for (e, c) in crates.iter().filter(|(e, c)| live(*e, c) && !have.contains(e) && clear(c)) {
         let (p, r) = pose(c);
-        commands.spawn((CabinSolid(e), RigidBody::Kinematic, c.collider(), Position(p), Rotation(r), CollisionLayers::new(crate::Layer::Crate, LayerMask::NONE)));
+        commands.spawn((CabinSolid(e), RigidBody::Kinematic, c.collider(), Position(p), Rotation(r.as_quat()), CollisionLayers::new(crate::Layer::Crate, LayerMask::NONE)));
     }
 }
 

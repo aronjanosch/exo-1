@@ -16,6 +16,7 @@
 //!
 //! Each manoeuvre is measured over a fixed number of ticks, so its rows do not depend on when a
 //! case comes to rest. The last columns count the case's slide starts and ends (`CaseSlide`).
+use crate::precision::Wide;
 use super::starter_ship_rails::{cases, deck_pose, f_at, floor_y, reset, spawn, spot_of, to_seat, MEDIUM_AT, SMALL_AT};
 use super::warp::teleport_ship;
 use super::*;
@@ -317,8 +318,8 @@ fn sample(w: &mut World, c: &Ctx, man: Man, cur: &mut Cur) {
     let e = ship_e(w);
     let (dt, k) = (c.dt, cur.k);
     let t = k as f64 * dt;
-    let v = w.get::<LinearVelocity>(e).unwrap().0;
-    let om = w.get::<AngularVelocity>(e).unwrap().0;
+    let v = w.get::<LinearVelocity>(e).unwrap().0.wide();
+    let om = w.get::<AngularVelocity>(e).unwrap().0.wide();
     let com = w.get::<CenterOfMass>(e).unwrap().0.as_dvec3();
     let f = ship_frame_of(w);
     let up = planet(w).up(f.origin);

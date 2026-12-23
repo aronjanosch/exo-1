@@ -2,6 +2,7 @@
 //! snapshot, the approach result and the retry. Lane plugins (rig, pump, feedback) are
 //! registered next to these in `crew_trial::plugin`.
 
+use crate::precision::Wide;
 use super::*;
 use crate::dev_area::hull::ShipAir as EngineAir;
 use crate::dev_area::ship::{ReactorConfig, ReactorSim, SEED};
@@ -141,9 +142,9 @@ pub fn retry(
     trial.generation += 1;
     if let Ok((mut ship, mut pos, mut rot, mut lv, mut av)) = bodies.get_mut(e) {
         pos.0 = a.start;
-        rot.0 = a.rot;
-        lv.0 = a.axis * approach::SPEED;
-        av.0 = DVec3::ZERO;
+        rot.0 = a.rot.as_quat();
+        lv.0 = (a.axis * approach::SPEED).as_vec3();
+        av.0 = Vec3::ZERO;
         // A parked ship is a static body; the attempt flies.
         ship.parked = false;
         commands.entity(e).insert(RigidBody::Dynamic);
@@ -260,13 +261,13 @@ pub fn snapshot(
     let to = a.target - pos.0;
     let signed = to.dot(a.axis);
     // Towards the marker, wherever the ship is: past it, flying on is receding (negative).
-    let closing = if to.length_squared() > 1e-9 { lv.0.dot(to.normalize()) } else { 0.0 };
+    let closing = if to.length_squared() > 1e-9 { lv.0.wide().dot(to.normalize()) } else { 0.0 };
     let distance = to.length();
-    let speed = lv.0.length();
+    let speed = lv.0.wide().length();
     // Shed (the short self-ending drop after a full command) is not lost authority for the
     // estimate: only a real cut or a lasting shortfall lowers it.
     let authority = if power.constraint == Constraint::Cut { 0.0 } else { power.fraction.max(if result.last_supply.and_then(|s| s.cut).is_some() { 1.0 } else { 0.0 }) };
-    let braking = rated_braking(ship, rot.0.inverse() * lv.0).map(|b| b * authority);
+    let braking = rated_braking(ship, rot.0.wide().inverse() * lv.0.wide()).map(|b| b * authority);
 
     let mut s = TrialSnapshot { generation: trial.generation, tick: result.tick, closest: snap.closest, peak_temperature: snap.peak_temperature, phase: snap.phase, ..Default::default() };
     if snap.generation != trial.generation || result.tick == 1 {

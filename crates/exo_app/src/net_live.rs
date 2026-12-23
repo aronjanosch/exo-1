@@ -1,4 +1,5 @@
 //! Live network: plain UDP (std::net, no dependency), host relay, client authority.
+use crate::precision::Wide;
 use crate::cargo_motion::HullStress;
 use crate::env::PlanetRes;
 use crate::origin::{BodyInterp, RenderOrigin, WorldPose};
@@ -40,7 +41,7 @@ fn draw_aboard(fixed: Res<Time<Fixed>>, ships: Query<(&Position, &Rotation, Opti
     let f = fixed.overstep_fraction_f64();
     for (a, mut wp) in &mut walkers {
         let Ok((p, r, interp)) = ships.get(a.ship) else { continue };
-        let (pos, rot) = interp.map(|i| i.at(f)).unwrap_or((p.0, r.0));
+        let (pos, rot) = interp.map(|i| i.at(f)).unwrap_or((p.0, r.0.wide()));
         wp.pos = pos + rot * a.pos;
         wp.rot = rot * a.rot;
     }
@@ -690,7 +691,7 @@ pub fn spawn_proxy(commands: &mut Commands, owner: u32, pos: DVec3, rot: DQuat) 
             RemoteShip { owner, lag: 1.0, bits: ShipBits::default() },
             RigidBody::Kinematic,
             Position(pos),
-            Rotation(rot),
+            Rotation(rot.as_quat()),
             LinearVelocity::default(),
             AngularVelocity::default(),
             SleepingDisabled,
@@ -754,8 +755,8 @@ pub fn net_pre(
             if let Some(e) = net.proxies.get(&o)
                 && let Ok((_, _, mut v, mut w, mut rs)) = proxies.get_mut(*e)
             {
-                v.0 = DVec3::ZERO;
-                w.0 = DVec3::ZERO;
+                v.0 = Vec3::ZERO;
+                w.0 = Vec3::ZERO;
                 rs.bits.thrust = DVec3::ZERO;
                 rs.bits.boost = false;
                 stress.0 = 0.0;
@@ -764,8 +765,8 @@ pub fn net_pre(
             if let Ok(mut pl) = players.single_mut() {
                 if pl.ship == Some(e) {
                     if let Ok((p, r, v, ..)) = proxies.get(e) {
-                        let f = walker_core::Frame { origin: p.0, rot: r.0 };
-                        pl.w.change_frame(&f, &walker_core::Frame::IDENTITY, v.0);
+                        let f = walker_core::Frame { origin: p.0, rot: r.0.wide() };
+                        pl.w.change_frame(&f, &walker_core::Frame::IDENTITY, v.0.wide());
                         pl.ship = None;
                     }
                 }
@@ -798,9 +799,9 @@ pub fn net_pre(
             Some(e) => {
                 if let Ok((mut p, mut r, mut v, mut w, mut rs)) = proxies.get_mut(e) {
                     p.0 = pos;
-                    r.0 = s.q;
-                    v.0 = s.v;
-                    w.0 = if spin.is_finite() { spin } else { DVec3::ZERO };
+                    r.0 = s.q.as_quat();
+                    v.0 = s.v.as_vec3();
+                    w.0 = if spin.is_finite() { spin.as_vec3() } else { Vec3::ZERO };
                     rs.lag = s.lag;
                     rs.bits = ShipBits::from_flags(s.flags);
                     if net.adopted.contains(&owner) {
@@ -824,7 +825,7 @@ pub fn net_pre(
             FrameKind::Planet => (net.centres[0] + s.wp, s.wq, None),
             FrameKind::Ship => {
                 let parent = if s.frame_id == net.cfg.slot {
-                    own.single().ok().map(|(e, p, r)| (e, p.0, r.0))
+                    own.single().ok().map(|(e, p, r)| (e, p.0, r.0.wide()))
                 } else {
                     samples.get(&s.frame_id).zip(net.proxies.get(&s.frame_id)).map(|(x, e)| (*e, net.centres[0] + x.s.p, x.s.q))
                 };

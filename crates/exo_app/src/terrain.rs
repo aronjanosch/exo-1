@@ -209,7 +209,7 @@ pub fn build_meshes(out: &ChunkOut, indices: &[u16]) -> BuiltChunk {
     let uv0: Vec<[f32; 2]> = out.rock.iter().map(|c| [srgb_to_linear(c[0]), srgb_to_linear(c[1])]).collect();
     let uv1: Vec<[f32; 2]> = out.rock.iter().map(|c| [srgb_to_linear(c[2]), c[3]]).collect();
     // The other biome at a border: its ground and its share, in the tangent slot (the
-    // terrain has no normal map, so the slot is free; terrain.wgsl reads it).
+    // terrain has no normal map, so the slot is free; terrain.wesl reads it).
     let ground_b: Vec<[f32; 4]> = out.ground_b.iter().map(|c| [srgb_to_linear(c[0]), srgb_to_linear(c[1]), srgb_to_linear(c[2]), c[3]]).collect();
     let mesh = Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::RENDER_WORLD)
         .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, out.verts.clone())
@@ -354,7 +354,7 @@ impl Terrain {
             WorldPos(planet.centre + m.centre),
             PlanetScene(planet.id),
             TerrainChunk,
-            MeshTag(0),
+            MeshTag::new(0),
         ));
         if !visible {
             e.insert(Visibility::Hidden);
@@ -365,7 +365,7 @@ impl Terrain {
         }
         self.set_range(i, m.h);
         let tag = Self::morph_tag(&self.nodes[i], m.centre);
-        commands.entity(e).insert(MeshTag(tag));
+        commands.entity(e).insert(MeshTag::new(tag));
         let n = &mut self.nodes[i];
         n.entity = Some(e);
         n.meshes = Some(m);

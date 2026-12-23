@@ -9,6 +9,7 @@
 //! port side (log scale), a descent bar on the starboard side (green, amber, red), a level bubble
 //! below (floats uphill) and a red north tick on the rim. A green lamp above the dial is the
 //! ship's own landed decision (`support::ShipSupport::landed`, the one the ramp uses).
+use crate::precision::Wide;
 use super::StarterShip;
 use crate::env::{from_v3, PlanetRes};
 use crate::ship::Ship;
@@ -102,9 +103,9 @@ fn update_scope(
     let ground: Vec<Option<f64>> = feet
         .iter()
         .map(|&f| {
-            let at = pos.0 + rot.0 * f + up * 0.5;
+            let at = pos.0 + rot.0.wide() * f + up * 0.5;
             let dir = Dir3::new((-up).as_vec3()).ok()?;
-            spatial.cast_ray(at, dir, RAY_M + 0.5, true, &filter).map(|h| h.distance - 0.5)
+            spatial.cast_ray(at, dir, (RAY_M + 0.5) as f32, true, &filter).map(|h| h.distance.wide() - 0.5)
         })
         .collect();
     // The pad list is a walk over the places: once a second is plenty.
@@ -113,7 +114,7 @@ fn update_scope(
         *pads = (1.0, nearest_pad(&planet, pos.0));
     }
     let north = Some(DVec3::Y - up * DVec3::Y.dot(up)).filter(|n| n.length_squared() > 1e-8);
-    let readout = landing_aid::readout(&landing_aid::Input { pos: pos.0, rot: rot.0, vel: v.0, up, north, feet: &feet, ground: &ground, pad: pads.1 });
+    let readout = landing_aid::readout(&landing_aid::Input { pos: pos.0, rot: rot.0.wide(), vel: v.0.wide(), up, north, feet: &feet, ground: &ground, pad: pads.1 });
     // One landed decision for ramp, prompt, lamps and this dial (#376).
     scope.landed = support.is_some_and(|s| s.landed());
     scope.readout = Some(readout);

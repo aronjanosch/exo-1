@@ -311,7 +311,7 @@ pub fn restraint_steps(s: &mut Vec<Step>) {
             teleport_ship(w, pl.centre + up * (pl.surface(up) + 12.0), rot);
             let fwd = rot * DVec3::NEG_Z;
             let e = ship_e(w);
-            w.get_mut::<avian3d::prelude::LinearVelocity>(e).unwrap().0 = fwd * 10.0 - up * 6.0;
+            w.get_mut::<avian3d::prelude::LinearVelocity>(e).unwrap().0 = (fwd * 10.0 - up * 6.0).as_vec3();
             with_ship(w, |s| s.sc.modes.grav_comp = false);
             c.v.insert("touched", 0.0);
         }

@@ -371,7 +371,7 @@ fn spawn_leaf(commands: &mut Commands, ship: Entity, m: Mechanism, colour: Color
             ch.spawn((
                 Transform::from_translation(c.as_vec3()).with_rotation(r.as_quat()),
                 Visibility::default(),
-                Collider::cuboid(size.x, size.y, size.z),
+                Collider::cuboid(size.x as f32, size.y as f32, size.z as f32),
                 CollisionLayers::new(Layer::Ship, [Layer::Crate]),
                 ShipPart { size: size.as_vec3(), color: colour },
                 Name::new(name),

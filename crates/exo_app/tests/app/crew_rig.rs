@@ -1,5 +1,6 @@
 //! The crew rig (#342): a host pilots, a guest works the pump panel of the same moving ship, two
 //! app instances in one process over loopback. Every wait polls for an outcome with a time limit.
+use exo_app::precision::Wide;
 use bevy::math::DVec3;
 use bevy::prelude::*;
 use avian3d::prelude::*;
@@ -97,7 +98,7 @@ fn own_ship(app: &mut App) -> Entity {
 fn host_ship_state(app: &mut App) -> (DVec3, DVec3, Quat) {
     let e = own_ship(app);
     let w = app.world();
-    (w.get::<Position>(e).unwrap().0, w.get::<LinearVelocity>(e).unwrap().0, w.get::<Rotation>(e).unwrap().0.as_quat())
+    (w.get::<Position>(e).unwrap().0, w.get::<LinearVelocity>(e).unwrap().0.wide(), w.get::<Rotation>(e).unwrap().0)
 }
 
 fn ask(app: &mut App, a: ReactorAsk) {

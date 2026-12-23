@@ -1,3 +1,4 @@
+use crate::precision::Wide;
 use crate::cargo::Crate;
 use crate::controls::{Actions, Tap};
 use crate::ship::Ship;
@@ -135,11 +136,11 @@ pub fn grab_step(
     }
     let wf = if pl.ship.is_some() { ship } else { Frame::IDENTITY };
     let cf = if c.ship.is_some() { ship } else { Frame::IDENTITY };
-    let cf_vel = if c.ship.is_some() { sv.0 } else { DVec3::ZERO };
+    let cf_vel = if c.ship.is_some() { sv.0.wide() } else { DVec3::ZERO };
     let up_w = pl.world_up(wf);
     let eye = pl.world_pos(wf) + up_w * EYE_HEIGHT;
     let look = pl.world_look(wf);
-    let walker_vel = if pl.ship.is_some() { sv.0 + ship.rot * pl.w.vel } else { pl.w.vel };
+    let walker_vel = if pl.ship.is_some() { sv.0.wide() + ship.rot * pl.w.vel } else { pl.w.vel };
     let to_local = cf.rot.inverse();
 
     if held.reach == Reach::Tool {

@@ -210,7 +210,7 @@ fn hidden_behind_hull(spatial: &SpatialQuery, eye: DVec3, centre: DVec3, rot: DQ
     let filter = SpatialQueryFilter::from_mask([crate::Layer::World, crate::Layer::Ship]);
     let blocked = |to: DVec3, clear: f64| {
         let Ok(dir) = Dir3::new((to - eye).as_vec3()) else { return false };
-        clear > 0.0 && spatial.cast_ray(eye, dir, clear, false, &filter).is_some()
+        clear > 0.0 && spatial.cast_ray(eye, dir, clear as f32, false, &filter).is_some()
     };
     if !blocked(centre, eye.distance(centre) - half.max_element()) {
         return false;

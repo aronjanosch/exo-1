@@ -1,5 +1,6 @@
 //! Co-op on the starter ship (#390): two app instances in one process over loopback, one ship.
 //! Every wait polls for an outcome with a time limit.
+use exo_app::precision::Wide;
 use avian3d::prelude::*;
 use bevy::math::{DQuat, DVec3};
 use bevy::prelude::*;
@@ -115,7 +116,7 @@ fn stand_at_case(c: &mut Crew, id: u32) {
     let w = c.host.world_mut();
     let at = w.query::<(&CrateId, &exo_app::cargo::Crate)>().iter(w).find(|(i, _)| i.0 == id).unwrap().1.body.pos;
     let ship = trial_ship(&c.host);
-    let (p, r) = (c.host.world().get::<Position>(ship).unwrap().0, c.host.world().get::<Rotation>(ship).unwrap().0);
+    let (p, r) = (c.host.world().get::<Position>(ship).unwrap().0, c.host.world().get::<Rotation>(ship).unwrap().0.wide());
     let local = r.inverse() * (at - p);
     stand(&mut c.guest, DVec3::new(local.x, 0.1, local.z + 1.3), false);
     heard(c);
@@ -128,7 +129,7 @@ pub(crate) fn fly_host(host: &mut App, up: f64, vel: DVec3) {
     let p = w.get::<Position>(e).unwrap().0;
     let away = p - w.resource::<exo_app::env::PlanetRes>().centre;
     w.get_mut::<Position>(e).unwrap().0 = p + away.normalize() * up;
-    w.get_mut::<LinearVelocity>(e).unwrap().0 = vel;
+    w.get_mut::<LinearVelocity>(e).unwrap().0 = vel.as_vec3();
     w.get_mut::<Ship>(e).unwrap().parked = false;
     w.entity_mut(e).insert(RigidBody::Dynamic);
 }
@@ -215,7 +216,7 @@ fn a_late_guest_boards_the_flying_ship_and_stays() {
     }
     let moved = c.guest.world().get::<Position>(ship).unwrap().0.distance(start);
     assert!(moved > 10.0, "the ship flew while the guest stood in it: {moved:.1} m");
-    let up = c.guest.world().get::<Rotation>(ship).unwrap().0 * DVec3::Y;
+    let up = c.guest.world().get::<Rotation>(ship).unwrap().0.wide() * DVec3::Y;
     assert!(player(&mut c.guest, |p| p.view_up.dot(up) > 0.99));
 }
 
@@ -283,7 +284,7 @@ pub(crate) fn use_control(app: &mut App, pick: fn(&Mechanisms) -> Option<Entity>
 /// Stands the player at a ship-frame spot: aboard (feet, ship-local) or outside.
 pub(crate) fn stand(app: &mut App, at: DVec3, aboard: bool) {
     let ship = trial_ship(app);
-    let (p, r) = (app.world().get::<Position>(ship).unwrap().0, app.world().get::<Rotation>(ship).unwrap().0);
+    let (p, r) = (app.world().get::<Position>(ship).unwrap().0, app.world().get::<Rotation>(ship).unwrap().0.wide());
     let world = p + r * at;
     player(app, |pl| {
         pl.ship = aboard.then_some(ship);
@@ -411,7 +412,7 @@ fn the_ramp_does_not_close_on_a_guest_and_finishes_when_it_leaves() {
     run_for(&mut c, 60);
     let ship = trial_ship(&c.guest);
     let local = |c: &mut Crew| {
-        let (p, r) = (c.guest.world().get::<Position>(ship).unwrap().0, c.guest.world().get::<Rotation>(ship).unwrap().0);
+        let (p, r) = (c.guest.world().get::<Position>(ship).unwrap().0, c.guest.world().get::<Rotation>(ship).unwrap().0.wide());
         let (aboard, at) = player(&mut c.guest, |p| (p.ship.is_some(), p.w.pos));
         if aboard { at } else { r.inverse() * (at - p) }
     };
@@ -516,7 +517,7 @@ fn a_guest_on_the_leaf_rides_it_down() {
     let ship = trial_ship(&c.guest);
     for i in 0..90 {
         c.step();
-        let (p, r) = (c.guest.world().get::<Position>(ship).unwrap().0, c.guest.world().get::<Rotation>(ship).unwrap().0);
+        let (p, r) = (c.guest.world().get::<Position>(ship).unwrap().0, c.guest.world().get::<Rotation>(ship).unwrap().0.wide());
         let (aboard, at, grounded) = player(&mut c.guest, |p| (p.ship.is_some(), p.w.pos, p.w.grounded));
         let at = if aboard { at } else { r.inverse() * (at - p) };
         let m = mech(&mut c.guest, Which::Ramp);

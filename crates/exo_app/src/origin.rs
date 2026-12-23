@@ -1,6 +1,7 @@
 //! Render origin. Physics runs in f64 world space (Avian `f64`), so bodies never move for an
 //! origin shift. Only what the GPU sees (f32 `Transform`) is relative to `RenderOrigin`. The
 //! origin jumps in whole metres when the view gets farther than `threshold` from it.
+use crate::precision::Wide;
 use avian3d::prelude::*;
 use bevy::math::{DQuat, DVec3};
 use bevy::prelude::*;
@@ -48,7 +49,7 @@ pub fn plugin(app: &mut App) {
 fn record_interp(mut q: Query<(&Position, &Rotation, &mut BodyInterp)>) {
     for (p, r, mut i) in &mut q {
         i.prev = i.curr;
-        i.curr = (p.0, r.0);
+        i.curr = (p.0, r.0.wide());
     }
 }
 
@@ -90,7 +91,7 @@ pub fn sync_bodies(
 ) {
     let f = fixed.overstep_fraction_f64();
     for (p, r, interp, mut t) in &mut q {
-        let (pos, rot) = interp.map(|i| i.at(f)).unwrap_or((p.0, r.0));
+        let (pos, rot) = interp.map(|i| i.at(f)).unwrap_or((p.0, r.0.wide()));
         t.translation = (pos - origin.origin).as_vec3();
         t.rotation = rot.as_quat();
     }

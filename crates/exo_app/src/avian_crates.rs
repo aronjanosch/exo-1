@@ -1,4 +1,5 @@
 //! The hull is a solid obstacle for bodies; the ramp counts as ship: a crate on or over it stays a `CrateBody`.
+use crate::precision::Wide;
 use crate::cargo::{bottom_world, CargoHull, CargoStats, Crate};
 use crate::env::PlanetRes;
 use crate::restraint::{Fragile, Impacts, Sturdy};
@@ -106,13 +107,14 @@ pub fn avian_pre(
                     // Density so the box's own volume gives the crate's mass (and its inertia).
                     ColliderDensity((c.body.mass / (8.0 * c.body.half.x * c.body.half.y * c.body.half.z)) as f32),
                     Position(c.body.pos),
-                    Rotation(rot),
-                    LinearVelocity(c.body.vel),
+                    Rotation(rot.as_quat()),
+                    LinearVelocity(c.body.vel.as_vec3()),
                     AngularVelocity::ZERO,
                     CollisionLayers::new(Layer::Crate, [Layer::World, Layer::Ship, Layer::Crate]),
-                    Friction::new(FRICTION),
+                    Friction::new(FRICTION as f32),
                     Restitution::new(0.0),
-                    SweptCcd::default(),
+                    // Against the ship too, a dynamic body: the default filter leaves those out.
+                    SweptCcd::default().with_filter(CcdFilter::DEFAULT.union(CcdFilter::DYNAMIC)),
                 ));
                 c.body.wake();
                 c.g = g;
@@ -123,7 +125,7 @@ pub fn avian_pre(
                 stats.wake_heights.push((e, planet.above_ground(c.body.pos) - c.body.half.y));
             }
             (Some(mut m), Some(mut f)) => {
-                let moving = f.linear_velocity().length() > FREEZE_SPEED;
+                let moving = f.linear_velocity().length().wide() > FREEZE_SPEED;
                 if !outside || !patch || at_ramp(0.0) || (!near && !moving && c.push == DVec3::ZERO) {
                     commands.entity(e).remove::<BodyParts>();
                     stats.sleeps += 1;
@@ -133,19 +135,21 @@ pub fn avian_pre(
                 c.g = g;
                 // Game code that placed the crate or set its velocity since avian_post (a scenario
                 // hook, a throw) wins.
-                if f.position().0.distance(c.body.pos) > 1e-6 {
+                if f.position().distance(c.body.pos) > 1e-6 {
                     commands.entity(e).insert(Position(c.body.pos)).remove::<Sleeping>();
                 }
-                if (c.body.vel - f.linear_velocity()).length() > 1e-9 {
-                    *f.linear_velocity_mut() = c.body.vel;
+                // Compared in Avian's `f32`: the write wakes the body, so rounding must not count as a change.
+                let vel = c.body.vel.as_vec3();
+                if vel != f.linear_velocity() {
+                    *f.linear_velocity_mut() = vel;
                 }
-                m.v_pre = f.linear_velocity();
+                m.v_pre = f.linear_velocity().wide();
                 // Planet gravity (does not wake a sleeping body), then the hold (wakes it).
-                f.non_waking().apply_linear_acceleration(-up * g);
+                f.non_waking().apply_linear_acceleration((-up * g).as_vec3());
                 let (push, turn) = (std::mem::take(&mut c.push), std::mem::take(&mut c.turn));
                 if push != DVec3::ZERO || turn != 0.0 {
-                    f.apply_linear_acceleration(push);
-                    *f.angular_velocity_mut() = c.body.up.cross(up) * UPRIGHT_GAIN + up * turn;
+                    f.apply_linear_acceleration(push.as_vec3());
+                    *f.angular_velocity_mut() = (c.body.up.cross(up) * UPRIGHT_GAIN + up * turn).as_vec3();
                 }
             }
             _ => {}
@@ -171,9 +175,9 @@ pub fn avian_post(
     let ship = cabin_frame(ship_e, (sp, sr), &floors);
     for (e, mut c, mut m, p, r, v, sleeping, mut fragile, sturdy) in &mut crates {
         c.body.pos = p.0;
-        c.body.forward = r.0 * DVec3::NEG_Z;
-        c.body.up = r.0 * DVec3::Y;
-        c.body.vel = v.0;
+        c.body.forward = r.0.wide() * DVec3::NEG_Z;
+        c.body.up = r.0.wide() * DVec3::Y;
+        c.body.vel = v.0.wide();
         c.body.asleep = sleeping;
         c.body.grounded = false;
         // The speed lost along the way it was going: a hit starts when a step takes away more than
@@ -185,9 +189,9 @@ pub fn avian_post(
         match m.hit {
             // Held: the hold may drive the crate into geometry; no hit is tracked.
             _ if held => m.hit = None,
-            None if speed > 1e-6 && speed - v.0.dot(m.v_pre / speed) > IMPACT_STEP => m.hit = Some((m.v_pre / speed, speed, v.0.dot(m.v_pre / speed))),
+            None if speed > 1e-6 && speed - v.0.wide().dot(m.v_pre / speed) > IMPACT_STEP => m.hit = Some((m.v_pre / speed, speed, v.0.wide().dot(m.v_pre / speed))),
             Some((dir, into, along)) => {
-                let now = v.0.dot(dir);
+                let now = v.0.wide().dot(dir);
                 if along - now < IMPACT_SETTLED {
                     c.body.impact = (into - now.max(0.0)).max(0.0);
                     m.hit = None;
@@ -203,14 +207,14 @@ pub fn avian_post(
         if in_cabin(shape, bottom_world(&ship, &c.body), -0.2) {
             stats.cabin_snaps.push(c.body.up.angle_between(ship.rot * DVec3::Y));
             let before = c.body.vel;
-            c.body.change_frame(&Frame::IDENTITY, &ship, -sv.0);
+            c.body.change_frame(&Frame::IDENTITY, &ship, -sv.0.wide());
             if let Some(f) = fragile.as_deref_mut() {
                 f.0.note_frame_change();
             }
             c.body.up = DVec3::Y;
             c.ship = Some(ship_e);
             c.planet = None;
-            cargo.handovers.push(crate::cargo::Handover { crate_e: e, out: false, before, after: sv.0 + ship.rot * c.body.vel, ship_vel: sv.0 });
+            cargo.handovers.push(crate::cargo::Handover { crate_e: e, out: false, before, after: sv.0.wide() + ship.rot * c.body.vel, ship_vel: sv.0.wide() });
             commands.entity(e).remove::<BodyParts>();
         }
     }

@@ -9,9 +9,9 @@ edition = "2024"
 license = "MIT"
 
 [workspace.dependencies]
-bevy = { version = "=0.19.1" }
-avian3d = { version = "=0.7.0", default-features = false }
-glam = "0.32"
+bevy = { version = "=0.20.1" }
+avian3d = { version = "=0.8.0", default-features = false }
+glam = "0.33.2"
 fastnoise-lite = "=1.1.1"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

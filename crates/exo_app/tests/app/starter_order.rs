@@ -1,5 +1,6 @@
 //! The delivery order in co-op (#391): two app instances over loopback with `--delivery`. The
 //! host owns the order; the guest's presses are asks and its screens the host's.
+use exo_app::precision::Wide;
 use crate::starter_cargo::*;
 use crate::starter_crew::*;
 use avian3d::prelude::*;
@@ -156,7 +157,7 @@ fn of_two_accepts_in_one_tick_one_counts() {
 /// The case as the guest takes it, standing beside it on the apron.
 fn guest_takes(c: &mut Crew, id: u32) {
     let ship = trial_ship(&c.guest);
-    let (p, r) = (c.guest.world().get::<Position>(ship).unwrap().0, c.guest.world().get::<Rotation>(ship).unwrap().0);
+    let (p, r) = (c.guest.world().get::<Position>(ship).unwrap().0, c.guest.world().get::<Rotation>(ship).unwrap().0.wide());
     let local = r.inverse() * (case(&mut c.guest, id).pos - p);
     stand(&mut c.guest, DVec3::new(local.x, 0.1, local.z + 1.3), false);
     face(&mut c.guest, local);
@@ -223,7 +224,7 @@ fn into_bay(c: &mut Crew, ids: [u32; 2]) {
             p.0 = pos;
         }
         if let Some(mut v) = v {
-            v.0 = DVec3::ZERO;
+            v.0 = Vec3::ZERO;
         }
         k.ship = None;
         k.body.pos = pos;
@@ -328,7 +329,7 @@ fn a_case_caught_in_flight_is_named_on_the_receipt_of_both() {
 /// The host's grab of a case in the bay.
 fn take_at(app: &mut App, id: u32, at: DVec3) {
     let ship = trial_ship(app);
-    let (p, r) = (app.world().get::<Position>(ship).unwrap().0, app.world().get::<Rotation>(ship).unwrap().0);
+    let (p, r) = (app.world().get::<Position>(ship).unwrap().0, app.world().get::<Rotation>(ship).unwrap().0.wide());
     face(app, r.inverse() * (at - p));
     take(app, id);
 }

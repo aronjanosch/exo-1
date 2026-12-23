@@ -5,6 +5,7 @@
 //! `starter_ship_approach` flies a scripted approach from the parked start to the nearest pad and
 //! lands, with the same three views shot over the pad (comparison material, no pass/fail on the
 //! numbers: a scripted pilot is not a human one).
+use crate::precision::Wide;
 use super::starter_ship::anchor;
 use super::*;
 use crate::origin::WorldPose;
@@ -148,7 +149,7 @@ fn free_look(name: &'static str, secs: f64, per_tick: Vec2) -> Step {
         }
         let e = ship_e(w);
         let wv = w.get::<AngularVelocity>(e).map_or(0.0, |a| a.0.length());
-        let m = c.v["turn_max"].max(wv);
+        let m = c.v["turn_max"].max(wv.wide());
         c.v.insert("turn_max", m);
         if let Some((p, r)) = camera(w) {
             if !(p.is_finite() && r.is_finite()) {

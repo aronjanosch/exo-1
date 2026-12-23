@@ -78,7 +78,7 @@ pub fn park_ship_and_player(mut done: Local<bool>, planet: Res<PlanetRes>, port:
         })
         .fold(f64::MIN, f64::max);
     *pos = Position(planet.centre + dir * (ground + 0.05));
-    *rot = Rotation(hull);
+    *rot = Rotation(hull.as_quat());
     if let Ok(mut pl) = players.single_mut() {
         let at = DVec3::new(a.player_start.at.x, a.player_start.at.y, a.player_start.at.z + 0.3);
         let up = frame.up_at(&planet, at);

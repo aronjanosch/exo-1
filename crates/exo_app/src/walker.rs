@@ -1,3 +1,4 @@
+use crate::precision::Wide;
 use crate::controls::{Actions, Bindings, Tap};
 use crate::env::PlanetRes;
 use crate::ring::Ring;
@@ -70,10 +71,10 @@ impl AvianWorld<'_, '_, '_> {
     fn cast(&self, feet: DVec3, up: DVec3, motion: DVec3, accept: &dyn Fn(Entity) -> bool) -> Option<(f64, DVec3)> {
         let len = motion.length();
         let dir = Dir3::new((motion / len).as_vec3()).ok()?;
-        let cfg = ShapeCastConfig { max_distance: len, ignore_origin_penetration: true, ..default() };
+        let cfg = ShapeCastConfig { max_distance: len as f32, ignore_origin_penetration: true, ..default() };
         let rot = DQuat::from_rotation_arc(DVec3::Y, up);
-        let hit = self.mas.spatial_query.cast_shape_predicate(&self.shape, feet + up * self.half_height, rot, dir, &cfg, &self.filter, accept)?;
-        Some((hit.distance / len, hit.normal1))
+        let hit = self.mas.spatial_query.cast_shape_predicate(&self.shape, feet + up * self.half_height, rot.as_quat(), dir, &cfg, &self.filter, accept)?;
+        Some((hit.distance.wide() / len, hit.normal1.wide()))
     }
 }
 
@@ -101,7 +102,7 @@ impl World for AvianWorld<'_, '_, '_> {
         let rot = DQuat::from_rotation_arc(DVec3::Y, up);
         // Skin below walker_core's 1 cm gap: only real overlaps push, contacts at the gap do not.
         let cfg = DepenetrationConfig { skin_width: 0.002, ..default() };
-        self.mas.depenetrate(&self.shape, feet + up * self.half_height, rot, &cfg, &self.filter)
+        self.mas.depenetrate(&self.shape, feet + up * self.half_height, rot.as_quat(), &cfg, &self.filter).wide()
     }
 }
 
@@ -123,7 +124,7 @@ pub fn spawn_player_at(commands: &mut Commands, planet: &PlanetRes, cfg: &Walker
 }
 
 pub fn ship_frame(pos: &Position, rot: &Rotation) -> Frame {
-    Frame { origin: pos.0, rot: rot.0 }
+    Frame { origin: pos.0, rot: rot.0.wide() }
 }
 
 impl Player {
@@ -195,8 +196,8 @@ pub(crate) fn cabin_frame(
 ) -> Frame {
     match floors.iter().find(|(c, ..)| c.parent() == e) {
         Some((_, p, r, ct)) => {
-            let rot = r.0 * ct.rotation.0.inverse();
-            Frame { origin: p.0 - rot * ct.translation, rot }
+            let rot = r.0.wide() * ct.rotation.wide().inverse();
+            Frame { origin: p.0 - rot * ct.translation.wide(), rot }
         }
         None => ship_frame(body.0, body.1),
     }
@@ -256,7 +257,7 @@ pub fn walker_step(
     let world_pos = if pl.ship.is_some() { frame_ship.to_world(pl.w.pos) } else { pl.w.pos };
     // On rails the anchors would reach for patches along the way.
     if !warp.drive.phase.on_rails() {
-        ring.anchors = vec![(world_pos, if pl.ship.is_some() { slv.0 } else { pl.w.vel }), (sp.0, own_v.0)];
+        ring.anchors = vec![(world_pos, if pl.ship.is_some() { slv.0.wide() } else { pl.w.vel }), (sp.0, own_v.0.wide())];
     }
     if pl.seated {
         return;
@@ -339,12 +340,12 @@ pub fn walker_step(
     let ship_colliders = if pl.ship.is_some() {
         Vec::new()
     } else {
-        let vel_of = |b: Entity| if b == ship_e { Some(own_v.0) } else { remotes.get(b).ok().map(|(.., v, _)| v.0) };
+        let vel_of = |b: Entity| if b == ship_e { Some(own_v.0.wide()) } else { remotes.get(b).ok().map(|(.., v, _)| v.0.wide()) };
         colliders.iter().filter_map(|(c, of)| vel_of(of.body).map(|v| (c, v))).collect()
     };
     let world = AvianWorld {
         mas: &mas,
-        shape: Collider::capsule(cfg.radius, cfg.height - 2.0 * cfg.radius),
+        shape: Collider::capsule(cfg.radius as f32, (cfg.height - 2.0 * cfg.radius) as f32),
         half_height: cfg.height * 0.5,
         // Crate bodies block the walker, except the one in the hands.
         filter: SpatialQueryFilter::from_mask([Layer::World, Layer::Ship, Layer::Ramp, Layer::Remote, Layer::Crate]).with_excluded_entities(grab.held.map(|h| h.crate_e)),
@@ -407,7 +408,7 @@ pub fn walker_step(
             if let Some((e, f, v)) = std::iter::once(own).chain(others).find(|(e, f, _)| in_cabin(shapes.get(*e).ok(), f.to_local(pl.w.pos), -0.2)) {
                 let look = pl.world_look(Frame::IDENTITY);
                 let up = up_from(cabin_gravity(&lag_of(e), &f, &planet, pl.w.pos), f.rot * DVec3::Y);
-                pl.w.change_frame(&Frame::IDENTITY, &f, -v.0);
+                pl.w.change_frame(&Frame::IDENTITY, &f, -v.0.wide());
                 pl.ship = Some(e);
                 pl.cabin_up = f.rot.inverse() * up;
                 keep_look(&mut pl, look, &f, up);
@@ -424,7 +425,7 @@ pub fn walker_step(
         Some(e) if !in_cabin(shapes.get(e).ok(), pl.w.pos, 0.3) => {
             let look = pl.world_look(frame_ship);
             pl.view_up = frame_ship.rot * pl.cabin_up;
-            pl.w.change_frame(&frame_ship, &Frame::IDENTITY, slv.0);
+            pl.w.change_frame(&frame_ship, &Frame::IDENTITY, slv.0.wide());
             pl.ship = None;
             pl.up = planet.up(pl.w.pos);
             let up = pl.up;

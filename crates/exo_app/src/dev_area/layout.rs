@@ -316,9 +316,9 @@ fn spawn_box(commands: &mut Commands, frame: &Frame, planet: &PlanetRes, id: Str
     commands
         .spawn((
             RigidBody::Static,
-            Collider::cuboid(size.x, size.y, size.z),
+            Collider::cuboid(size.x as f32, size.y as f32, size.z as f32),
             Position(centre),
-            Rotation(rot),
+            Rotation(rot.as_quat()),
             CollisionLayers::new(Layer::World, LayerMask::ALL),
             DevBox { id, colour, size },
         ))

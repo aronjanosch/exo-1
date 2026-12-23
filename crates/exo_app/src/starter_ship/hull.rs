@@ -36,7 +36,7 @@ pub fn add_hull(commands: &mut Commands, ship: Entity, geo: &Geometry) {
                 t,
                 Visibility::default(),
                 Name::new(format!("hull:{}", b.name)),
-                Collider::cuboid(b.size.x, b.size.y, b.size.z),
+                Collider::cuboid(b.size.x as f32, b.size.y as f32, b.size.z as f32),
                 // Crate bodies hit the hull too; only the ramp's walker wedge is out of their contact.
                 CollisionLayers::new(Layer::Ship, [Layer::World, Layer::Ship, Layer::Crate]),
             ));

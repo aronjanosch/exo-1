@@ -3,6 +3,7 @@
 //! kinematically like `planet-flight`; nothing here needs the trial, so the same route runs with
 //! `--trial=home_run` and with a plain `--start=drip_rock`. Asserts only finiteness and no rescues;
 //! timings are reported, never judged (the NAS is not a perf machine).
+use crate::precision::Wide;
 use super::planet_flight::{leg_report, write_csv};
 use super::*;
 use crate::frame_cost::{summary, FrameRec, FrameSpikes};
@@ -100,7 +101,7 @@ fn pose(w: &mut World, pos: DVec3, vel: DVec3, fwd_hint: DVec3) {
     let rot = DQuat::from_mat3(&bevy::math::DMat3::from_cols(fwd.cross(up), up, -fwd));
     teleport_ship(w, pl.centre + pos, rot);
     let e = ship_e(w);
-    w.get_mut::<LinearVelocity>(e).unwrap().0 = vel;
+    w.get_mut::<LinearVelocity>(e).unwrap().0 = vel.as_vec3();
 }
 
 fn place_dir(w: &World, place: &str) -> DVec3 {
@@ -157,7 +158,7 @@ pub(super) fn home_run_flight_steps(s: &mut Vec<Step>, out_dir: &std::path::Path
         legs.push(("idle at Drip Rock (start)", IDLE, Arc::new(move |w, _| {
             let mut r = rest.lock().unwrap();
             let e = ship_e(w);
-            let cur = (w.get::<Position>(e).unwrap().0, w.get::<Rotation>(e).unwrap().0);
+            let cur = (w.get::<Position>(e).unwrap().0, w.get::<Rotation>(e).unwrap().0.wide());
             r.get_or_insert(cur);
         })));
     }

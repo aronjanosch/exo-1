@@ -1,5 +1,6 @@
 //! The simulation half (`plugin`, headless too) fills `CrewHud` every fixed step from the world, so
 //! scenarios check what the player would read; the window half only draws it. The rules are in
+use crate::precision::Wide;
 use crate::controls::{Bindings, Controls, Tap};
 use crate::displays::DisplayLook;
 use crate::env::PlanetRes;
@@ -99,19 +100,19 @@ fn update_compass(
         hud.nav = nav;
     }
     let (Ok(pl), Some((ship, sp, sr))) = (players.single(), ships.iter().next()) else { return };
-    let frame = walker_core::Frame { origin: sp.0, rot: sr.0 };
+    let frame = walker_core::Frame { origin: sp.0, rot: sr.0.wide() };
     let near = |p: DVec3| (p - planet.centre).length() < crate::sky::impostor_from(planet.radius, planet.field.atmosphere_height);
     let inside = pl.ship.is_some() || pl.seated;
     let here = if inside { sp.0 } else { pl.w.pos };
     let r = reference(inside, ship.lag.landed, near(here));
-    let bow = sr.0 * DVec3::NEG_Z;
+    let bow = sr.0.wide() * DVec3::NEG_Z;
     let look = if pl.seated { bow } else { pl.world_look(frame) };
     let (up, fwd) = match r {
         Reference::True => {
             let up = planet.up(here);
             (up, north_at(up))
         }
-        Reference::Bow => (sr.0 * DVec3::Y, bow),
+        Reference::Bow => (sr.0.wide() * DVec3::Y, bow),
     };
     // Straight up or down has no heading: the compass keeps what it shows.
     if let Some(h) = heading_deg(look, up, fwd) {

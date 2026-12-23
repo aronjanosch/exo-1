@@ -1,4 +1,5 @@
 //! Real raw-motion/frame/fixed/camera path, including frames with no simulation tick.
+use exo_app::precision::Wide;
 use crate::common;
 use avian3d::prelude::{Position, Rotation};
 use bevy::{input::{keyboard::{Key, KeyboardInput}, mouse::MouseMotion, ButtonState, InputPlugin}, math::{DQuat, DVec3}, prelude::*, time::TimeUpdateStrategy, window::{CursorGrabMode, CursorOptions}};
@@ -89,7 +90,7 @@ fn the_cabin_transition_does_not_absorb_this_frames_mouse_turn() {
     let e = player_e(&mut app);
     let (_, displayed_before) = camera_pose(&mut app);
     let ship = app.world_mut().query_filtered::<Entity, With<Ship>>().single(app.world()).unwrap();
-    let frame = Frame { origin: app.world().get::<Position>(ship).unwrap().0, rot: app.world().get::<Rotation>(ship).unwrap().0 };
+    let frame = Frame { origin: app.world().get::<Position>(ship).unwrap().0, rot: app.world().get::<Rotation>(ship).unwrap().0.wide() };
     {
         let mut p = app.world_mut().get_mut::<Player>(e).unwrap();
         p.ship = Some(ship);
@@ -120,7 +121,7 @@ fn current_local_mouse_look_is_carried_by_the_interpolated_cabin() {
     let e = player_e(&mut app);
     let ship = app.world_mut().query_filtered::<Entity, With<Ship>>().single(app.world()).unwrap();
     let pos = app.world().get::<Position>(ship).unwrap().0;
-    let rot = app.world().get::<Rotation>(ship).unwrap().0;
+    let rot = app.world().get::<Rotation>(ship).unwrap().0.wide();
     {
         let mut p = app.world_mut().get_mut::<Player>(e).unwrap();
         p.ship = Some(ship);

@@ -221,13 +221,13 @@ fn spawn_room(mut commands: Commands, planet: Res<PlanetRes>, mut area: ResMut<D
         .iter()
         .map(|(at, s)| {
             let c = match s {
-                Shape::Box(b) => Collider::cuboid(b[0], b[1], b[2]),
-                Shape::Cylinder(r, h) => Collider::cylinder(*r, *h),
+                Shape::Box(b) => Collider::cuboid(b[0] as f32, b[1] as f32, b[2] as f32),
+                Shape::Cylinder(r, h) => Collider::cylinder(*r as f32, *h as f32),
             };
-            (Position(DVec3::from(*at)), Rotation(DQuat::IDENTITY), c)
+            (Position(DVec3::from(*at)), Rotation(Quat::IDENTITY), c)
         })
         .collect();
-    let hull = commands.spawn((RigidBody::Static, Collider::compound(shapes), Position(ground), Rotation(rot), CollisionLayers::new(Layer::World, LayerMask::ALL))).id();
+    let hull = commands.spawn((RigidBody::Static, Collider::compound(shapes), Position(ground), Rotation(rot.as_quat()), CollisionLayers::new(Layer::World, LayerMask::ALL))).id();
     let room = commands.spawn((ReactorRoom { origin: ground, rot }, machine())).id();
     let screen_rot = rot * DQuat::from_rotation_x(MAIN_TILT_DEG.to_radians());
     let centre = ground + rot * DVec3::from(MAIN_AT) + screen_rot * DVec3::Z * MAIN_OUT;

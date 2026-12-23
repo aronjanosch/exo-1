@@ -1,5 +1,6 @@
 //! The extinguisher aboard the Rustbucket (#395): taken in the hold, sprayed with the left button,
 //! decided by the host, alone and in co-op.
+use exo_app::precision::Wide;
 use crate::starter_box::{button, joined, look};
 use crate::starter_crew::*;
 use avian3d::prelude::*;
@@ -104,9 +105,9 @@ fn the_guest_takes_the_extinguisher_and_the_host_sprays_for_it() {
     // The ship flies and turns: ship-frame values do not move.
     fly_host(&mut c.host, 300.0, DVec3::new(30.0, 0.0, 0.0));
     let ship = trial_ship(&c.host);
-    let turned = c.host.world().get::<Rotation>(ship).unwrap().0 * DQuat::from_rotation_y(1.3);
-    c.host.world_mut().get_mut::<Rotation>(ship).unwrap().0 = turned;
-    c.host.world_mut().get_mut::<AngularVelocity>(ship).unwrap().0 = turned * DVec3::Y * 0.2;
+    let turned = c.host.world().get::<Rotation>(ship).unwrap().0.wide() * DQuat::from_rotation_y(1.3);
+    c.host.world_mut().get_mut::<Rotation>(ship).unwrap().0 = turned.as_quat();
+    c.host.world_mut().get_mut::<AngularVelocity>(ship).unwrap().0 = (turned * DVec3::Y * 0.2).as_vec3();
     every_tick(&mut c, &mut seen, 90);
 
     let (h, g) = (booked(&c.host, 2), tank(&c.guest).unwrap());

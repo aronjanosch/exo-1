@@ -1,5 +1,6 @@
 //! Cases and deck rails in co-op on the starter ship (#391): two app instances over loopback.
 //! Every wait polls for an outcome with a time limit.
+use exo_app::precision::Wide;
 use crate::starter_crew::*;
 use avian3d::prelude::*;
 use bevy::ecs::message::{MessageCursor, Messages};
@@ -117,7 +118,7 @@ pub(crate) fn take(app: &mut App, id: u32) {
     let w = app.world_mut();
     let cfg = w.resource::<exo_app::tuning::Tuning>().grab;
     let table = w.resource::<Crates>().0.clone();
-    let (p, r) = (w.get::<Position>(ship).unwrap().0, w.get::<Rotation>(ship).unwrap().0);
+    let (p, r) = (w.get::<Position>(ship).unwrap().0, w.get::<Rotation>(ship).unwrap().0.wide());
     let frame = Frame { origin: p, rot: r };
     let (eye, look) = {
         let pl = w.query::<&Player>().single(w).unwrap();
@@ -141,7 +142,7 @@ fn set_down(app: &mut App) {
 /// Walker position in the ship frame.
 fn local_walker(app: &mut App) -> DVec3 {
     let ship = trial_ship(app);
-    let (p, r) = (app.world().get::<Position>(ship).unwrap().0, app.world().get::<Rotation>(ship).unwrap().0);
+    let (p, r) = (app.world().get::<Position>(ship).unwrap().0, app.world().get::<Rotation>(ship).unwrap().0.wide());
     let (aboard, at) = player(app, |pl| (pl.ship.is_some(), pl.w.pos));
     if aboard { at } else { r.inverse() * (at - p) }
 }
@@ -149,7 +150,7 @@ fn local_walker(app: &mut App) -> DVec3 {
 /// Turns the guest towards a ship-frame point.
 pub(crate) fn face(app: &mut App, to: DVec3) {
     let ship = trial_ship(app);
-    let (p, r) = (app.world().get::<Position>(ship).unwrap().0, app.world().get::<Rotation>(ship).unwrap().0);
+    let (p, r) = (app.world().get::<Position>(ship).unwrap().0, app.world().get::<Rotation>(ship).unwrap().0.wide());
     player(app, |pl| {
         let dir = if pl.ship.is_some() {
             let d = to - pl.w.pos;
@@ -206,7 +207,7 @@ fn the_guest_carries_a_case_from_the_apron_into_the_bay_and_sets_it_down() {
     let at = case(&mut c.guest, id).pos;
     // The case lies on the apron, in the planet frame: find it in the ship's.
     let ship = trial_ship(&c.guest);
-    let (p, r) = (c.guest.world().get::<Position>(ship).unwrap().0, c.guest.world().get::<Rotation>(ship).unwrap().0);
+    let (p, r) = (c.guest.world().get::<Position>(ship).unwrap().0, c.guest.world().get::<Rotation>(ship).unwrap().0.wide());
     let local = r.inverse() * (at - p);
     stand(&mut c.guest, DVec3::new(local.x, 0.1, local.z + 1.3), false);
     face(&mut c.guest, local);
@@ -800,7 +801,7 @@ fn take_the_helm(c: &mut Crew) {
     let (stand_at, seat) = (anchor(&c.host, "seat_stand"), anchor(&c.host, "seat"));
     stand(&mut c.host, stand_at + DVec3::Y * 0.02, true);
     let ship = trial_ship(&c.host);
-    let rot = c.host.world().get::<Rotation>(ship).unwrap().0;
+    let rot = c.host.world().get::<Rotation>(ship).unwrap().0.wide();
     player(&mut c.host, |p| {
         let eye = p.w.pos + DVec3::Y * EYE_HEIGHT;
         let (fwd, pitch) = walker_core::split_look(rot * (seat + DVec3::Y * 0.6 - eye), rot * DVec3::Y, rot * p.w.forward);

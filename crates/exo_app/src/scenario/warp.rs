@@ -1,4 +1,5 @@
 //! Warp between the planets (quantum drive): flights, refused starts, aborts, the drop point.
+use crate::precision::Wide;
 use super::*;
 
 pub(crate) const HEARTH: PlanetId = PlanetId(0);
@@ -21,9 +22,9 @@ pub(super) fn tel(w: &World) -> &WarpTelemetry {
 pub(crate) fn teleport_ship(w: &mut World, pos: DVec3, rot: DQuat) {
     let e = ship_e(w);
     w.get_mut::<Position>(e).unwrap().0 = pos;
-    w.get_mut::<Rotation>(e).unwrap().0 = rot;
-    w.get_mut::<LinearVelocity>(e).unwrap().0 = DVec3::ZERO;
-    w.get_mut::<AngularVelocity>(e).unwrap().0 = DVec3::ZERO;
+    w.get_mut::<Rotation>(e).unwrap().0 = rot.as_quat();
+    w.get_mut::<LinearVelocity>(e).unwrap().0 = Vec3::ZERO;
+    w.get_mut::<AngularVelocity>(e).unwrap().0 = Vec3::ZERO;
 }
 
 fn nose_along(dir: DVec3) -> DQuat {
@@ -51,8 +52,8 @@ fn hold_course(w: &mut World) {
         && let Some(d) = dir
     {
         let e = ship_e(w);
-        w.get_mut::<Rotation>(e).unwrap().0 = nose_along(d);
-        w.get_mut::<AngularVelocity>(e).unwrap().0 = DVec3::ZERO;
+        w.get_mut::<Rotation>(e).unwrap().0 = nose_along(d).as_quat();
+        w.get_mut::<AngularVelocity>(e).unwrap().0 = Vec3::ZERO;
     }
 }
 
@@ -215,7 +216,7 @@ pub(crate) fn warp_flight(name: &'static str, tag: &'static str, start: Option<P
             c.v.insert("end_err", tel(w).end_error.unwrap_or(f64::NAN));
             let (pos, nose) = {
                 let e = ship_e(w);
-                (w.get::<Position>(e).unwrap().0, w.get::<Rotation>(e).unwrap().0 * DVec3::NEG_Z)
+                (w.get::<Position>(e).unwrap().0, w.get::<Rotation>(e).unwrap().0.wide() * DVec3::NEG_Z)
             };
             c.v.insert("nose", nose.angle_between(sys.planet(to).centre() - pos).to_degrees());
             c.p.insert("end_pos", pos);
@@ -434,8 +435,8 @@ pub(super) fn warp_steps(s: &mut Vec<Step>, dir: &std::path::Path, windowed: boo
         if phase == Phase::Calibrating && gauge > 0.4 && !c.v.contains_key("turned") {
             c.v.insert("turned", gauge);
             let e = ship_e(w);
-            let rot = w.get::<Rotation>(e).unwrap().0;
-            w.get_mut::<Rotation>(e).unwrap().0 = DQuat::from_rotation_y(20f64.to_radians()) * rot;
+            let rot = w.get::<Rotation>(e).unwrap().0.wide();
+            w.get_mut::<Rotation>(e).unwrap().0 = (DQuat::from_rotation_y(20f64.to_radians()) * rot).as_quat();
         } else if !c.v.contains_key("turned") {
             hold_course(w);
         }

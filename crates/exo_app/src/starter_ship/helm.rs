@@ -166,7 +166,7 @@ fn setup(mut commands: Commands, trial: Res<StarterShip>, helms: Query<&Helm>) {
     commands.entity(ship).with_children(|c| {
         c.spawn((
             Transform::from_translation(pos.as_vec3()).with_rotation(rot.as_quat()),
-            Collider::cuboid(CHAIR_HALF.x * 2.0, CHAIR_HALF.y * 2.0, CHAIR_HALF.z * 2.0),
+            Collider::cuboid((CHAIR_HALF.x * 2.0) as f32, (CHAIR_HALF.y * 2.0) as f32, (CHAIR_HALF.z * 2.0) as f32),
             CollisionLayers::new(Layer::Ship, [Layer::World, Layer::Ship, Layer::Crate]),
             HelmChair,
             Name::new("hull:helm_chair"),
@@ -215,7 +215,7 @@ fn update_exit(
     let (radius, height) = (cfg.radius, cfg.height);
     // Lifted off the floor top so the deck itself is not an overlap; the walker's step handles the rest.
     let lift = 0.06;
-    let capsule = Collider::capsule(radius, height - 2.0 * radius);
+    let capsule = Collider::capsule(radius as f32, (height - 2.0 * radius) as f32);
     let filter = SpatialQueryFilter::from_mask([Layer::Ship, Layer::Crate]);
     let local_crates: Vec<(DVec3, DQuat, DVec3)> = crates
         .iter()
@@ -233,7 +233,7 @@ fn update_exit(
             return Some(Blocker::Crate);
         }
         let centre = frame.to_world(feet + DVec3::Y * (height - lift) * 0.5);
-        let hits = spatial.shape_intersections(&capsule, centre, frame.rot, &filter);
+        let hits = spatial.shape_intersections(&capsule, centre, frame.rot.as_quat(), &filter);
         if hits.is_empty() {
             None
         } else if hits.iter().any(|h| crates.contains(*h)) {

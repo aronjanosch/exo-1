@@ -217,9 +217,9 @@ pub fn jump_to_settlement(mut menu: ResMut<DevMenu>, planet: Res<PlanetRes>, mut
         return;
     };
     pos.0 = planet.centre + up * (planet.radius + site.ground_m + JUMP_ABOVE_M);
-    rot.0 = level(up);
-    lin.0 = DVec3::ZERO;
-    ang.0 = DVec3::ZERO;
+    rot.0 = level(up).as_quat();
+    lin.0 = Vec3::ZERO;
+    ang.0 = Vec3::ZERO;
     menu.last = Some(format!("{}: {:.1} km away, now {JUMP_ABOVE_M:.0} m above its pad", site.id, along(up) / 1000.0));
 }
 

@@ -133,7 +133,7 @@ fn add_colliders(mut commands: Commands, trial: Res<StarterShip>, dressing: Res<
             c.spawn((
                 Transform::from_translation(b.centre.as_vec3()).with_rotation(b.rot.as_quat()),
                 Name::new(format!("dressing:{}", b.name)),
-                Collider::cuboid(b.size.x, b.size.y, b.size.z),
+                Collider::cuboid(b.size.x as f32, b.size.y as f32, b.size.z as f32),
                 // Like the hull's boxes: the walker, the world and the crates all meet furniture.
                 CollisionLayers::new(Layer::Ship, [Layer::World, Layer::Ship, Layer::Crate]),
             ));

@@ -1,4 +1,5 @@
 //! Ship-ship contact with two independent Avian worlds, each owning one ship.
+use exo_app::precision::Wide;
 use avian3d::physics_transform::PhysicsTransformConfig;
 use avian3d::prelude::*;
 use bevy::math::{DQuat, DVec3};
@@ -20,7 +21,7 @@ fn world(own_x: f64, ghost_x: f64, speed: f64, ghost_layer: exo_app::Layer) -> W
     app.insert_resource(TimeUpdateStrategy::ManualDuration(TICK));
     app.insert_resource(Time::<Fixed>::from_duration(TICK));
     app.add_plugins(PhysicsPlugins::default())
-        .insert_resource(Gravity(DVec3::ZERO))
+        .insert_resource(Gravity(Vec3::ZERO))
         .insert_resource(PhysicsTransformConfig { transform_to_position: false, position_to_transform: false, ..default() });
     let (m, w, h, d) = (2000.0f32, 4.6f32, 3.2f32, 8.3f32);
     let own = app
@@ -29,7 +30,7 @@ fn world(own_x: f64, ghost_x: f64, speed: f64, ghost_layer: exo_app::Layer) -> W
             RigidBody::Dynamic,
             Position(DVec3::new(own_x, 100.0, 0.0)),
             Rotation::default(),
-            LinearVelocity(DVec3::new(speed, 0.0, 0.0)),
+            LinearVelocity(DVec3::new(speed, 0.0, 0.0).as_vec3()),
             Mass(m),
             AngularInertia::new(Vec3::new(m / 12.0 * (h * h + d * d), m / 12.0 * (w * w + d * d), m / 12.0 * (w * w + h * h))),
             CenterOfMass(Vec3::new(0.0, 1.4, -0.3)),
@@ -54,16 +55,16 @@ fn world(own_x: f64, ghost_x: f64, speed: f64, ghost_layer: exo_app::Layer) -> W
 impl World2 {
     fn own_pose(&self) -> (DVec3, DQuat) {
         let w = self.app.world();
-        (w.get::<Position>(self.own).unwrap().0, w.get::<Rotation>(self.own).unwrap().0)
+        (w.get::<Position>(self.own).unwrap().0, w.get::<Rotation>(self.own).unwrap().0.wide())
     }
     fn own_vel(&self) -> DVec3 {
-        self.app.world().get::<LinearVelocity>(self.own).unwrap().0
+        self.app.world().get::<LinearVelocity>(self.own).unwrap().0.wide()
     }
     fn set_ghost(&mut self, pose: (DVec3, DQuat), vel: DVec3) {
         let mut e = self.app.world_mut().entity_mut(self.ghost);
         e.get_mut::<Position>().unwrap().0 = pose.0;
-        e.get_mut::<Rotation>().unwrap().0 = pose.1;
-        e.get_mut::<LinearVelocity>().map(|mut v| v.0 = vel);
+        e.get_mut::<Rotation>().unwrap().0 = pose.1.as_quat();
+        e.get_mut::<LinearVelocity>().map(|mut v| v.0 = vel.as_vec3());
     }
 }
 

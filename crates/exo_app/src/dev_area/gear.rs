@@ -17,6 +17,7 @@
 //! canister gives no air, so the body falls back to the room's (vacuum: none). The suit has no tank
 //! of its own and the O2 shelf does not refill it; canisters fill in the canister boxes
 //! (`equipment`). The mask below stays as it was.
+use crate::precision::Wide;
 use crate::dev_area::*;
 use crate::controls::Controls;
 use crate::displays::ActiveDisplay;
@@ -175,7 +176,7 @@ fn shelf_aimed(eye: DVec3, look: DVec3, machines: &Query<(&DevBox, &Position, &R
         if b.id != SHELF_ID {
             return false;
         }
-        let inv = r.0.inverse();
+        let inv = r.0.wide().inverse();
         let o = inv * (eye - p.0);
         let v = inv * dir;
         ray_hits_box(o.to_array(), v.to_array(), (b.size * 0.5).to_array(), reach)

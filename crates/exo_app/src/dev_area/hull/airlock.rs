@@ -41,9 +41,9 @@ pub(super) fn spawn_doors(commands: &mut Commands, frame: &Frame, planet: &Plane
         let e = commands
             .spawn((
                 RigidBody::Kinematic,
-                Collider::cuboid(size.x, size.y, size.z),
+                Collider::cuboid(size.x as f32, size.y as f32, size.z as f32),
                 Position(shut),
-                Rotation(rot),
+                Rotation(rot.as_quat()),
                 CollisionLayers::new(Layer::World, LayerMask::ALL),
                 DevBox { id: name.into(), colour: [0.55, 0.42, 0.2], size },
                 AirlockSlab { door, shut, sink: -up * d[1], progress: 0.0 },

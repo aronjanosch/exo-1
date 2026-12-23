@@ -2,21 +2,21 @@
 // equirectangular map of the planet (sea, biome ground, caps), looked up by the direction from
 // the planet centre. The map is in planet space: north +y, longitude 0 on +x towards +z
 // (planet_core::look::pixel_dir).
-#import bevy_pbr::{
+import bevy_pbr::render::{
     pbr_fragment::pbr_input_from_standard_material,
     pbr_functions::{apply_pbr_lighting, main_pass_post_lighting_processing},
     forward_io::{VertexOutput, FragmentOutput},
-}
+};
 
-@group(#{MATERIAL_BIND_GROUP}) @binding(100) var map: texture_2d<f32>;
-@group(#{MATERIAL_BIND_GROUP}) @binding(101) var map_sampler: sampler;
+@group(constants::MATERIAL_BIND_GROUP) @binding(100) var map: texture_2d<f32>;
+@group(constants::MATERIAL_BIND_GROUP) @binding(101) var map_sampler: sampler;
 
 struct ImpostorWater {
     // rgb linear; surface.w the planet radius (m)
     surface: vec4<f32>,
     deep: vec4<f32>,
 }
-@group(#{MATERIAL_BIND_GROUP}) @binding(102) var<uniform> water: ImpostorWater;
+@group(constants::MATERIAL_BIND_GROUP) @binding(102) var<uniform> water: ImpostorWater;
 
 fn hash3(p: vec3<f32>) -> f32 {
     let q = fract(p * 0.1031);

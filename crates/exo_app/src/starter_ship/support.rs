@@ -10,6 +10,7 @@
 //! "touching". A foot counts as in contact only with a point at most `CONTACT_SLOP` apart.
 //! Velocities are the body's real motion (position change per tick, after the physics step), not
 //! `LinearVelocity`: `ship_control` writes a settle push into that which the contact then cancels.
+use crate::precision::Wide;
 use crate::cargo::Crate;
 use crate::env::PlanetRes;
 use crate::ship::Ship;
@@ -191,9 +192,9 @@ pub fn update(
                 return false;
             }
             // The manifold normal points from collider 1 to 2; turned to push the foot up.
-            p.manifolds.iter().any(|m| (m.normal * sign).dot(up) > CARRY_NORMAL && m.points.iter().any(|c| c.penetration > -CONTACT_SLOP))
+            p.manifolds.iter().any(|m| (m.normal.wide() * sign).dot(up) > CARRY_NORMAL && m.points.iter().any(|c| c.penetration.wide() > -CONTACT_SLOP))
         });
-        let gap = planet.above_ground(pos.0 + rot.0 * foot.bottom);
+        let gap = planet.above_ground(pos.0 + rot.0.wide() * foot.bottom);
         list.push((foot.bottom, Foot { contact, gap: if gap.is_finite() { gap } else { f64::INFINITY } }));
     }
     // A stable order (fore to aft, port to starboard) for the trace columns.
@@ -202,17 +203,17 @@ pub fn update(
     // Real motion since the last tick (after the physics step).
     let (v, w) = match sup.prev {
         Some((p, r)) if dt > 0.0 => {
-            let (axis, angle) = (rot.0 * r.inverse()).to_axis_angle();
+            let (axis, angle) = (rot.0.wide() * r.inverse()).to_axis_angle();
             let angle = if angle > std::f64::consts::PI { angle - std::f64::consts::TAU } else { angle };
             ((pos.0 - p) / dt, (axis * angle / dt).length())
         }
         _ => (DVec3::ZERO, 0.0),
     };
-    sup.prev = Some((pos.0, rot.0));
+    sup.prev = Some((pos.0, rot.0.wide()));
     let v_up = v.dot(up);
     let sample = Sample { v_up, v_lat: (v - up * v_up).length(), w, parked: ship.parked, dt };
     let clearance = ship.ground.clearance_at(planet.as_ref(), pos.0);
-    let legacy = legacy_landed(ship, clearance, lv.0, av.0, up);
+    let legacy = legacy_landed(ship, clearance, lv.0.wide(), av.0.wide(), up);
     let change = sup.support.step(&foot_list, &sample);
     let ramp_pos = mechs.iter().find(|m| m.which == super::mechanisms::Which::Ramp).map_or(0.0, |m| m.leaf.pos());
     let contacts = foot_list.iter().filter(|f| f.contact).count();

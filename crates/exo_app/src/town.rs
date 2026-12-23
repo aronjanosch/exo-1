@@ -272,9 +272,9 @@ fn spawn_colliders(commands: &mut Commands, planet: &PlanetRes, frame: &Frame, p
         let e = commands
             .spawn((
                 RigidBody::Static,
-                Collider::cuboid(half.x * 2.0, half.y * 2.0 + sink, half.z * 2.0),
+                Collider::cuboid((half.x * 2.0) as f32, (half.y * 2.0 + sink) as f32, (half.z * 2.0) as f32),
                 Position(ground + rot * centre_local - up * (sink * 0.5)),
-                Rotation(rot),
+                Rotation(rot.as_quat()),
                 CollisionLayers::new(Layer::World, LayerMask::ALL),
                 TownCollider,
             ))

@@ -9,5 +9,6 @@
   "use": "extinguish",
   "tags": ["medium", "tool", "extinguisher"],
   "condition": true,
+  "model": "ship/starter_trial/extinguisher.glb",
   "shape": { "extents": [0.18, 0.52, 0.18], "mass": 6.0, "colour": [0.88, 0.14, 0.1] }
 }

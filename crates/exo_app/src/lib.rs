@@ -108,6 +108,8 @@ pub struct Options {
     /// Atmosphere height of the first planet in metres (default: the ceilings rule for the radius
     /// with `--radius`, else the file's).
     pub atmosphere: Option<f64>,
+    /// Terrain pieces of the first planet, comma list (spike 15: `relief`).
+    pub terrain_pieces: Option<String>,
     /// Render-origin shift threshold in metres, 0 = off.
     pub origin_shift: f64,
     pub out_dir: PathBuf,
@@ -164,6 +166,7 @@ impl Default for Options {
             radius: None,
             start: None,
             atmosphere: None,
+            terrain_pieces: None,
             // 4 km keeps f32 render positions within about 0.5 mm and shifts a quarter as
             // often as 1 km did (each shift touches every mesh instance on the render side).
             origin_shift: 4000.0,
@@ -226,6 +229,7 @@ impl Options {
                 "--radius" => o.radius = Some(v.parse().expect("radius")),
                 "--start" => o.start = Some(v.to_string()),
                 "--atmosphere" => o.atmosphere = Some(v.parse().expect("atmosphere")),
+                "--terrain-pieces" => o.terrain_pieces = Some(v.to_string()),
                 "--out" => o.out_dir = PathBuf::from(v),
                 "--record" => o.record = Some(PathBuf::from(v)),
                 "--tuning-dir" => o.tuning_dir = Some(PathBuf::from(v)),
@@ -463,6 +467,15 @@ pub fn build_app(o: &Options) -> App {
         p.terrain_ceiling_m = Some(c.terrain_max);
         if let Err(e) = p.validate() {
             panic!("--radius/--atmosphere refused: {e}");
+        }
+    }
+    if let Some(list) = &o.terrain_pieces {
+        if let Err(e) = planet_core::Pieces::parse(list) {
+            panic!("--terrain-pieces refused: {e}");
+        }
+        for p in sys.planets.iter_mut().take(n_planets) {
+            p.terrain_pieces = list.split(',').map(String::from).collect();
+            println!("terrain pieces: {} on {}", list, p.name);
         }
     }
     let home = warp_core::PlanetId(0);

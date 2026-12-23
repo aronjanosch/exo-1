@@ -788,6 +788,17 @@ impl Planet {
         self.bake_with(threads, None, true)
     }
 
+    /// The coarse cache's key. With a terrain piece on it also holds the switches and the
+    /// ceiling (the cached sites keep a ground height that the ceiling bends).
+    pub fn cache_key(&self, places_hash: u64) -> u64 {
+        let r = &self.recipe;
+        let key = coarse::cache_key(r.source_hash, r.seed, self.radius, r.macro_.resolution, places_hash);
+        match r.pieces.bits() {
+            0 => key,
+            bits => coarse::fnv(&self.ceiling_m.to_bits().to_le_bytes(), coarse::fnv(&[bits], key)),
+        }
+    }
+
     /// `bake` with the coarse layer cached in `cache` (loaded when one fits, else baked and
     /// written), and `full_stats` = false skipping the statistics a game never reads (walks, the
     /// site coverage, the stamp features); the sea, the drainage and the sites stay.
@@ -800,7 +811,7 @@ impl Planet {
 
         let t0 = Instant::now();
         let places_hash = coarse::fnv(format!("{:?}", self.places).as_bytes(), coarse::FNV_START);
-        let key = coarse::cache_key(self.recipe.source_hash, self.recipe.seed, self.radius, n, places_hash);
+        let key = self.cache_key(places_hash);
         let cached = cache.and_then(|d| Coarse::load(d, key)).filter(|c| c.n == n && c.carve.len() == 6 * w * w && c.water.len() == 6 * w * w);
         if let Some(c) = cached {
             self.sea = c.sea;

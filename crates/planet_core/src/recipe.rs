@@ -217,6 +217,42 @@ fn default_scale_exponent() -> f64 {
     1.0
 }
 
+/// The terrain pieces of spike 15 that are switched on (`--terrain-pieces=relief`). All off is the
+/// recipe's own planet. They are part of the coarse cache key (`Planet::cache_key`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Pieces {
+    pub relief: bool,
+}
+
+impl Pieces {
+    /// A comma list of piece names; empty = none.
+    pub fn parse(s: &str) -> Result<Pieces, String> {
+        let mut p = Pieces::default();
+        for name in s.split(',').map(str::trim).filter(|n| !n.is_empty()) {
+            match name {
+                "relief" => p.relief = true,
+                _ => return Err(format!("unknown terrain piece '{name}' (known: relief)")),
+            }
+        }
+        Ok(p)
+    }
+
+    pub fn bits(&self) -> u8 {
+        self.relief as u8
+    }
+}
+
+/// What the pieces bring as data (`pieces` in the recipe); read only when their switch is on.
+#[derive(Deserialize, Clone, Debug, Default)]
+#[serde(deny_unknown_fields)]
+pub struct PieceData {
+    #[serde(rename = "_comment", default)]
+    pub comment: String,
+    /// Piece 1: takes the place of `relief`, to the same rules.
+    #[serde(default)]
+    pub relief: Option<Relief>,
+}
+
 /// A value drawn per placement from [min, max] (or a fixed number).
 #[derive(Deserialize, Clone, Copy, Debug)]
 #[serde(untagged)]
@@ -847,6 +883,11 @@ pub struct Recipe {
     /// The relief; missing = the shape and large bands are the whole ground.
     #[serde(default)]
     pub relief: Option<Relief>,
+    #[serde(default, rename = "pieces")]
+    pub piece_data: PieceData,
+    /// The pieces switched on for this planet (`for_planet_with`).
+    #[serde(skip)]
+    pub pieces: Pieces,
     pub biomes: Vec<BiomeRow>,
     pub scatter: ScatterSpec,
     pub sites: SiteRule,
@@ -854,7 +895,15 @@ pub struct Recipe {
 
 impl Recipe {
     pub fn for_planet(s: &str, seed: i32, radius: f64) -> Result<Recipe, String> {
+        Recipe::for_planet_with(s, seed, radius, Pieces::default())
+    }
+
+    pub fn for_planet_with(s: &str, seed: i32, radius: f64, pieces: Pieces) -> Result<Recipe, String> {
         let mut r = Recipe::from_json(s)?;
+        r.pieces = pieces;
+        if pieces.relief {
+            r.relief = Some(r.piece_data.relief.clone().ok_or("pieces.relief: this recipe has no data for the piece")?);
+        }
         r.seed = seed;
         r.radius = radius;
         r.resolve_wavelengths(radius);
@@ -980,7 +1029,7 @@ impl Recipe {
                 return Err(format!("{what}: a frequency or a wavelength_radii"));
             }
         }
-        if let Some(rl) = &r.relief {
+        for rl in r.relief.iter().chain(&r.piece_data.relief) {
             if r.macro_.erosion.is_none() {
                 return Err("relief needs macro.erosion".into());
             }

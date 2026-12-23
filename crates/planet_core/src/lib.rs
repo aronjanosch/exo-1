@@ -23,4 +23,4 @@ pub use site::{Piece, Site};
 pub use scatter::{EntryInfo, Instance, ScatterCell};
 pub use math::*;
 pub use planet::{BakeStats, Planet, Sample};
-pub use recipe::Recipe;
+pub use recipe::{Pieces, Recipe};

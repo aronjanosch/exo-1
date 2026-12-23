@@ -14,7 +14,8 @@ pub const RECIPES: &[(&str, &str)] = &[
 
 pub fn recipe_for(def: &PlanetDef) -> Result<Recipe, String> {
     let text = RECIPES.iter().find(|(id, _)| *id == def.recipe).map(|(_, t)| *t).ok_or_else(|| format!("planet {}: no recipe '{}' in content/planet", def.name, def.recipe))?;
-    Recipe::for_planet(text, def.seed, def.radius).map_err(|e| format!("content/planet/{}.json: {e}", def.recipe))
+    let pieces = planet_core::Pieces::parse(&def.terrain_pieces.join(",")).map_err(|e| format!("planet {}: {e}", def.name))?;
+    Recipe::for_planet_with(text, def.seed, def.radius, pieces).map_err(|e| format!("content/planet/{}.json: {e}", def.recipe))
 }
 
 pub fn places_for(recipe: &str) -> Vec<planet_core::Place> {

@@ -129,6 +129,7 @@ impl Generator {
                 arrival_radius: ARRIVAL_RADIUS,
                 frame_radius: FRAME_RADIUS,
                 terrain_ceiling_m: None,
+                terrain_pieces: Vec::new(),
                 color,
             });
         }

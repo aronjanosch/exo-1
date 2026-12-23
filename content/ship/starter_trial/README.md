@@ -182,6 +182,14 @@ centre, `forward` points out of the wall; the item stands upright with its +Z al
 empty node `extinguisher_hook` in `interior.glb` is the model's own pose. `extinguisher_grip` stays the
 aim point at the handle.
 
+**Extinguisher lamp** (`extinguisher_lamp.glb`, `art/starter_ship/extinguisher_lamp.py`): the green "go
+for the light" sign, a shape to load in place of primitive meshes. It is not in `interior.glb`. Origin at
+the mount point, anchor `extinguisher` + (0, 1.95, 0), front +Z: place it there with a yaw onto the
+anchor's `forward`. Its stem reaches back to the bulkhead. One node `extinguisher_lamp`, two materials;
+the lens, the arrow and nothing else carry the emissive `starter_extinguisher_glow`, which the game keeps
+on with the mains off and draws unlit and without fog so smoke does not dim it. The point light stays in
+code.
+
 Canister slots (`reactor.glb`): `slot_i` is the seat, `lamp_slot_i` lights when a canister sits in it.
 
 ## The mug and the brew (#400)
@@ -274,7 +282,7 @@ for s in hull interior reactor controls mechanisms; do
   extra=; case $s in hull|interior) extra=--no-renders;; esac
   nice blender -b -t 2 --python-exit-code 1 -P art/starter_ship/$s.py -- --out content/ship/starter_trial $extra
 done
-for s in extinguisher wrench mug coffee_machine; do       # after interior.py and helm.glb: both check against them
+for s in extinguisher extinguisher_lamp wrench mug coffee_machine; do       # after interior.py and helm.glb: both check against them
   nice blender -b -t 2 --python-exit-code 1 -P art/starter_ship/$s.py -- --out content/ship/starter_trial
 done
 nice blender -b -t 2 --python-exit-code 1 -P art/starter_ship/coffee_review.py -- --renders <dir outside git>

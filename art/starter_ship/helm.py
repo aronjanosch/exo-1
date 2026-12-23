@@ -52,7 +52,7 @@ MATS = {
     'repair': ((0.35, 0.55, 0.52), 0.6, 0.0),    # mismatched repair panel (faded teal)
     'cushion': ((0.42, 0.36, 0.22), 0.9, 0.0),   # old brown seat cushions, patched
     'patch': ((0.35, 0.55, 0.52), 0.9, 0.0),     # teal tape patch on the cushion
-    'metal': ((0.55, 0.56, 0.58), 0.35, 0.0),    # stick, toggles, bolts
+    'metal': ((0.55, 0.56, 0.58), 0.35, 0.0),    # posts, stick, bolts
 }
 
 
@@ -181,15 +181,9 @@ def build(mats):
         b.box(f'deck_lip_{side}', (x1 - 0.02, yc, top + 0.01), (0.04, w + 0.02, 0.02), 'dark')
         # Pod cheeks on the gap side: dark, so the gap reads as a slot to look through.
         b.box(f'console_cheek_{side}', ((x0 + x1) / 2, side * (gap + 0.005), (top - 0.01) / 2), (x1 - x0, 0.01, top - 0.01), 'dark')
-    # Mismatched repair plate on the port pod, with toggles and lamps.
+    # Mismatched repair plate on the port pod, bare: the game's speed dial (cockpit model) stands over it.
     rp = Vector((1.75, 0.72, top + 0.002))
     b.box('repair_plate', rp, (0.36, 0.5, 0.008), 'repair', rot=Matrix.Rotation(0.04, 4, 'Z'))
-    for i, dy in enumerate((-0.18, -0.06, 0.06, 0.18)):
-        base = rp + Vector((-0.08, dy, 0.008))
-        b.cyl(f'toggle_base_{i}', base, 0.018, 0.02, 'dark')
-        tip = base + Vector((0.02 if i % 2 else -0.02, 0, 0.05))
-        b.rod(f'toggle_{i}', base, tip, 0.006, 'metal', segs=8)
-        b.ball(f'lamp_{i}', base + Vector((0.12, 0, 0.004)), 0.018, 'dark')   # unlit
     for i, (dx, dy) in enumerate(((-0.14, -0.22), (0.14, -0.22), (-0.14, 0.22), (0.14, 0.22))):
         b.ball(f'bolt_{i}', rp + Vector((dx, dy, 0.004)), 0.012, 'metal')
     # The big lever on the starboard pod: landing hover, yellow knob in a slot.
@@ -220,16 +214,11 @@ def checks(b, o):
         if name.startswith(('chair', 'pan', 'head', 'arm', 'stick', 'throttle')):
             if any(lo[i] < CHAIR_MIN[i] - 0.06 or hi[i] > CHAIR_MAX[i] + 0.06 for i in range(3)):
                 problem(f'{name} outside the chair collider: {tuple(round(v, 2) for v in lo)} .. {tuple(round(v, 2) for v in hi)}')
-        elif not name.startswith(('grab_rail', 'rail_standoff', 'side_handle', 'lever', 'sight', 'toggle', 'lamp', 'bolt')):
+        elif not name.startswith(('grab_rail', 'rail_standoff', 'side_handle', 'lever', 'sight', 'bolt')):
             if any(lo[i] < CONSOLE_MIN[i] - 0.02 or hi[i] > CONSOLE_MAX[i] + 0.02 for i in range(3)):
                 problem(f'{name} outside the console box: {tuple(round(v, 2) for v in lo)} .. {tuple(round(v, 2) for v in hi)}')
         if not name.startswith(('chair', 'pan', 'head', 'arm', 'stick', 'throttle', 'sight')) and lo.y < CONSOLE_GAP_HW - 0.02 and hi.y > -CONSOLE_GAP_HW + 0.02:
             problem(f'{name} reaches into the console gap on the nose line: y {lo.y:.2f} .. {hi.y:.2f}')
-    # Nothing on the deck may rise into the view over the front edge (the bow view's lower limit).
-    edge = math.atan2(EYE.z - CONSOLE_MAX.z, CONSOLE_MAX.x - EYE.x)
-    for name, lo, hi in b.parts:
-        if name.startswith(('toggle', 'lamp')) and hi.z > EYE.z - (hi.x - EYE.x) * math.tan(edge) + 0.005:
-            problem(f'{name} rises into the view over the console edge (top {hi.z:.3f} at x {hi.x:.2f})')
     me = o.data
     dims = [max(v.co[i] for v in me.vertices) - min(v.co[i] for v in me.vertices) for i in range(3)]
     print(f'helm: {len(me.vertices)} vertices, {len(me.polygons)} faces, {len(me.materials)} materials, extent {[round(d, 2) for d in dims]} m')

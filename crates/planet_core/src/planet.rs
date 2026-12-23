@@ -7,6 +7,7 @@ use std::path::Path;
 use std::time::Instant;
 use crate::coarse::{self, Coarse};
 use crate::plates::{PlateGrid, PlateModel};
+use crate::rain::{Ground, RainModel};
 
 pub fn make_noise(spec: &NoiseSpec, seed: i32) -> FastNoiseLite {
     let mut n = FastNoiseLite::with_seed(seed + spec.seed_offset);
@@ -30,6 +31,8 @@ pub fn nz(n: &FastNoiseLite, p: [f32; 3]) -> f32 {
 
 /// Cells per face edge of the plate masks at most: chains are kilometres wide.
 const PLATE_GRID: usize = 256;
+/// The same for the moisture: climate zones are many kilometres wide.
+const RAIN_GRID: usize = 128;
 
 /// The ridged noise's values that count as no ridge and as a full ridge.
 const RIDGE_NOISE_LOW: f64 = -0.2;
@@ -114,6 +117,7 @@ pub struct BakeStats {
     pub sites_ms: f64,
     pub drainage_ms: f64,
     pub plates_ms: f64,
+    pub rain_ms: f64,
     pub threads: usize,
     pub sea_level_m: f64,
     pub land_fraction_macro: f64,
@@ -225,6 +229,8 @@ pub struct Planet {
     relief_rt: Option<ReliefRt>,
     /// The plates of piece 2, when it is on.
     pub plate_model: Option<PlateModel>,
+    /// The wind of piece 3, when it is on.
+    pub rain_model: Option<RainModel>,
     /// The factor on the climate's metres and temperature lapse: the relief's scale at
     /// this radius over the scale at `biome_space.tuned_radius_m`; 1 without relief.
     biome_scale: f64,
@@ -316,6 +322,10 @@ impl Planet {
             (Some(spec), Some(r)) if recipe.pieces.plates => Some(PlateModel::new(spec, seed, radius, r.scale_at(radius))),
             _ => None,
         };
+        let rain_model = match (&recipe.piece_data.rain, &recipe.relief) {
+            (Some(spec), Some(r)) if recipe.pieces.rain => Some(RainModel::new(spec, seed, r.scale_at(radius))),
+            _ => None,
+        };
         let n_erosion = m.erosion.as_ref().map(|e| make_noise(&e.noise, seed));
         let biome_scale = match &recipe.relief {
             Some(r) => r.scale_at(radius) / r.scale_at(recipe.biome_space.tuned_radius_m),
@@ -335,6 +345,7 @@ impl Planet {
             n_erosion,
             relief_rt,
             plate_model,
+            rain_model,
             biome_scale,
             bands,
             scatter,
@@ -369,10 +380,22 @@ impl Planet {
         Fields {
             elev: nz(&self.n_elev, p) as f64,
             temp: tm.base - tm.latitude_gain * dir.y.abs() + tm.noise_gain * nz(&self.n_temp, p) as f64,
-            moist: nz(&self.n_moist, p) as f64,
+            moist: self.moisture_at(dir, p),
             land: nz(&self.n_land, p) as f64,
             weird: nz(&self.n_weird, p) as f64,
             erosion: self.n_erosion.as_ref().map_or(0.0, |n| nz(n, p) as f64),
+        }
+    }
+
+    /// The macro moisture: the noise, or with the rain shadow baked its grid plus a little of
+    /// the noise at a finer scale.
+    fn moisture_at(&self, dir: V3, p: [f32; 3]) -> f64 {
+        match &self.rain_model {
+            Some(m) if !self.coarse.rain.is_empty() => {
+                let (share, scale) = m.fine();
+                self.coarse.rain.at(dir) + share * nz(&self.n_moist, p.map(|v| v * scale)) as f64
+            }
+            _ => nz(&self.n_moist, p) as f64,
         }
     }
 
@@ -860,7 +883,7 @@ impl Planet {
         let t0 = Instant::now();
         let places_hash = coarse::fnv(format!("{:?}", self.places).as_bytes(), coarse::FNV_START);
         let key = self.cache_key(places_hash);
-        let cached = cache.and_then(|d| Coarse::load(d, key)).filter(|c| c.n == n && c.plates.is_empty() == self.plate_model.is_none() && c.carve.len() == 6 * w * w && c.water.len() == 6 * w * w);
+        let cached = cache.and_then(|d| Coarse::load(d, key)).filter(|c| c.n == n && c.plates.is_empty() == self.plate_model.is_none() && c.rain.is_empty() == self.rain_model.is_none() && c.carve.len() == 6 * w * w && c.water.len() == 6 * w * w);
         if let Some(c) = cached {
             self.sea = c.sea;
             self.coarse = c;
@@ -1035,6 +1058,19 @@ impl Planet {
             })
         };
         let mut pairs: Vec<(f32, f32)> = parts.into_iter().flatten().collect();
+        // The wind needs the ground where it is, and sorting for the sea level loses that.
+        let ground: Vec<Ground> = match &self.rain_model {
+            Some(_) => pairs
+                .iter()
+                .enumerate()
+                .map(|(k, &(height, _))| {
+                    let (row, i) = (k / w, k % w);
+                    let dir = cube_to_sphere(row / w, -1.0 + i as f64 * 2.0 / n as f64, -1.0 + (row % w) as f64 * 2.0 / n as f64);
+                    Ground { height, noise: nz(&self.n_moist, self.p32(dir)) }
+                })
+                .collect(),
+            None => Vec::new(),
+        };
         st.macro_ms = t0.elapsed().as_secs_f64() * 1e3;
 
         let t0 = Instant::now();
@@ -1056,8 +1092,14 @@ impl Planet {
         drop(pairs);
         st.sea_ms = t0.elapsed().as_secs_f64() * 1e3;
 
+        let t0 = Instant::now();
+        let rain = match &self.rain_model {
+            Some(model) => model.bake(&ground, n, n.min(RAIN_GRID), self.sea, threads),
+            None => Default::default(),
+        };
+        st.rain_ms = t0.elapsed().as_secs_f64() * 1e3;
         let plates = std::mem::take(&mut self.coarse.plates);
-        self.coarse = Coarse { n, sea: self.sea, carve: vec![0; 6 * w * w], water: vec![coarse::NO_WATER_RAW; 6 * w * w], plates, ..Default::default() };
+        self.coarse = Coarse { n, sea: self.sea, carve: vec![0; 6 * w * w], water: vec![coarse::NO_WATER_RAW; 6 * w * w], plates, rain, ..Default::default() };
         // rivers and lakes: cut into the noise ground before the sites look for space
         let t0 = Instant::now();
         if let Some(spec) = self.recipe.drainage.clone() {

@@ -2,6 +2,7 @@ use crate::drainage::Mouth;
 use crate::math::*;
 use crate::planet::{Lake, River};
 use crate::plates::PlateGrid;
+use crate::rain::RainGrid;
 use std::path::{Path, PathBuf};
 
 /// Bump when the bake's output changes for the same recipe, seed and radius: an old cache is then
@@ -37,6 +38,8 @@ pub struct Coarse {
     pub sites: Option<SiteCache>,
     /// The plates' chain and rift masks; empty without the piece.
     pub plates: PlateGrid,
+    /// The rain shadow's moisture; empty without the piece.
+    pub rain: RainGrid,
 }
 
 pub fn quantize_carve(m: f32) -> i16 {
@@ -148,7 +151,7 @@ fn get_mouth(r: &mut R) -> Result<Mouth, String> {
 
 impl Coarse {
     pub fn bytes(&self) -> usize {
-        self.carve.len() * 2 + self.water.len() * 2 + self.rivers.len() * std::mem::size_of::<River>() + self.lakes.len() * std::mem::size_of::<Lake>() + self.plates.bytes()
+        self.carve.len() * 2 + self.water.len() * 2 + self.rivers.len() * std::mem::size_of::<River>() + self.lakes.len() * std::mem::size_of::<Lake>() + self.plates.bytes() + self.rain.bytes()
     }
 
     /// The layer as bytes: header, payload, and a checksum of both.
@@ -218,6 +221,13 @@ impl Coarse {
             w.u64(self.plates.n as u64);
             for &c in self.plates.chain.iter().chain(&self.plates.rift) {
                 w.0.extend(c.to_le_bytes());
+            }
+        }
+        // After the plates, which the piece needs.
+        if !self.rain.is_empty() {
+            w.u64(self.rain.n as u64);
+            for &m in &self.rain.moisture {
+                w.0.extend(m.to_le_bytes());
             }
         }
         let sum = fnv(&w.0, FNV_START);
@@ -298,7 +308,13 @@ impl Coarse {
             plates.chain = grid()?;
             plates.rift = grid()?;
         }
-        Ok(Coarse { n, sea, carve, water, rivers, lakes, sites, plates })
+        let mut rain = RainGrid::default();
+        if r.1 < body.len() {
+            rain.n = r.u64()? as usize;
+            let len = 6 * (rain.n + 1) * (rain.n + 1);
+            rain.moisture = r.take(len * 2)?.chunks_exact(2).map(|c| i16::from_le_bytes([c[0], c[1]])).collect();
+        }
+        Ok(Coarse { n, sea, carve, water, rivers, lakes, sites, plates, rain })
     }
 
     /// Loads the layer cached under `key`, or None when there is none or it does not fit.

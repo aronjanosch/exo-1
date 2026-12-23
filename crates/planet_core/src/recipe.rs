@@ -224,6 +224,8 @@ pub struct Pieces {
     pub relief: bool,
     /// Needs `relief`.
     pub plates: bool,
+    /// Needs `plates`.
+    pub rain: bool,
 }
 
 impl Pieces {
@@ -234,17 +236,21 @@ impl Pieces {
             match name {
                 "relief" => p.relief = true,
                 "plates" => p.plates = true,
-                _ => return Err(format!("unknown terrain piece '{name}' (known: relief, plates)")),
+                "rain" => p.rain = true,
+                _ => return Err(format!("unknown terrain piece '{name}' (known: relief, plates, rain)")),
             }
         }
         if p.plates && !p.relief {
             return Err("terrain piece 'plates' needs 'relief'".into());
         }
+        if p.rain && !p.plates {
+            return Err("terrain piece 'rain' needs 'plates'".into());
+        }
         Ok(p)
     }
 
     pub fn bits(&self) -> u8 {
-        self.relief as u8 | (self.plates as u8) << 1
+        self.relief as u8 | (self.plates as u8) << 1 | (self.rain as u8) << 2
     }
 }
 
@@ -263,9 +269,58 @@ pub struct PieceData {
     /// Piece 2.
     #[serde(default)]
     pub plates: Option<PlateSpec>,
+    /// Piece 3.
+    #[serde(default)]
+    pub rain: Option<RainSpec>,
     /// How piece 2's chains are told apart from other high ground.
     #[serde(default)]
     pub plates_look: Option<PlatesLook>,
+}
+
+#[derive(Deserialize, Clone, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct ClimateRow {
+    pub id: u8,
+    pub climate: Climate,
+}
+
+/// Piece 3: the wind and what it carries. Lengths are in planet radii and rates per radius, so
+/// the climate has the same shape at every radius.
+#[derive(Deserialize, Clone, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct RainSpec {
+    pub seed_offset: i32,
+    /// Where the wind blows to by latitude (degrees from the equator): 0 = eastward,
+    /// 90 = towards the pole, 180 = westward.
+    pub heading: Vec<[f64; 2]>,
+    /// Noise on the heading (degrees) and its wavelength.
+    pub wander_deg: f64,
+    pub wander_radii: f64,
+    /// How far upwind a cell looks, in steps of `step_radii`.
+    pub walk_radii: f64,
+    pub step_radii: f64,
+    /// How fast the air fills over water and dries over land, per radius of way.
+    pub sea_gain: f64,
+    pub land_loss: f64,
+    /// A rise of this height takes 63 % of the water (m at the relief's `radius_m`).
+    pub rise_m: f64,
+    /// The air never gets drier than this (0..1).
+    pub floor: f64,
+    /// How much of the rain on rising ground counts as moisture there, and how far it carries.
+    pub lift_gain: f64,
+    pub lift_fade_radii: f64,
+    pub smooth_passes: usize,
+    /// How often the ground is smoothed before the wind meets it.
+    pub ground_passes: usize,
+    /// Biome rows whose `climate` this piece replaces, by id.
+    pub climate: Vec<ClimateRow>,
+    /// This much of the old moisture noise joins the air before it is ranked.
+    pub broad_noise: f64,
+    /// The result's spread as a share of the old moisture noise's (1 = the same).
+    pub spread: f64,
+    /// Per point: this much of the old moisture noise, `fine_scale` times finer.
+    pub fine_noise: f64,
+    pub fine_scale: f32,
 }
 
 #[derive(Deserialize, Clone, Copy, Debug)]
@@ -994,6 +1049,9 @@ impl Recipe {
                 d.lake_min_depth_m = p.lake_min_depth_m;
             }
         }
+        if pieces.rain && r.piece_data.rain.is_none() {
+            return Err("pieces.rain: this recipe has no data for the piece".into());
+        }
         if pieces.relief {
             r.relief = Some(r.piece_data.relief.clone().ok_or("pieces.relief: this recipe has no data for the piece")?);
             if let Some(l) = r.piece_data.relief_look {
@@ -1012,6 +1070,14 @@ impl Recipe {
             r.material.cap_steep_cut = l.cap_steep_cut;
             if let Some(c) = &mut r.sky.clouds {
                 c.coverage = l.cloud_coverage;
+            }
+        }
+        if pieces.rain
+            && let Some(p) = &r.piece_data.rain
+        {
+            for c in &p.climate {
+                let row = r.biomes.iter_mut().find(|b| b.id == c.id).ok_or(format!("pieces.rain.climate: no biome {}", c.id))?;
+                row.climate = c.climate.clone();
             }
         }
         r.seed = seed;
@@ -1145,6 +1211,14 @@ impl Recipe {
             }
             if !(2..=32).contains(&p.count) {
                 return Err("pieces.plates.count: 2 to 32".into());
+            }
+        }
+        if let Some(p) = &r.piece_data.rain {
+            if p.heading.len() < 2 || p.heading.windows(2).any(|w| w[1][0] <= w[0][0]) {
+                return Err("pieces.rain.heading: at least two points with rising x".into());
+            }
+            if !(p.step_radii > 0.0 && p.walk_radii / p.step_radii <= 500.0) {
+                return Err("pieces.rain: step_radii above 0, at most 500 steps".into());
             }
         }
         for rl in r.relief.iter().chain(&r.piece_data.relief) {

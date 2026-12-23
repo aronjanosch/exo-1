@@ -1,5 +1,5 @@
 //! Spike 15: the numbers of a 30 km Hearth, to compare terrain pieces back to back.
-//! `cargo run --release -p planet_core --example terrain_numbers -- [pieces] [atmosphere_m] [shape | map <file.ppm>]`
+//! `cargo run --release -p planet_core --example terrain_numbers -- [pieces] [atmosphere_m] [shape | map <file.ppm> | climate <path without suffix>]`
 //! Without an atmosphere the ceilings rule of the radius applies, as with `--radius=30000`.
 //! `shape` stops after the shape numbers (for tuning).
 use planet_core::*;
@@ -161,6 +161,150 @@ fn map(p: &Planet, path: &str) {
     std::fs::write(path, out).unwrap();
 }
 
+/// How patchy the biomes are on land: border length per area (km per km²) and the size (km²)
+/// of the region the median point of land lies in.
+fn confetti(p: &Planet) -> (f64, f64) {
+    let (n, w) = (256usize, 257usize);
+    let mut ids = std::collections::HashMap::new();
+    let mut nodes: Vec<(u8, bool, f64)> = Vec::new();
+    let mut at = vec![0usize; 6 * w * w];
+    for face in 0..6 {
+        for j in 0..w {
+            for i in 0..w {
+                let (a, b) = (-1.0 + i as f64 * 2.0 / n as f64, -1.0 + j as f64 * 2.0 / n as f64);
+                let d = cube_to_sphere(face, a, b);
+                let key = [d.x, d.y, d.z].map(|c| (c * 1e7).round() as i64);
+                let id = *ids.entry(key).or_insert_with(|| {
+                    let s = p.sample(d);
+                    nodes.push((s.biome as u8, s.height_above_sea > 0.0, 0.0));
+                    nodes.len() - 1
+                });
+                let share = if i == 0 || i == n { 0.5 } else { 1.0 } * if j == 0 || j == n { 0.5 } else { 1.0 };
+                let cell = std::f64::consts::FRAC_PI_2 * RADIUS_M / n as f64 / 1000.0;
+                nodes[id].2 += share * cell * cell * (1.0 + a * a + b * b).powf(-1.5) * 16.0 / std::f64::consts::PI.powi(2);
+                at[(face * w + j) * w + i] = id;
+            }
+        }
+    }
+    fn find(up: &mut [usize], mut v: usize) -> usize {
+        while up[v] != v {
+            up[v] = up[up[v]];
+            v = up[v];
+        }
+        v
+    }
+    let mut up: Vec<usize> = (0..nodes.len()).collect();
+    let mut border = 0.0;
+    let cell_km = std::f64::consts::FRAC_PI_2 * RADIUS_M / n as f64 / 1000.0;
+    for face in 0..6 {
+        for j in 0..w {
+            for i in 0..w {
+                let k = at[(face * w + j) * w + i];
+                for (di, dj) in [(1, 0), (0, 1)] {
+                    // A row along a shared edge is walked from both faces: half each.
+                    if i + di >= w || j + dj >= w {
+                        continue;
+                    }
+                    let other = at[(face * w + j + dj) * w + i + di];
+                    let share = if (di == 1 && (j == 0 || j == n)) || (dj == 1 && (i == 0 || i == n)) { 0.5 } else { 1.0 };
+                    if !(nodes[k].1 && nodes[other].1) {
+                        continue;
+                    }
+                    if nodes[k].0 == nodes[other].0 {
+                        let (x, y) = (find(&mut up, k), find(&mut up, other));
+                        up[x] = y;
+                    } else {
+                        // A line across a square grid meets 4/pi as many links as its length.
+                        border += share * cell_km * std::f64::consts::FRAC_PI_4;
+                    }
+                }
+            }
+        }
+    }
+    let mut region = std::collections::HashMap::new();
+    let mut land = 0.0;
+    for k in 0..nodes.len() {
+        if nodes[k].1 {
+            let root = find(&mut up, k);
+            *region.entry(root).or_insert(0.0) += nodes[k].2;
+            land += nodes[k].2;
+        }
+    }
+    let mut sizes: Vec<f64> = region.into_values().collect();
+    sizes.sort_by(f64::total_cmp);
+    let mut acc = 0.0;
+    let median = sizes.iter().copied().find(|s| {
+        acc += s;
+        acc >= land * 0.5
+    });
+    (border / land, median.unwrap_or(0.0))
+}
+
+/// Equirectangular maps (binary PPM): `<path>-moisture.ppm` and `<path>-biome.ppm`, both with the
+/// chains outlined; the moisture one with wind arrows.
+fn climate_maps(p: &Planet, path: &str) {
+    let (w, h) = (1600usize, 800usize);
+    let px: Vec<(f64, bool, u8, f64)> = (0..w * h)
+        .map(|k| {
+            let d = look::pixel_dir(k % w, k / w, w, h);
+            let face = face_of(d);
+            let (a, b) = sphere_to_face_ab(face, d);
+            let s = p.sample(d);
+            (s.moisture, s.height_above_sea > 0.0, s.biome as u8, p.plates_ab(face, a, b).0)
+        })
+        .collect();
+    for layer in ["moisture", "biome"] {
+        let mut img: Vec<[u8; 3]> = (0..w * h)
+            .map(|k| {
+                let (m, land, biome, chain) = px[k];
+                let edge = (chain > 0.25) != (px[k / w * w + (k % w + 1) % w].3 > 0.25) || (chain > 0.25) != (px[(k + w).min(w * h - 1)].3 > 0.25);
+                if edge {
+                    return [0, 0, 0];
+                }
+                let c = if !land {
+                    [0.16, 0.31, 0.55]
+                } else if layer == "biome" {
+                    p.biome_color(biome).map(|v| v as f64)
+                } else {
+                    // Dry brown, middle pale, wet blue-green.
+                    let t = (m / 0.5).clamp(-1.0, 1.0);
+                    let (to, k) = if t < 0.0 { ([0.55, 0.33, 0.12], -t) } else { ([0.05, 0.45, 0.35], t) };
+                    [0, 1, 2].map(|i| 0.92 + (to[i] - 0.92) * k)
+                };
+                c.map(|v| (v * 255.0) as u8)
+            })
+            .collect();
+        if layer == "moisture"
+            && let Some(wind) = &p.rain_model
+        {
+            for gy in (25..h).step_by(50) {
+                for gx in (25..w).step_by(50) {
+                    let d = look::pixel_dir(gx, gy, w, h);
+                    let v = wind.wind(d);
+                    let (e, _) = (v3(d.z, 0.0, -d.x).normalized(), ());
+                    let north = d.cross(e);
+                    let (dx, dy) = (v.dot(e), -v.dot(north));
+                    for s in 0..24 {
+                        let (x, y) = (gx as f64 + dx * s as f64, gy as f64 + dy * s as f64);
+                        let dot = if s > 18 { 2 } else { 0 };
+                        for ox in -dot..=dot {
+                            for oy in -dot..=dot {
+                                let (x, y) = (x as i64 + ox, y as i64 + oy);
+                                if x >= 0 && y >= 0 && x < w as i64 && y < h as i64 {
+                                    img[y as usize * w + x as usize] = [20, 20, 20];
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        let mut out = format!("P6 {w} {h} 255\n").into_bytes();
+        out.extend(img.into_iter().flatten());
+        std::fs::write(format!("{path}-{layer}.ppm"), out).unwrap();
+    }
+}
+
 fn percentile(v: &mut [f64], p: f64) -> f64 {
     v.sort_by(f64::total_cmp);
     v[((v.len() - 1) as f64 * p).round() as usize]
@@ -201,6 +345,12 @@ fn main() {
     println!("biome share of land: {:?}", sh.biome_share_land.iter().map(|(k, v)| (*k, (v * 1000.0).round() / 10.0)).collect::<Vec<_>>());
     println!("quota misses: {:?}", st.quota_misses);
     println!("longest chains (length x mean width, km): {}", chains(&p).iter().take(3).map(|c| format!("{:.0} x {:.1}", c.0, c.1)).collect::<Vec<_>>().join(", "));
+    let (border, median) = confetti(&p);
+    println!("biome borders on land {border:.2} km per km², median point of land lies in a region of {median:.1} km²");
+    if args.get(2).is_some_and(|a| a == "climate") {
+        climate_maps(&p, &args[3]);
+        return;
+    }
     if args.get(2).is_some_and(|a| a == "map") {
         map(&p, &args[3]);
         return;
@@ -208,7 +358,7 @@ fn main() {
     if args.get(2).is_some_and(|a| a == "shape") {
         return;
     }
-    println!("plates {:.0} ms", st.plates_ms);
+    println!("plates {:.0} ms, rain {:.0} ms", st.plates_ms, st.rain_ms);
     println!("coarse bake {:.0} ms, sites {:.0} ms, {} sites, {} river nodes, {} lakes", st.coarse_ms, st.sites_ms, p.sites.len(), st.river_nodes, st.lake_count);
     let places = coarse::fnv(format!("{:?}", p.places).as_bytes(), coarse::FNV_START);
     println!("coarse cache {} bytes", p.coarse.encode(p.cache_key(places)).len());

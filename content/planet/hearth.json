@@ -35,6 +35,21 @@
       "lake_scale_exponent": 0.8
     },
     "relief_look": { "strata_strength": 0.35, "strata_irregular": 1.0, "cloud_altitude": 0.2 },
+    "rain": {
+      "seed_offset": 60,
+      "heading": [[0, 180], [24, 180], [36, 20], [55, 20], [66, 160], [90, 160]],
+      "wander_deg": 30.0, "wander_radii": 0.8, "walk_radii": 1.2, "step_radii": 0.02,
+      "sea_gain": 20.0, "land_loss": 0.4, "rise_m": 1500.0, "floor": 0.03,
+      "lift_gain": 0.6, "lift_fade_radii": 0.1, "smooth_passes": 2,
+      "broad_noise": 0.25, "spread": 1.2, "fine_noise": 0.06, "fine_scale": 6.0, "ground_passes": 4,
+      "climate": [
+        { "id": 8, "climate": { "moisture": [-0.3, -0.12] } },
+        { "id": 6, "climate": { "moisture": [-0.12, 0.05] } },
+        { "id": 7, "climate": { "weirdness": [0.45, 1.0], "moisture": [-0.1, 1.0] } },
+        { "id": 2, "climate": { "landform": [0.55, 1.0] } },
+        { "id": 3, "climate": { "temperature": [-2.0, 0.45], "height_above_sea": [2.6, 10.0], "moisture": [-0.15, 1.0] } }
+      ]
+    },
     "plates_look": { "chain_rock": [0.22, 0.18, 0.17], "chain_rock_height_m": [40.0, 110.0], "cap_height_m": 225.0, "cap_fade_m": 14.0, "cap_steep_cut": 0.25, "cloud_coverage": 0.3 },
     "plates": {
       "seed_offset": 40, "count": 10, "warp": 0.3, "warp_fine": 0.07,

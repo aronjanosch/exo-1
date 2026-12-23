@@ -795,12 +795,31 @@ impl Planet {
         self.biome_scale
     }
 
-    pub fn palette(&self, id: u8) -> Palette {
-        self.palettes[id as usize].clone()
+    /// The two biomes' palettes at a point; on a chain (piece 2) their ground and rock turn to
+    /// the dark chain rock with height, without strata, and take the cap. One function for the
+    /// chunks and the far map, so both agree.
+    pub(crate) fn palettes_at(&self, pair: BiomePair, chain: f64, h_above_sea: f64) -> (Palette, Palette) {
+        let (mut a, mut b) = (self.palette(pair.lo), self.palette(pair.hi));
+        let Some(l) = self.recipe.piece_data.plates_look.filter(|_| self.plate_model.is_some()) else {
+            return (a, b);
+        };
+        let smooth = |a: f64, b: f64, x: f64| {
+            let t = ((x - a) / (b - a).max(1e-9)).clamp(0.0, 1.0);
+            t * t * (3.0 - 2.0 * t)
+        };
+        let [lo, hi] = l.chain_rock_height_m.map(|m| m as f64 * self.biome_scale);
+        let w = (smooth(0.08, 0.35, chain) * smooth(lo, hi, h_above_sea)) as f32;
+        for p in [&mut a, &mut b] {
+            p.ground = crate::look::lerp3(p.ground, l.chain_rock, w);
+            p.rock = crate::look::lerp3(p.rock, l.chain_rock, w);
+            p.strata *= 1.0 - w;
+            p.cap += (1.0 - p.cap) * w;
+        }
+        (a, b)
     }
 
-    pub(crate) fn palette_ref(&self, id: u8) -> &Palette {
-        &self.palettes[id as usize]
+    pub fn palette(&self, id: u8) -> Palette {
+        self.palettes[id as usize].clone()
     }
 
     pub fn biome_color(&self, id: u8) -> [f32; 3] {

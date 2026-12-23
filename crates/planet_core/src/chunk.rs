@@ -95,6 +95,7 @@ impl Planet {
         let mut hs = vec![0.0f64; M * M];
         let mut rows = vec![0u8; M * M];
         let mut pairs = vec![BiomePair::new(0, 0, 0.0, 0.0); M * M];
+        let mut chains = vec![0.0f64; M * M];
         let mut levels = vec![f64::NAN; M * M];
         for j in 0..M {
             for i in 0..M {
@@ -109,6 +110,7 @@ impl Planet {
                 hs[k] = h;
                 pairs[k] = self.biome_pair(h - self.sea, &f, lf);
                 rows[k] = pairs[k].nearest;
+                chains[k] = self.plates_ab(face, a.clamp(-1.0, 1.0), b.clamp(-1.0, 1.0)).0;
             }
         }
 
@@ -137,7 +139,7 @@ impl Planet {
                 out.verts.push([vv.x as f32, vv.y as f32, vv.z as f32]);
                 out.uvs.push(uv);
                 let pair = pairs[k];
-                let (pa, pb) = (self.palette_ref(pair.lo), self.palette_ref(pair.hi));
+                let (pa, pb) = self.palettes_at(pair, chains[k], hs[k] - self.sea);
                 let t = pair.hi_share;
                 let mix = |a: f32, b: f32| a + (b - a) * t;
                 let (mut ga, mut gb) = (pa.ground, pb.ground);

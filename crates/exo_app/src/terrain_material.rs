@@ -108,7 +108,7 @@ pub fn look_uniform(planet: &PlanetRes, centre_render: Vec3) -> TerrainLookUnifo
         strata3: s(3),
         cap: lin(m.cap_color).truncate().extend(m.cap_height_m * k),
         misc: Vec4::new(m.cap_fade_m * k, m.strata_jitter_m * k, m.detail_strength, m.detail_far_m),
-        counts: Vec4::new(m.strata_colors.len() as f32, m.strata_irregular, m.strata_strength, 0.0),
+        counts: Vec4::new(m.strata_colors.len() as f32, m.strata_irregular, m.strata_strength, m.cap_steep_cut),
         water: lin(planet.pgen.recipe.water.deep).truncate().extend(planet.pgen.recipe.water.depth_m),
         shore: lin(planet.pgen.recipe.water.shore).truncate().extend(planet.pgen.recipe.water.shore_width_m),
     }

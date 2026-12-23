@@ -263,6 +263,25 @@ pub struct PieceData {
     /// Piece 2.
     #[serde(default)]
     pub plates: Option<PlateSpec>,
+    /// How piece 2's chains are told apart from other high ground.
+    #[serde(default)]
+    pub plates_look: Option<PlatesLook>,
+}
+
+#[derive(Deserialize, Clone, Copy, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct PlatesLook {
+    /// Dark rock of the chain flanks, under all biomes.
+    pub chain_rock: [f32; 3],
+    /// The chain rock starts and is full this high above the sea (m at the tuned radius).
+    pub chain_rock_height_m: [f32; 2],
+    /// Takes the place of the material's snow line: only the crests reach it.
+    pub cap_height_m: f32,
+    pub cap_fade_m: f32,
+    /// How much of the snow steep faces lose (0..1); crests are steep.
+    pub cap_steep_cut: f32,
+    /// Share of the sky that is cloud.
+    pub cloud_coverage: f32,
 }
 
 /// Piece 2: plates that raise chains and open rifts. Metres are as written at the relief's
@@ -496,6 +515,13 @@ pub struct TerrainLook {
     /// 0 = even bands; 1 = bands of uneven thickness that break up along a slope.
     #[serde(default)]
     pub strata_irregular: f32,
+    /// How much of the cap steep faces lose (0..1).
+    #[serde(default = "default_cap_steep_cut")]
+    pub cap_steep_cut: f32,
+}
+
+fn default_cap_steep_cut() -> f32 {
+    0.8
 }
 
 fn default_strata_strength() -> f32 {
@@ -976,6 +1002,16 @@ impl Recipe {
                 if let Some(c) = &mut r.sky.clouds {
                     c.altitude = l.cloud_altitude;
                 }
+            }
+        }
+        if pieces.plates
+            && let Some(l) = r.piece_data.plates_look
+        {
+            r.material.cap_height_m = l.cap_height_m;
+            r.material.cap_fade_m = l.cap_fade_m;
+            r.material.cap_steep_cut = l.cap_steep_cut;
+            if let Some(c) = &mut r.sky.clouds {
+                c.coverage = l.cloud_coverage;
             }
         }
         r.seed = seed;

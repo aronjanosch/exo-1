@@ -33,7 +33,8 @@ struct TerrainLook {
     cap: vec4<f32>,
     // x cap fade (m), y strata jitter (m), z detail strength, w detail far (m)
     misc: vec4<f32>,
-    // x number of strata colours, y how uneven the bands are (0..1), z their strength
+    // x number of strata colours, y how uneven the bands are (0..1), z their strength,
+    // w how much of the cap steep faces lose (0..1)
     counts: vec4<f32>,
     // rgb ground tint deep under water, w depth (m) where it is full
     water: vec4<f32>,
@@ -138,7 +139,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     let above_sea = h - look.shape.x;
     // The snow line wanders by about its fade width over a few hundred metres, so it is no contour (#236).
     let cap_wander = (value_noise(rel * 0.004) - 0.5) * 2.0 * look.misc.x;
-    let cap_t = smoothstep(look.cap.w, look.cap.w + look.misc.x, above_sea + wobble + cap_wander) * cap_share * (1.0 - 0.8 * rock_t);
+    let cap_t = smoothstep(look.cap.w, look.cap.w + look.misc.x, above_sea + wobble + cap_wander) * cap_share * (1.0 - look.counts.w * rock_t);
     col = mix(col, look.cap.rgb, cap_t);
 
     // Grain near the camera: two scales of solid noise, faded out with distance.

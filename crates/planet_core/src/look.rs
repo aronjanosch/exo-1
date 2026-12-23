@@ -149,7 +149,7 @@ pub fn walk(d: V3, t: V3, metres: f64, radius: f64) -> V3 {
     (d * a.cos() + t * a.sin()).normalized()
 }
 
-fn lerp3(a: [f32; 3], b: [f32; 3], t: f32) -> [f32; 3] {
+pub(crate) fn lerp3(a: [f32; 3], b: [f32; 3], t: f32) -> [f32; 3] {
     let t = t.clamp(0.0, 1.0);
     [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t]
 }
@@ -230,9 +230,9 @@ impl Planet {
                         // does at its borders; the snow line in the look's scaled metres.
                         let pair = self.biome_pair(ha, &f, lf);
                         let rock = lf.unwrap_or(f.land).clamp(0.0, 1.0) as f32 * 0.5;
-                        let (pa, pb) = (self.palette_ref(pair.lo), self.palette_ref(pair.hi));
+                        let (pa, pb) = self.palettes_at(pair, self.plates_ab(face, a, b).0, ha);
                         let colour = |p: &crate::recipe::Palette| lerp3(p.ground, p.rock, rock * p.strata);
-                        let g = lerp3(colour(pa), colour(pb), pair.hi_share);
+                        let g = lerp3(colour(&pa), colour(&pb), pair.hi_share);
                         let k = self.look_scale();
                         let cap_share = pa.cap + (pb.cap - pa.cap) * pair.hi_share;
                         let cap = ((ha - m.cap_height_m as f64 * k) / (m.cap_fade_m as f64 * k).max(1.0)).clamp(0.0, 1.0) as f32 * cap_share;

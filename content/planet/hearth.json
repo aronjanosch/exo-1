@@ -35,6 +35,7 @@
       "lake_scale_exponent": 0.8
     },
     "relief_look": { "strata_strength": 0.35, "strata_irregular": 1.0, "cloud_altitude": 0.2 },
+    "plates_look": { "chain_rock": [0.22, 0.18, 0.17], "chain_rock_height_m": [40.0, 110.0], "cap_height_m": 225.0, "cap_fade_m": 14.0, "cap_steep_cut": 0.25, "cloud_coverage": 0.3 },
     "plates": {
       "seed_offset": 40, "count": 10, "warp": 0.3, "warp_fine": 0.07,
       "chain_half_width_m": 6500, "rift_half_width_m": 3000.0,

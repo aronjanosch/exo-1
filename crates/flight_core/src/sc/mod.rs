@@ -286,7 +286,14 @@ impl ScShip {
         let mut lin = linear::step(&mut self.linear, &f, input, &self.modes, &linear_env, &self.tuning.linear);
         let turn_box = linear::motion_box(&f, &self.modes, &linear_env, &self.tuning.linear);
         let torque_box = self.torque_box();
-        let level = braking && f.v.length() < self.tuning.angular.brake_level_below && f.gravity.length_squared() > 1e-6;
+        // "Hold down and it lands" (#388): down is the ship's own, so a tilted ship slides away with
+        // the part of it along the ground. Any other steering but yaw keeps the attitude the
+        // pilot's, and on the ground it is the slope's.
+        let steers = input.thrust.x != 0.0 || input.thrust.z != 0.0 || input.roll != 0.0 || input.turn.x != 0.0 || input.mouse.y != 0.0;
+        let lands = input.piloted && input.thrust.y < 0.0 && !steers && !input.grounded && f.clearance < self.tuning.angular.down_level_below;
+        let t = &self.tuning.angular;
+        let level = if braking && f.v.length() < t.brake_level_below { Some(t.brake_level_gain) } else { lands.then_some(t.down_level_gain) };
+        let level = level.filter(|_| f.gravity.length_squared() > 1e-6);
         let mut angular_modes = self.modes;
         if self.tuning.linear.boost_disables_g_safe && boost > 0.0 {
             angular_modes.g_safe = false;

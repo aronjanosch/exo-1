@@ -382,9 +382,7 @@ fn a_ship_with_little_power_still_lands_softly_with_down_held() {
                 let (t, sink, slide) = land(power, height, landing, start);
                 println!("power {power:.2} from {height:.0} m at {start}, landing mode {landing}: ground after {t:.0} s, sinking {sink:.1} m/s, sliding {slide:.1} m/s");
                 // The ship brakes itself to 3 m/s; from 9 m/s on the junction box takes damage.
-                // The slide only counts from lower down: nobody levels this ship, and over the two
-                // minutes from 2000 m the round planet tilts it by 17 degrees.
-                assert!(t < 180.0 && sink < 5.0 && (slide < 8.0 || height > 500.0), "power {power} from {height} m at {start}, landing mode {landing}: {t:.0} s, {sink:.1} m/s, {slide:.1} m/s");
+                assert!(t < 180.0 && sink < 5.0 && slide < 1.0, "power {power} from {height} m at {start}, landing mode {landing}: {t:.0} s, {sink:.1} m/s, {slide:.1} m/s");
             }
         }
     }

@@ -48,6 +48,10 @@ pub struct AngularTuning {
     pub brake_level_below: f64,
     /// 1/s: the levelling turn rate per radian of tilt (inside the rates).
     pub brake_level_gain: f64,
+    /// m: below this clearance the down stick alone levels the ship too. 0: never.
+    pub down_level_below: f64,
+    /// 1/s: the same as `brake_level_gain` for that, softer: the crew stands in the hold.
+    pub down_level_gain: f64,
 }
 
 impl AngularTuning {
@@ -83,6 +87,12 @@ impl AngularTuning {
         if !(self.brake_level_gain > 0.0 && self.brake_level_gain.is_finite()) {
             return Err(format!("brake_level_gain {} out of range", self.brake_level_gain));
         }
+        if !(self.down_level_below >= 0.0 && self.down_level_below.is_finite()) {
+            return Err(format!("down_level_below {} out of range", self.down_level_below));
+        }
+        if !(self.down_level_gain > 0.0 && self.down_level_gain.is_finite()) {
+            return Err(format!("down_level_gain {} out of range", self.down_level_gain));
+        }
         self.g_limit.validate("g_limit")
     }
 }
@@ -104,6 +114,8 @@ impl Default for AngularTuning {
             g_limit: Dirs::splat(G_SAFE_MAX_G),
             brake_level_below: 3.0,
             brake_level_gain: 2.0,
+            down_level_below: 200.0,
+            down_level_gain: 1.0,
         }
     }
 }
@@ -126,7 +138,8 @@ pub struct Env {
     /// rad/s², ship space: what the air turns that the flight computer holds against
     /// (`AirOut::angular_hold`).
     pub air_hold: DVec3,
-    pub level: bool,
+    /// 1/s: levels the ship against the planet's up at this rate per radian of tilt.
+    pub level: Option<f64>,
 }
 
 /// The angular stage's memory: per pitch and yaw the acceleration the spring asked last step (the
@@ -209,13 +222,13 @@ pub fn step(s: &mut AngularState, f: &StepState, input: &FlightInput, m: &Modes,
         req /= norm;
     }
 
-    if e.level {
+    if let Some(gain) = e.level {
         let up = f.inv * f.up;
         let axis = DVec3::new(up.z, 0.0, -up.x);
         let n = axis.length();
         if n > 1e-9 {
             let angle = up.y.clamp(-1.0, 1.0).acos();
-            let turn = axis / n * (t.brake_level_gain * angle);
+            let turn = axis / n * (gain * angle);
             if input.turn.x == 0.0 && input.mouse.y == 0.0 {
                 req.x = turn.x.clamp(-rates.x, rates.x);
             }

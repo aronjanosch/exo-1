@@ -24,7 +24,7 @@ pub struct BoxTuning {
     pub heat_full_s: f64,
     /// Seconds a hot box without load takes to cool.
     pub cool_s: f64,
-    /// A box that burned and is not whole yet: up to this load it cools, above it heats again.
+    /// Up to this load the box cools, above it a damaged box heats in proportion to the load.
     pub ease_load: f64,
     /// Its heat when the flames at it go out; below the 0.5 of `Smoking`, so it warns once more.
     pub doused_heat: f64,
@@ -170,10 +170,9 @@ impl JunctionDamage {
             self.singed = false;
         }
         let was = self.heat;
-        // Squared like the current in a bad contact: half the load buys four times the time.
-        let (from, full) = if self.singed { (t.ease_load, (1.0 - t.doused_heat) / t.again_s) } else { (0.0, (1.0 - self.condition) / t.hit_most / t.heat_full_s) };
-        let heats = load > from && self.condition < 1.0;
-        let (gain, cool) = if heats { (load * load * full, 0.0) } else { (0.0, 1.0 / t.cool_s) };
+        let full = if self.singed { (1.0 - t.doused_heat) / t.again_s } else { (1.0 - self.condition) / t.hit_most / t.heat_full_s };
+        let heats = load > t.ease_load && self.condition < 1.0;
+        let (gain, cool) = if heats { (load * full, 0.0) } else { (0.0, 1.0 / t.cool_s) };
         self.heat = (self.heat + (gain - cool) * dt).clamp(0.0, 1.0);
         if self.heat <= 0.0 {
             self.lit = false;
@@ -191,7 +190,7 @@ impl JunctionDamage {
 mod tests {
     use super::*;
 
-    const T: BoxTuning = BoxTuning { hit_from_j: 150.0, hit_full_j: 650.0, jolt_from_mps: 9.0, jolt_full_mps: 14.0, hit_least: 0.35, hit_most: 0.6, hit_again_s: 1.0, pass_least: 0.35, heat_full_s: 25.0, cool_s: 15.0, ease_load: 0.45, doused_heat: 0.4, again_s: 10.0 };
+    const T: BoxTuning = BoxTuning { hit_from_j: 150.0, hit_full_j: 650.0, jolt_from_mps: 9.0, jolt_full_mps: 14.0, hit_least: 0.35, hit_most: 0.6, hit_again_s: 1.0, pass_least: 0.35, heat_full_s: 25.0, cool_s: 15.0, ease_load: 0.35, doused_heat: 0.4, again_s: 10.0 };
 
     /// Seconds to `want` at a steady load, at most `limit`.
     fn time_to(b: &mut JunctionDamage, want: BoxEvent, load: f64, limit: f64) -> Option<f64> {
@@ -248,14 +247,17 @@ mod tests {
             let s = time_to(&mut hurt(hit), BoxEvent::Ignite, 1.0, 120.0).unwrap();
             println!("{what}: fire after {s:.0} s at full load");
             assert!((20.0..=42.0).contains(&s), "{what}: {s:.0} s");
-            assert!(time_to(&mut hurt(hit), BoxEvent::Ignite, 0.3, 200.0).is_none(), "{what}: gentle flying buys time");
+            let half = time_to(&mut hurt(hit), BoxEvent::Ignite, 0.5, 120.0).unwrap();
+            assert!((half - 2.0 * s).abs() < 0.1, "{what}: half the load takes twice as long, {half:.0} s");
+            // Hovering, cruising and the engine switch stay at or below 0.30.
+            assert_eq!(time_to(&mut hurt(hit), BoxEvent::Ignite, 0.35, 3600.0), None, "{what}: gentle flying never burns");
         }
     }
 
     #[test]
     fn broken_tuning_is_refused() {
         const GOOD: &str = r#"{"_comment": "", "hit_from_j": 150.0, "hit_full_j": 650.0, "jolt_from_mps": 9.0, "jolt_full_mps": 14.0,
-            "hit_least": 0.35, "hit_most": 0.6, "hit_again_s": 1.0, "pass_least": 0.35, "heat_full_s": 25.0, "cool_s": 15.0, "ease_load": 0.45, "doused_heat": 0.4, "again_s": 10.0}"#;
+            "hit_least": 0.35, "hit_most": 0.6, "hit_again_s": 1.0, "pass_least": 0.35, "heat_full_s": 25.0, "cool_s": 15.0, "ease_load": 0.35, "doused_heat": 0.4, "again_s": 10.0}"#;
         assert_eq!(BoxTuning::from_json(GOOD), Ok(T));
         for (good, bad) in [
             ("\"hit_most\": 0.6", "\"hit_most\": 0.0"),
@@ -264,7 +266,7 @@ mod tests {
             ("\"hit_full_j\": 650.0", "\"hit_full_j\": 100.0"),
             ("\"pass_least\": 0.35", "\"pass_least\": 1.5"),
             ("\"doused_heat\": 0.4", "\"doused_heat\": 0.6"),
-            ("\"ease_load\": 0.45", "\"ease_load\": 1.0"),
+            ("\"ease_load\": 0.35", "\"ease_load\": 1.0"),
         ] {
             assert!(GOOD.contains(good) && BoxTuning::from_json(&GOOD.replace(good, bad)).is_err(), "{bad}");
         }
@@ -292,7 +294,7 @@ mod tests {
         println!("smokes after {warned:.1} s, burns {burns:.1} s later");
         assert!((9.0..11.0).contains(&(warned + burns)) && burns > 5.0, "{warned} {burns}");
         // Hovering and cruising ask for 0.29 of the thrust, whatever the box lets through.
-        for load in [0.0, 0.29, 0.45] {
+        for load in [0.0, 0.29, 0.35] {
             let mut b = doused();
             assert_eq!(time_to(&mut b, BoxEvent::Ignite, load, 3600.0), None, "load {load}");
             assert_eq!(b.heat(), 0.0);

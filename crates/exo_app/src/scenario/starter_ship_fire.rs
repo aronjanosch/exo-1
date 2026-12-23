@@ -32,6 +32,9 @@ pub(super) fn shot_steps(s: &mut Vec<Step>, shot_step: &dyn Fn(&'static str) -> 
     s.push(wait(3.0));
     s.push(view(before_box, junction));
     tag(s, "box-whole", 1.0);
+    s.push(view(by_extinguisher, |w| anchor(w, "extinguisher") + DVec3::Y * 1.5));
+    tag(s, "extinguisher-lamp", 1.0);
+    s.push(view(before_box, junction));
     s.push(Box::new(|w, _| {
         let at = anchor(w, "junction_box_1");
         w.write_message(BoxBlow { blow: Blow::Case { mass: 60.0, speed: 3.0 }, at });
@@ -71,4 +74,11 @@ pub(super) fn shot_steps(s: &mut Vec<Step>, shot_step: &dyn Fn(&'static str) -> 
     }));
     s.push(view(before_box, junction));
     tag(s, "box-after-the-fire", 1.0);
+    s.push(until("the doused box is hot again", 30.0, move |w, _| {
+        load(w);
+        w.resource::<JunctionBox>().heat > 0.7
+    }));
+    s.push(shot_step("box-hot-again"));
+    // The run ends with its last step: the picture has to be on disk by then.
+    s.push(wait(3.0));
 }

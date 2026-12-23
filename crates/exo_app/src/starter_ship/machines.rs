@@ -118,8 +118,9 @@ fn step(time: Res<Time>, tuning: Res<crate::tuning::Tuning>, net: Option<Res<Net
     }
     machines.sim.step(time.delta_secs_f64(), power.effort, !support.landed());
     machines.refresh();
-    // What the junction box lets through (#395): exactly 1.0 for a whole one.
-    power.fraction = machines.reactor.thrust * junction.map_or(1.0, |p| p.0);
+    // At most what the junction box lets through (#395), 1.0 for a whole one. A limit and no factor:
+    // the little the batteries give fits through a burnt box too, else one hit and STOP is a crash.
+    power.fraction = machines.reactor.thrust.min(junction.map_or(1.0, |p| p.0));
     for mut ship in &mut ships {
         ship.sc.set_lift_first(true);
         if machines.mains != Mains::On {

@@ -98,6 +98,12 @@ impl JunctionBox {
         self.condition = self.sim.condition();
     }
 
+    /// Host and alone, each tick: whether flames stand at the box. They keep it hot.
+    pub fn flames(&mut self, on: bool, t: &reactor_core::box_damage::BoxTuning) {
+        self.sim.flames(on, t);
+        (self.heat, self.burnt) = (self.sim.heat(), self.sim.burnt());
+    }
+
     fn state(&self) -> BoxState {
         BoxState { condition: self.condition, heat: self.heat, burnt: self.burnt, engines_on: self.engines_on, repairer: self.repairer, pass: self.pass }
     }

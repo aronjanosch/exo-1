@@ -154,6 +154,15 @@ impl HoldFire {
         self.grid.burning()
     }
 
+    /// Flames stand at the junction box itself.
+    pub fn at_box(&self) -> bool {
+        self.box_flame() > 0.0
+    }
+
+    fn box_flame(&self) -> f64 {
+        self.grid.cell_at(HOLD, self.plan.junction.extend(0.0)).map_or(0.0, |i| self.grid.intensity(HOLD, i))
+    }
+
     /// All flames together: 1 is one cell at full height.
     pub fn total(&self) -> f64 {
         self.grid.total(HOLD)
@@ -205,7 +214,7 @@ impl HoldFire {
             .filter(|(_, p)| p.cmpge(lo).all() && p.cmple(hi).all())
             .map(|(id, p)| Target { id: *id, kind: TargetKind::Person, room: HOLD, pos: p.extend(0.0), half: DVec2::ZERO })
             .collect();
-        let at_box = self.grid.cell_at(HOLD, self.plan.junction.extend(0.0)).map_or(0.0, |i| self.grid.intensity(HOLD, i));
+        let at_box = self.box_flame();
         let events = self.grid.step(&mut self.air, dt, &targets);
         let clear = 1.0 / self.t.smoke_clear_s + ramp / self.t.smoke_ramp_s;
         self.smoke = (self.smoke + (self.total() / self.t.smoke_fill_s - self.smoke * clear) * dt).clamp(0.0, 1.0);

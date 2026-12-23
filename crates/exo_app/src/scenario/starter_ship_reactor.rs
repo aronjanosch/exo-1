@@ -39,6 +39,8 @@ struct Fall {
     held: &'static [KeyCode],
     /// Seconds from STOP until somebody stands at the start stand; None: nobody goes.
     hands_after: Option<f64>,
+    /// The junction box took one hit by the bolts before.
+    hit_box: bool,
 }
 
 #[derive(Resource, Default)]
@@ -75,12 +77,18 @@ fn fall(f: Fall) -> Step {
     Box::new(move |w, c| {
         if c.t == 0.0 {
             let who = f.hands_after.map_or("nobody at the stand".into(), |s| format!("at the stand after {s:.0} s"));
-            begin(w, c, &format!("{:.0} m, {:.0} m/s, {}, {who}", f.height, f.speed, if f.held.is_empty() { "hands off".into() } else { format!("{:?} held", f.held) }));
+            begin(w, c, &format!("{}{:.0} m, {:.0} m/s, {}, {who}", if f.hit_box { "box hit, " } else { "" }, f.height, f.speed, if f.held.is_empty() { "hands off".into() } else { format!("{:?} held", f.held) }));
             let (pos, rot) = w.resource::<Falls>().ground.unwrap();
             let up = planet(w).up(pos);
             teleport_ship(w, pos + up * f.height, rot);
             with_ship(w, |s| s.sc.reset_state());
             w.resource_mut::<ShipMachines>().renew(false);
+            // The crash of the fall before has wrecked junction box 1.
+            let mut junction = crate::starter_ship::junction_box::JunctionBox::default();
+            if f.hit_box {
+                junction.burn(0.41);
+            }
+            w.insert_resource(junction);
             c.v.insert("stopped", 0.0);
         }
         if c.t < LEVEL_S {
@@ -145,7 +153,7 @@ pub(super) fn fall_steps(s: &mut Vec<Step>) {
         check(c, mains(w) == Mains::On && full == 1.0, format!("the reactor runs and the flight gets all of its thrust ({full})"));
         true
     }));
-    let row = |height, speed, held, hands_after| Fall { height, speed, held, hands_after };
+    let row = |height, speed, held, hands_after| Fall { height, speed, held, hands_after, hit_box: false };
     const NOTHING: &[KeyCode] = &[];
     const UP: &[KeyCode] = &[KeyCode::Space];
     const ON: &[KeyCode] = &[KeyCode::KeyW];
@@ -153,16 +161,26 @@ pub(super) fn fall_steps(s: &mut Vec<Step>) {
         s.push(fall(row(h, v, held, None)));
     }
     // The run from the mess to the stand takes about 8 s; an argument costs 6 more.
-    for (speed, held, after, saves) in [(0.0, UP, 8.0, true), (0.0, NOTHING, 8.0, true), (60.0, NOTHING, 8.0, true), (60.0, UP, 8.0, true), (0.0, UP, 14.0, false)] {
+    // A hit junction box changes nothing about it: it passes more than the batteries give.
+    for (speed, held, after, saves, hit_box) in [
+        (0.0, UP, 8.0, true, false),
+        (0.0, NOTHING, 8.0, true, false),
+        (60.0, NOTHING, 8.0, true, false),
+        (60.0, UP, 8.0, true, false),
+        (0.0, UP, 14.0, false, false),
+        (0.0, NOTHING, 8.0, true, true),
+        (0.0, UP, 8.0, true, true),
+        (60.0, NOTHING, 8.0, true, true),
+    ] {
         s.push(Box::new(|_, c| {
             c.v.remove("hit");
             c.v.remove("saved");
             true
         }));
-        s.push(fall(row(CRUISE, speed, held, Some(after))));
+        s.push(fall(Fall { hit_box, ..row(CRUISE, speed, held, Some(after)) }));
         s.push(Box::new(move |_, c| {
             let (hit, saved) = (c.v.get("hit").copied(), c.v.contains_key("saved"));
-            check(c, saved == saves, format!("{speed} m/s, {held:?} held, at the stand after {after} s from {CRUISE} m: saved {saved} (want {saves}), hit at {hit:?} m/s"));
+            check(c, saved == saves, format!("{speed} m/s, {held:?} held, box hit {hit_box}, at the stand after {after} s from {CRUISE} m: saved {saved} (want {saves}), hit at {hit:?} m/s"));
             true
         }));
     }

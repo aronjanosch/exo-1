@@ -72,6 +72,18 @@ fn a_fire_burns_the_box_and_who_stands_in_it_alike_on_both_sides_until_it_is_spr
     println!("box {kept:.2}, guest {body:.0} when the fire was out, {:.0} when the clothes were", vitality(&c.host, 2));
     run_for(&mut c, 60);
     assert!(condition(&c.host) == kept && vitality(&c.host, 2) > 0.0);
+
+    // Under full thrust the damaged box smokes and burns again, on both sides.
+    let mut ticks = 0;
+    while !fire(&c.host).burning() {
+        c.host.world_mut().resource_mut::<TrialPower>().effort = 1.0;
+        c.step();
+        ticks += 1;
+        assert!(ticks < 60 * 25, "no second fire: heat {}", c.host.world().resource::<JunctionBox>().heat);
+    }
+    println!("burns again after {:.1} s of full load", ticks as f64 / 60.0);
+    assert!(ticks > 60 * 5);
+    c.until(10.0, "the guest sees the second fire", |c| fire(&c.guest).burning());
     assert!((fire(&c.host).smoke - fire(&c.guest).smoke).abs() < 0.02 && fire(&c.host).smoke > 0.0, "the smoke stays a while");
 }
 

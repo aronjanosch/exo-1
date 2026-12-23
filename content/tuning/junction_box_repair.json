@@ -1,0 +1,5 @@
+{
+  "_comment": "Wrench and switch at junction box 1 (#395). TODO(initiator): starting values for play; saving the file changes the running game (dev builds). repair_s: seconds of holding the wrench for a whole repair from condition 0, so a smaller damage takes less. switch_off_share: share of the engines' power left with the box's engine switch off (about holds the ship, does not let it climb).",
+  "repair_s": 8.0,
+  "switch_off_share": 0.3
+}

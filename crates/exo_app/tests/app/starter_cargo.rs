@@ -1128,34 +1128,43 @@ fn a_set_down_is_told_once_on_both_and_a_drop_is_none() {
     }
 }
 
-/// What a flying case hits is known where damage is decided, with the wall and the place; held or
-/// secured it hits nothing.
+/// What a flying case hits is known where damage is decided, with the wall and the place. Only the
+/// junction box itself takes the blow, not the bare wall beside it.
 #[test]
-fn a_case_thrown_forward_strikes_the_bulkhead_and_the_guest_decides_nothing() {
+fn a_case_thrown_forward_strikes_the_junction_box_or_only_the_wall_and_the_guest_decides_nothing() {
+    use exo_app::starter_ship::box_blows::BoxBlow;
+    use reactor_core::box_damage::Blow;
     let (h, port) = host(35600);
     let mut c = crew(h, port);
     with_cases(&mut c);
     let id = id_of(&mut c.host, "medium");
-    let bay = anchor(&c.guest, "cargo_bay");
-    let lies = DVec3::new(-2.2, bay.y, 7.0);
-    put_aboard(&mut c.host, id, lies);
-    c.until(20.0, "the case lies in the bay", |c| agreed(c, id).is_some());
     let e = case(&mut c.host, id).e;
-    let (mut host, mut guest) = (MessageCursor::<CaseStruck>::default(), MessageCursor::<CaseStruck>::default());
-    host.clear(c.host.world().resource::<Messages<CaseStruck>>());
-    let mut k = c.host.world_mut().get_mut::<Crate>(e).unwrap();
-    k.body.vel = DVec3::new(0.0, 0.0, -7.0);
-    k.body.wake();
-    let (mut seen, mut on_guest) = (Vec::new(), 0);
-    for _ in 0..180 {
-        c.step();
-        seen.extend(host.read(c.host.world().resource::<Messages<CaseStruck>>()).copied());
-        on_guest += guest.read(c.guest.world().resource::<Messages<CaseStruck>>()).count();
+    let bay = anchor(&c.guest, "cargo_bay");
+    for (x, on_box) in [(-2.2, true), (-1.4, false)] {
+        let lies = DVec3::new(x, bay.y, 7.0);
+        put_aboard(&mut c.host, id, lies);
+        c.until(20.0, "the case lies in the bay", |c| agreed(c, id).is_some());
+        let (mut host, mut guest) = (MessageCursor::<CaseStruck>::default(), MessageCursor::<CaseStruck>::default());
+        let (mut hb, mut gb) = (MessageCursor::<BoxBlow>::default(), MessageCursor::<BoxBlow>::default());
+        host.clear(c.host.world().resource::<Messages<CaseStruck>>());
+        hb.clear(c.host.world().resource::<Messages<BoxBlow>>());
+        let mut k = c.host.world_mut().get_mut::<Crate>(e).unwrap();
+        k.body.vel = DVec3::new(0.0, 0.0, -7.0);
+        k.body.wake();
+        let (mut seen, mut blows, mut on_guest) = (Vec::new(), Vec::new(), 0);
+        for _ in 0..180 {
+            c.step();
+            seen.extend(host.read(c.host.world().resource::<Messages<CaseStruck>>()).copied());
+            blows.extend(hb.read(c.host.world().resource::<Messages<BoxBlow>>()).copied());
+            on_guest += guest.read(c.guest.world().resource::<Messages<CaseStruck>>()).count() + gb.read(c.guest.world().resource::<Messages<BoxBlow>>()).count();
+        }
+        println!("struck: {seen:?} blows: {blows:?}");
+        let wall: Vec<_> = seen.iter().filter(|s| s.normal.z > 0.9).collect();
+        assert_eq!(wall.len(), 1, "one hit on something ahead: {seen:?}");
+        let w = wall[0];
+        assert!(w.case == e && w.speed > 1.0 && w.mass > 50.0 && w.at.z < lies.z - 0.5 && (w.at.x - lies.x).abs() < 0.3, "{w:?}");
+        assert_eq!(on_guest, 0);
+        let want: Vec<_> = on_box.then_some(BoxBlow { blow: Blow::Case { mass: w.mass, speed: w.speed }, at: w.at }).into_iter().collect();
+        assert_eq!(blows, want, "x {x}");
     }
-    println!("struck: {seen:?}");
-    let wall: Vec<_> = seen.iter().filter(|s| s.normal.z > 0.9).collect();
-    assert_eq!(wall.len(), 1, "one hit on something ahead: {seen:?}");
-    let (w, rests) = (wall[0], case(&mut c.host, id));
-    assert!(w.case == e && w.speed > 1.0 && w.mass > 50.0 && w.at.z < lies.z - 0.5 && (w.at.x - lies.x).abs() < 0.3, "{w:?} rests {rests:?}");
-    assert_eq!(on_guest, 0);
 }

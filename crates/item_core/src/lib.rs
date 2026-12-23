@@ -1,6 +1,8 @@
 //! types, in f64 (concept repo `design/interaction.md`).
 //! All values are starting points for the playtest.
 pub mod authority;
+pub mod box_wire;
+pub mod hold_wire;
 pub mod container;
 pub mod defs;
 pub mod inventory;

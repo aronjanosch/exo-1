@@ -408,6 +408,7 @@ fn anti_drift_does_not_drop_curve_thrust_when_the_hold_opposes_the_turn() {
     };
     let e = linear::Env {
         thrust_box: Dirs::splat(20.0),
+        weak: None,
         boost: 0.0,
         braking: false,
         air_accel: DVec3::ZERO,

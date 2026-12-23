@@ -260,6 +260,21 @@ impl ScShip {
         Rot { pitch: s.torque.pitch / i.pitch, yaw: s.torque.yaw / i.yaw, roll: s.torque.roll / i.roll }
     }
 
+    /// With weak power little is left over the weight, and less of it near the ground, where the
+    /// air is thick and the pull strongest: a descent planned with the brake of up here hits hard.
+    /// At full power there is plenty, and the plan stays as it always was.
+    fn weak_lift(&self, f: &StepState, thrust_box: &Dirs, thrust_scale: f64, env: &impl PlanetEnv) -> Option<linear::WeakLift> {
+        if self.power >= 1.0 {
+            return None;
+        }
+        let at_ground = self.tuning.air.thrust_share.min(thrust_scale) / thrust_scale.max(1e-6);
+        Some(linear::WeakLift {
+            lift: thrust_box.support(f.inv * f.up) * at_ground * self.power,
+            given: if self.lift_first { 1.0 } else { self.power },
+            gravity: env.gravity_at(f.pos - f.up * f.clearance.max(0.0)).length().max(f.gravity.length()),
+        })
+    }
+
     pub fn step(&mut self, body: &BodyState, input: &FlightInput, cmds: &ModeCmds, env: &impl PlanetEnv, dt: f64) -> ScOut {
         let f = StepState::new(body, env, dt);
         self.modes.update(cmds, &self.tuning.modes, dt);
@@ -267,7 +282,7 @@ impl ScShip {
         let boost = drive::begin(&mut self.drive, input.boost, braking, &self.tuning.drive, dt);
         let air = air::step(&mut self.air, &f, &self.modes, &self.tuning.air);
         let thrust_box = self.thrust_box(air.thrust_scale, if braking { 1.0 } else { boost });
-        let linear_env = linear::Env { thrust_box, boost, braking, air_accel: air.accel, passive_drag: air.passive_drag, cap_scale: air.cap_scale, drift: if self.modes.wind_comp { DVec3::ZERO } else { air.wind } };
+        let linear_env = linear::Env { thrust_box, weak: self.weak_lift(&f, &thrust_box, air.thrust_scale, env), boost, braking, air_accel: air.accel, passive_drag: air.passive_drag, cap_scale: air.cap_scale, drift: if self.modes.wind_comp { DVec3::ZERO } else { air.wind } };
         let mut lin = linear::step(&mut self.linear, &f, input, &self.modes, &linear_env, &self.tuning.linear);
         let turn_box = linear::motion_box(&f, &self.modes, &linear_env, &self.tuning.linear);
         let torque_box = self.torque_box();
@@ -318,7 +333,8 @@ impl ScShip {
             if self.power < 1.0 && up_stick > -0.5 {
                 let hold = lin.hold.dot(up);
                 let climb = self.tuning.linear.decay * (up_stick * lin.cap - f.v.dot(f.up));
-                let push = if up_stick > 0.0 { climb.min(up_stick * thrust_box.support(up) - hold).max(0.0) } else { 0.0 };
+                // Let go in a climb the weight has to end it: a hold kept up would carry it on for ever.
+                let push = if up_stick > 0.0 { climb.min(up_stick * thrust_box.support(up) - hold).max(0.0) } else { climb.min(0.0) };
                 lift = lift.max(hold + push);
             }
             if lift > 0.0 {

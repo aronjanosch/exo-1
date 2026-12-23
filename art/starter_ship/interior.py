@@ -17,7 +17,7 @@ from pathlib import Path
 
 import bpy
 import bmesh
-from mathutils import Vector
+from mathutils import Matrix, Vector
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
@@ -40,25 +40,25 @@ def srgb(c):
 
 # Flat colours (sRGB) and roughness. The hull's family (#366) plus the few the dressing needs; the
 # status colours follow ui_theme.rs (INK for paper and letters, INFO-like blue for coolant, BAD-like
-# red only on the coffee button and the extinguisher). Emissive: (colour, strength).
+# red only for danger (extinguisher, gauge red zones)). Emissive: (colour, strength).
 MATS = {
     'rib': ((0.86, 0.85, 0.78), 0.6, None),
-    'dark': ((0.10, 0.11, 0.12), 0.6, None),
+    'dark': ((0.18, 0.19, 0.21), 0.6, None),
     'metal': ((0.38, 0.40, 0.42), 0.45, None),
     'accent': ((0.98, 0.78, 0.10), 0.5, None),
     'stripe': ((0.98, 0.78, 0.10), 0.5, None),
-    'stripe_dark': ((0.10, 0.11, 0.12), 0.6, None),
+    'stripe_dark': ((0.18, 0.19, 0.21), 0.6, None),
     'repair': ((0.35, 0.55, 0.52), 0.6, None),
     'repair_dark': ((0.22, 0.34, 0.36), 0.7, None),
     'crate': ((0.55, 0.42, 0.26), 0.8, None),
     'strap': ((0.16, 0.20, 0.30), 0.8, None),
     'pipe': ((0.30, 0.52, 0.66), 0.5, None),
-    'coffee': ((0.78, 0.22, 0.16), 0.4, None),
+    'coffee': ((0.35, 0.55, 0.52), 0.4, None),     # the machine: the ship's faded teal
     'alarm': ((1.0, 0.36, 0.30), 0.4, None),
     'sign_plate': ((0.06, 0.07, 0.10), 0.7, None),
     'sign_ink': ((0.95, 0.95, 0.88), 0.6, None),
     'lamp_warm': ((1.0, 0.70, 0.36), 0.5, 4.0),
-    'lamp_cool': ((0.85, 0.92, 1.0), 0.5, 4.0),
+    'lamp_cool': ((0.85, 0.92, 1.0), 0.5, 2.0),     # bridge only (lamp face, ceiling strips): dimmer than the helm
     'glow_edge': ((1.0, 0.86, 0.42), 0.5, 2.5),
     'power_body': ((0.30, 0.14, 0.40), 0.9, None),   # the one colour of power cables, matte
     'power': ((0.70, 0.32, 0.95), 0.45, 1.4),        # its flow bands; the game lights these
@@ -237,8 +237,18 @@ def build_objects(mats):
     return o, tris, len(slots)
 
 
+def wrench_hook():
+    """An empty where wrench.glb hangs: its model +Y out of the board (ship -x), its head (-Z) up."""
+    e = bpy.data.objects.new('wrench_hook', None)
+    bpy.context.scene.collection.objects.link(e)
+    x, y, z = H.WRENCH_AT
+    e.matrix_world = Matrix(((-1, 0, 0, 0), (0, 0, 1, 0), (0, 1, 0, 0), (0, 0, 0, 1)))
+    e.location = H.g2b((x + 0.02, y, z))          # the model's origin: the item box's bottom, toward the wall
+    return e
+
+
 def export(obj, out):
-    return palette.export([obj], out / 'interior.glb')
+    return palette.export([obj, wrench_hook()], out / 'interior.glb')
 
 
 # ---------------------------------------------------------------- checks

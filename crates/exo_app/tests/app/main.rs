@@ -79,9 +79,12 @@ mod items_net;
 mod crate_net;
 mod sniffer_net;
 mod crew_rig;
+mod starter_box;
 mod starter_cargo;
 mod starter_crew;
+mod starter_fire;
 mod starter_sound;
+mod starter_spray;
 mod starter_order;
 mod session;
 

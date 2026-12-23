@@ -8,5 +8,6 @@
   "stack": 1,
   "use": "repair_mechanical",
   "tags": ["small", "tool"],
+  "model": "ship/starter_trial/wrench.glb",
   "shape": { "extents": [0.08, 0.04, 0.32], "mass": 0.8, "colour": [0.62, 0.64, 0.7] }
 }

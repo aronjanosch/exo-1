@@ -34,7 +34,7 @@ def problem(msg):
 
 R.MATERIALS.update({
     'starter_mug_stone': ('e8e1cc', 0.5, 0.0, 0.0, 1.0),     # the chunky foot and handle
-    'starter_mug_red': ('c8402f', 0.45, 0.0, 0.0, 1.0),
+    'starter_mug_orange': ('e8801e', 0.45, 0.0, 0.0, 1.0),     # red means danger only
     'starter_mug_ink': ('1b2233', 0.6, 0.0, 0.0, 1.0),
     'starter_mug_coffee': ('642c0c', 0.45, 0.0, 0.0, 1.0),
     'starter_mug_crema': ('d9a25c', 0.55, 0.0, 0.0, 1.0),
@@ -42,15 +42,15 @@ R.MATERIALS.update({
     'starter_mug_dregs': ('6d3c1c', 0.7, 0.0, 0.0, 1.0),
     'starter_mug_glint': ('eaf8ff', 0.2, 0.0, 0.0, 1.0),
     'starter_mug_glass': ('8cc4dc', 0.05, 0.0, 0.0, 0.11),
-    'starter_hold_dark': ('23272d', 0.6, 0.2, 0.0, 1.0),
+    'starter_hold_dark': ('3a4048', 0.6, 0.2, 0.0, 1.0),
     'starter_hold_metal': ('9aa0a4', 0.4, 0.5, 0.0, 1.0),
     'starter_hold_yellow': ('f4c21a', 0.5, 0.0, 0.0, 1.0),
     'starter_hold_rubber': ('17191c', 0.9, 0.0, 0.0, 1.0),
-    'starter_hold_tape': ('a83a2c', 0.9, 0.0, 0.0, 1.0),
+    'starter_hold_tape': ('598c85', 0.9, 0.0, 0.0, 1.0),
     'starter_stain': ('5a2f12', 0.3, 0.0, 0.0, 1.0),
     'starter_stain_rim': ('8a5326', 0.4, 0.0, 0.0, 1.0),
 })
-STONE, RED, INK, COFFEE, CREMA, FOAM, DREGS, GLASS = ('starter_mug_' + n for n in ('stone', 'red', 'ink', 'coffee', 'crema', 'foam', 'dregs', 'glass'))
+STONE, ORANGE, INK, COFFEE, CREMA, FOAM, DREGS, GLASS = ('starter_mug_' + n for n in ('stone', 'orange', 'ink', 'coffee', 'crema', 'foam', 'dregs', 'glass'))
 HDARK, HMETAL, HYELLOW, HRUBBER, TAPE, STAIN, STAIN_RIM = ('starter_hold_dark', 'starter_hold_metal', 'starter_hold_yellow',
                                                            'starter_hold_rubber', 'starter_hold_tape', 'starter_stain', 'starter_stain_rim')
 
@@ -60,10 +60,11 @@ BASE_R, BASE_Z = 0.084, 0.088       # opaque stoneware foot with the print
 FLOOR_Z = 0.032                     # inner floor
 GLASS_R, IN_R = 0.078, 0.074
 RIM_Z, TOP = 0.186, 0.202
-LIQ_R = 0.071
-BOWL_LAT = 55.0                     # deg: the surface carries a spherical bowl round its centre, so a tilt
-                                    # neither pokes through the glass nor opens a gap over the column
-UNDER = 0.033                       # the column ends this far under the surface level (tilt room)
+LIQ_R = GLASS_R - 0.0005           # the coffee fills the glass; 0.5 mm so it never shares its face
+BOWL_LAT = 55.0                     # deg: the surface carries a spherical bowl round its centre (its node
+                                    # origin, so a tilt leaves it in place inside the glass) that closes it to the column
+UNDER = 0.033                       # the column ends this far under the surface level: just below the lowest
+                                    # point of the surface's edge at TILT_MAX (LIQ_R sin 25 = 0.0328)
 TILT_MAX = 25.0
 LEVELS = {'full': 0.165, 'half': 0.122}                    # surface height over the mug origin
 COLUMN_FULL = LEVELS['full'] - UNDER - FLOOR_Z
@@ -113,20 +114,20 @@ def build_mug(coll):
     # Dregs: a brown ring on the floor, seen when the mug is empty.
     shell(b, DREGS, [(0.040, FLOOR_Z + 0.001), (0.058, FLOOR_Z + 0.001)])
     shell(b, DREGS, [(0.0, FLOOR_Z + 0.0012), (0.016, FLOOR_Z + 0.0012)], seg=10)
-    b.ring(RED, BASE_R + 0.0015, BASE_R - 0.004, 0.007, (0, 0, BASE_Z - 0.008), seg=32)
+    b.ring(ORANGE, BASE_R + 0.0015, BASE_R - 0.004, 0.007, (0, 0, BASE_Z - 0.008), seg=32)
     # Two painted glints keep the glass from vanishing against a dark wall; thin, beside the print.
     for deg, w, z0, z1 in ((126.0, 0.007, BASE_Z + 0.004, RIM_Z - 0.008), (118.0, 0.0028, BASE_Z + 0.016, RIM_Z - 0.030), (-52.0, 0.004, BASE_Z + 0.030, RIM_Z - 0.008)):
         a, h, r = math.radians(deg), w / 2 / GLASS_R, GLASS_R + 0.0006
         K.solid(b, GLINT, [(r * math.cos(a + d), r * math.sin(a + d), z) for d, z in ((-h, z0), (h, z0), (h, z1), (-h, z1))], [(0, 1, 2, 3)])
     # Rim band.
-    b.ring(RED, GLASS_R + 0.004, IN_R, TOP - RIM_Z, (0, 0, (TOP + RIM_Z) / 2), seg=32)
+    b.ring(ORANGE, GLASS_R + 0.004, IN_R, TOP - RIM_Z, (0, 0, (TOP + RIM_Z) / 2), seg=32)
     # Handle: fat, on +Y (glTF -Z).
     pts = [(0, BASE_R - 0.012, 0.040), (0, 0.118, 0.042), (0, 0.140, 0.075), (0, 0.140, 0.135), (0, 0.118, 0.182), (0, GLASS_R - 0.004, 0.192)]
     K.tube(b, STONE, pts, 0.017, n=10)
     # The print: two lines and the face under them.
     r = BASE_R + 0.0012
     wrap_polys(b, INK, interior.text_polys('PROBABLY', 0.0235), r, 0.062)
-    wrap_polys(b, RED, interior.text_polys('FINE', 0.027), r + 0.0002, 0.026)
+    wrap_polys(b, ORANGE, interior.text_polys('FINE', 0.027), r + 0.0002, 0.026)
     face = [[(x + 0.066, y) for x, y in p] for p in wobbly_face()]
     wrap_polys(b, INK, face, r, 0.029)
     b.finish('mug_body', coll)
@@ -136,13 +137,14 @@ def build_mug(coll):
     g.finish('mug_glass', coll)
 
     c = Mesh()      # origin at its bottom; scale.y (glTF) is the level
-    # Its top rim lies on the bowl's sphere, so the two read as one body at any level and tilt.
-    c.cyl(COFFEE, math.sqrt(LIQ_R ** 2 - UNDER ** 2) - 0.0003, COLUMN_FULL, (0, 0, COLUMN_FULL / 2), seg=32)
+    # As wide as the surface. A rigid tilting surface leaves a shallow waist above it, at most
+    # LIQ_R - sqrt(LIQ_R^2 - UNDER^2) = 7 mm where the column ends.
+    c.cyl(COFFEE, LIQ_R, COLUMN_FULL, (0, 0, COLUMN_FULL / 2), seg=32)
     c.finish('coffee_column', coll, Matrix.Translation((0, 0, FLOOR_Z)))
 
     s = Mesh()      # origin at the centre of the surface
-    shell(s, CREMA, [(0.0, 0.0), (0.048, 0.0)])
-    shell(s, FOAM, [(0.048, 0.0), (LIQ_R, 0.0)])                                # a light edge: the tilt line
+    shell(s, CREMA, [(0.0, 0.0), (0.052, 0.0)])
+    shell(s, FOAM, [(0.052, 0.0), (LIQ_R, 0.0)])                                # a light edge: the tilt line
     bowl = lambda lat: (LIQ_R * math.cos(math.radians(lat)), -LIQ_R * math.sin(math.radians(lat)))
     shell(s, FOAM, [bowl(0.0), bowl(5.0)])
     shell(s, COFFEE, [bowl(a) for a in (5.0, 15.0, 25.0, 35.0, 45.0, BOWL_LAT)])
@@ -303,8 +305,9 @@ def check_mug(coll):
                     worst_r = max(worst_r, math.hypot(p.x, p.y))
                 worst_hi = max(worst_hi, p.z)
                 lo_z = min(lo_z, p.z - z) if v.co.z > -0.001 else lo_z
-        if worst_r > IN_R:
-            problem(f'{level}: tilted surface reaches r {worst_r:.4f}, glass {IN_R}')
+        wall = GLASS_R * math.cos(math.pi / 32)       # the glass is a 32-gon: its flats are the nearest
+        if max(worst_r, LIQ_R) > wall:
+            problem(f'{level}: coffee reaches r {max(worst_r, LIQ_R):.5f}, glass {wall:.5f}')
         if worst_hi > TOP:
             problem(f'{level}: tilted surface rises to {worst_hi:.4f}, rim {TOP}')
         col_top = z - UNDER

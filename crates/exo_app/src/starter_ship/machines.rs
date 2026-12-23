@@ -105,7 +105,7 @@ fn offer(view: &View, control: Control, u: &mut Usable) -> bool {
 }
 
 /// Host and solo: one tick of the reactor before the ship flies with its power.
-fn step(time: Res<Time>, tuning: Res<crate::tuning::Tuning>, net: Option<Res<Net>>, support: Res<ShipSupport>, mut machines: ResMut<ShipMachines>, mut power: ResMut<TrialPower>, mut ships: Query<&mut Ship, Without<RemoteShip>>) {
+fn step(time: Res<Time>, tuning: Res<crate::tuning::Tuning>, net: Option<Res<Net>>, support: Res<ShipSupport>, junction: Option<Res<super::junction_box::BoxPass>>, mut machines: ResMut<ShipMachines>, mut power: ResMut<TrialPower>, mut ships: Query<&mut Ship, Without<RemoteShip>>) {
     let guest = is_guest(net.as_deref());
     if machines.guest != guest {
         machines.guest = guest;
@@ -118,7 +118,8 @@ fn step(time: Res<Time>, tuning: Res<crate::tuning::Tuning>, net: Option<Res<Net
     }
     machines.sim.step(time.delta_secs_f64(), power.effort, !support.landed());
     machines.refresh();
-    power.fraction = machines.reactor.thrust;
+    // What the junction box lets through (#395): exactly 1.0 for a whole one.
+    power.fraction = machines.reactor.thrust * junction.map_or(1.0, |p| p.0);
     for mut ship in &mut ships {
         ship.sc.set_lift_first(true);
         if machines.mains != Mains::On {

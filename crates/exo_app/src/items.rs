@@ -233,13 +233,18 @@ impl Items {
     }
 
     /// The host puts an item into the world (level content). A client does not: the host's
-    /// events bring the world.
-    pub fn spawn(&mut self, now: f64, stack: Stack, at: Placement) {
+    /// events bring the world. The new item's id.
+    pub fn spawn(&mut self, now: f64, stack: Stack, at: Placement) -> Option<LooseId> {
         if self.role == Role::Client {
-            return;
+            return None;
         }
         let ev = self.host.spawn(stack, at, None);
+        let id = match &ev {
+            Event::Spawned { item, .. } => Some(*item),
+            _ => None,
+        };
         self.publish(now, ev, None);
+        id
     }
 
     pub fn ask_room(&mut self, a: RoomAsk) {

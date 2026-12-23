@@ -92,7 +92,7 @@ def steam_material():
     p = mat.node_tree.nodes['Principled BSDF']
     c = (0.85, 0.88, 0.92, 1.0)
     p.inputs['Base Color'].default_value = c
-    p.inputs['Alpha'].default_value = 0.42
+    p.inputs['Alpha'].default_value = 0.16           # two shells a puff: a soft edge, a denser middle
     p.inputs['Roughness'].default_value = 1.0
     p.inputs['Emission Color'].default_value = c
     p.inputs['Emission Strength'].default_value = 0.16      # no bounce light in the game: it must stay white
@@ -115,11 +115,26 @@ TOP_MOUTH = (-5.77, 2.42, -3.30)
 # The brewed mug: on the drip tray, a little crooked; yaw turns the print to the room.
 MUG_DROP = (L.COFFEE_SPOUT[0], 0.6115, L.COFFEE_SPOUT[1])
 MUG_YAW, MUG_TILT = 197.0, 7.0              # print to the mess
-PUFF = 0.038
+PUFF = 0.065                           # m, a puff's radius at scale 1
 
 
 def ball(n, mat, at, r, rings=6, seg=10):
     n.turned(mat, [(r * math.sin(math.pi * k / rings) + 0.001, -r * math.cos(math.pi * k / rings)) for k in range(rings + 1)], at, 'up', n=seg)
+
+
+def puff(n, mat, at, r, seed, rings=8, seg=12):
+    """A lumpy ball, so steam does not read as a bubble."""
+    def P(k, i):
+        lat, a = math.pi * k / rings - math.pi / 2, 2 * math.pi * i / seg
+        q = r * (1.0 + 0.18 * math.sin(3 * a + seed) * math.cos(lat) + 0.12 * math.sin(4 * lat + seed))
+        return (at[0] + q * math.cos(lat) * math.cos(a), at[1] + q * math.sin(lat), at[2] + q * math.cos(lat) * math.sin(a))
+    pts = [(at[0], at[1] - r, at[2])] + [P(k, i) for k in range(1, rings) for i in range(seg)] + [(at[0], at[1] + r, at[2])]
+    top = len(pts) - 1
+    faces = [(0, 1 + i, 1 + (i + 1) % seg) for i in range(seg)]
+    faces += [(1 + k * seg + i, 1 + (k + 1) * seg + i, 1 + (k + 1) * seg + (i + 1) % seg, 1 + k * seg + (i + 1) % seg)
+              for k in range(rings - 2) for i in range(seg)]
+    faces += [(top, top - seg + (i + 1) % seg, top - seg + i) for i in range(seg)]
+    n.solid(mat, pts, faces)
 
 
 def build(coll):
@@ -153,7 +168,7 @@ def build(coll):
 
     lid = Node(coll, 'hopper_lid', LID, parent='hopper')
     lid.box(m('dark'), (hi[0] + 0.01, 2.34, hi[2] - 0.01), (hi[1] - 0.01, 2.40, hi[3]))
-    lid.box(m('accent'), (hi[0] + 0.01, 2.352, hi[2] - 0.03), (hi[1] - 0.01, 2.39, hi[2] - 0.012))     # its red lips
+    lid.box(m('accent'), (hi[0] + 0.01, 2.352, hi[2] - 0.03), (hi[1] - 0.01, 2.39, hi[2] - 0.012))     # its yellow lips
     lid.turned(m('sign_ink'), [(0.05, 0.398), (0.04, 0.42), (0.085, 0.43), (0.085, 0.465), (0.04, 0.485)], (-5.77, 2.0, -3.05), 'up', n=12)
     lid.finish()
 
@@ -171,13 +186,13 @@ def build(coll):
         return (GAUGE[0] - u * r - v * s, GAUGE[1] + v * r - u * s, GAUGE[2] - o)
     pts = [N(r, s, o) for o in (0.0, 0.014) for r, s in ((-0.07, -0.038), (0.225, -0.007), (0.225, 0.007), (-0.07, 0.038))]
     n.solid(m('dark'), pts, [(0, 1, 2, 3), (4, 7, 6, 5), (0, 4, 5, 1), (1, 5, 6, 2), (2, 6, 7, 3), (3, 7, 4, 0)])
-    ball(n, m('alarm'), (GAUGE[0], GAUGE[1], GAUGE[2] - 0.04), 0.045)
+    ball(n, m('dark'), (GAUGE[0], GAUGE[1], GAUGE[2] - 0.04), 0.045)
     n.finish()
 
     # The flap hangs from its hinge and rests ajar: it turns about glTF Z (ship x), positive opens.
     f = Node(coll, 'flap', HINGE, rest=Matrix.Rotation(math.radians(FLAP_AJAR), 4, (0, -1, 0)))
     x, y, z = HINGE
-    f.box(m('repair'), (x - 0.155, y - 0.32, z - 0.012), (x + 0.155, y - 0.006, z + 0.012))
+    f.box(m('repair_dark'), (x - 0.155, y - 0.32, z - 0.012), (x + 0.155, y - 0.006, z + 0.012))
     f.box(m('accent'), (x - 0.17, y - 0.34, z - 0.02), (x + 0.17, y - 0.28, z + 0.014))
     for k in range(3):
         f.box(m('dark'), (x - 0.11, y - 0.10 - 0.055 * k, z - 0.018), (x + 0.11, y - 0.07 - 0.055 * k, z - 0.011))
@@ -197,11 +212,10 @@ def build(coll):
     s.finish()
 
     steam = steam_material()
-    for i, (mouth, seed) in enumerate(((MOUTH, 0.0), (MOUTH, 1.9), (MOUTH, 4.1), (TOP_MOUTH, 2.7))):
+    for i, (mouth, seed) in enumerate(((MOUTH, 0.0), (MOUTH, 2.3), (TOP_MOUTH, 4.1))):
         s = Node(coll, f'steam_{i + 1}', mouth)
-        # Separate little puffs, apart from each other: see-through wisps, not one ball.
-        for dx, dy, dz, r in ((0.0, 0.0, 0.0, 1.0), (0.070, 0.038, 0.010, 0.7), (-0.062, 0.050, -0.012, 0.8), (0.018, 0.094, 0.006, 0.6), (-0.020, -0.052, 0.004, 0.45), (0.055, -0.030, -0.008, 0.4)):
-            ball(s, steam, (mouth[0] + dx * math.cos(seed), mouth[1] + dy * (1.0 if i % 2 == 0 else 0.8), mouth[2] + dz), PUFF * r, rings=5, seg=8)
+        puff(s, steam, mouth, PUFF, seed)
+        puff(s, steam, mouth, PUFF * 0.66, seed + 1.7)
         s.finish()
 
     e = bpy.data.objects.new('mug_drop', None)
@@ -278,15 +292,14 @@ def timeline():
         sp += [(a, 0.45, 0.5, 0.45), (a + 0.12, 1.15, 1.5, 1.15), (a + 0.17, 1.3, 0.4, 1.3)]
     sp += [(4.12, 0, 0, 0), (4.55, 0, 0, 0), (4.62, 0.9, 1.3, 0.9), (4.74, 0, 0, 0), (DURATION, 0, 0, 0)]
     track('splash', 'scale', sp)
-    # Steam: three bursts of puffs that leave the hatch fast and climb past the gauge's right side into
-    # the room, one wisp off the top when it is done.
-    for i, (start, side, size) in enumerate(((3.98, 0.20, 2.7), (4.20, 0.06, 2.4), (4.44, 0.14, 2.1), (5.38, 0.0, 1.7))):
-        dur = 1.0 if i < 3 else 0.55
-        if i < 3:
-            p = [(start, 0, 0, 0), (start + 0.20, 0.28, 0.08, side * 0.9), (start + 0.55, 0.46, 0.40, side * 1.4), (start + dur, 0.58, 0.90, side * 1.7)]
-        else:
-            p = [(start, 0, 0, 0), (start + 0.22, 0.05, 0.10, 0), (start + dur, 0.14, 0.18, 0)]
-        s = [(start, 0, 0, 0), *[(start + dur * f, size * k, size * k, size * k) for f, k in ((0.12, 0.5), (0.45, 0.85), (0.78, 1.0))], (start + dur, 0, 0, 0)]
+    # Steam: two big puffs leave the hatch fast and drift up past the gauge's right side into the room,
+    # a small one off the top when it is done. Each swells and then shrinks away.
+    for i, (start, dur, size, path) in enumerate((
+            (3.98, 1.10, 2.0, ((0.18, 0.30, 0.10, 0.10), (0.50, 0.48, 0.42, 0.22), (1.0, 0.58, 0.86, 0.34))),
+            (4.34, 1.10, 1.7, ((0.18, 0.28, 0.04, 0.0), (0.50, 0.42, 0.30, 0.04), (1.0, 0.48, 0.70, 0.08))),
+            (5.38, 0.55, 1.4, ((0.40, 0.05, 0.10, 0.0), (1.0, 0.14, 0.20, 0.0))))):
+        p = [(start, 0, 0, 0)] + [(start + dur * f, x, up, z) for f, x, up, z in path]
+        s = [(start, 0, 0, 0)] + [(start + dur * f, size * k, size * k, size * k) for f, k in ((0.15, 0.45), (0.40, 0.8), (0.65, 1.0), (0.85, 0.7))] + [(start + dur, 0, 0, 0)]
         track(f'steam_{i + 1}', 'translation', [(0, 0, 0, 0)] + p + [(DURATION, 0, 0, 0)])
         track(f'steam_{i + 1}', 'scale', [(0, 0, 0, 0)] + s + [(DURATION, 0, 0, 0)])
     # The mug (the game's own mug.glb, shown from `mug_shown_at`): falls out, squashes, hops, rocks, stays crooked.
@@ -299,7 +312,7 @@ def timeline():
             (5.06, 'mug_clunk'), (5.30, 'button_pop'), (5.38, 'mug_wobble'), (5.40, 'steam_sigh'), (5.55, 'done_ding')]
     return dict(version=1, model='ship/starter_trial/coffee_machine.glb', duration=DURATION,
                 units='offsets from the rest pose, node glTF axes: translation m (added), rotation deg (rest * EulerRot::XYZ), scale (multiplies); linear between keys',
-                hidden_at_rest=['beans', 'stream', 'splash', 'steam_1', 'steam_2', 'steam_3', 'steam_4'], mug_shown_at=4.90,
+                hidden_at_rest=['beans', 'stream', 'splash', 'steam_1', 'steam_2', 'steam_3'], mug_shown_at=4.90,
                 tracks=t, cues=[dict(t=a, name=b) for a, b in sorted(cues)])
 
 

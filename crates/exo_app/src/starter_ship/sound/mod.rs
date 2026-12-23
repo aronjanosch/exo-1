@@ -10,6 +10,7 @@ mod takes;
 pub use mix::mix_from_json;
 
 use crate::precision::Wide;
+use reactor_core::StartStage;
 use super::helm::HelmView;
 use super::machines::ShipMachines;
 use super::mechanisms::{Mechanism, Which};
@@ -37,7 +38,7 @@ use bevy::math::{DQuat, DVec3};
 use bevy::prelude::*;
 use cues::{HullLoad, CaseMotion, Contact, PutDown, Steady, Touchdown};
 use item_core::FrameRef;
-use sound_core::{Barrier, Engines, Event, Hear, Hull, Latch, Motor, Room, ShipSound, ShipState, ShotId, Slide, SAMPLE_RATE};
+use sound_core::{Barrier, Click, Engines, Event, Hear, Hull, Latch, Motor, Room, ShipSound, ShipState, ShotId, Slide, SAMPLE_RATE};
 use std::collections::{HashMap, VecDeque};
 use std::sync::{Arc, Mutex, PoisonError};
 
@@ -139,6 +140,16 @@ struct Cue {
     sound: Option<Noise>,
 }
 
+/// What of the reactor is heard by its changes.
+#[derive(Clone, Copy)]
+struct Stand {
+    lamps: u8,
+    running: bool,
+    switches: [bool; 3],
+    lever: u8,
+    cover: bool,
+}
+
 /// The terrain table's frame beside the chair, seat space (m).
 const TABLE_FRAME: DVec3 = DVec3::new(0.0, 0.62, -0.84);
 
@@ -151,14 +162,17 @@ enum Noise {
     Coffee,
     Stop,
     Thump,
+    Lamp(u8),
+    Start,
+    Click(Click),
 }
 
 /// What sounds now: written by `watch`, sent to the mixer by `speak`.
 #[derive(Resource, Default)]
 struct Heard {
     engines: Engines,
-    /// The reactor runs, its load, and the ship is dark without it.
-    reactor: (bool, f32, bool),
+    /// The reactor runs, its load, the ship is dark without it, and the trap's charge while priming.
+    reactor: (bool, f32, bool, f32),
     slides: Vec<(u32, f32, f32, Spot)>,
     ramp: bool,
     door: bool,
@@ -246,6 +260,8 @@ struct Memory {
     joined: Option<u64>,
     /// STOPs seen; a rise is the moment one worked.
     stops: Option<u32>,
+    /// The start stand as last seen.
+    stand: Option<Stand>,
     /// The terrain table's jammed corner as last seen.
     table_jam: u8,
     hull: HullLoad,
@@ -328,12 +344,41 @@ fn watch(
         let v = s.reactor;
         // `glow` is gone at once with STOP and rises as it catches.
         let running = v.glow > 0.0;
-        heard.reactor = (running, 0.3 + 0.5 * m.effort, !running);
-        if m.stops.is_some_and(|seen| v.stops > seen) && !(guest && m.joined.is_none_or(joining)) {
+        let priming = v.stage == StartStage::Prime;
+        heard.reactor = (running, 0.3 + 0.5 * m.effort, !running, if priming { v.trap as f32 } else { 0.0 });
+        let joined = !(guest && m.joined.is_none_or(joining));
+        let stopped = m.stops.is_some_and(|seen| v.stops > seen);
+        if stopped && joined {
             let from = inside(trial.geo.anchor("scram_button").at, true);
             say(heard, "reactor STOP".into(), Some(from), Some(Noise::Stop));
         }
         m.stops = Some(v.stops);
+        // A lamp lights as its fifth of the charge is full, by the rule of the lamps on the stand.
+        let lamps = if priming { (v.trap * 5.0 + 0.02) as u8 } else { 0 };
+        let now = Stand { lamps, running, switches: v.switches, lever: v.lever, cover: v.cover };
+        if let Some(was) = m.stand.replace(now).filter(|_| joined) {
+            let at = |name: &str| Some(inside(trial.geo.anchor(name).at, true));
+            if now.lamps > was.lamps {
+                say(heard, format!("start lamp {}", now.lamps), at("start_lever_grip"), Some(Noise::Lamp(now.lamps)));
+            }
+            if now.running && !was.running {
+                say(heard, "reactor catches".into(), at("reactor"), Some(Noise::Start));
+            }
+            // STOP throws the switches and the lever back itself; its own bang covers that.
+            if !stopped {
+                for i in 0..3 {
+                    if now.switches[i] != was.switches[i] {
+                        say(heard, format!("click switch {}", i + 1), at(&format!("toggle_boot_{}", i + 1)), Some(Noise::Click(Click::Switch)));
+                    }
+                }
+                if now.lever != was.lever {
+                    say(heard, "click lever".into(), at("start_lever_grip"), Some(Noise::Click(Click::Lever)));
+                }
+            }
+            if now.cover != was.cover {
+                say(heard, "click cover".into(), at("scram_button"), Some(Noise::Click(Click::Cover)));
+            }
+        }
         // A jam gone is a thump: only the thump frees a corner, and a joiner starts from none.
         if m.table_jam != 0 && s.table_jam == 0 {
             let from = inside(trial.geo.anchor("seat").at + TABLE_FRAME, true);
@@ -602,10 +647,13 @@ fn speak(
         engines: Engines { hear: ears.hear(Spot { at: DRIVE_AT, place: Place::Drive }), ..heard.engines },
         slides: heard.slides.iter().map(|&(case, speed_mps, mass_kg, from)| Slide { case, speed_mps, mass_kg, hear: ears.hear(from) }).collect(),
         reactor: {
-            let (running, load, dark) = heard.reactor;
-            let at = trial.geo.anchor("reactor").at;
-            let place = if at.y < (trial.geo.lower_deck + trial.geo.main_deck) * 0.5 { Place::Hold } else { Place::Upper };
-            sound_core::Reactor { running, load, dark, hear: ears.hear(Spot { at, place }), hull: ears.hear(Spot { at: flank, place: ears.zone }) }
+            let (running, load, dark, trap) = heard.reactor;
+            let spot = |name: &str| {
+                let at = trial.geo.anchor(name).at;
+                let place = if at.y < (trial.geo.lower_deck + trial.geo.main_deck) * 0.5 { Place::Hold } else { Place::Upper };
+                Spot { at, place }
+            };
+            sound_core::Reactor { running, load, dark, trap, stand: ears.hear(spot("start_lever_grip")), hear: ears.hear(spot("reactor")), hull: ears.hear(Spot { at: flank, place: ears.zone }) }
         },
         ramp: motor(Which::Ramp, heard.ramp),
         door: motor(Which::Door, heard.door),
@@ -624,6 +672,9 @@ fn speak(
                 Noise::Coffee => Event::Coffee { hear },
                 Noise::Stop => Event::Scram { hear },
                 Noise::Thump => Event::TableThump { hear },
+                Noise::Lamp(step) => Event::Lamp { step, hear },
+                Noise::Start => Event::ReactorStart { hear },
+                Noise::Click(click) => Event::Click { click, hear },
                 Noise::Impact { speed, mass } => Event::Impact { speed_mps: speed, mass_kg: mass, hear },
                 Noise::Latch(latch) => Event::Latch { latch, hear },
                 Noise::SetDown { mass } => Event::SetDown { mass_kg: mass, hear },

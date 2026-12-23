@@ -255,6 +255,8 @@ fn stops(app: &App) -> usize {
 fn a_stop_is_heard_once_each_time() {
     let mut app = app();
     steps(&mut app, 60);
+    let restart = |app: &App| ["start lamp", "reactor catches"].map(|what| app.world().resource::<CueLog>().count(what));
+    assert_eq!(restart(&app), [0, 0], "a running start: {:#?}", cues(&app));
     for n in 1..=2 {
         ask(&mut app, Want::LiftCover);
         ask(&mut app, Want::Stop);
@@ -270,6 +272,10 @@ fn a_stop_is_heard_once_each_time() {
         ask(&mut app, Want::Lever(2));
         steps(&mut app, 180);
         assert_eq!(stops(&app), n, "the restart is no STOP: {:#?}", cues(&app));
+        assert_eq!(restart(&app), [5 * n, n], "{:#?}", cues(&app));
+        for k in 1..=5 {
+            assert_eq!(app.world().resource::<CueLog>().count(&format!("start lamp {k}")), n, "{:#?}", cues(&app));
+        }
     }
 }
 

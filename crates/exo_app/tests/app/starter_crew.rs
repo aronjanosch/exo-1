@@ -587,6 +587,20 @@ fn the_guests_stop_cuts_the_hosts_thrust_and_a_late_joiner_hears_it() {
         let (h, g) = (machines(&c.host).reactor, machines(&c.guest).reactor);
         machines(&c.guest).mains == Mains::Off && g.switches == [true, true, false] && g.lever == h.lever && g.stops == 1 && (g.thrust - h.thrust).abs() < 0.01
     });
+
+    // Joining was silent; the rest of the restart is heard on both machines.
+    let restart = |app: &App| ["start lamp", "reactor catches"].map(|what| app.world().resource::<exo_app::starter_ship::sound::CueLog>().count(what));
+    run_for(&mut c, 120);
+    assert_eq!(restart(&c.guest), [0, 0], "joined into it");
+    let ask = |c: &mut Crew, want| c.host.world_mut().resource_mut::<ShipMachines>().direct(want).unwrap();
+    ask(&mut c, Want::Switch(2, true));
+    run_for(&mut c, 30);
+    ask(&mut c, Want::Lever(1));
+    c.until(20.0, "five lamps on both", |c| restart(&c.host)[0] == 5 && restart(&c.guest)[0] == 5);
+    ask(&mut c, Want::Lever(2));
+    c.until(20.0, "both hear it catch", |c| restart(&c.host)[1] == 1 && restart(&c.guest)[1] == 1);
+    run_for(&mut c, 120);
+    assert_eq!((restart(&c.host), restart(&c.guest)), ([5, 1], [5, 1]));
 }
 
 /// The thump's target, where the reactor's STOP is: the table brings its own.

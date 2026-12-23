@@ -257,6 +257,15 @@ fn shoot(out: PathBuf, vps: Viewpoints, k: usize, time: Option<TimeShot>) -> Ste
                 println!("{line}");
                 c.report.push(line);
             }
+            // A shot with work still pending may miss ground or trees: say so.
+            println!(
+                "look {name} {}: at the shot, pending patches {}, chunks {}, scatter {}; settled after {:.1} s of {SETTLE_LIMIT} s",
+                vp.id,
+                w.resource::<Ring>().pending(),
+                w.get_resource::<Terrain>().map_or(0, |t| t.pending),
+                w.get_resource::<crate::scatter::ScatterView>().map_or(0, |s| s.pending),
+                c.v["look_t"],
+            );
             let dir = planet_dir(&out, &name);
             let _ = std::fs::create_dir_all(&dir);
             let path = dir.join(format!("{shot_id}.png"));

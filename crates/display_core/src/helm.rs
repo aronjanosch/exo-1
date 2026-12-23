@@ -25,6 +25,8 @@ pub enum Gear {
     Down,
     Moving,
     Up,
+    /// Asked down with the belly on the ground: it finishes once there is room.
+    Waiting,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -117,6 +119,7 @@ pub fn land_panel(l: &LandIn) -> Panel {
     let word = match l.gear {
         _ if l.landed => Some(("LANDED".to_string(), LIGHT)),
         Gear::Moving => Some(("GEAR MOVING".to_string(), ACCENT)),
+        Gear::Waiting => Some(("LIFT FOR GEAR".to_string(), ACCENT)),
         Gear::Up if low => Some((format!("GEAR UP [{}]", l.key), BAD)),
         Gear::Down if l.height < NEAR_M => Some(("GEAR DOWN".to_string(), LIGHT)),
         _ => None,

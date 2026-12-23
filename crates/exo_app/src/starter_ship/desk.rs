@@ -81,6 +81,7 @@ fn write(time: Res<Time>, trial: Res<StarterShip>, (support, machines, bindings)
     }
     *next = now + REDRAW_S;
     let gear = match (ship.gear.down, ship.gear.pos()) {
+        (true, p) if p < 1.0 && ship.grounded => helm::Gear::Waiting,
         (true, p) if p >= 1.0 => helm::Gear::Down,
         (false, p) if p <= 0.0 => helm::Gear::Up,
         _ => helm::Gear::Moving,

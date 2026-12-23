@@ -151,6 +151,7 @@ pub(super) fn steps(s: &mut Vec<Step>, shot_step: &dyn Fn(&'static str) -> Step)
         check(c, agl - was < 0.15 && raised > 0.1, format!("the feet wait for room: {was:.2} -> {agl:.2} m, {v:.3} m/s, soles {raised:.2} m up"));
         true
     }));
+    picture(s, "belly-gear-waits");
     s.push(hold_until("up again (Space)", &[KeyCode::Space], 6.0, |w| ship_agl(w) > 6.0));
     // A foot driven through the terrain once held the ship from below.
     s.push(Box::new(|w, c| {

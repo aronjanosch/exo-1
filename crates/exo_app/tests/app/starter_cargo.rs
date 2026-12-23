@@ -11,6 +11,7 @@ use exo_app::controls::Controls;
 use exo_app::crate_net::{CrateId, CrateNet, RemoteHeld};
 use exo_app::grab::Grab;
 use exo_app::items_net::LooseView;
+use exo_app::menu::{start_session_with, Session};
 use exo_app::net_live::Net;
 use exo_app::ship::Ship;
 use exo_app::restraint::{CaseImpact, CaseStruck, SecureRequest, Secured, SecuredAt, ShipRails};
@@ -675,6 +676,77 @@ fn the_guest_cannot_walk_through_a_case_in_the_cabin_and_can_stand_on_it() {
     assert!(slid > 0.4 && nearest < 1.0, "it reached the guest: slid {slid}, nearest {nearest}");
     println!("a case slid at the guest: it moved {:.2} m in all, at most {worst:.3} m in a step", last.distance(start));
     assert!(worst < 0.3 && last.distance(start) < 2.0, "{worst} {}", last.distance(start));
+}
+
+/// What disturbs the guest while the case slides at it.
+#[derive(Clone, Copy, Debug)]
+enum Trouble {
+    None,
+    /// The guest's machine stands still for this long once (ms).
+    GuestStall(u64),
+    /// The host's does, the guest goes on.
+    HostStall(u64),
+    /// Every packet to the guest comes up to this much later (ms), some never.
+    Late(u32),
+}
+
+#[test]
+#[ignore = "measurement (#395): what shoves the guest further in a step than the case goes in one"]
+fn how_far_a_sliding_case_moves_the_guest_in_a_step_measured() {
+    for (n, trouble) in [Trouble::None, Trouble::GuestStall(75), Trouble::GuestStall(200), Trouble::HostStall(200), Trouble::HostStall(400), Trouble::Late(150), Trouble::Late(300)].into_iter().enumerate() {
+        let (h, port) = host(37000 + n as u16 * 400);
+        let mut guest = app();
+        let args: Vec<(String, String)> = if let Trouble::Late(ms) = trouble { vec![("--sim-jitter".into(), ms.to_string()), ("--sim-loss".into(), "5".into())] } else { Vec::new() };
+        start_session_with(guest.world_mut(), &Session::Join { address: format!("127.0.0.1:{port}"), slot: 2 }, &args).expect("join");
+        let mut c = Crew { host: h, guest, port };
+        with_cases(&mut c);
+        let id = id_of(&mut c.host, "medium");
+        let bay = anchor(&c.guest, "cargo_bay");
+        put_aboard(&mut c.host, id, bay);
+        c.until(20.0, "the case stands in the bay", |c| agreed(c, id).is_some());
+        let at = case(&mut c.host, id);
+        stand(&mut c.guest, DVec3::new(at.pos.x - 1.5, bay.y + 0.02, bay.z), true);
+        heard(&mut c);
+        let mut k = c.host.world_mut().get_mut::<Crate>(at.e).unwrap();
+        k.body.vel = DVec3::new(-5.0, 0.0, 0.0);
+        k.body.wake();
+        let (mut me, mut it) = (local_walker(&mut c.guest), case(&mut c.guest, id).pos);
+        let (from, mut worst, mut beyond, mut at_worst) = (me, 0.0f64, f64::MIN, String::new());
+        let mut last = std::time::Instant::now();
+        let (mut silent, mut armed) = (0, true);
+        for i in 0..180 {
+            // In real time, as in play.
+            let due = std::time::Duration::from_micros(16_667);
+            std::thread::sleep(due.saturating_sub(last.elapsed()));
+            // Once, as the case is about to reach the guest.
+            if armed && it.x < at.pos.x - 0.3 {
+                armed = false;
+                match trouble {
+                    Trouble::GuestStall(ms) => std::thread::sleep(std::time::Duration::from_millis(ms)),
+                    Trouble::HostStall(ms) => silent = ms / 17,
+                    _ => {}
+                }
+            }
+            let took = last.elapsed().as_secs_f64();
+            last = std::time::Instant::now();
+            if silent > 0 {
+                silent -= 1;
+            } else {
+                c.host.update();
+            }
+            c.guest.update();
+            let (p, q) = (local_walker(&mut c.guest), case(&mut c.guest, id).pos);
+            let (moved, case_moved) = (p.distance(me), q.distance(it));
+            beyond = beyond.max(moved - case_moved);
+            if moved > worst {
+                worst = moved;
+                at_worst = format!("step {i}, {:.0} ms after the last, the case went {case_moved:.3} m in it", took * 1e3);
+            }
+            (me, it) = (p, q);
+        }
+        assert!(!armed, "the case slid");
+        println!("SHOVE | {trouble:?} | guest at most {worst:.3} m in a step ({at_worst}) | at most {beyond:.3} m further than the case | {:.2} m in all", me.distance(from));
+    }
 }
 
 /// F right after setting a case down: the host has only just let it go.

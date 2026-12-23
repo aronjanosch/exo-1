@@ -50,6 +50,8 @@ enum Lit {
     Engine,
     Window,
     Face,
+    /// The speed dial's: it stands in the shade, so it must not go as dark.
+    ShadedFace,
     Pins,
     Lamp,
 }
@@ -133,19 +135,20 @@ fn bind(
         let lit = match names.get(node).map(|n| n.as_str()) {
             Ok("ship_model_engine_p" | "ship_model_engine_s") => Lit::Engine,
             Ok("ship_model_windows") => Lit::Window,
-            Ok("dial_body" | "speed_body") => Lit::Face,
+            Ok("dial_body") => Lit::Face,
+            Ok("speed_body") => Lit::ShadedFace,
             Ok("speed_lamps") => Lit::Lamp,
             _ => continue,
         };
         for e in std::iter::once(node).chain(children.iter_descendants(node)) {
             let Ok((m, name)) = meshes.get(e) else { continue };
-            if lit == Lit::Face && name.is_none_or(|n| n.0 != "cui_cream") {
+            if matches!(lit, Lit::Face | Lit::ShadedFace) && name.is_none_or(|n| n.0 != "cui_cream") {
                 continue;
             }
             let Some(own) = mats.get(&m.0).cloned() else { continue };
             let own_base = LinearRgba::from(own.base_color);
             let (base, glow) = match lit {
-                Lit::Face => (own_base, own_base * 0.10),
+                Lit::Face | Lit::ShadedFace => (own_base, own_base * 0.10),
                 Lit::Lamp => (LAMP_BASE, LAMP_GLOW),
                 _ => (own_base, own.emissive),
             };
@@ -170,6 +173,7 @@ fn paint(power: Res<HelmPower>, mut paints: ResMut<Paints>, mut mats: ResMut<Ass
             Lit::Engine => (power.engines, 0.03, 0.0),
             Lit::Window => (power.mains, 0.10, 0.0),
             Lit::Face => (power.mains, 0.32, 0.0),
+            Lit::ShadedFace => (power.mains, 0.6, 0.0),
             // The marks must stay readable: the landing goes on.
             Lit::Pins => (power.mains, 1.0, 0.4),
             Lit::Lamp => (power.mains, 1.0, 0.0),

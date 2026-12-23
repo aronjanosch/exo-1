@@ -576,7 +576,7 @@ pub fn update_flight_visuals(
             **t = tape.number.clone();
         }
         if *part == FlightPart::Tilt {
-            let want = f.tilt.map_or(String::new(), |(d, _)| format!("{d:.1}°"));
+            let want = f.tilt.map_or(String::new(), |(d, _)| format!("{d:.1} deg"));
             if **t != *want {
                 **t = want;
             }

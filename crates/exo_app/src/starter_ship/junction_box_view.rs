@@ -2,7 +2,8 @@
 //! after `JunctionBox` (whole, dented with a hanging cover, hot, sooty), sparks and a first wisp of
 //! smoke. The fire itself is `hold_fire_view`. Node names: `content/ship/starter_trial/README.md`.
 use super::hold_fire::HoldBlaze;
-use super::hold_fire_view::{puff_mesh, puff_size};
+use super::hold_fire_view::{puff_material, puff_mesh, puff_size};
+use super::dressing::CabinLight;
 use super::junction_box::{BoxChanged, BoxEventKind, JunctionBox};
 use super::machines_view::{ease, MachineModel, Nodes};
 use super::StarterShip;
@@ -21,8 +22,11 @@ const SAG: (f32, f32) = (-24.0, -13.0);
 const SWITCH_ON: f32 = -50.0;
 const SPARKS: usize = 10;
 const SPARK_S: f32 = 0.7;
-/// Seconds between two bursts of a damaged box, and of a hot one.
-const BURST_S: (f32, f32) = (4.0, 1.3);
+/// Seconds between two bursts of a hot box. A cool one's come from the host (`Sparked`).
+const HOT_BURST_S: f32 = 1.3;
+/// The host's burst is two pops this far apart (s), and the light flickers this long with it.
+const SECOND_POP_S: f32 = 0.28;
+const FLICKER_S: f32 = 0.75;
 const WISPS: usize = 6;
 const WISP_S: f32 = 2.6;
 const GREEN: Vec3 = Vec3::new(0.15, 1.0, 0.35);
@@ -46,17 +50,19 @@ struct Shown {
     off: f32,
     burst: f32,
     bursts: usize,
+    /// Seconds to the second pop.
+    second: Option<f32>,
 }
 
 impl Default for Shown {
     fn default() -> Self {
-        Shown { sag: 0.0, off: 0.0, burst: f32::INFINITY, bursts: 0 }
+        Shown { sag: 0.0, off: 0.0, burst: f32::INFINITY, bursts: 0, second: None }
     }
 }
 
 pub fn window_plugin(app: &mut App) {
     app.add_systems(PostStartup, setup.after(super::dressing::add_visuals));
-    app.add_systems(Update, (states, bits).chain().in_set(Frame::World));
+    app.add_systems(Update, (states, bits, flicker.after(super::machines_view::animate)).chain().in_set(Frame::World));
 }
 
 fn setup(mut commands: Commands, trial: Res<StarterShip>, assets: Res<AssetServer>, mut meshes: ResMut<Assets<Mesh>>, mut materials: ResMut<Assets<StandardMaterial>>) {
@@ -77,7 +83,7 @@ fn setup(mut commands: Commands, trial: Res<StarterShip>, assets: Res<AssetServe
         for i in 0..SPARKS {
             c.spawn((SparkBit(i), Mesh3d(ball.clone()), MeshMaterial3d(spark.clone()), Transform::default(), Visibility::Hidden));
         }
-        let mat = materials.add(StandardMaterial { base_color: Color::srgb(0.36, 0.35, 0.34), perceptual_roughness: 1.0, ..default() });
+        let mat = materials.add(puff_material());
         for i in 0..WISPS {
             c.spawn((Wisp(i), Mesh3d(puff.clone()), MeshMaterial3d(mat.clone()), Transform::default(), Visibility::Hidden));
         }
@@ -134,7 +140,7 @@ fn states(
     }
 }
 
-/// Sparks in bursts, one at once with the blow, and a wisp of smoke before the flames.
+/// Sparks in bursts, at once with the blow, with the host's reminder and often while hot, and a wisp of smoke before the flames.
 #[allow(clippy::too_many_arguments, clippy::type_complexity)]
 fn bits(
     time: Res<Time>,
@@ -148,7 +154,11 @@ fn bits(
     mut wisps: Query<(&Wisp, &mut Transform, &mut Visibility), (Without<SparkBit>, Without<JunctionModel>, Without<SparkLight>)>,
     mut light: Query<(&mut PointLight, &mut Transform), (With<SparkLight>, Without<JunctionModel>)>,
 ) {
-    let struck = events.read().filter(|e| e.event == BoxEventKind::Damaged).count() > 0;
+    let (mut struck, mut reminder) = (false, false);
+    for e in events.read() {
+        struck |= e.event == BoxEventKind::Damaged;
+        reminder |= e.event == BoxEventKind::Sparked;
+    }
     let Ok((nodes, model)) = models.single() else { return };
     let Some((_, point)) = nodes.0.get("spark_point") else { return };
     let from = *model * point.translation;
@@ -157,8 +167,12 @@ fn bits(
     let (heat, t) = (state.heat as f32, time.elapsed_secs());
 
     shown.burst += time.delta_secs();
-    let every = if heat >= HOT { BURST_S.1 } else { BURST_S.0 };
-    if struck || (state.condition < 1.0 && shown.burst >= every) {
+    if reminder {
+        shown.second = Some(SECOND_POP_S);
+    }
+    let second = shown.second.is_some_and(|s| s <= 0.0);
+    shown.second = shown.second.filter(|_| !second).map(|s| s - time.delta_secs());
+    if struck || reminder || second || (state.condition < 1.0 && heat >= HOT && shown.burst >= HOT_BURST_S) {
         shown.burst = 0.0;
         shown.bursts += 1;
     }
@@ -191,5 +205,26 @@ fn bits(
         let f = (t / WISP_S + w.0 as f32 / WISPS as f32).fract();
         tr.translation = from + Vec3::Y * 1.5 * f + out * 0.25 * f + side * 0.10 * (t * 1.3 + w.0 as f32).sin() * f;
         tr.scale = Vec3::splat((0.05 + 0.13 * f + 0.06 * heat) * puff_size(f));
+    }
+}
+
+/// The hold light nearest to the box stutters with the reminder. After the mains have set it.
+fn flicker(time: Res<Time>, trial: Res<StarterShip>, mut events: MessageReader<BoxChanged>, mut left: Local<f32>, mut lights: Query<(&Transform, &mut PointLight), With<CabinLight>>) {
+    if events.read().any(|e| e.event == BoxEventKind::Sparked) {
+        *left = FLICKER_S;
+    }
+    if *left <= 0.0 {
+        return;
+    }
+    *left -= time.delta_secs();
+    let a = trial.geo.anchor(BOX);
+    let (at, out) = (a.at.as_vec3(), a.forward.as_vec3());
+    // On the box's side of the bulkhead: the service room's light is as near, but behind the wall.
+    let near = lights.iter_mut().filter(|(t, _)| (t.translation - at).dot(out) > 0.0).min_by(|a, b| a.0.translation.distance(at).total_cmp(&b.0.translation.distance(at)));
+    let Some((_, mut light)) = near else { return };
+    // Out with the first pop, then stuttering back.
+    let age = FLICKER_S - *left;
+    if age < 0.18 || crate::effects::noise((age / 0.06) as u64 * 7 + 3) < 0.5 {
+        light.intensity *= 0.12;
     }
 }

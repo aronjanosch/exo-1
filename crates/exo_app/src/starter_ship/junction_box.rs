@@ -27,7 +27,7 @@ use display_core::hud::{PromptKind, PromptView};
 pub use item_core::box_wire::BoxEventKind;
 use item_core::box_wire::{BoxAsk, BoxNews, BoxState};
 use item_core::wire::{self, RepairTool, ToClient, ToHost};
-use reactor_core::box_damage::{BoxEvent, JunctionDamage};
+use reactor_core::box_damage::{BoxEvent, JunctionDamage, Reminder};
 use walker_core::Frame;
 
 const BOX: &str = "junction_box_1";
@@ -80,13 +80,14 @@ pub struct JunctionBox {
     pass: f64,
     /// The real thing; a guest's stands still.
     sim: JunctionDamage,
+    reminder: Reminder,
     /// Host: what the guests heard last, and when.
     told: Option<(BoxState, f64)>,
 }
 
 impl Default for JunctionBox {
     fn default() -> Self {
-        JunctionBox { condition: 1.0, heat: 0.0, burnt: false, engines_on: true, repairer: None, pass: 1.0, sim: JunctionDamage::default(), told: None }
+        JunctionBox { condition: 1.0, heat: 0.0, burnt: false, engines_on: true, repairer: None, pass: 1.0, sim: JunctionDamage::default(), reminder: Reminder::default(), told: None }
     }
 }
 
@@ -264,6 +265,10 @@ fn step(time: Res<Time>, tuning: Res<crate::tuning::Tuning>, net: Option<Res<Net
     let load = if state.engines_on { power.effort * machines.reactor.thrust } else { 0.0 };
     if let Some(e) = state.sim.step(time.delta_secs_f64(), load, t) {
         happened(e, centre, &state.sim);
+    }
+    let sim = state.sim;
+    if state.reminder.step(time.delta_secs_f64(), &sim, crate::effects::noise(time.elapsed().as_nanos() as u64), t) {
+        changed.write(BoxChanged { event: BoxEventKind::Sparked, at: centre });
     }
     (state.condition, state.heat, state.burnt) = (state.sim.condition(), state.sim.heat(), state.sim.burnt());
 }

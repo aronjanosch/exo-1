@@ -30,6 +30,13 @@ pub struct BoxTuning {
     pub doused_heat: f64,
     /// Seconds from there to the next fire at full load.
     pub again_s: f64,
+    /// Seconds between two bursts of sparks of a damaged, cool box: at random from .. to.
+    pub spark_from_s: f64,
+    pub spark_to_s: f64,
+    /// For this long after a blow it sparks often: seconds between two bursts from .. to.
+    pub fresh_s: f64,
+    pub fresh_from_s: f64,
+    pub fresh_to_s: f64,
 }
 
 impl BoxTuning {
@@ -44,6 +51,10 @@ impl BoxTuning {
         }
         if ![t.hit_again_s, t.heat_full_s, t.cool_s, t.again_s].into_iter().all(|v| v.is_finite() && v > 0.0) {
             return Err("junction_box.json: hit_again_s, heat_full_s, cool_s and again_s must be positive".into());
+        }
+        let span = |from: f64, to: f64| from > 0.0 && from <= to && to.is_finite();
+        if !span(t.spark_from_s, t.spark_to_s) || !span(t.fresh_from_s, t.fresh_to_s) || !(t.fresh_s >= 0.0 && t.fresh_s.is_finite()) {
+            return Err("junction_box.json: 0 < spark_from_s <= spark_to_s, the same for fresh_from_s and fresh_to_s, fresh_s 0 or more".into());
         }
         if !((0.0..1.0).contains(&t.ease_load) && (0.0..0.5).contains(&t.doused_heat)) {
             return Err("junction_box.json: ease_load 0..1, doused_heat 0 to below 0.5".into());
@@ -186,11 +197,37 @@ impl JunctionDamage {
     }
 }
 
+/// The sparks of a damaged box while it is cool: often right after a blow, then one short burst now
+/// and then, so that nobody forgets it in quiet flight. It changes nothing about the box; a hot one shows enough by itself.
+#[derive(Copy, Clone, Debug, Default, PartialEq)]
+pub struct Reminder {
+    wait_s: Option<f64>,
+}
+
+impl Reminder {
+    /// One tick; `roll` 0..1 picks the next interval. True: a burst now.
+    pub fn step(&mut self, dt: f64, b: &JunctionDamage, roll: f64, t: &BoxTuning) -> bool {
+        if b.condition >= 1.0 || b.heat >= 0.5 {
+            self.wait_s = None;
+            return false;
+        }
+        let fresh = b.since_hit < t.fresh_s;
+        let (from, to) = if fresh { (t.fresh_from_s, t.fresh_to_s) } else { (t.spark_from_s, t.spark_to_s) };
+        let next = from + (to - from) * roll.clamp(0.0, 1.0);
+        let wait = self.wait_s.unwrap_or(next);
+        // A new blow does not wait for the long interval to run out.
+        let left = if fresh { wait.min(to) } else { wait } - dt.max(0.0);
+        let now = left <= 0.0;
+        self.wait_s = Some(if now { next } else { left });
+        now
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    const T: BoxTuning = BoxTuning { hit_from_j: 150.0, hit_full_j: 650.0, jolt_from_mps: 9.0, jolt_full_mps: 14.0, hit_least: 0.35, hit_most: 0.6, hit_again_s: 1.0, pass_least: 0.35, heat_full_s: 25.0, cool_s: 60.0, ease_load: 0.35, doused_heat: 0.4, again_s: 10.0 };
+    const T: BoxTuning = BoxTuning { hit_from_j: 150.0, hit_full_j: 650.0, jolt_from_mps: 9.0, jolt_full_mps: 14.0, hit_least: 0.35, hit_most: 0.6, hit_again_s: 1.0, pass_least: 0.35, heat_full_s: 25.0, cool_s: 60.0, ease_load: 0.35, doused_heat: 0.4, again_s: 10.0, spark_from_s: 20.0, spark_to_s: 40.0, fresh_s: 10.0, fresh_from_s: 1.0, fresh_to_s: 2.0 };
 
     /// Seconds to `want` at a steady load, at most `limit`.
     fn time_to(b: &mut JunctionDamage, want: BoxEvent, load: f64, limit: f64) -> Option<f64> {
@@ -257,7 +294,7 @@ mod tests {
     #[test]
     fn broken_tuning_is_refused() {
         const GOOD: &str = r#"{"_comment": "", "hit_from_j": 150.0, "hit_full_j": 650.0, "jolt_from_mps": 9.0, "jolt_full_mps": 14.0,
-            "hit_least": 0.35, "hit_most": 0.6, "hit_again_s": 1.0, "pass_least": 0.35, "heat_full_s": 25.0, "cool_s": 60.0, "ease_load": 0.35, "doused_heat": 0.4, "again_s": 10.0}"#;
+            "hit_least": 0.35, "hit_most": 0.6, "hit_again_s": 1.0, "pass_least": 0.35, "heat_full_s": 25.0, "cool_s": 60.0, "ease_load": 0.35, "doused_heat": 0.4, "again_s": 10.0, "spark_from_s": 20.0, "spark_to_s": 40.0, "fresh_s": 10.0, "fresh_from_s": 1.0, "fresh_to_s": 2.0}"#;
         assert_eq!(BoxTuning::from_json(GOOD), Ok(T));
         for (good, bad) in [
             ("\"hit_most\": 0.6", "\"hit_most\": 0.0"),
@@ -267,9 +304,40 @@ mod tests {
             ("\"pass_least\": 0.35", "\"pass_least\": 1.5"),
             ("\"doused_heat\": 0.4", "\"doused_heat\": 0.6"),
             ("\"ease_load\": 0.35", "\"ease_load\": 1.0"),
+            ("\"spark_to_s\": 40.0", "\"spark_to_s\": 10.0"),
+            ("\"fresh_from_s\": 1.0", "\"fresh_from_s\": 0.0"),
         ] {
             assert!(GOOD.contains(good) && BoxTuning::from_json(&GOOD.replace(good, bad)).is_err(), "{bad}");
         }
+    }
+
+    #[test]
+    fn only_a_damaged_cool_box_reminds_the_crew() {
+        let bursts = |b: &JunctionDamage, roll: f64| {
+            let mut r = Reminder::default();
+            (0..60 * 600).filter(|_| r.step(1.0 / 60.0, b, roll, &T)).count()
+        };
+        // After a blow, second by second: often for 10 s, then the long interval.
+        let mut fresh = JunctionDamage::default();
+        let mut r = Reminder::default();
+        for blow in 0..2 {
+            fresh.take(Blow::Case { mass: BOLTS, speed: 2.9 }, &T);
+            let at: Vec<f64> = (1..=60 * 45).map(|i| i as f64 / 60.0).filter(|_| { fresh.step(1.0 / 60.0, 0.0, &T); r.step(1.0 / 60.0, &fresh, 0.5, &T) }).collect();
+            let often = at.iter().filter(|s| **s < 12.0).count();
+            assert!((6..=8).contains(&often) && at.len() == often + 1, "blow {blow}: {at:?}");
+            assert!(at[0] < 2.1 && at[often] - at[often - 1] > 20.0, "blow {blow}: {at:?}");
+        }
+        let mut b = JunctionDamage::default();
+        assert_eq!(bursts(&b, 0.0), 0);
+        b.take(Blow::Case { mass: BOLTS, speed: 5.6 }, &T);
+        for _ in 0..60 * 11 {
+            b.step(1.0 / 60.0, 0.0, &T);
+        }
+        assert!((29..=30).contains(&bursts(&b, 0.0)) && (14..=15).contains(&bursts(&b, 1.0)), "{} {}", bursts(&b, 0.0), bursts(&b, 1.0));
+        time_to(&mut b, BoxEvent::Smoking, 1.0, 60.0).unwrap();
+        assert_eq!(bursts(&b, 0.0), 0, "a hot box shows it by itself");
+        b.repair(1.0);
+        assert_eq!(bursts(&b, 0.0), 0);
     }
 
     /// Burned for a while, then put out.

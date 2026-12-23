@@ -38,7 +38,7 @@ pub(super) struct Nodes(pub(super) HashMap<String, (Entity, Transform)>);
 
 /// Eased copies of the state: parts move, they do not jump.
 #[derive(Default)]
-struct Shown {
+pub(super) struct Shown {
     switches: [f32; 3],
     lever: f32,
     cover: f32,
@@ -90,7 +90,7 @@ pub(super) fn ease(v: &mut f32, to: f32, dt: f32, s: f32) {
 }
 
 #[allow(clippy::too_many_arguments)]
-fn animate(
+pub(super) fn animate(
     time: Res<Time>,
     machines: Res<ShipMachines>,
     mut shown: Local<Shown>,

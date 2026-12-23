@@ -9,7 +9,7 @@ use crate::crew_trial::TrialPower;
 use crate::starter_ship::box_blows::BoxBlow;
 use crate::starter_ship::hold_fire::HoldBlaze;
 use crate::starter_ship::hold_spray::HoldSpray;
-use crate::starter_ship::junction_box::JunctionBox;
+use crate::starter_ship::junction_box::{BoxChanged, BoxEventKind, JunctionBox};
 use reactor_core::box_damage::Blow;
 
 pub(super) fn shot_steps(s: &mut Vec<Step>, shot_step: &dyn Fn(&'static str) -> Step) {
@@ -41,6 +41,17 @@ pub(super) fn shot_steps(s: &mut Vec<Step>, shot_step: &dyn Fn(&'static str) -> 
         true
     }));
     tag(s, "box-hit", 0.15);
+    // The reminder of a damaged box, seen from the foot of the stair, and the same view at rest.
+    s.push(view(by_extinguisher, junction));
+    s.push(wait(1.5));
+    s.push(Box::new(|w, _| {
+        let at = anchor(w, "junction_box_1");
+        w.write_message(BoxChanged { event: BoxEventKind::Sparked, at });
+        true
+    }));
+    tag(s, "reminder", 0.1);
+    tag(s, "reminder-over", 1.5);
+    s.push(view(before_box, junction));
     s.push(until("the box is hot", 60.0, move |w, _| {
         load(w);
         w.resource::<JunctionBox>().heat > 0.8

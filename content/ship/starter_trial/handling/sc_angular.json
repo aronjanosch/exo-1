@@ -50,5 +50,7 @@
     "down": 4.0
   },
   "brake_level_below": 3.0,
-  "brake_level_gain": 2.0
+  "brake_level_gain": 2.0,
+  "down_level_below": 200.0,
+  "down_level_gain": 1.0
 }

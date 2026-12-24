@@ -18,7 +18,7 @@ pub struct FarUniform {
     /// x and y: the camera distance where the maps start to show and where they are all (m),
     /// z the far normal's exaggeration, w how much the occlusion darkens.
     pub fade: Vec4,
-    /// Linear water colours.
+    /// Linear water colours; surface.w the water sheet's opacity.
     pub surface: Vec4,
     pub deep: Vec4,
 }
@@ -96,7 +96,7 @@ fn update_farmap(
         );
         let uniform = FarUniform {
             fade: Vec4::new((spec.fade_texels[0] * texel) as f32, (spec.fade_texels[1] * texel) as f32, spec.normal_strength, spec.occlusion),
-            surface: crate::terrain_material::lin_pub(water.surface),
+            surface: crate::terrain_material::lin_pub(water.surface).truncate().extend(water.alpha),
             deep: crate::terrain_material::lin_pub(water.deep),
         };
         state.loaded = Some(Loaded { color: images.add(color), normal: images.add(normal), uniform });

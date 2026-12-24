@@ -66,7 +66,9 @@ fn far_lookup(d: vec3<f32>) -> vec3<f32> {
 // drawn per pixel from the dryness (0.5 at a shore), flat.
 fn far_surface(c: vec4<f32>, m: vec4<f32>, d: vec3<f32>, normal: ptr<function, vec3<f32>>, wet: ptr<function, f32>) -> vec3<f32> {
     let water = smoothstep(0.45, 0.55, 1.0 - c.a);
-    let sea = mix(far.surface.rgb, far.deep.rgb, smoothstep(0.5, 0.0, c.a));
+    // As the near view looks: the sheet (surface.w its opacity) over ground tinted deep.
+    let under = mix(far.surface.rgb, far.deep.rgb, smoothstep(0.5, 0.0, c.a));
+    let sea = mix(under, far.surface.rgb, far.surface.w);
     let nm = normalize(m.xyz * 2.0 - 1.0);
     let tangent = nm - d * dot(nm, d);
     let land_normal = normalize(d * max(dot(nm, d), 0.05) + tangent * far.fade.z);

@@ -9,7 +9,7 @@ use walker_core::Frame;
 use exo_app::{build_app, env::PlanetRes, ship::Ship, walker::{ship_frame, Player, WalkStats}, Options};
 
 fn stands(start: Option<&str>, pieces: &str) {
-    let name = format!("spike-{}-{}", start.unwrap_or("default"), if pieces.is_empty() { "off" } else { "on" });
+    let name = format!("spike-{}-{}", start.unwrap_or("default"), if pieces.is_empty() { "off" } else if pieces.ends_with("badlands") { "badlands" } else { "on" });
     let dir = crate::common::out_dir(&name);
     let mut args = vec!["--headless".to_string(), "--radius=30000".into(), "--atmosphere=10000".into(), format!("--terrain-pieces={pieces}"), format!("--out={}", dir.display()), format!("--profile={}", dir.display())];
     args.extend(start.map(|s| format!("--start={s}")));
@@ -86,4 +86,6 @@ fn the_spike_s_starts_stand_on_their_ground() {
     for start in ["canyon", "canyon_rim", "chain"] {
         stands(Some(start), PIECES);
     }
+    // With the `badlands` piece `--start=canyon` is its rim.
+    stands(Some("canyon"), &format!("{PIECES},badlands"));
 }

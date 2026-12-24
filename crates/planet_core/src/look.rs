@@ -72,7 +72,7 @@ pub struct TimeShot {
 impl Viewpoints {
     pub fn from_json(s: &str) -> Result<Viewpoints, String> {
         let v: Viewpoints = serde_json::from_str(s).map_err(|e| e.to_string())?;
-        let known = ["orbit", "basin", "rim", "plateau", "crater", "canyon", "mesa", "spire", "caldera", "signature", "site", "forest_edge", "coast", "river", "lake", "plain", "valley", "gorge", "gorge_rim", "gorge_bank", "drygorge", "drygorge_rim", "drygorge_bank"];
+        let known = ["orbit", "basin", "rim", "plateau", "crater", "canyon", "mesa", "spire", "caldera", "signature", "site", "forest_edge", "coast", "river", "lake", "plain", "valley", "gorge", "gorge_rim", "gorge_bank", "drygorge", "drygorge_rim", "drygorge_bank", "badlands_rim", "badlands_narrow", "badlands_bowl", "badlands_fly"];
         for p in &v.viewpoints {
             if !known.contains(&p.spot.as_str()) && !p.spot.starts_with("site:") && p.spot != "landmark" {
                 return Err(format!("viewpoint {}: unknown spot {}", p.id, p.spot));
@@ -371,7 +371,37 @@ impl Planet {
         self.slope_dry(d).is_some_and(|s| s < 0.07)
     }
 
+    /// Where the player stands at a `badlands` start: just short of the brink ahead of the
+    /// ship, or the far wall is all flat horizon. `None` without the piece or a brink ahead.
+    pub fn lookout(&self, from: &Spot) -> Option<V3> {
+        if self.badlands.is_empty() {
+            return None;
+        }
+        let here = self.height_at(from.dir);
+        let brink = (20..150).find(|&m| self.height_at(walk(from.dir, from.facing, f64::from(m), self.radius)) < here - 4.0)?;
+        Some(walk(from.dir, from.facing, f64::from(brink - 3), self.radius))
+    }
+
+    /// The `badlands` rim: the first level ground back from the brink, still facing in.
+    fn badlands_start(&self) -> Option<Spot> {
+        let view = self.spot("badlands_rim")?;
+        let right = view.facing.cross(view.dir).normalized();
+        for k in 2..40 {
+            let back = k as f64 * 10.0;
+            for off in [0.0, 30.0, -30.0, 60.0, -60.0] {
+                let p = walk(walk(view.dir, view.facing * -1.0, back, self.radius), right, off, self.radius);
+                if self.height_at(p) > self.badlands.top_m - 30.0 && self.level_dry(p) {
+                    return Some(Spot { dir: p, facing: (view.facing - p * p.dot(view.facing)).normalized() });
+                }
+            }
+        }
+        None
+    }
+
     fn canyon_mouth_start(&self) -> Option<Spot> {
+        if !self.badlands.is_empty() {
+            return self.badlands_start();
+        }
         let c = self.canyons.list.first()?;
         for k in 1..c.course.len().saturating_sub(1) {
             let (d, floor) = c.course[k];
@@ -393,6 +423,9 @@ impl Planet {
     /// The country above a canyon is often mountain, so not the first level spot but the best one:
     /// flat and near the edge.
     fn canyon_rim_start(&self) -> Option<Spot> {
+        if !self.badlands.is_empty() {
+            return self.badlands_start();
+        }
         const STEEPEST: f64 = 0.2;
         let c = self.canyons.list.first()?;
         let mut best: Option<(f64, Spot)> = None;
@@ -569,6 +602,12 @@ impl Planet {
             // on its rim looking across and along. Without canyons, a river.
             // `drygorge*`: the same on the first dry canyon. `*_bank`: low beside the bed, looking
             // across it.
+            // The `badlands` piece: on the brink looking in, on the floor in a narrow and in a
+            // bowl, and the start of the low flight through. Without the piece, the gorge.
+            "badlands_rim" | "badlands_narrow" | "badlands_bowl" | "badlands_fly" => match self.badlands.view(&kind["badlands_".len()..], |d| self.height_at(d)) {
+                Some((dir, facing)) => Some(Spot { dir, facing }),
+                None => return self.spot("river"),
+            },
             "gorge" | "gorge_rim" | "gorge_bank" | "drygorge" | "drygorge_rim" | "drygorge_bank" => {
                 let canyon = if kind.starts_with("dry") { self.canyons.list.iter().find(|c| c.dry) } else { self.canyons.list.first() };
                 let Some(c) = canyon else { return self.spot("river") };

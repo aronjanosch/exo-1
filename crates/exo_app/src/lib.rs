@@ -538,7 +538,8 @@ pub fn build_app(o: &Options) -> App {
         let s = found.unwrap_or_else(|| panic!("--start={}: no such spot on this planet (canyon needs the canyons piece, chain needs plates)", o.start.as_deref().unwrap_or("")));
         let (up, ahead) = (env::from_v3(s.dir), env::from_v3(s.facing));
         println!("--start={}: {:.0} m above sea", o.start.as_deref().unwrap_or(""), planet.surface(up) - planet.radius - planet.sea);
-        (up, (ahead - up * ahead.dot(up)).normalize())
+        let lookout = planet.pgen.lookout(&s).filter(|_| kind != "start_chain").map(env::from_v3);
+        (up, (ahead - up * ahead.dot(up)).normalize(), lookout)
     });
     // The start direction: the pole, or 15 m south of a place's main pad, so the ship (parked 15 m
     let start_up = match &o.start {
@@ -670,9 +671,10 @@ pub fn build_app(o: &Options) -> App {
         // In the dev area the walker starts inside the mini ship; the flight ship parks on the pad.
         let walker_up = if dev_area_start { dev_area::spawn_up(&planet).unwrap_or(start_up) } else { start_up };
         match spike {
-            // The player 18 m behind the ship, both looking at what there is to see.
-            Some((up, ahead)) => {
-                let back = (up * planet.radius - ahead * 18.0 + ahead.cross(up) * off.0).normalize();
+            // The player 18 m behind the ship, both looking at what there is to see; at a
+            // lookout the player stands there instead and the ship is behind.
+            Some((up, ahead, lookout)) => {
+                let back = (lookout.unwrap_or(up) * planet.radius - ahead * if lookout.is_some() { 0.0 } else { 18.0 } + ahead.cross(up) * off.0).normalize();
                 walker::spawn_player_facing(&mut commands, &planet, &tuning.walker, back, ahead);
             }
             None => {
@@ -680,7 +682,7 @@ pub fn build_app(o: &Options) -> App {
             }
         }
         let ship = match spike {
-            Some((up, ahead)) => {
+            Some((up, ahead, _)) => {
                 let dir = (up * planet.radius + ahead.cross(up) * off.0).normalize();
                 let rot = bevy::math::DQuat::from_mat3(&bevy::math::DMat3::from_cols(ahead.cross(dir).normalize(), dir, -ahead));
                 ship::spawn_ship_at(&mut commands, &planet, &tuning, dir, rot.normalize())

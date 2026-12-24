@@ -701,6 +701,30 @@ impl Regions {
                     .map_or(main, |b| b.1);
                 spot(from, open)
             }
+            // On a landing spot with something to see behind the ship: camera and ship both on
+            // the level square.
+            "pad" => self
+                .pads_of(k)
+                .into_iter()
+                .flat_map(|(dir, _)| {
+                    let at = f.local(dir, self.planet_radius);
+                    (0..24).map(move |i| (at, i as f64 / 24.0 * std::f64::consts::TAU))
+                })
+                .filter_map(|(at, a)| {
+                    let along = |m: f64| [at[0] + a.cos() * m, at[1] + a.sin() * m];
+                    let from = along(-32.0);
+                    let h = ground(dir_of(from));
+                    if h <= self.sea + 3.0 {
+                        return None;
+                    }
+                    let rise = |list: &[f64]| list.iter().fold(f64::MIN, |m, &d| m.max((ground(dir_of(along(d - 32.0))) - h) / d));
+                    let (near, far) = (rise(&[90.0, 130.0, 180.0]), rise(&[260.0, 400.0, 600.0]));
+                    // (The badlands are to be seen from the canyon floor.)
+                    let low = if code == Code::Badlands { (h - self.sea) / 600.0 } else { 0.0 };
+                    Some(((far - 0.25).abs() + 3.0 * (near - 0.08).max(0.0) + low, from, along(400.0)))
+                })
+                .min_by(|a, b| a.0.total_cmp(&b.0))
+                .map(|(_, from, to)| spot(from, to))?,
             "high" => spot([main[0] - f.radius_m * 0.33, main[1] - f.radius_m * 0.25], main),
             "fly" => {
                 let from = floor_near([-f.radius_m * 0.45, -f.radius_m * 0.1], 450.0);

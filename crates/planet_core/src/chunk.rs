@@ -240,7 +240,10 @@ impl Planet {
                             gb[c] += (own - gb[c]) * w;
                             rock[c] += (b.talus_color[c] - rock[c]) * w;
                         }
-                        alpha *= 1.0 - w;
+                        // (Not the mark of ground under water.)
+                        if alpha >= 0.0 {
+                            alpha *= 1.0 - w;
+                        }
                         strata = 2.0 + w;
                     }
                 }
@@ -444,12 +447,22 @@ impl Planet {
                 .collect();
             for pair in rows.windows(2) {
                 let [Some((x, dx)), Some((y, dy))] = pair else { continue };
+                let mut y = *y;
+                // Inside a tight bend a wide strip's edge runs backwards and folds over itself:
+                // there it stays at one point.
+                if self.recipe.pieces.regions {
+                    for s in [0, 2] {
+                        if (y[s] - x[s]).dot(b - a) < 0.0 {
+                            y[s] = x[s];
+                        }
+                    }
+                }
                 let base = verts.len() as u32;
                 if base as usize + 6 > u16::MAX as usize {
                     return;
                 }
                 data.extend(dx.iter().chain(dy));
-                verts.extend(x.iter().chain(y).map(|p| [p.x as f32, p.y as f32, p.z as f32]));
+                verts.extend(x.iter().chain(&y).map(|p| [p.x as f32, p.y as f32, p.z as f32]));
                 for q in [0, 1] {
                     let (k00, k10, k01, k11) = (base + q, base + q + 1, base + 3 + q, base + 4 + q);
                     tris.extend([k00, k10, k01, k10, k11, k01]);

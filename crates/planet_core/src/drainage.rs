@@ -67,6 +67,8 @@ pub struct LakeOut {
     pub deepest: u32,
     /// Where the water leaves: the first node past the lake (NONE without one).
     pub outlet: u32,
+    /// The last lake nodes on the way there, the nearest last (NONE where there is none).
+    pub spill: [u32; 3],
     pub nodes: u32,
 }
 
@@ -368,7 +370,7 @@ pub fn drain(mesh: &impl Mesh, h0: &[f32], rain: &[f32], sea_level: f32, s: &Dra
                 lake_of[v] = id;
                 outlets.push((v as u32, level));
             }
-            lakes.push(LakeOut { level_m: level, area_m2: area, depth_m: depth, deepest: low[0] as u32, outlet: NONE, nodes: k as u32 });
+            lakes.push(LakeOut { level_m: level, area_m2: area, depth_m: depth, deepest: low[0] as u32, outlet: NONE, spill: [NONE; 3], nodes: k as u32 });
         } else {
             outlets.push((low[0] as u32, h[low[0]]));
         }
@@ -401,11 +403,13 @@ pub fn drain(mesh: &impl Mesh, h0: &[f32], rain: &[f32], sea_level: f32, s: &Dra
             lake_of[v] = id;
         }
         let mut o = c.deepest;
+        let mut spill = [NONE; 3];
         while lake_of[o] == id && r.rcv[o] != NONE {
+            spill = [spill[1], spill[2], o as u32];
             o = r.rcv[o] as usize;
         }
         let outlet = if lake_of[o] == id { NONE } else { o as u32 };
-        lakes.push(LakeOut { level_m: c.level, area_m2: c.area, depth_m: depth, deepest: c.deepest as u32, outlet, nodes: c.members.len() as u32 });
+        lakes.push(LakeOut { level_m: c.level, area_m2: c.area, depth_m: depth, deepest: c.deepest as u32, outlet, spill, nodes: c.members.len() as u32 });
     }
     let mut nb = Vec::with_capacity(16);
 

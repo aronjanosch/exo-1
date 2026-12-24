@@ -291,16 +291,29 @@ impl RiverIndex {
     pub fn piece(&self, rivers: &[River], radius: f64, code: usize) -> [(V3, V3, f64); 2] {
         let (i, k) = (code / CURVE_STEPS, code % CURVE_STEPS);
         let s = self.seg(rivers, i, k);
+        let next = match rivers[i].next {
+            Mouth::River(j) => Some(j as usize),
+            _ => None,
+        };
         [(k, s.a, s.va), (k + 1, s.b, s.vb)].map(|(k, p, v)| {
             let t = k as f64 / CURVE_STEPS as f64;
-            let along = self.curve_point(rivers, radius, i, t + 0.02) - self.curve_point(rivers, radius, i, t - 0.02);
+            let mut along = self.curve_point(rivers, radius, i, t + 0.02) - self.curve_point(rivers, radius, i, t - 0.02);
+            if self.shaped {
+                // From the joint before to the joint after, so two pieces that meet cut their
+                // water at one angle and neither gapes nor overlaps the other.
+                let before = if k > 0 { Some(self.ends[i * CURVE_STEPS + k - 1][0]) } else { self.up[i].map(|u| self.ends[u as usize * CURVE_STEPS + CURVE_STEPS - 1][0]) };
+                let after = if k < CURVE_STEPS { Some(self.ends[i * CURVE_STEPS + k][1]) } else { next.map(|j| self.ends[j * CURVE_STEPS][1]) };
+                along = after.unwrap_or(p) - before.unwrap_or(p);
+            }
             // The water meets the bed at sqrt(fill) of the half width; a little further, into
             // the bank.
             let wet = self.fill * v[4];
             let mut half = if wet * v[2] > DRY_M { v[3] * (wet.sqrt() * 1.12).min(1.0) } else { 0.0 };
             if self.shaped && half > 0.0 {
-                // As wide as the carve cuts it, and into the banks, which hide the rest.
-                half = v[3] * self.width_at(i, p) * 1.3;
+                // As wide as the carve cuts it, and into the banks, which hide the rest. (The
+                // braid's share runs over to the next river's, or the width steps at the joint.)
+                let braid = self.course[i].1 + (next.map_or(self.course[i].1, |j| self.course[j].1) - self.course[i].1) * t;
+                half = v[3] * Self::spread(braid, p) * 1.3;
             }
             (p, along.normalized(), half)
         })
@@ -315,7 +328,11 @@ impl RiverIndex {
     /// The factor on a shaped river's half width near `p`: it varies along the way, and braids
     /// spread out.
     fn width_at(&self, i: usize, p: V3) -> f64 {
-        (1.0 + 0.35 * vnoise(p * (1.0 / 150.0))) * (1.0 + 1.6 * self.course[i].1)
+        Self::spread(self.course[i].1, p)
+    }
+
+    fn spread(braid: f64, p: V3) -> f64 {
+        (1.0 + 0.35 * vnoise(p * (1.0 / 150.0))) * (1.0 + 1.6 * braid)
     }
 
     pub fn is_empty(&self) -> bool {
@@ -361,9 +378,13 @@ impl RiverIndex {
                 }
                 // Ragged banks: coves and spits of some metres.
                 d *= 1.0 + 0.32 * vnoise(p * (1.0 / 27.0)) + 0.16 * vnoise(p * (1.0 / 8.0));
-                // Gravel bars between the braids, out of the water.
+                // Gravel bars between the braids, out of the water: none in one thread that winds
+                // from side to side, or they dam the river into ponds.
                 if self.course[i].1 > 0.0 && d < hw {
-                    bars = depth * 1.3 * self.course[i].1 * smoothstep(0.05, 0.35, vnoise(p * (1.0 / 24.0))) * (1.0 - d / hw);
+                    let at = s.a + ab * t;
+                    let across = (p - at).dot(at.cross(ab).normalized()) / hw;
+                    let thread = smoothstep(0.16, 0.34, (across - 0.55 * vnoise(at * (1.0 / 90.0))).abs());
+                    bars = depth * 1.3 * self.course[i].1 * smoothstep(0.05, 0.35, vnoise(p * (1.0 / 24.0))) * (1.0 - d / hw) * thread;
                 }
             }
             if d > REACH_HALF_WIDTHS * hw {

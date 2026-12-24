@@ -810,8 +810,13 @@ impl Planet {
             return None;
         }
         let w = &self.coarse.water;
-        let l = self.macro_cell(face, a, b).bil(|k| coarse::dequantize_water(w[k]) as f64);
-        (l > crate::drainage::DRY_BELOW).then_some(l)
+        let cell = self.macro_cell(face, a, b);
+        let l = cell.bil(|k| coarse::dequantize_water(w[k]) as f64);
+        // A corner with next to no weight but no water still pulls the blend hundreds of metres
+        // down: a level far under the wet corners is no level. (Gated: the planet without the
+        // piece stays as it was.)
+        let torn = self.recipe.pieces.regions && cell.k.iter().any(|&k| w[k] != coarse::NO_WATER_RAW && l < coarse::dequantize_water(w[k]) as f64 - 5.0) && cell.k.iter().any(|&k| w[k] == coarse::NO_WATER_RAW);
+        (l > crate::drainage::DRY_BELOW && !torn).then_some(l)
     }
 
     /// The surface of a river's water at `dir` (m above the base radius), `None` outside every
@@ -1533,6 +1538,30 @@ impl Planet {
         self.noise_height_ab(face, a, b).0
     }
 
+    /// A river starts at the first grid node past its lake, so nothing would cut what rises
+    /// between the two: the channel is laid on from the lake's last nodes to it.
+    fn lay_outflows(&mut self, grid: &crate::drainage::MacroGrid, lakes: &[crate::drainage::LakeOut]) {
+        use crate::drainage::{Mouth, NONE};
+        for lake in lakes {
+            if lake.outlet == NONE {
+                continue;
+            }
+            let out = grid.dir(lake.outlet as usize);
+            let Some(into) = self.coarse.rivers.iter().position(|r| r.dir.dot(out) > 1.0 - 1e-12) else { continue };
+            let river = self.coarse.rivers[into].clone();
+            let fill = self.recipe.drainage.as_ref().map_or(0.0, |d| d.river_fill as f64);
+            // At the lake's level, and never uphill into the river.
+            let level = (lake.level_m as f64).max(river.level_m);
+            let bed = (level - river.depth_m * fill).max(river.bed_m);
+            let mut next = into;
+            for &v in lake.spill.iter().rev().take_while(|&&v| v != NONE) {
+                let dir = grid.dir(v as usize);
+                self.coarse.rivers.push(River { dir, bed_m: bed, level_m: level, next: Mouth::River(next as u32), to: self.coarse.rivers[next].dir, ..river.clone() });
+                next = self.coarse.rivers.len() - 1;
+            }
+        }
+    }
+
     /// Small lakes at the head of streams in the massifs, each drained by its stream.
     fn lay_tarns(&mut self, grid: &crate::drainage::MacroGrid) {
         use crate::drainage::{Mesh, Mouth};
@@ -1857,6 +1886,7 @@ impl Planet {
         if self.recipe.pieces.regions {
             self.lay_deltas();
             self.lay_tarns(&grid);
+            self.lay_outflows(&grid, &d.lakes);
         }
 
         let spacing = std::f64::consts::FRAC_PI_2 * self.radius / n as f64;

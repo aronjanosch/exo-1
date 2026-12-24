@@ -361,7 +361,13 @@ fn fragment(in: VertexOutput, @if(!PREPASS_PIPELINE) @location(8) rocks: vec4<f3
     if far_t > 0.0 {
         var far_n = up;
         var wet = 0.0;
-        let far_col = far_surface(textureSampleGrad(far_color, far_sampler, far_lookup(up), ddx, ddy), textureSampleGrad(far_normal, far_sampler, far_lookup(up), ddx, ddy), up, &far_n, &wet);
+        // Metal gets a 2D gradient for cube samples. Use the continuous direction footprint
+        // across face edges instead. Each face spans two units from -1 to +1.
+        let half_face = 0.5 * f32(textureDimensions(far_color, 0).x);
+        let footprint_sq = max(dot(ddx, ddx), dot(ddy, ddy)) * half_face * half_face;
+        let mip = 0.5 * log2(max(1.0, footprint_sq));
+        let lookup = far_lookup(up);
+        let far_col = far_surface(textureSampleLevel(far_color, far_sampler, lookup, mip), textureSampleLevel(far_normal, far_sampler, lookup, mip), up, &far_n, &wet);
         // Water, by the mesh or by the map, changes over in a narrow ring (as the water sheet
         // fades): the two edges differ, and blending them over the whole fade showed both.
         let mesh_wet = select(0.0, 1.0, inland > 0.0 || above_sea < 0.0);

@@ -174,7 +174,7 @@ pub struct Terrain {
     pub roots_built_here: usize,
 }
 
-use crate::terrain_material::{srgb_to_linear, TerrainMaterial, ATTRIBUTE_MORPH_DELTA, ATTRIBUTE_MORPH_NORMAL};
+use crate::terrain_material::{srgb_to_linear, TerrainMaterial, ATTRIBUTE_MORPH_DELTA, ATTRIBUTE_MORPH_NORMAL, ATTRIBUTE_RIVER, ATTRIBUTE_SURFACE};
 
 fn chunk_indices() -> Vec<u16> {
     let mut indices = Vec::with_capacity((M - 1) * (M - 1) * 6);
@@ -218,6 +218,7 @@ pub fn build_meshes(out: &ChunkOut, indices: &[u16]) -> BuiltChunk {
         .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, uv0)
         .with_inserted_attribute(Mesh::ATTRIBUTE_UV_1, uv1)
         .with_inserted_attribute(Mesh::ATTRIBUTE_TANGENT, ground_b)
+        .with_inserted_attribute(ATTRIBUTE_SURFACE, VertexAttributeValues::Uint32x4(out.surface.clone()))
         .with_inserted_attribute(ATTRIBUTE_MORPH_DELTA, out.morph_delta.clone())
         .with_inserted_attribute(ATTRIBUTE_MORPH_NORMAL, VertexAttributeValues::Snorm8x4(out.morph_normals.iter().map(|n| {
             let q = |x: f32| (x * 127.0).round() as i8;
@@ -226,7 +227,7 @@ pub fn build_meshes(out: &ChunkOut, indices: &[u16]) -> BuiltChunk {
         .with_inserted_indices(Indices::U16(indices.to_vec()));
     let nowater = std::env::var("EXO_NO_WATER").is_ok();
     let water = out.water.as_ref().filter(|_| !nowater).map(|w| water_surface(out, w, &out.water_tris));
-    let inland = out.inland_water.as_ref().filter(|_| !nowater).map(|(w, tris)| water_surface(out, w, tris));
+    let inland = out.inland_water.as_ref().filter(|_| !nowater).map(|(w, tris)| water_surface(out, w, tris).with_inserted_attribute(ATTRIBUTE_RIVER, VertexAttributeValues::Uint32x2(out.river.clone())));
     let bytes = [Some(&mesh), water.as_ref(), inland.as_ref()].into_iter().flatten().map(|m| m.get_vertex_buffer_size() + m.get_index_buffer_bytes().map_or(0, |b| b.len())).sum();
     BuiltChunk { centre: DVec3::from_array(out.center), h: (out.min_h as f64, out.max_h as f64), mesh, water, inland, bytes }
 }

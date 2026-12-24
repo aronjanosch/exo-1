@@ -10,6 +10,11 @@ use bevy::shader::ShaderRef;
 /// Geomorphing: the delta to the vertex's position in the parent chunk's mesh, and the
 /// parent's normal (see `terrain_vertex.wesl`).
 pub const ATTRIBUTE_MORPH_DELTA: MeshVertexAttribute = MeshVertexAttribute::new("MorphDelta", 0x4c34_0a01, VertexFormat::Float32x3);
+/// The surface data beside the colours (`planet_core::surface`), 16 bytes. The look does not
+/// read it.
+pub const ATTRIBUTE_SURFACE: MeshVertexAttribute = MeshVertexAttribute::new("Surface", 0x4c34_0a03, VertexFormat::Uint32x4);
+/// Flow, depth and bank of the river and lake water (`docs/surface-data.md`), 8 bytes.
+pub const ATTRIBUTE_RIVER: MeshVertexAttribute = MeshVertexAttribute::new("River", 0x4c34_0a04, VertexFormat::Uint32x2);
 pub const ATTRIBUTE_MORPH_NORMAL: MeshVertexAttribute = MeshVertexAttribute::new("MorphNormal", 0x4c34_0a02, VertexFormat::Snorm8x4);
 
 /// Per material: whether the vertex stage morphs (F4 in the window; x of the vec).

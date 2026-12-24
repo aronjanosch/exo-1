@@ -324,11 +324,7 @@ impl Planet {
                         && let Some(spec) = &self.recipe.piece_data.regions
                         && let (_, Some(p)) = self.regions.apply(g.dir, g.h)
                     {
-                        let rock = match p.kind {
-                            crate::regions::Kind::Needles => &spec.needles.rock,
-                            crate::regions::Kind::Basalt => &spec.basalt.rock,
-                            crate::regions::Kind::Mountains => &spec.mountains.rock,
-                        };
+                        let rock = spec.rock(p.kind);
                         if let Some(own) = if foliage { rock.foliage } else { Some(rock.color) } {
                             base = crate::look::lerp3(base, own, p.weight as f32);
                         }

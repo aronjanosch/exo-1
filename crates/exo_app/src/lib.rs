@@ -61,6 +61,7 @@ pub mod scenario;
 pub mod settings;
 pub mod sites;
 pub mod sky;
+pub mod surface_show;
 pub mod ship;
 pub mod terrain;
 pub mod terrain_material;
@@ -112,6 +113,8 @@ pub struct Options {
     pub atmosphere: Option<f64>,
     /// Terrain pieces of the first planet, comma list (spike 15: `relief`).
     pub terrain_pieces: Option<String>,
+    /// `--show-surface=<channel>` (spike 15 Q, `surface_show`).
+    pub show_surface: Option<surface_show::ShowSurface>,
     /// `--look-light[=parts]`, `--look-ssao`, `--look-tonemap=` (spike 15, `look_light`).
     pub look_light: look_light::LookLight,
     /// Render-origin shift threshold in metres, 0 = off.
@@ -171,6 +174,7 @@ impl Default for Options {
             start: None,
             atmosphere: None,
             terrain_pieces: None,
+            show_surface: None,
             look_light: Default::default(),
             // 4 km keeps f32 render positions within about 0.5 mm and shifts a quarter as
             // often as 1 km did (each shift touches every mesh instance on the render side).
@@ -236,6 +240,7 @@ impl Options {
                 "--atmosphere" => o.atmosphere = Some(v.parse().expect("atmosphere")),
                 "--terrain-pieces" => o.terrain_pieces = Some(v.to_string()),
                 "--look-light" => o.look_light.parts = look_light::LookLight::parts(v).unwrap_or_else(|e| panic!("{e}")),
+                "--show-surface" => o.show_surface = Some(surface_show::ShowSurface::parse(v).unwrap_or_else(|e| panic!("{e}"))),
                 "--look-ssao" => o.look_light.ssao = true,
                 "--look-tonemap" => o.look_light.tonemap = look_light::LookLight::tonemap(v).unwrap_or_else(|e| panic!("{e}")),
                 "--out" => o.out_dir = PathBuf::from(v),
@@ -697,6 +702,9 @@ pub fn build_app(o: &Options) -> App {
     if !o.headless {
         app.add_plugins((view::plugin, controls::window_plugin, settings::window_plugin, terrain::plugin, daynight::window_plugin, interior::window_plugin, grab::window_plugin, cargo::window_plugin, ore_tub::window_plugin));
         app.insert_resource(o.look_light).add_plugins(look_light::plugin);
+        if let Some(show) = o.show_surface {
+            app.insert_resource(show).add_plugins(surface_show::plugin);
+        }
         app.add_plugins((audio::plugin, scatter::plugin, terrain_material::plugin, sky::plugin, farmap::plugin, sites::plugin, town::window_plugin, named_material::window_plugin, gameplay::window_plugin, notices::window_plugin, map::window_plugin, help::window_plugin, dev::window_plugin));
         app.add_plugins((displays::window_plugin, items::window_plugin, container_window::window_plugin, crew_hud::window_plugin, items_net::window_plugin, health::window_plugin, repair_hud::window_plugin, effects::window_plugin, public_status::window_plugin, health_view::window_plugin, gameover::window_plugin, hand_lamp::window_plugin));
         if o.crew_approach.is_some() {

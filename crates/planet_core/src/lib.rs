@@ -21,6 +21,7 @@ pub mod rivers;
 pub mod scatter;
 pub mod shape_stats;
 pub mod site;
+pub mod surface;
 pub mod valleys;
 pub use landform::PlacedStamp;
 pub use look::{Atlas, AtlasLayer, LandingPlain, Spot, TimeShot, Viewpoint, Viewpoints};

@@ -179,6 +179,11 @@ impl Badlands {
         (self.e, self.n)
     }
 
+    /// `lift` at a direction; 0 outside the region's reach.
+    pub fn lift_at(&self, dir: V3) -> f64 {
+        self.local(dir).map_or(0.0, |at| self.lift(at))
+    }
+
     pub fn layer_at(&self, z: f64) -> Option<&Layer> {
         self.layers.iter().find(|l| z < l.top).or(self.layers.last())
     }

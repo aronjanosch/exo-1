@@ -246,6 +246,12 @@ impl RiverIndex {
         })
     }
 
+    /// The bed at both ends of curve piece `code` (m above the base radius).
+    pub fn piece_beds(&self, rivers: &[River], code: usize) -> [f64; 2] {
+        let s = self.seg(rivers, code / CURVE_STEPS, code % CURVE_STEPS);
+        [s.va[0], s.vb[0]]
+    }
+
     pub fn is_empty(&self) -> bool {
         self.map.is_empty()
     }

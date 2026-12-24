@@ -325,6 +325,12 @@ impl Regions {
         (r.weight(at) > 0.06 && r.kind != Kind::Basalt).then(|| r.water(at))
     }
 
+    /// Snow of a mountain region at height `h`: from well under the summits.
+    pub fn snow(&self, place: RegionPlace, h: f64) -> f32 {
+        let line = self.list.iter().find(|r| r.kind == place.kind && r.kind == Kind::Mountains).map(|r| r.base + 420.0);
+        line.map_or(0.0, |line| ((h - line) / 160.0).clamp(0.0, 1.0) as f32 * place.weight as f32)
+    }
+
     /// The highest ground any region makes.
     pub fn top_m(&self) -> f64 {
         self.list.iter().fold(f64::MIN, |m, r| m.max(r.top_m))

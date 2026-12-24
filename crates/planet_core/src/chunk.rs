@@ -2,6 +2,7 @@
 use crate::math::*;
 use crate::look::walk;
 use crate::planet::*;
+use crate::surface::{convexity, SurfaceAt};
 
 pub const GRID: usize = 32;
 pub const M: usize = GRID + 3;
@@ -11,6 +12,11 @@ pub struct ChunkOut {
     pub center: [f64; 3],
     pub verts: Vec<[f32; 3]>,
     pub normals: Vec<[f32; 3]>,
+    /// What the ground is made of per vertex, packed (`surface.rs`); beside the colours,
+    /// which do not read it. Not morphed between levels.
+    pub surface: Vec<[u32; 4]>,
+    /// The rivers' and lakes' data per vertex of `inland_water` (`docs/surface-data.md`).
+    pub river: Vec<[u32; 2]>,
     /// Biome palette per vertex: ground rgb + cap share, rock rgb + strata share. Under a
     /// lake or river the alpha is minus the wetness (0..1, full a metre down) instead of the cap
     /// share: the terrain shader then leaves out the sea's tint and shore band.
@@ -94,7 +100,8 @@ impl Planet {
         let mut pos = vec![V3::default(); M * M];
         let mut dirs = vec![V3::default(); M * M];
         let mut hs = vec![0.0f64; M * M];
-        let mut moist = vec![0.0f64; M * M];
+        let mut fields: Vec<Fields> = Vec::with_capacity(M * M);
+        let mut rifts = vec![0.0f64; M * M];
         let mut places = vec![crate::badlands::Place::default(); M * M];
         let mut rows = vec![0u8; M * M];
         let mut pairs = vec![BiomePair::new(0, 0, 0.0, 0.0); M * M];
@@ -115,11 +122,11 @@ impl Planet {
                 pos[k] = dir * (r + h);
                 dirs[k] = dir;
                 hs[k] = h;
-                moist[k] = f.moist;
+                fields.push(f);
                 places[k] = place;
                 pairs[k] = self.biome_pair(h - self.sea, &f, lf);
                 rows[k] = pairs[k].nearest;
-                chains[k] = self.plates_ab(face, a.clamp(-1.0, 1.0), b.clamp(-1.0, 1.0)).0;
+                (chains[k], rifts[k]) = self.plates_ab(face, a.clamp(-1.0, 1.0), b.clamp(-1.0, 1.0));
             }
         }
 
@@ -192,13 +199,9 @@ impl Planet {
                 // With regions, rock decides: bands only on dry hills, and a region has its own
                 // ground, no bands.
                 if let Some(g) = self.recipe.piece_data.regions.as_ref().filter(|_| !self.regions.is_empty()) {
-                    strata *= if moist[k] < 0.0 { g.desert_strata } else { 0.0 };
+                    strata *= if fields[k].moist < 0.0 { g.desert_strata } else { 0.0 };
                     if let Some(p) = place.region {
-                        let spec = match p.kind {
-                            crate::regions::Kind::Needles => &g.needles.rock,
-                            crate::regions::Kind::Basalt => &g.basalt.rock,
-                            crate::regions::Kind::Mountains => &g.mountains.rock,
-                        };
+                        let spec = g.rock(p.kind);
                         let (w, floor) = (p.weight as f32, p.floor as f32);
                         for c in 0..3 {
                             let own = spec.ground[c] + (spec.floor[c] - spec.ground[c]) * floor;
@@ -209,12 +212,8 @@ impl Planet {
                         strata *= 1.0 - w;
                         // Snow lies from well under the summits, in the gullies and on the
                         // ledges (the shader keeps it off the steep faces).
-                        if let Some(r) = self.regions.list.iter().find(|r| r.kind == p.kind && r.kind == crate::regions::Kind::Mountains) {
-                            let line = r.base + 420.0;
-                            let snow = ((hs[k] - line) / 160.0).clamp(0.0, 1.0) as f32 * w;
-                            if alpha >= 0.0 {
-                                alpha = alpha.max(snow);
-                            }
+                        if alpha >= 0.0 {
+                            alpha = alpha.max(self.regions.snow(p, hs[k]));
                         }
                     }
                 }
@@ -273,6 +272,30 @@ impl Planet {
                 out.water = None;
             }
         }
+        // Surface data: the grid's own vertices, the skirt takes its edge vertex's.
+        let edge = |k: usize| (k / M).clamp(1, M - 2) * M + (k % M).clamp(1, M - 2);
+        let inner: Vec<[u32; 4]> = (0..M * M)
+            .map(|k| {
+                if edge(k) != k {
+                    return [0; 4];
+                }
+                let around = [hs[k - 1], hs[k + 1], hs[k - M], hs[k + M]];
+                self.surface(&SurfaceAt {
+                    dir: dirs[k],
+                    h: hs[k],
+                    fields: &fields[k],
+                    pair: pairs[k],
+                    plates: (chains[k], rifts[k]),
+                    place: places[k],
+                    water: Some(levels[k]).filter(|l| l.is_finite()),
+                    slope_deg: nrms[k].dot(dirs[k]).clamp(-1.0, 1.0).acos().to_degrees(),
+                    convexity: convexity(hs[k], around, spacing),
+                })
+                .pack()
+            })
+            .collect();
+        out.surface = (0..M * M).map(|k| inner[edge(k)]).collect();
+
         let mut tris = Vec::new();
         for j in 1..=GRID {
             for i in 1..=GRID {
@@ -294,15 +317,35 @@ impl Planet {
                 })
                 .collect()
         };
+        // Still water: its depth, nothing flowing.
+        let mut data: Vec<[u32; 2]> = (0..w.len()).map(|k| river_words(V3::default(), 0.0, lakes[k] - hs[k], 0.0, 0.0, 0)).collect();
         if spacing < RIBBON_SPACING_M {
-            self.river_ribbon(face, a0, b0, size, spacing, &hs, centre, &mut w, &mut tris);
+            self.river_ribbon(face, a0, b0, size, spacing, &hs, centre, &mut w, &mut tris, &mut data);
         }
         if !tris.is_empty() {
+            out.river = data;
             out.inland_water = Some((w, tris));
         }
 
         out
     }
+}
+
+/// Bed gradients from which water is a rapid and a fall.
+const RAPID_GRADIENT: f64 = 0.04;
+const FALL_GRADIENT: f64 = 0.2;
+pub const SPEED_MAX_MPS: f64 = 8.0;
+
+/// A water vertex's data, two words: flow direction (xyz, signed bytes, planet frame) and
+/// speed (0..8 m/s); depth (0.1 m), full width (1 m), distance from the bank (0.25 m), flags
+/// (1 river, 2 rapid, 4 fall).
+pub fn river_words(flow: V3, speed: f64, depth: f64, width: f64, bank: f64, flags: u8) -> [u32; 2] {
+    let s = |v: f64| (v.clamp(-1.0, 1.0) * 127.0).round() as i8 as u8;
+    let u = |v: f64| v.round().clamp(0.0, 255.0) as u8;
+    [
+        u32::from_le_bytes([s(flow.x), s(flow.y), s(flow.z), u(speed / SPEED_MAX_MPS * 255.0)]),
+        u32::from_le_bytes([u(depth * 10.0), u(width), u(bank * 4.0), flags]),
+    ]
 }
 
 /// Vertex spacing (m) up to which the ground under a river is tinted as under water, and up to
@@ -316,7 +359,7 @@ impl Planet {
     /// coarse to show the bed (`spacing` over half the width) the strip is draped onto the
     /// chunk's own triangles and drawn a little wider, so it does not break into dashes.
     #[allow(clippy::too_many_arguments)]
-    fn river_ribbon(&self, face: usize, a0: f64, b0: f64, size: f64, spacing: f64, hs: &[f64], centre: V3, verts: &mut Vec<[f32; 3]>, tris: &mut Vec<u32>) {
+    fn river_ribbon(&self, face: usize, a0: f64, b0: f64, size: f64, spacing: f64, hs: &[f64], centre: V3, verts: &mut Vec<[f32; 3]>, tris: &mut Vec<u32>, data: &mut Vec<[u32; 2]>) {
         let r = self.radius;
         let step = size / GRID as f64;
         // The heights of the parent's mesh at this grid: the drawn ground morphs towards them
@@ -350,11 +393,14 @@ impl Planet {
                 continue;
             }
             let length = (b - a).length();
+            let [bed_a, bed_b] = self.river_idx.piece_beds(self.rivers(), code);
+            // Downhill positive: the pieces run from their node towards the mouth.
+            let gradient = (bed_a - bed_b) / length.max(1e-3);
             // Draped strips follow the ground: cut to the mesh's cells.
             let draped = spacing > wa.max(wb);
             let parts = if draped { (length / spacing).ceil().clamp(1.0, 4.0) as usize } else { 1 };
             // Across at each cut: (left, middle, right), or nothing under the sea or a lake.
-            let rows: Vec<Option<[V3; 3]>> = (0..=parts)
+            let rows: Vec<Option<([V3; 3], [[u32; 2]; 3])>> = (0..=parts)
                 .map(|n| {
                     let t = n as f64 / parts as f64;
                     let p = (a + (b - a) * t).normalized();
@@ -370,19 +416,29 @@ impl Planet {
                     }
                     let far = (spacing / half.max(1.0) - 0.5).clamp(0.0, 1.0);
                     let drawn = half.max((spacing * 0.12).min(2.5 * half));
-                    Some([-1.0, 0.0, 1.0].map(|s| {
+                    let points = [-1.0, 0.0, 1.0].map(|s| {
                         let d = walk(p, side * s, drawn, r);
                         let lifted = far * (ground(d) + 0.3 - level).max(0.0);
                         d * (r + level + lifted) - centre
-                    }))
+                    });
+                    let depth = level - (bed_a + (bed_b - bed_a) * t);
+                    let flags = 1 | (u8::from(gradient > RAPID_GRADIENT) << 1) | (u8::from(gradient > FALL_GRADIENT) << 2);
+                    // Manning's rule with a stony bed, the middle faster than the banks.
+                    let speed = |depth: f64| (25.0 * (0.67 * depth.max(0.0)).powf(2.0 / 3.0) * gradient.max(0.0).sqrt()).min(SPEED_MAX_MPS);
+                    let data = [-1.0f64, 0.0, 1.0].map(|s| {
+                        let mid = 1.0 - s.abs();
+                        river_words(along.normalized(), speed(depth) * (0.5 + 0.5 * mid), depth * mid, 2.0 * half, half * mid, flags)
+                    });
+                    Some((points, data))
                 })
                 .collect();
             for pair in rows.windows(2) {
-                let [Some(x), Some(y)] = pair else { continue };
+                let [Some((x, dx)), Some((y, dy))] = pair else { continue };
                 let base = verts.len() as u32;
                 if base as usize + 6 > u16::MAX as usize {
                     return;
                 }
+                data.extend(dx.iter().chain(dy));
                 verts.extend(x.iter().chain(y).map(|p| [p.x as f32, p.y as f32, p.z as f32]));
                 for q in [0, 1] {
                     let (k00, k10, k01, k11) = (base + q, base + q + 1, base + 3 + q, base + 4 + q);

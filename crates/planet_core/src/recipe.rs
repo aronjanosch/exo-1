@@ -488,6 +488,24 @@ pub struct RegionsSpec {
     pub basalt: BasaltSpec,
 }
 
+/// A rock type's id and name (`surface::rock`).
+#[derive(Deserialize, Clone, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct RockType {
+    pub id: u8,
+    pub name: String,
+}
+
+impl RegionsSpec {
+    pub fn rock(&self, kind: crate::regions::Kind) -> &RockSpec {
+        match kind {
+            crate::regions::Kind::Needles => &self.needles.rock,
+            crate::regions::Kind::Basalt => &self.basalt.rock,
+            crate::regions::Kind::Mountains => &self.mountains.rock,
+        }
+    }
+}
+
 /// A rock type and the ground that goes with it.
 #[derive(Deserialize, Clone, Debug)]
 #[serde(deny_unknown_fields)]
@@ -928,6 +946,9 @@ pub struct DrainageSpec {
 #[serde(deny_unknown_fields)]
 pub struct BiomeRow {
     pub id: u8,
+    /// Stable name, for whoever attaches materials to the id.
+    #[serde(default)]
+    pub name: String,
     /// Map colour (atlas, orbit impostor).
     pub color: [f32; 3],
     pub palette: Palette,
@@ -1260,6 +1281,9 @@ pub struct Recipe {
     /// The pieces switched on for this planet (`for_planet_with`).
     #[serde(skip)]
     pub pieces: Pieces,
+    /// The rock types of `surface.rs`, by id.
+    #[serde(default)]
+    pub rock_types: Vec<RockType>,
     pub biomes: Vec<BiomeRow>,
     pub scatter: ScatterSpec,
     pub sites: SiteRule,

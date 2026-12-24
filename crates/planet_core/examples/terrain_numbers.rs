@@ -261,6 +261,24 @@ fn map(p: &Planet, path: &str) {
             out.extend(c.map(|v: f64| v.clamp(0.0, 255.0) as u8));
         }
     }
+    // Canyon courses on top, too narrow to show at this scale: yellow, the signature one white.
+    let head = out.len() - w * h * 3;
+    for (rank, canyon) in p.canyons.list.iter().enumerate().rev() {
+        let color: [u8; 3] = if rank == 0 { [255, 255, 255] } else { [255, 230, 0] };
+        for pair in canyon.course.windows(2) {
+            for step in 0..12 {
+                let d = (pair[0].0 + (pair[1].0 - pair[0].0) * (step as f64 / 12.0)).normalized();
+                // The inverse of `look::pixel_dir`.
+                let tau = std::f64::consts::TAU;
+                let x = (((d.z.atan2(d.x) + std::f64::consts::PI) / tau * w as f64) as usize).min(w - 1);
+                let y = (((std::f64::consts::FRAC_PI_2 - d.y.clamp(-1.0, 1.0).asin()) / std::f64::consts::PI * h as f64) as usize).min(h - 1);
+                for (ox, oy) in [(0, 0), (1, 0), (0, 1), (1, 1)] {
+                    let k = head + (((y + oy).min(h - 1)) * w + (x + ox) % w) * 3;
+                    out[k..k + 3].copy_from_slice(&color);
+                }
+            }
+        }
+    }
     std::fs::write(path, out).unwrap();
 }
 

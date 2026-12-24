@@ -1,4 +1,5 @@
 use crate::drainage::Mouth;
+use crate::layout::{Code, Layout, Spot};
 use crate::math::*;
 use crate::planet::{Lake, River};
 use crate::plates::PlateGrid;
@@ -40,6 +41,8 @@ pub struct Coarse {
     pub plates: PlateGrid,
     /// The rain shadow's moisture; empty without the piece.
     pub rain: RainGrid,
+    /// Where the regions lie; empty without the piece.
+    pub layout: Layout,
 }
 
 pub fn quantize_carve(m: f32) -> i16 {
@@ -136,6 +139,10 @@ fn put_mouth(w: &mut W, m: Mouth) {
             w.u32(2);
             w.u32(0);
         }
+        Mouth::Sink(i) => {
+            w.u32(3);
+            w.u32(i);
+        }
     }
 }
 
@@ -145,6 +152,7 @@ fn get_mouth(r: &mut R) -> Result<Mouth, String> {
         0 => Ok(Mouth::River(i)),
         1 => Ok(Mouth::Lake(i)),
         2 => Ok(Mouth::Sea),
+        3 => Ok(Mouth::Sink(i)),
         _ => Err("cache: bad river mouth".into()),
     }
 }
@@ -228,6 +236,28 @@ impl Coarse {
             w.u64(self.rain.n as u64);
             for &m in &self.rain.moisture {
                 w.0.extend(m.to_le_bytes());
+            }
+        }
+        // After the rain, which the piece needs.
+        if !self.layout.id.is_empty() {
+            w.u64(self.layout.spots.len() as u64);
+            for s in &self.layout.spots {
+                w.u32(s.code as u32);
+                w.v3(s.centre);
+                w.f64(s.area_m2);
+                w.f64(s.mean_m);
+                w.f64(s.low_m);
+                w.v3(s.towards);
+                w.u64(s.path.len() as u64);
+                for &(d, h) in &s.path {
+                    w.v3(d);
+                    w.f64(h);
+                }
+            }
+            w.u64(self.layout.id.len() as u64);
+            w.0.extend_from_slice(&self.layout.id);
+            for &d in &self.layout.sd {
+                w.0.extend(d.to_le_bytes());
             }
         }
         let sum = fnv(&w.0, FNV_START);
@@ -315,7 +345,22 @@ impl Coarse {
             let len = 6 * (rain.n + 1) * (rain.n + 1);
             rain.moisture = r.take(len * 2)?.chunks_exact(2).map(|c| i16::from_le_bytes([c[0], c[1]])).collect();
         }
-        Ok(Coarse { n, sea, carve, water, rivers, lakes, sites, plates, rain })
+        let mut layout = Layout::default();
+        if r.1 < body.len() {
+            for _ in 0..r.u64()? {
+                let code = Code::from_u32(r.u32()?).ok_or("cache: bad region")?;
+                let (centre, area_m2, mean_m, low_m, towards) = (r.v3()?, r.f64()?, r.f64()?, r.f64()?, r.v3()?);
+                let mut path = Vec::new();
+                for _ in 0..r.u64()? {
+                    path.push((r.v3()?, r.f64()?));
+                }
+                layout.spots.push(Spot { code, centre, area_m2, mean_m, low_m, towards, path });
+            }
+            let len = r.u64()? as usize;
+            layout.id = r.take(len)?.to_vec();
+            layout.sd = r.take(len * 2)?.chunks_exact(2).map(|c| i16::from_le_bytes([c[0], c[1]])).collect();
+        }
+        Ok(Coarse { n, sea, carve, water, rivers, lakes, sites, plates, rain, layout })
     }
 
     /// Loads the layer cached under `key`, or None when there is none or it does not fit.

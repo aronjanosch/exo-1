@@ -109,7 +109,7 @@ impl Planet {
         }
         // A region's own ground, rock and snow, or it would turn planet brown with distance.
         if let Some(g) = self.recipe.piece_data.regions.as_ref().filter(|_| !self.regions.is_empty())
-            && let (_, Some(p)) = self.regions.apply(s.dir, s.h)
+            && let Some(p) = self.regions.place_at(s.dir, s.h)
         {
             let spec = match p.kind {
                 crate::regions::Kind::Needles => &g.needles.rock,
@@ -117,10 +117,11 @@ impl Planet {
                 crate::regions::Kind::Mountains => &g.mountains.rock,
             };
             let steep = smooth(27.0, 40.0, slope);
-            let snow = self.regions.list.iter().find(|r| r.kind == p.kind && r.kind == crate::regions::Kind::Mountains).map_or(0.0, |r| ((s.h - r.base - 420.0) / 160.0).clamp(0.0, 1.0) as f32);
+            let snow = self.regions.snow(p, s.h) / (p.weight as f32).max(1e-3);
             for c in 0..3 {
                 let ground = spec.ground[c] + (spec.floor[c] - spec.ground[c]) * p.floor as f32;
                 let ground = mix(to_linear(ground), to_linear(m.cap_color[c]), snow);
+                // (`out` carries the general cap; a massif's own snow takes its place.)
                 let rock = mix(to_linear(spec.color[c]), to_linear(spec.dark[c]), 0.2);
                 out[c] = mix(out[c], mix(ground, rock, steep), p.weight as f32);
             }

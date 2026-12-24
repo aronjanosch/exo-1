@@ -205,6 +205,21 @@ fn shot_time(w: &World, pl: &PlanetRes, ground: DVec3, ts: &TimeShot) -> Option<
 }
 
 /// With `time` the sun is the clock's, stopped at that time of day, and the shot is `<time id>.png`.
+#[derive(Component)]
+struct LookShip;
+
+/// The starter ship's study model ahead of the spot, for scale.
+fn place_look_ship(w: &mut World, pl: &PlanetRes, vp: &planet_core::look::Viewpoint, ahead: f64) {
+    let Some(at) = pl.pgen.spot(&spot_kind(vp)) else { return };
+    let dir = walk(at.dir, at.facing, ahead, pl.radius);
+    let up = from_v3(dir);
+    let pos = pl.centre + up * (pl.surface(up) + vp.ship_up_m);
+    // Broadside, so its length shows.
+    let rot = crate::ship::basis_for_up(up) * bevy::math::DQuat::from_rotation_y(std::f64::consts::FRAC_PI_2);
+    let scene = w.resource::<AssetServer>().load(GltfAssetLabel::Scene(0).from_asset("ship/starting-ship-study.glb"));
+    w.spawn((bevy::world_serialization::WorldAssetRoot(scene), Transform::from_rotation(rot.as_quat()), crate::origin::WorldPos(pos), crate::terrain::PlanetScene(pl.id), LookShip));
+}
+
 fn shoot(out: PathBuf, vps: Viewpoints, k: usize, time: Option<TimeShot>) -> Step {
     Box::new(move |w, c: &mut Ctx| {
         let vp = &vps.viewpoints[k];
@@ -231,6 +246,9 @@ fn shoot(out: PathBuf, vps: Viewpoints, k: usize, time: Option<TimeShot>) -> Ste
                 set_sun(w, sun_for(&vps, vp, pos, rot, pl.centre, vp.aim.then_some(ground)));
             }
             w.resource_mut::<ViewState>().look = Some((pos, rot));
+            if let Some(ahead) = vp.ship_m {
+                place_look_ship(w, &pl, vp, ahead);
+            }
             place_walker(w, pl.centre + ground * pl.surface(ground));
             c.v.insert("look_stage", 0.0);
             c.v.insert("look_t", 0.0);
@@ -288,6 +306,10 @@ fn shoot(out: PathBuf, vps: Viewpoints, k: usize, time: Option<TimeShot>) -> Ste
             c.v.insert("look_shots", c.v.get("look_shots").copied().unwrap_or(0.0) + 1.0);
             c.phase = "look shot".into();
         } else if stage == 2.0 && c.t - c.v["look_t"] >= 0.3 {
+            let ships: Vec<Entity> = w.query_filtered::<Entity, With<LookShip>>().iter(w).collect();
+            for e in ships {
+                w.despawn(e);
+            }
             c.phase.clear();
             return true;
         }

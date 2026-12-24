@@ -322,7 +322,7 @@ impl Planet {
                     let foliage = spec.tint == "foliage";
                     if (is_rock(spec) || foliage)
                         && let Some(spec) = &self.recipe.piece_data.regions
-                        && let (_, Some(p)) = self.regions.apply(g.dir, g.h)
+                        && let Some(p) = self.regions.place_at(g.dir, g.h)
                     {
                         let rock = spec.rock(p.kind);
                         if let Some(own) = if foliage { rock.foliage } else { Some(rock.color) } {

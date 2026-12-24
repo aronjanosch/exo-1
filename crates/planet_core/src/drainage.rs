@@ -40,6 +40,8 @@ pub enum Mouth {
     River(u32),
     Lake(u32),
     Sea,
+    /// A dry sink: a basin whose evaporation takes what flows in.
+    Sink(u32),
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -442,10 +444,15 @@ pub fn drain(mesh: &impl Mesh, h0: &[f32], rain: &[f32], sea_level: f32, s: &Dra
             rivers[j as usize].level_m = rivers[j as usize].level_m.min(rivers[i as usize].level_m);
         }
     }
+    // Dry sinks in node order: a river's `Sink` counts into this.
+    let mut dry: Vec<u32> = outlets.iter().map(|o| o.0).filter(|&v| lake_of[v as usize] == NONE).collect();
+    dry.sort_unstable();
     for rv in rivers.iter_mut() {
         let d = r.rcv[rv.node as usize];
         rv.next = if d != NONE && lake_of[d as usize] != NONE {
             Mouth::Lake(lake_of[d as usize])
+        } else if d != NONE && r.sink[d as usize] && !sea[d as usize] {
+            Mouth::Sink(dry.binary_search(&d).unwrap_or(0) as u32)
         } else if d == NONE || r.sink[d as usize] {
             Mouth::Sea
         } else {
@@ -574,7 +581,7 @@ pub fn drain(mesh: &impl Mesh, h0: &[f32], rain: &[f32], sea_level: f32, s: &Dra
                     way[i] = mesh.dist_m(v, o as usize) + way[river_of[o as usize] as usize];
                 }
             }
-            Mouth::Sea => {}
+            Mouth::Sea | Mouth::Sink(_) => {}
         }
     }
     let longest_river_m = run.iter().copied().fold(0.0, f64::max);
@@ -903,7 +910,7 @@ mod tests {
                         lake += 1;
                         break;
                     }
-                    Mouth::Sea => {
+                    Mouth::Sea | Mouth::Sink(_) => {
                         sea += 1;
                         break;
                     }
@@ -932,7 +939,7 @@ mod tests {
                     assert!(d.rivers[n as usize].bed_m <= d.rivers[at].bed_m);
                     at = n as usize;
                 }
-                Mouth::Sea => break,
+                Mouth::Sea | Mouth::Sink(_) => break,
                 Mouth::Lake(_) => panic!("no lake here"),
             }
         }

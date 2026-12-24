@@ -31,6 +31,12 @@ pub struct RiverIndex {
     /// between them (spike 15, with any terrain piece). Without it a river crossing a slope
     /// hangs in the air; the planet without pieces stays as it was.
     pub banks: bool,
+    /// Rivers from source to sea (the `regions` piece): meanders, uneven banks and widths,
+    /// gravel bars and falls.
+    shaped: bool,
+    /// Per river vertex with `shaped`: the meander's swing (m), how much it braids (0..1) and
+    /// whether its bed drops in a fall.
+    course: Vec<(f64, f64, bool)>,
     /// Pieces near each cell: river index * CURVE_STEPS + piece.
     map: HashMap<u64, Vec<u32>>,
     /// Each river vertex's point on the curve (metres from the centre), smoothed and meandered.
@@ -104,7 +110,7 @@ fn catmull(p0: V3, p1: V3, p2: V3, p3: V3, t: f64) -> V3 {
 }
 
 impl RiverIndex {
-    pub fn build(rivers: &[River], radius: f64, spacing_m: f64, fill: f64) -> RiverIndex {
+    pub fn build(rivers: &[River], radius: f64, spacing_m: f64, fill: f64, shaped: bool) -> RiverIndex {
         let n = rivers.len();
         let mut up: Vec<Option<u32>> = vec![None; n];
         for (j, r) in rivers.iter().enumerate() {
@@ -122,7 +128,8 @@ impl RiverIndex {
         // Sources and mouths stay where the drainage put them; every other vertex moves towards
         // its neighbours along the river, twice, then across the flow by the meander noise.
         let mut pts: Vec<V3> = rivers.iter().map(|r| r.dir * radius).collect();
-        for _ in 0..2 {
+        // (Shaped rivers lose the grid's zigzag altogether.)
+        for _ in 0..if shaped { 8 } else { 2 } {
             let prev = pts.clone();
             for i in 0..n {
                 if let (Some(u), Some(j)) = (up[i], next(i)) {
@@ -139,7 +146,25 @@ impl RiverIndex {
                 pts[i] = (smooth[i] + across * shift).normalized() * radius;
             }
         }
-        let mut idx = RiverIndex { banks: false, cell: 0.0, fill, map: HashMap::new(), ends: Vec::new(), pts, up, bins: Vec::new() };
+        let course = if shaped {
+            rivers
+                .iter()
+                .enumerate()
+                .map(|(i, r)| {
+                    let (drop, run) = next(i).map_or((0.0, spacing_m), |j| (r.bed_m - rivers[j].bed_m, (pts[j] - pts[i]).length().max(1.0)));
+                    let grade = (drop / run).max(0.0);
+                    // Flat country: the river swings. Steeper water below the heights braids.
+                    let flat = 1.0 - smoothstep(0.004, 0.02, grade);
+                    let inner = up[i].is_some() && next(i).is_some();
+                    let swing = if inner { (10.0 + 6.0 * r.half_width_m).min(95.0) * flat } else { 0.0 };
+                    let braid = smoothstep(0.006, 0.012, grade) * (1.0 - smoothstep(0.03, 0.05, grade)) * smoothstep(12.0, 30.0, r.catchment_km2);
+                    (swing, braid, grade > 0.09)
+                })
+                .collect()
+        } else {
+            Vec::new()
+        };
+        let mut idx = RiverIndex { shaped, course, banks: false, cell: 0.0, fill, map: HashMap::new(), ends: Vec::new(), pts, up, bins: Vec::new() };
         idx.ends = (0..n * CURVE_STEPS)
             .map(|code| {
                 let (i, k) = (code / CURVE_STEPS, code % CURVE_STEPS);
@@ -203,7 +228,23 @@ impl RiverIndex {
             }
         };
         let p0 = self.up[i].map_or(p1 * 2.0 - p2, |u| self.pts[u as usize]);
-        catmull(p0, p1, p2, p3, t).normalized() * radius
+        let p = catmull(p0, p1, p2, p3, t).normalized() * radius;
+        if !self.shaped {
+            return p;
+        }
+        let other = match r.next {
+            Mouth::River(j) => self.course[j as usize].0,
+            _ => 0.0,
+        };
+        let swing = self.course[i].0 + (other - self.course[i].0) * t;
+        if swing <= 0.0 {
+            return p;
+        }
+        // Two wavelengths of bends; only across the sphere, so it stays on it.
+        let wave = |q: V3| v3(vnoise(q), vnoise(q + v3(17.3, 5.1, 9.7)), vnoise(q + v3(3.9, 23.7, 41.1)));
+        let off = wave(p * (1.0 / 240.0)) * 1.4 + wave(p * (1.0 / 95.0)) * 0.5;
+        let up = p.normalized();
+        (p + (off - up * off.dot(up)) * swing).normalized() * radius
     }
 
     fn seg(&self, rivers: &[River], i: usize, k: usize) -> Seg {
@@ -214,7 +255,14 @@ impl RiverIndex {
             _ => va,
         };
         let (t0, t1) = (k as f64 / CURVE_STEPS as f64, (k + 1) as f64 / CURVE_STEPS as f64);
-        let lerp = |t: f64| std::array::from_fn(|c| va[c] + (vb[c] - va[c]) * t);
+        // A fall keeps the bed high and drops it at once.
+        let fall = self.shaped && self.course[i].2;
+        let lerp = |t: f64| {
+            std::array::from_fn(|c| {
+                let t = if fall && c < 2 { smoothstep(0.5, 0.75, t) } else { t };
+                va[c] + (vb[c] - va[c]) * t
+            })
+        };
         let [a, b] = self.ends[i * CURVE_STEPS + k];
         Seg { a, b, va: lerp(t0), vb: lerp(t1) }
     }
@@ -241,7 +289,11 @@ impl RiverIndex {
             // The water meets the bed at sqrt(fill) of the half width; a little further, into
             // the bank.
             let wet = self.fill * v[4];
-            let half = if wet * v[2] > DRY_M { v[3] * (wet.sqrt() * 1.12).min(1.0) } else { 0.0 };
+            let mut half = if wet * v[2] > DRY_M { v[3] * (wet.sqrt() * 1.12).min(1.0) } else { 0.0 };
+            if self.shaped && half > 0.0 {
+                // As wide as the carve cuts it, and into the banks, which hide the rest.
+                half = v[3] * self.width_at(i, p) * 1.3;
+            }
             (p, along.normalized(), half)
         })
     }
@@ -250,6 +302,12 @@ impl RiverIndex {
     pub fn piece_beds(&self, rivers: &[River], code: usize) -> [f64; 2] {
         let s = self.seg(rivers, code / CURVE_STEPS, code % CURVE_STEPS);
         [s.va[0], s.vb[0]]
+    }
+
+    /// The factor on a shaped river's half width near `p`: it varies along the way, and braids
+    /// spread out.
+    fn width_at(&self, i: usize, p: V3) -> f64 {
+        (1.0 + 0.35 * vnoise(p * (1.0 / 150.0))) * (1.0 + 1.6 * self.course[i].1)
     }
 
     pub fn is_empty(&self) -> bool {
@@ -283,13 +341,27 @@ impl RiverIndex {
             let ab = s.b - s.a;
             let len2 = ab.dot(ab);
             let t = if len2 > 0.0 { ((p - s.a).dot(ab) / len2).clamp(0.0, 1.0) } else { 0.0 };
-            let d = (p - (s.a + ab * t)).length();
+            let mut d = (p - (s.a + ab * t)).length();
             let lerp = |k: usize| s.va[k] + (s.vb[k] - s.va[k]) * t;
-            let (bed, depth, hw) = (lerp(0), lerp(2), lerp(3).max(1e-3));
+            let (bed, depth, mut hw) = (lerp(0), lerp(2), lerp(3).max(1e-3));
+            let mut bars = 0.0;
+            if self.shaped {
+                let i = code as usize / CURVE_STEPS;
+                hw *= self.width_at(i, p);
+                if d > REACH_HALF_WIDTHS * hw {
+                    continue;
+                }
+                // Ragged banks: coves and spits of some metres.
+                d *= 1.0 + 0.32 * vnoise(p * (1.0 / 27.0)) + 0.16 * vnoise(p * (1.0 / 8.0));
+                // Gravel bars between the braids, out of the water.
+                if self.course[i].1 > 0.0 && d < hw {
+                    bars = depth * 1.3 * self.course[i].1 * smoothstep(0.05, 0.35, vnoise(p * (1.0 / 24.0))) * (1.0 - d / hw);
+                }
+            }
             if d > REACH_HALF_WIDTHS * hw {
                 continue;
             }
-            let f = bed + depth * (d / hw).powi(2);
+            let f = bed + depth * (d / hw).powi(2) + bars;
             out.relief = out.relief.min(smoothstep(hw, REACH_HALF_WIDTHS * hw, d));
             if self.banks {
                 cut = cut.min(f);
@@ -336,7 +408,9 @@ impl RiverIndex {
             let bank = |from: f64| {
                 banks[..count].iter().fold(from, |ground, &(rim, d, hw)| {
                     let height = (rim - from).max(0.0);
-                    let run = (2.0 * height).clamp(hw, (REACH_HALF_WIDTHS - 1.0) * hw);
+                    // Steep cut banks here, long slip-off slopes there.
+                    let lie = if self.shaped { 3.0 + 2.2 * vnoise(p * (1.0 / 70.0)) } else { 2.0 };
+                    let run = (lie * height).clamp(hw, (REACH_HALF_WIDTHS - 1.0) * hw);
                     ground.max(from + height * (1.0 - smoothstep(hw, hw + run, d)))
                 })
             };

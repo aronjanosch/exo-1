@@ -32,7 +32,7 @@ fn the_region_is_finite_and_dry() {
                 assert!(h.is_finite() && h <= p.height_range.1, "seed {seed}: height {h} at {x} {y}");
                 // Whatever the ground was, the region never takes it down to the sea.
                 for g in [p.sea - 200.0, p.sea + 100.0, p.sea + 1500.0] {
-                    let cut = b.apply(d, g).0;
+                    let cut = b.apply(d, g, 0.0, 1.0).0;
                     assert!(cut >= g.min(p.sea + 15.0), "seed {seed}: {g} cut to {cut} at {x} {y}");
                 }
                 let place = b.place(d);

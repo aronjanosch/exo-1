@@ -33,3 +33,4 @@ pub use scatter::{EntryInfo, Instance, ScatterCell};
 pub use math::*;
 pub use planet::{BakeStats, Planet, Sample};
 pub use recipe::{Pieces, Recipe};
+pub mod layout;

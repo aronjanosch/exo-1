@@ -32,7 +32,7 @@
       "ridge_noise": { "seed_offset": 20, "wavelength_radii": 0.045, "fractal": "ridged", "octaves": 4 },
       "ridge_warp": { "seed_offset": 21, "wavelength_radii": 0.02, "amplitude": 400.0 },
       "radius_m": 100000.0, "scale_exponent": 0.5,
-      "lake_scale_exponent": 0.8
+      "lake_scale_exponent": 0.8, "fixed_radius_m": 30000
     },
     "relief_look": { "strata_strength": 0.35, "strata_irregular": 1.0, "cloud_altitude": 0.2, "air_height": 0.5 },
     "rain": {
@@ -51,18 +51,22 @@
       ]
     },
     "valleys": { "core_m": 1050, "ridge_m": 1950, "foot_m": 60, "rounds": 20, "channel_km2": 0.5, "wall_slope": 0.45, "strength": 3.0, "max_step_m": 200 },
-    "alpine": { "terrain_share": 0.16, "ceiling_knee": 0.85, "core_m": 1600, "ridge_m": 3100, "sharpness": 1.5, "summit_wavelength_m": 9000, "summit_factor": [0.65, 1.35], "wall_slope": 0.9, "strength": 4.0, "max_step_m": 300, "cap_height_m": 390, "cap_steep_cut": 0.6 },
+    "alpine": { "terrain_share": 0.16, "radius_share": 0.06, "ceiling_knee": 0.85, "core_m": 1600, "ridge_m": 3100, "sharpness": 1.5, "summit_wavelength_m": 9000, "summit_factor": [0.65, 1.35], "wall_slope": 0.9, "strength": 4.0, "max_step_m": 300, "cap_height_m": 390, "cap_steep_cut": 0.6 },
     "canyons": { "count": 5, "length_m": [3000, 15000], "depth_m": [150, 350], "floor_m": [120, 220], "deep_share": 0.6, "grade": 0.004, "wall_slope": 1.7, "step_m": 48, "side_floor_m": 70, "side_length_m": 2000, "side_grade": 0.12, "dry_moisture": 0.05, "bed_m": 3.2, "dry_below": -0.12, "dry_to": -0.22, "bed_color": [0.56, 0.5, 0.4] },
     "regions": {
       "desert_strata": 0.35,
-      "needles": { "radius_m": 4200, "spacing_m": 135, "height_m": [80, 400],
+      "gap_m": 4000,
+      "badlands": { "count": 1, "area_km2": [100, 150] },
+      "trees": { "normal_m": [8, 18], "giant_m": [25, 35], "giant_share": 0.025, "dwarf_m": [2, 5], "model_m": { "tree_a": 6.2, "tree_b": 5.4, "tree_c": 8.5, "tree_r": 8.0 } },
+      "needles": { "count": 3, "area_km2": [30, 80], "spacing_m": 135, "height_m": [80, 400],
         "rock": { "color": [0.72, 0.68, 0.62], "dark": [0.43, 0.41, 0.39], "ground": [0.40, 0.52, 0.26], "floor": [0.38, 0.50, 0.24], "foliage": [0.24, 0.52, 0.24] } },
-      "mountains": { "radius_m": 5200, "peaks": 17, "rise_m": [480, 1150],
+      "mountains": { "count": 3, "area_km2": [70, 170], "rise_m": [600, 1150],
+        "valleys": { "core_m": 0, "ridge_m": 0, "rounds": 16, "strength": 7.0, "max_step_m": 220, "wall_slope": 1.35, "channel_km2": 0.12, "foot_m": 10 },
         "rock": { "color": [0.34, 0.36, 0.40], "dark": [0.19, 0.21, 0.25], "ground": [0.44, 0.43, 0.42], "floor": [0.33, 0.36, 0.27], "foliage": [0.20, 0.34, 0.24] } },
-      "basalt": { "radius_m": 1700, "step_m": 26,
+      "basalt": { "count": 3, "area_km2": [15, 40],
         "rock": { "color": [0.23, 0.22, 0.23], "dark": [0.12, 0.12, 0.13], "ground": [0.27, 0.26, 0.23], "floor": [0.27, 0.26, 0.23] } }
     },
-    "badlands": { "radius_m": 6000, "top_over_sea_m": 900, "depth_m": [520, 820], "floor_half_m": [24, 520], "dry_below": -0.12,
+    "badlands": { "radius_m": 6000, "top_over_sea_m": 900, "depth_m": [520, 820], "floor_half_m": [95, 560], "dry_below": -0.12,
       "ground_color": [0.72, 0.52, 0.36], "gravel_color": [0.78, 0.6, 0.42], "talus_color": [0.82, 0.63, 0.43],
       "strata_colors": [[0.56, 0.24, 0.16], [0.78, 0.42, 0.22], [0.82, 0.62, 0.34], [0.86, 0.74, 0.56], [0.42, 0.2, 0.19], [0.68, 0.45, 0.3], [0.74, 0.33, 0.2]] },
     "farmap": { "resolution": 512, "normal_strength": 1.8, "occlusion": 0.5, "occlusion_radius_m": 700.0, "occlusion_depth_m": 120.0, "fade_texels": [48.0, 96.0] },

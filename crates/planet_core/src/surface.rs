@@ -215,7 +215,11 @@ impl Planet {
         let k = self.look_scale();
         let mut snow = share * smooth(m.cap_height_m as f64 * k, (m.cap_height_m + m.cap_fade_m) as f64 * k, above_sea);
         if let Some(p) = at.place.region {
-            snow = snow.max(self.regions.snow(p, at.h) as f64);
+            if p.kind == Kind::Basalt {
+                snow *= 1.0 - p.weight;
+            }
+            let own = self.regions.snow(p, at.h) as f64;
+            snow = if p.kind == Kind::Mountains { snow + (own - snow) * p.weight } else { snow.max(own) };
         }
         let snow = snow * (1.0 - at.place.weight) * (1.0 - smooth(48.0, 62.0, slope));
         let bare = 1.0 - snow;

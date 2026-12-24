@@ -20,6 +20,8 @@ const WALL_REACH_M: f64 = 1300.0;
 const SCARP_M: f64 = 1500.0;
 /// The floor stays this far above the sea (m).
 const DRY_M: f64 = 30.0;
+/// The canyon's line bends no tighter than this (m), for a ship at speed.
+const FLY_BEND_M: f64 = 160.0;
 
 /// What the choice of the region reads from the planet.
 pub trait Country {
@@ -100,6 +102,8 @@ pub struct Badlands {
     /// chain mask and rift mask nearest it: how well the chosen place fits.
     pub dry_share: f64,
     pub rivers_inside: usize,
+    /// The plateau's outline comes from the `regions` piece.
+    pub outlined: bool,
 }
 
 struct Rng(u64);
@@ -325,11 +329,12 @@ impl Badlands {
         }
         let mut bed = 0.0;
         if low < f64::MAX && nearest <= 0.0 {
+            // (A river's way has the river instead of dry channels.)
             // Dry channels that part and join, gravel bars between them, and terraces left
             // along the walls where the floor is wide.
             // Cut banks: a metre or two over a few metres.
             let braid = |wave: f64, salt: f64| 1.0 - smoothstep(0.07, 0.12, noise(at, wave, self.seed + salt).abs());
-            bed = braid(95.0, 11.0).max(0.8 * braid(48.0, 12.0));
+            bed = if self.outlined { 0.0 } else { braid(95.0, 11.0).max(0.8 * braid(48.0, 12.0)) };
             let inside = -nearest + noise(at, 45.0, self.seed + 14.0) * 9.0;
             let terraces = 3.0 * (1.0 - smoothstep(13.0, 17.0, inside)) + 2.5 * (1.0 - smoothstep(30.0, 34.0, inside));
             low += noise(at, 90.0, self.seed + 13.0) * 2.5 + 2.2 * smoothstep(0.05, 0.3, noise(at, 22.0, self.seed + 17.0)) * (1.0 - bed) + noise(at, 7.0, self.seed + 18.0) * 0.5 - 2.6 * bed
@@ -373,19 +378,23 @@ impl Badlands {
     }
 
     /// The ground at `dir` with the region (`g` itself away from it) and what the place is.
-    pub fn apply(&self, dir: V3, g: f64) -> (f64, Place) {
+    pub fn apply(&self, dir: V3, g: f64, outline: f64, dry: f64) -> (f64, Place) {
         if self.is_empty() {
             return (g, Place::default());
         }
         let Some(at) = self.local(dir) else { return (g, Place::default()) };
-        let w = self.plateau_weight(at);
+        // With the `regions` piece the plateau is in `g` already, its outline given.
+        let w = if self.outlined { outline } else { self.plateau_weight(at) };
         let mut h = g;
         if w > 0.0 {
-            let top = self.top_m + noise(at, 700.0, self.seed + 29.0) * 9.0 + noise(at, 160.0, self.seed + 31.0) * 2.0;
-            h = g + (top - g) * w;
+            if !self.outlined {
+                let top = self.top_m + noise(at, 700.0, self.seed + 29.0) * 9.0 + noise(at, 160.0, self.seed + 31.0) * 2.0;
+                h = g + (top - g) * w;
+            }
             // The escarpment at the plateau's edge shows the layers too.
             let lift = self.lift(at);
-            h += (self.strata(h - lift, [0.5, 0.5]) - (h - lift)) * (4.0 * w * (1.0 - w)).min(1.0);
+            // (Not in a river's way: the layers would move its bed.)
+            h += (self.strata(h - lift, [0.5, 0.5]) - (h - lift)) * (4.0 * w * (1.0 - w)).min(1.0) * dry;
         }
         let (cut, from_floor, bed) = self.canyon(at);
         (h.min(cut), Self::placed(w, cut, from_floor, bed))
@@ -400,7 +409,7 @@ impl Badlands {
     /// given there, it does not matter.
     pub fn replaces(&self, dir: V3) -> Option<f64> {
         let at = self.local(dir)?;
-        (self.plateau_weight(at) >= 1.0).then_some(self.top_m)
+        (!self.outlined && self.plateau_weight(at) >= 1.0).then_some(self.top_m)
     }
 
     /// The region at `dir`: weight 0 away from it.
@@ -411,6 +420,13 @@ impl Badlands {
         let Some(at) = self.local(dir) else { return Place::default() };
         let (z, from_floor, bed) = self.canyon(at);
         Self::placed(self.plateau_weight(at), z, from_floor, bed)
+    }
+
+    /// The canyon's floor under `dir`, where `dir` lies inside the canyon.
+    pub fn floor_at(&self, dir: V3) -> Option<f64> {
+        let at = self.local(dir)?;
+        let (z, from_floor, _) = self.canyon(at);
+        (from_floor < 120.0 && z < f64::MAX).then_some(z - 1.0)
     }
 
     /// Whether rivers and lakes are kept out of `dir`: on the plateau or in the canyon. Not on
@@ -545,21 +561,7 @@ impl Badlands {
         let mut out = Badlands { centre, radius_m: radius, top_m: top, e, n, planet_radius, seed: (seed % 977) as f64 * 0.731, dry_share, rivers_inside, ..Default::default() };
         let mut rng = Rng(seed.wrapping_mul(0x9E3779B97F4A7C15) | 1);
 
-        // The strata: irregular thickness, hard and soft mostly by turns.
-        let mut z = sea - 60.0;
-        let mut hard = false;
-        while z < top - 85.0 {
-            z += if hard { rng.within(30.0, 110.0) } else { rng.within(22.0, 80.0) };
-            let i = out.layers.len();
-            let color = spec.strata_colors[(i * 3 + (rng.next() * 2.0) as usize) % spec.strata_colors.len()];
-            out.layers.push(Layer { top: z, hard, color });
-            hard = if rng.next() < 0.2 { hard } else { !hard };
-        }
-        // The caprock: one hard bed at the brink, soft dust over it.
-        for (up, hard) in [(6.0, true), (130.0, false)] {
-            let i = out.layers.len();
-            out.layers.push(Layer { top: top + up, hard, color: spec.strata_colors[(i * 3) % spec.strata_colors.len()] });
-        }
+        out.lay_strata(spec, sea, top, &mut rng);
 
         // The mouth faces the lowest ground around.
         let out_dir = (0..24)
@@ -608,8 +610,35 @@ impl Badlands {
         }
         out.courses.push((0, count));
 
+        out.dress(narrow, &mut rng);
+        out
+    }
+
+    fn lay_strata(&mut self, spec: &BadlandsSpec, sea: f64, top: f64, rng: &mut Rng) {
+        // The strata: irregular thickness, hard and soft mostly by turns.
+        let mut z = sea - 60.0;
+        let mut hard = false;
+        while z < top - 85.0 {
+            z += if hard { rng.within(30.0, 110.0) } else { rng.within(22.0, 80.0) };
+            let i = self.layers.len();
+            let color = spec.strata_colors[(i * 3 + (rng.next() * 2.0) as usize) % spec.strata_colors.len()];
+            self.layers.push(Layer { top: z, hard, color });
+            hard = if rng.next() < 0.2 { hard } else { !hard };
+        }
+        // The caprock: one hard bed at the brink, soft dust over it.
+        for (up, hard) in [(6.0, true), (130.0, false)] {
+            let i = self.layers.len();
+            self.layers.push(Layer { top: top + up, hard, color: spec.strata_colors[(i * 3) % spec.strata_colors.len()] });
+        }
+
+    }
+
+    /// Side canyons and buttes off the main course (the first), and the lookup cells.
+    fn dress(&mut self, narrow: f64, rng: &mut Rng) {
+        let (first_main, end_main) = self.courses[0];
+        let top = self.top_m;
         // Side canyons, each rising to a cirque.
-        let main: Vec<Point> = out.points.clone();
+        let main: Vec<Point> = self.points[first_main..end_main].to_vec();
         let mut i = 8;
         let mut side = 1.0;
         let mut nth = 0;
@@ -626,14 +655,14 @@ impl Badlands {
             let length = p.half + if big { rng.within(2400.0, 3300.0) } else { rng.within(800.0, 2000.0) };
             let steps = (length / STEP_M).ceil() as usize;
             let climb = (top - p.floor) * if big { rng.within(0.2, 0.35) } else { rng.within(0.3, 0.55) };
-            let salt = out.seed + 100.0 + i as f64;
-            let first = out.points.len();
+            let salt = self.seed + 100.0 + i as f64;
+            let first = self.points.len();
             for k in 0..=steps {
                 let t = k as f64 / steps as f64;
                 let s = length * t;
                 let bend = noise([s, 0.0], 650.0, salt) * 260.0 * smoothstep(0.0, 0.3, t);
                 let cirque = smoothstep(0.72, 0.95, t) * rng.within(0.9, 1.0);
-                out.points.push(Point {
+                self.points.push(Point {
                     at: [p.at[0] + dir[0] * s - dir[1] * bend, p.at[1] + dir[1] * s + dir[0] * bend],
                     floor: p.floor + climb * t.powf(1.7),
                     half: narrow * 0.7 + 30.0 * (noise([s, 0.0], 300.0, salt + 1.0) + 1.0) * 0.5 + 110.0 * cirque + if big { 55.0 + 170.0 * cirque } else { 0.0 },
@@ -642,9 +671,9 @@ impl Badlands {
                     lean: noise([s, 0.0], 700.0, salt + 2.0),
                 });
             }
-            out.courses.push((first, out.points.len()));
+            self.courses.push((first, self.points.len()));
             if big {
-                out.bays.push((i, first, out.points.len()));
+                self.bays.push((i, first, self.points.len()));
             }
             side = -side;
             i += 8 + (rng.next() * 9.0) as usize;
@@ -662,12 +691,12 @@ impl Badlands {
             let size = rng.within(80.0, (p.half * 0.42).max(100.0));
             // No higher than the mesa is wide: flat tops, not needles.
             let top_here = p.floor + ((top - p.floor) * rng.within(0.2, 0.75)).min(60.0 + size * 1.7);
-            out.buttes.push(Butte { at: [p.at[0] - (b[1] - a[1]) / l * off, p.at[1] + (b[0] - a[0]) / l * off], radius: size, top: top_here });
+            self.buttes.push(Butte { at: [p.at[0] - (b[1] - a[1]) / l * off, p.at[1] + (b[0] - a[0]) / l * off], radius: size, top: top_here });
         }
 
-        for &(first, end) in &out.courses {
+        for &(first, end) in &self.courses {
             for i in first..end - 1 {
-                let (p, q) = (out.points[i], out.points[i + 1]);
+                let (p, q) = (self.points[i], self.points[i + 1]);
                 let reach = p.half.max(q.half) + WALL_REACH_M;
                 let lo = [p.at[0].min(q.at[0]) - reach, p.at[1].min(q.at[1]) - reach];
                 let hi = [p.at[0].max(q.at[0]) + reach, p.at[1].max(q.at[1]) + reach];
@@ -678,12 +707,95 @@ impl Badlands {
                         let ab = [q.at[0] - p.at[0], q.at[1] - p.at[1]];
                         let t = (((c[0] - p.at[0]) * ab[0] + (c[1] - p.at[1]) * ab[1]) / (ab[0] * ab[0] + ab[1] * ab[1]).max(1e-9)).clamp(0.0, 1.0);
                         if (c[0] - p.at[0] - ab[0] * t).hypot(c[1] - p.at[1] - ab[1] * t) < reach + CELL_M * 0.71 {
-                            out.cells.entry((x, y)).or_default().push(i as u32);
+                            self.cells.entry((x, y)).or_default().push(i as u32);
                         }
                     }
                 }
             }
         }
+    }
+
+    /// The canyon along the rivers that run through the plateau of a region: `courses` as
+    /// (dir, floor, river's half width), the main one first, each upstream first.
+    #[allow(clippy::too_many_arguments)]
+    pub fn on_rivers(spec: &BadlandsSpec, seed: u64, planet_radius: f64, sea: f64, top: f64, centre: V3, radius: f64, courses: &[Vec<(V3, f64, f64)>]) -> Badlands {
+        let (e, n) = tangent_frame(centre);
+        let mut out = Badlands { centre, radius_m: radius, top_m: top, e, n, planet_radius, seed: (seed % 977) as f64 * 0.731, outlined: true, ..Default::default() };
+        let mut rng = Rng(seed.wrapping_mul(0x9E3779B97F4A7C15) | 1);
+        out.lay_strata(spec, sea, top, &mut rng);
+        out.tilt = [rng.within(-0.012, 0.012), rng.within(-0.012, 0.012)];
+        for f in &mut out.faults {
+            let a = rng.within(0.0, std::f64::consts::TAU);
+            *f = [a.cos(), a.sin(), rng.within(-0.3, 0.3) * radius, rng.within(30.0, 65.0) * if rng.next() < 0.5 { -1.0 } else { 1.0 }];
+        }
+        let [narrow, bowl] = spec.floor_half_m;
+        for (k, course) in courses.iter().enumerate() {
+            // Resampled at even steps.
+            let flat: Vec<([f64; 2], f64, f64)> = course.iter().filter_map(|&(d, floor, hw)| out.local(d).map(|at| (at, floor, hw))).collect();
+            let mut even: Vec<([f64; 2], f64, f64)> = Vec::new();
+            for p in flat.windows(2) {
+                let (a, b) = (p[0], p[1]);
+                let len = (b.0[0] - a.0[0]).hypot(b.0[1] - a.0[1]);
+                let steps = (len / STEP_M).ceil().max(1.0) as usize;
+                for i in 0..steps {
+                    let t = i as f64 / steps as f64;
+                    even.push(([a.0[0] + (b.0[0] - a.0[0]) * t, a.0[1] + (b.0[1] - a.0[1]) * t], a.1 + (b.1 - a.1) * t, a.2 + (b.2 - a.2) * t));
+                }
+            }
+            if even.len() < 8 {
+                continue;
+            }
+            // The canyon's own line: the river's bends rounded until a ship can follow them.
+            let mut line: Vec<[f64; 2]> = even.iter().map(|p| p.0).collect();
+            for _ in 0..4000 {
+                if tightest_bend(&line) >= FLY_BEND_M {
+                    break;
+                }
+                let prev = line.clone();
+                for i in 1..line.len() - 1 {
+                    line[i] = [0, 1].map(|c| prev[i - 1][c] * 0.25 + prev[i][c] * 0.5 + prev[i + 1][c] * 0.25);
+                }
+            }
+            let first = out.points.len();
+            for (i, &(river, floor, hw)) in even.iter().enumerate() {
+                let s = i as f64 * STEP_M;
+                let at = line[i];
+                // Narrows and wide reaches by turns, a few kilometres apart.
+                let wave = (s / 3100.0 * std::f64::consts::TAU + out.seed + k as f64).sin() + noise([s, k as f64 * 900.0], 900.0, out.seed + 47.0) * 0.7;
+                let wide = smoothstep(0.1, 1.2, wave);
+                let own = if k == 0 { narrow + (bowl - narrow) * wide * wide + 18.0 * smoothstep(-1.0, 0.0, wave) } else { narrow * 0.6 + 60.0 * wide };
+                out.points.push(Point {
+                    at,
+                    floor,
+                    // The river stays on the floor, however the line was rounded.
+                    half: own.max((river[0] - at[0]).hypot(river[1] - at[1]) + hw + 20.0),
+                    inner: 150.0 + 70.0 * noise([s, 0.0], 1500.0, out.seed + 61.0),
+                    bench: (150.0 + 200.0 * noise([s, 0.0], 1100.0, out.seed + 67.0)).max(0.0),
+                    lean: (noise([s, 0.0], 2000.0, out.seed + 71.0) * 1.8).clamp(-1.0, 1.0),
+                });
+            }
+            out.courses.push((first, out.points.len()));
+        }
+        if out.courses.is_empty() {
+            return Badlands { outlined: true, ..Default::default() };
+        }
+        out.dress(narrow, &mut rng);
         out
     }
+
+    /// The main course as (dir, floor, half width): what the measuring and the tests fly.
+    pub fn main_course(&self) -> Vec<(V3, f64, f64)> {
+        let Some(&(first, end)) = self.courses.first() else { return Vec::new() };
+        self.points[first..end].iter().map(|p| (self.dir_at(p.at), p.floor, p.half)).collect()
+    }
+}
+
+/// The radius of the sharpest bend of a course sampled every `STEP_M`, judged over three steps.
+fn tightest_bend(line: &[[f64; 2]]) -> f64 {
+    line.windows(5).fold(f64::MAX, |m, w| {
+        let (a, b, c) = (w[0], w[2], w[4]);
+        let (ab, bc, ca) = ((b[0] - a[0]).hypot(b[1] - a[1]), (c[0] - b[0]).hypot(c[1] - b[1]), (a[0] - c[0]).hypot(a[1] - c[1]));
+        let area = ((b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])).abs();
+        if area < 1.0 { m } else { m.min(ab * bc * ca / (2.0 * area)) }
+    })
 }

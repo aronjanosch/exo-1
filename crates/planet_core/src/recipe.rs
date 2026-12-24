@@ -196,16 +196,20 @@ pub struct Relief {
     /// and relief may scale differently, see #221).
     #[serde(default)]
     pub lake_scale_exponent: Option<f64>,
+    /// Landforms keep their metres on every planet: the scale is the one of this radius (m),
+    /// whatever the planet's. Missing: the planet's own radius.
+    #[serde(default)]
+    pub fixed_radius_m: Option<f64>,
 }
 
 impl Relief {
     /// The factor on the metres of the relief and on its wavelengths at this radius.
     pub fn scale_at(&self, radius: f64) -> f64 {
-        (radius / self.radius_m).powf(self.scale_exponent)
+        (self.fixed_radius_m.unwrap_or(radius) / self.radius_m).powf(self.scale_exponent)
     }
 
     pub fn lake_scale_at(&self, radius: f64) -> f64 {
-        (radius / self.radius_m).powf(self.lake_scale_exponent.unwrap_or(self.scale_exponent))
+        (self.fixed_radius_m.unwrap_or(radius) / self.radius_m).powf(self.lake_scale_exponent.unwrap_or(self.scale_exponent))
     }
 }
 
@@ -441,6 +445,9 @@ pub struct AlpineSpec {
     /// The share of the ceiling from which it bends the ground (0.7 without the piece): higher
     /// leaves the summits pointed.
     pub ceiling_knee: f64,
+    /// And never above this share of the radius.
+    #[serde(default)]
+    pub radius_share: Option<f64>,
     pub core_m: f64,
     pub ridge_m: f64,
     /// Exponent on the chains' ridge profile (1 = as it is): narrower crests, broader troughs.
@@ -483,9 +490,33 @@ pub struct BadlandsSpec {
 pub struct RegionsSpec {
     /// In a region's plate the general strata stay only on dry hills, this strong.
     pub desert_strata: f32,
+    /// Ground between two regions (m).
+    pub gap_m: f64,
+    pub badlands: RegionSize,
+    pub trees: TreeSizes,
     pub needles: NeedlesSpec,
     pub mountains: MountainsSpec,
     pub basalt: BasaltSpec,
+}
+
+/// How many regions of a kind and how large (km2).
+#[derive(Deserialize, Clone, Copy, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct RegionSize {
+    pub count: usize,
+    pub area_km2: [f64; 2],
+}
+
+/// Heights (m) trees are grown to with the `regions` piece, and the models' own heights.
+#[derive(Deserialize, Clone, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct TreeSizes {
+    pub normal_m: [f64; 2],
+    pub giant_m: [f64; 2],
+    /// Share of the trees of damp forest that are giants.
+    pub giant_share: f64,
+    pub dwarf_m: [f64; 2],
+    pub model_m: std::collections::BTreeMap<String, f64>,
 }
 
 /// A rock type's id and name (`surface::rock`).
@@ -523,7 +554,8 @@ pub struct RockSpec {
 #[derive(Deserialize, Clone, Debug)]
 #[serde(deny_unknown_fields)]
 pub struct NeedlesSpec {
-    pub radius_m: f64,
+    pub count: usize,
+    pub area_km2: [f64; 2],
     /// One tower at most per square of this side.
     pub spacing_m: f64,
     pub height_m: [f64; 2],
@@ -533,19 +565,20 @@ pub struct NeedlesSpec {
 #[derive(Deserialize, Clone, Debug)]
 #[serde(deny_unknown_fields)]
 pub struct MountainsSpec {
-    pub radius_m: f64,
-    pub peaks: usize,
+    pub count: usize,
+    pub area_km2: [f64; 2],
     /// The peaks over the massif's foot.
     pub rise_m: [f64; 2],
     pub rock: RockSpec,
+    /// Glacial valleys cut into the uplift before the drainage runs.
+    pub valleys: ValleySpec,
 }
 
 #[derive(Deserialize, Clone, Debug)]
 #[serde(deny_unknown_fields)]
 pub struct BasaltSpec {
-    pub radius_m: f64,
-    /// The height of one step of the flows.
-    pub step_m: f64,
+    pub count: usize,
+    pub area_km2: [f64; 2],
     pub rock: RockSpec,
 }
 
@@ -1365,8 +1398,9 @@ impl Recipe {
         }
         if pieces.regions {
             let g = r.piece_data.regions.as_ref().ok_or("pieces.regions: this recipe has no data for the piece")?;
-            if !(g.needles.radius_m > 0.0 && g.needles.spacing_m > 0.0 && g.needles.height_m[0] <= g.needles.height_m[1] && g.mountains.radius_m > 2000.0 && g.mountains.peaks > 0 && g.mountains.rise_m[0] <= g.mountains.rise_m[1] && g.basalt.radius_m > 0.0 && g.basalt.step_m > 0.0) {
-                return Err("pieces.regions: sizes above 0, ranges from low to high, mountains.radius_m above 2000".into());
+            let sizes = [g.needles.area_km2, g.mountains.area_km2, g.basalt.area_km2, g.badlands.area_km2];
+            if !(sizes.iter().all(|a| a[0] > 0.0 && a[0] <= a[1]) && g.needles.spacing_m > 0.0 && g.needles.height_m[0] <= g.needles.height_m[1] && g.mountains.rise_m[0] <= g.mountains.rise_m[1]) {
+                return Err("pieces.regions: sizes above 0, ranges from low to high".into());
             }
         }
         if pieces.badlands {
@@ -1406,7 +1440,10 @@ impl Recipe {
 
     /// The planet's ceiling in metres, from the ceiling the ceilings' rule gives.
     pub fn terrain_ceiling(&self, by_rule_m: f64) -> f64 {
-        self.alpine().map_or(by_rule_m, |a| by_rule_m * a.terrain_share / crate::ceilings::TERRAIN_SHARE)
+        self.alpine().map_or(by_rule_m, |a| {
+            let by_air = by_rule_m * a.terrain_share / crate::ceilings::TERRAIN_SHARE;
+            a.radius_share.map_or(by_air, |s| by_air.min(s * self.radius))
+        })
     }
 
     /// Relative wavelengths become frequencies at this radius. The relief is self-similar:
@@ -1422,13 +1459,16 @@ impl Recipe {
                 d.lake_min_depth_m *= lake_s;
             }
         }
+        // Where hills and highland lie are landforms: in metres when the relief is. Continents
+        // and climate stay relative to the planet.
+        let ground = self.relief.as_ref().and_then(|r| r.fixed_radius_m).unwrap_or(radius);
         let m = &mut self.macro_;
-        let mut specs: Vec<&mut NoiseSpec> = vec![&mut m.elevation.noise, &mut m.moisture.noise, &mut m.temperature.noise, &mut m.landform.noise, &mut m.weirdness.noise];
-        if let Some(e) = &mut m.erosion {
-            specs.push(&mut e.noise);
-        }
-        for s in specs {
+        for s in [&mut m.elevation.noise, &mut m.moisture.noise, &mut m.temperature.noise, &mut m.weirdness.noise] {
             s.resolve(radius);
+        }
+        m.landform.noise.resolve(ground);
+        if let Some(e) = &mut m.erosion {
+            e.noise.resolve(ground);
         }
         let relief = self.relief.is_some();
         for b in &mut self.bands {

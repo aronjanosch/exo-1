@@ -213,7 +213,11 @@ impl Planet {
                         // Snow lies from well under the summits, in the gullies and on the
                         // ledges (the shader keeps it off the steep faces).
                         if alpha >= 0.0 {
-                            alpha = alpha.max(self.regions.snow(p, hs[k]));
+                            // A massif has its own snow line, above the general cap.
+                            if p.kind == crate::regions::Kind::Basalt {
+                                alpha *= 1.0 - w;
+                            }
+                            alpha = if p.kind == crate::regions::Kind::Mountains { alpha + (self.regions.snow(p, hs[k]) - alpha) * w } else { alpha.max(self.regions.snow(p, hs[k])) };
                         }
                     }
                 }

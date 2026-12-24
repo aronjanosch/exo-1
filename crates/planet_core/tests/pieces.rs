@@ -4,11 +4,11 @@ use std::path::{Path, PathBuf};
 const HEARTH: &str = include_str!("../../../content/planet/hearth.json");
 const RADIUS_M: f64 = 30_000.0;
 const CEILING_M: f64 = 1000.0;
-const RELIEF: Pieces = Pieces { relief: true, plates: false, rain: false, valleys: false, alpine: false, canyons: false, farmap: false };
-const PLATES: Pieces = Pieces { relief: true, plates: true, rain: false, valleys: false, alpine: false, canyons: false, farmap: false };
-const RAIN: Pieces = Pieces { relief: true, plates: true, rain: true, valleys: false, alpine: false, canyons: false, farmap: false };
-const VALLEYS: Pieces = Pieces { relief: true, plates: true, rain: true, valleys: true, alpine: false, canyons: false, farmap: false };
-const CANYONS: Pieces = Pieces { relief: true, plates: true, rain: true, valleys: true, alpine: true, canyons: true, farmap: false };
+const RELIEF: Pieces = Pieces { relief: true, plates: false, rain: false, valleys: false, alpine: false, canyons: false, badlands: false, farmap: false };
+const PLATES: Pieces = Pieces { relief: true, plates: true, rain: false, valleys: false, alpine: false, canyons: false, badlands: false, farmap: false };
+const RAIN: Pieces = Pieces { relief: true, plates: true, rain: true, valleys: false, alpine: false, canyons: false, badlands: false, farmap: false };
+const VALLEYS: Pieces = Pieces { relief: true, plates: true, rain: true, valleys: true, alpine: false, canyons: false, badlands: false, farmap: false };
+const CANYONS: Pieces = Pieces { relief: true, plates: true, rain: true, valleys: true, alpine: true, canyons: true, badlands: false, farmap: false };
 
 fn baked(text: &str, pieces: Pieces, ceiling: f64, threads: usize, cache: Option<&Path>) -> (Planet, BakeStats) {
     let text = text.replace("\"resolution\": 512", "\"resolution\": 128");

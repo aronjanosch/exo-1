@@ -1,0 +1,549 @@
+//! Spike 15, piece `badlands`: one region made by hand, to see how good the ground can look
+//! before anything goes planet-wide. A high dry plateau with one great canyon through it: a
+//! course of its own with side canyons ending in cirques, a floor that widens from narrows to
+//! bowls, a V-shaped inner gorge under broad upper walls, and rock strata at fixed heights that
+//! turn the walls into cliffs and talus slopes. Buttes stand in the bowls. A heightfield, worked
+//! in flat coordinates around the region's middle. No water: the floor stays above the sea, so
+//! nothing needs to know where the ocean is connected.
+use crate::look::{tangent_frame, walk};
+use crate::math::*;
+use crate::recipe::BadlandsSpec;
+use crate::rivers::vnoise;
+use std::collections::HashMap;
+
+/// Sample spacing along the courses (m) and the size of the lookup cells.
+const STEP_M: f64 = 80.0;
+const CELL_M: f64 = 250.0;
+/// How far from a floor's edge a wall can still be under the plateau (m).
+const WALL_REACH_M: f64 = 1300.0;
+/// The plateau's edge: from its outline down to the surrounding ground over this width (m).
+const SCARP_M: f64 = 1500.0;
+/// The floor stays this far above the sea (m).
+const DRY_M: f64 = 30.0;
+
+/// What the choice of the region reads from the planet.
+pub trait Country {
+    /// The ground without the region (m above the base radius).
+    fn ground(&self, dir: V3) -> f64;
+    fn moisture(&self, dir: V3) -> f64;
+    /// Chain and rift masks 0..1.
+    fn plates(&self, dir: V3) -> (f64, f64);
+    fn lake(&self, dir: V3) -> bool;
+}
+
+/// One rock layer: its top (m above the base radius), whether it is hard, and its colour.
+#[derive(Debug, Clone, Copy)]
+pub struct Layer {
+    pub top: f64,
+    pub hard: bool,
+    pub color: [f32; 3],
+}
+
+#[derive(Debug, Clone, Copy, Default)]
+struct Point {
+    at: [f64; 2],
+    floor: f64,
+    half: f64,
+    /// Height of the inner gorge and width of the bench over it (m).
+    inner: f64,
+    bench: f64,
+    /// How much steeper one side is than the other (-1..1).
+    lean: f64,
+}
+
+#[derive(Debug, Clone, Copy)]
+struct Butte {
+    at: [f64; 2],
+    radius: f64,
+    top: f64,
+    floor: f64,
+}
+
+/// What a place in the region is, for colour and scatter.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Place {
+    /// How much it belongs to the region (0..1).
+    pub weight: f64,
+    /// Distance outside the nearest floor (m); 0 or less on it.
+    pub from_floor: f64,
+}
+
+#[derive(Default)]
+pub struct Badlands {
+    pub centre: V3,
+    pub radius_m: f64,
+    /// The plateau's height above the base radius.
+    pub top_m: f64,
+    /// Rock layers from the bottom up.
+    pub layers: Vec<Layer>,
+    /// The great canyon from its head to its mouth: index ranges into `points` per course, the
+    /// first the main one.
+    courses: Vec<(usize, usize)>,
+    points: Vec<Point>,
+    buttes: Vec<Butte>,
+    /// Segments (by their first point) per cell.
+    cells: HashMap<(i32, i32), Vec<u32>>,
+    e: V3,
+    n: V3,
+    planet_radius: f64,
+    seed: f64,
+    /// Rain over the region's samples that was dry (share), river nodes inside it, and the
+    /// chain mask and rift mask nearest it: how well the chosen place fits.
+    pub dry_share: f64,
+    pub rivers_inside: usize,
+}
+
+struct Rng(u64);
+impl Rng {
+    fn next(&mut self) -> f64 {
+        self.0 ^= self.0 << 13;
+        self.0 ^= self.0 >> 7;
+        self.0 ^= self.0 << 17;
+        (self.0 >> 11) as f64 / (1u64 << 53) as f64
+    }
+    fn within(&mut self, lo: f64, hi: f64) -> f64 {
+        lo + (hi - lo) * self.next()
+    }
+}
+
+/// Smooth noise -1..1 over `wave` metres of the flat coordinates.
+fn noise(at: [f64; 2], wave: f64, salt: f64) -> f64 {
+    vnoise(v3(at[0] / wave + salt, at[1] / wave - salt * 0.37, salt * 1.91))
+}
+
+impl Badlands {
+    pub fn is_empty(&self) -> bool {
+        self.points.is_empty()
+    }
+
+    fn local(&self, dir: V3) -> Option<[f64; 2]> {
+        let cos = dir.dot(self.centre);
+        // Nothing of the region reaches further than twice its radius.
+        if cos < (2.2 * self.radius_m / self.planet_radius).cos() {
+            return None;
+        }
+        let (x, y) = (dir.dot(self.e), dir.dot(self.n));
+        let flat = (x * x + y * y).sqrt();
+        if flat < 1e-12 {
+            return Some([0.0, 0.0]);
+        }
+        let k = self.planet_radius * cos.clamp(-1.0, 1.0).acos() / flat;
+        Some([x * k, y * k])
+    }
+
+    pub fn dir_at(&self, at: [f64; 2]) -> V3 {
+        let r = (at[0] * at[0] + at[1] * at[1]).sqrt();
+        if r < 1e-9 {
+            return self.centre;
+        }
+        walk(self.centre, self.e * (at[0] / r) + self.n * (at[1] / r), r, self.planet_radius)
+    }
+
+    /// The rock's profile: elevation `z` as the layers shape it. A hard layer holds back as a
+    /// bench at its foot and stands as a cliff at its top; a soft one lies as a slope.
+    fn strata(&self, z: f64) -> f64 {
+        let mut below = f64::NAN;
+        for l in &self.layers {
+            if z < l.top {
+                if below.is_nan() {
+                    return z;
+                }
+                let f = (z - below) / (l.top - below);
+                let g = if l.hard { smoothstep(0.55, 0.85, f) } else { f };
+                return below + (l.top - below) * g;
+            }
+            below = l.top;
+        }
+        z
+    }
+
+    pub fn layer_at(&self, z: f64) -> Option<&Layer> {
+        self.layers.iter().find(|l| z < l.top).or(self.layers.last())
+    }
+
+    /// The canyons' cut at flat place `at`: the ground they allow there, and the distance
+    /// outside the nearest floor.
+    fn canyon(&self, at: [f64; 2]) -> (f64, f64) {
+        let Some(list) = self.cells.get(&((at[0] / CELL_M).floor() as i32, (at[1] / CELL_M).floor() as i32)) else {
+            return (f64::MAX, f64::MAX);
+        };
+        // Spurs and alcoves: the walls' distance wanders on three scales.
+        // Flutes and gullies are creased (the absolute value), so cliffs break into ribs.
+        let wander = noise(at, 620.0, self.seed) * 210.0 + noise(at, 210.0, self.seed + 3.0) * 85.0 + (noise(at, 75.0, self.seed + 7.0).abs() - 0.3) * 40.0 + (noise(at, 24.0, self.seed + 9.0).abs() - 0.3) * 11.0;
+        let (mut low, mut floor_at, mut nearest) = (f64::MAX, 0.0, f64::MAX);
+        let crags = (noise(at, 17.0, self.seed + 5.0).abs() - 0.3) * 13.0 + (noise(at, 6.0, self.seed + 6.0).abs() - 0.3) * 4.0;
+        let ledge = noise(at, 260.0, self.seed + 91.0) * 16.0 + noise(at, 40.0, self.seed + 93.0) * 4.0;
+        for &i in list {
+            let (p, q) = (self.points[i as usize], self.points[i as usize + 1]);
+            let ab = [q.at[0] - p.at[0], q.at[1] - p.at[1]];
+            let ap = [at[0] - p.at[0], at[1] - p.at[1]];
+            let len2 = (ab[0] * ab[0] + ab[1] * ab[1]).max(1e-9);
+            let t = ((ap[0] * ab[0] + ap[1] * ab[1]) / len2).clamp(0.0, 1.0);
+            let off = [ap[0] - ab[0] * t, ap[1] - ab[1] * t];
+            let d = (off[0] * off[0] + off[1] * off[1]).sqrt();
+            let mix = |a: f64, b: f64| a + (b - a) * t;
+            let half = mix(p.half, q.half);
+            let mut u = d - half;
+            if u > WALL_REACH_M {
+                continue;
+            }
+            nearest = nearest.min(u);
+            u += wander * smoothstep(-10.0, 70.0, u);
+            let floor = mix(p.floor, q.floor);
+            let mut rise = 0.0;
+            if u > 0.0 {
+                // Which side of the course, smoothly (the sine of the angle to it).
+                let side = (ab[0] * off[1] - ab[1] * off[0]) / (len2.sqrt() * d.max(1.0));
+                let lean = 1.0 + 0.45 * mix(p.lean, q.lean) * side.clamp(-1.0, 1.0);
+                let (inner, bench) = (mix(p.inner, q.inner), mix(p.bench, q.bench));
+                let (k1, k2) = (2.7 * lean, 1.05 * lean);
+                let u1 = inner / k1;
+                rise = if u < u1 {
+                    k1 * u
+                } else if u < u1 + bench {
+                    inner + 0.12 * (u - u1)
+                } else {
+                    inner + 0.12 * bench + k2 * (u - u1 - bench)
+                };
+            }
+            let smooth = floor + rise;
+            // The floor keeps its own shape; the layers take over up the wall.
+            // Thin beds inside the layers: small ledges all the way up.
+            let beds = self.strata(smooth);
+            let thin = beds / 13.0;
+            let z = beds + (13.0 * (thin.floor() + smoothstep(0.35, 0.9, thin - thin.floor())) - beds) * 0.6;
+            let mut z = smooth + (z - smooth) * smoothstep(3.0, 30.0, rise);
+            // Crags on the inner gorge: blocks and cracks some metres across.
+            let inner = mix(p.inner, q.inner);
+            let craggy = smoothstep(4.0, 18.0, rise) * (1.0 - smoothstep(inner, inner + 60.0, rise));
+            if craggy > 0.0 {
+                z += craggy * crags;
+            }
+            // Ledges in the inner gorge: benches at uneven heights, a few metres deep. After
+            // the layers, which would flatten them again.
+            let up = z - floor;
+            let ledged = smoothstep(8.0, 24.0, up) * (1.0 - smoothstep(inner - 10.0, inner + 40.0, up));
+            if ledged > 0.0 {
+                let v = (up + ledge) / 23.0;
+                let stepped = up + 23.0 * (v.floor() + smoothstep(0.52, 0.94, v - v.floor()) - v);
+                z += (floor + stepped - z) * ledged * 0.9;
+            }
+            let z = z.max(floor);
+            if z < low {
+                (low, floor_at) = (z, floor);
+            }
+        }
+        if low < f64::MAX && nearest <= 0.0 {
+            // Gravel bars and a dry channel winding over the floor.
+            let channel = (noise(at, 160.0, self.seed + 11.0) * 3.0).sin().abs();
+            low += noise(at, 90.0, self.seed + 13.0) * 3.0 + noise(at, 24.0, self.seed + 17.0) * 1.1 + noise(at, 7.0, self.seed + 18.0) * 0.5 - 2.5 * (1.0 - smoothstep(0.05, 0.4, channel));
+        }
+        // Buttes and mesas stand on the floor of the wide parts.
+        for b in &self.buttes {
+            let d = ((at[0] - b.at[0]).powi(2) + (at[1] - b.at[1]).powi(2)).sqrt();
+            if d > b.radius * 1.6 + 200.0 {
+                continue;
+            }
+            // A ragged outline: lobes, then buttresses and cracks (creased noise).
+            let ragged = noise(at, b.radius * 1.3, self.seed + 79.0) * b.radius * 0.55 + (noise(at, 45.0, self.seed + 83.0).abs() - 0.3) * 45.0 + (noise(at, 16.0, self.seed + 89.0).abs() - 0.3) * 14.0;
+            let out = b.radius + 110.0 - d - ragged;
+            if out > 0.0 && low < f64::MAX {
+                // A talus skirt, then walls.
+                // Scree, a cliff, a bench, the upper cliff.
+                let cliff = (b.top - floor_at - 60.0).max(0.0) * 0.55;
+                let step = 110.0 + cliff / 5.0;
+                let rise = if out < 110.0 {
+                    out * 0.55
+                } else if out < step {
+                    60.5 + (out - 110.0) * 5.0
+                } else if out < step + 34.0 {
+                    60.5 + cliff + (out - step) * 0.35
+                } else {
+                    72.4 + cliff + (out - step - 34.0) * 5.0
+                };
+                let smooth = (floor_at + rise).min(b.top);
+                let z = smooth + (self.strata(smooth) - smooth) * smoothstep(5.0, 45.0, rise);
+                low = low.max(z.min(b.top));
+            }
+        }
+        (low, nearest)
+    }
+
+    /// How much of the plateau there is at flat place `at` (1 on it, 0 beyond its edge).
+    fn plateau_weight(&self, at: [f64; 2]) -> f64 {
+        let r = (at[0] * at[0] + at[1] * at[1]).sqrt() + noise(at, 1700.0, self.seed + 19.0) * 900.0 + noise(at, 500.0, self.seed + 23.0) * 220.0;
+        1.0 - smoothstep(self.radius_m - 700.0, self.radius_m - 700.0 + SCARP_M, r)
+    }
+
+    /// The ground at `dir` with the region (`g` itself away from it) and what the place is.
+    pub fn apply(&self, dir: V3, g: f64) -> (f64, Place) {
+        if self.is_empty() {
+            return (g, Place::default());
+        }
+        let Some(at) = self.local(dir) else { return (g, Place::default()) };
+        let w = self.plateau_weight(at);
+        let mut h = g;
+        if w > 0.0 {
+            let top = self.top_m + noise(at, 700.0, self.seed + 29.0) * 9.0 + noise(at, 160.0, self.seed + 31.0) * 2.0;
+            h = g + (top - g) * w;
+            // The escarpment at the plateau's edge shows the layers too.
+            h += (self.strata(h) - h) * (4.0 * w * (1.0 - w)).min(1.0);
+        }
+        let (cut, from_floor) = self.canyon(at);
+        (h.min(cut), Self::placed(w, cut, from_floor))
+    }
+
+    fn placed(plateau: f64, cut: f64, from_floor: f64) -> Place {
+        let near = if cut < f64::MAX { 1.0 - smoothstep(150.0, 400.0, from_floor) } else { 0.0 };
+        Place { weight: plateau.max(near), from_floor }
+    }
+
+    /// The region at `dir`: weight 0 away from it.
+    pub fn place(&self, dir: V3) -> Place {
+        if self.is_empty() {
+            return Place::default();
+        }
+        let Some(at) = self.local(dir) else { return Place::default() };
+        let (z, from_floor) = self.canyon(at);
+        Self::placed(self.plateau_weight(at), z, from_floor)
+    }
+
+    /// Whether rivers and lakes are kept out of `dir`: on the plateau or in the canyon. Not on
+    /// the region's outer fringe: the water has to end where the ground has already risen over
+    /// its bed, or it stands open there.
+    pub fn covers(&self, dir: V3) -> bool {
+        if self.is_empty() {
+            return false;
+        }
+        let Some(at) = self.local(dir) else { return false };
+        self.plateau_weight(at) > 0.06 || self.canyon(at).1 < 150.0
+    }
+
+    /// Spots to look from: (where, facing), both unit.
+    pub fn view(&self, kind: &str, ground: impl Fn(V3) -> f64) -> Option<(V3, V3)> {
+        let (first, end) = *self.courses.first()?;
+        let inside = first + (end - first) / 6..first + (end - first) * 2 / 3;
+        let narrow = inside.clone().min_by(|&a, &b| self.points[a].half.total_cmp(&self.points[b].half))?;
+        let bowl = inside.clone().max_by(|&a, &b| self.points[a].half.total_cmp(&self.points[b].half))?;
+        let along = |i: usize| {
+            let (a, b) = (self.points[i].at, self.points[(i + 3).min(end - 1)].at);
+            let l = ((b[0] - a[0]).powi(2) + (b[1] - a[1]).powi(2)).sqrt().max(1e-9);
+            [(b[0] - a[0]) / l, (b[1] - a[1]) / l]
+        };
+        let spot = |at: [f64; 2], towards: [f64; 2]| {
+            let d = self.dir_at(at);
+            let f = self.dir_at([at[0] + towards[0] * 50.0, at[1] + towards[1] * 50.0]);
+            (d, (f - d * d.dot(f)).normalized())
+        };
+        match kind {
+            "narrow" => Some(spot(self.points[narrow].at, along(narrow))),
+            "bowl" => Some(spot(self.points[bowl].at, along(bowl))),
+            "fly" => {
+                let i = bowl.saturating_sub(14).max(first);
+                Some(spot(self.points[i].at, along(i)))
+            }
+            // On the plateau at the brink: from the courses around the bowl, the place where the
+            // ground drops most right in front, looking in and down the course.
+            "rim" => {
+                let mut best: Option<(f64, [f64; 2], [f64; 2])> = None;
+                for i in inside.step_by(2) {
+                    let a = along(i);
+                    for s in [-1.0, 1.0] {
+                        let side = [-a[1] * s, a[0] * s];
+                        let p = self.points[i];
+                        let out = |m: f64| [p.at[0] + side[0] * m, p.at[1] + side[1] * m];
+                        let Some(m) = (1..300).map(|k| p.half + k as f64 * 8.0).find(|&m| ground(self.dir_at(out(m))) > self.top_m - 14.0) else { continue };
+                        let edge = out(m + 1.0);
+                        let here = ground(self.dir_at(edge));
+                        // Nothing higher right beside the camera.
+                        let blocked = [12.0, 35.0, 90.0].iter().any(|&r| [-1.0, 1.0].iter().any(|&t| ground(self.dir_at([edge[0] + a[0] * r * t, edge[1] + a[1] * r * t])) > here + r * 0.04));
+                        if blocked {
+                            continue;
+                        }
+                        let drop = here - ground(self.dir_at(out(m - 90.0))) + 0.4 * (here - ground(self.dir_at(out(m - 260.0))));
+                        if best.is_none_or(|b| drop > b.0) {
+                            let f = [a[0] * 0.3 - side[0], a[1] * 0.3 - side[1]];
+                            let l = (f[0] * f[0] + f[1] * f[1]).sqrt();
+                            best = Some((drop, edge, [f[0] / l, f[1] / l]));
+                        }
+                    }
+                }
+                best.map(|(_, at, f)| spot(at, f))
+            }
+            _ => None,
+        }
+    }
+
+    /// Chooses the place and draws the canyon there. `avoid` is ground that stays as it is:
+    /// (dir, radius in m). `rivers` are the drainage's vertices.
+    pub fn build(spec: &BadlandsSpec, seed: u64, planet_radius: f64, sea: f64, ceiling: f64, land: &impl Country, rivers: &[V3], avoid: &[(V3, f64)]) -> Badlands {
+        let radius = spec.radius_m;
+        const CANDIDATES: usize = 2500;
+        let golden = std::f64::consts::PI * (3.0 - 5f64.sqrt());
+        let arc = |a: V3, b: V3| planet_radius * a.dot(b).clamp(-1.0, 1.0).acos();
+        let mut best: Option<(f64, V3, f64, usize)> = None;
+        for k in 0..CANDIDATES {
+            let y = 1.0 - 2.0 * (k as f64 + 0.5) / CANDIDATES as f64;
+            let q = (1.0 - y * y).sqrt();
+            let c = v3(q * (golden * k as f64).cos(), y, q * (golden * k as f64).sin());
+            if land.ground(c) < sea + 20.0 || land.plates(c).0 > 0.3 || avoid.iter().any(|&(d, r)| arc(c, d) < r + radius + 800.0) {
+                continue;
+            }
+            let (e, n) = tangent_frame(c);
+            let ring = |f: f64, turns: usize| (0..turns).map(move |t| {
+                let a = t as f64 / turns as f64 * std::f64::consts::TAU;
+                walk(c, e * a.cos() + n * a.sin(), f * radius, planet_radius)
+            });
+            let samples: Vec<V3> = std::iter::once(c).chain(ring(0.4, 6)).chain(ring(0.8, 10)).collect();
+            let dry = samples.iter().filter(|&&d| land.moisture(d) < spec.dry_below).count() as f64 / samples.len() as f64;
+            if dry < 0.6 {
+                continue;
+            }
+            let heights: Vec<f64> = samples.iter().map(|&d| land.ground(d) - sea).collect();
+            let low = heights.iter().filter(|&&h| h < 5.0).count() as f64 / heights.len() as f64;
+            let lakes = samples.iter().filter(|&&d| land.lake(d)).count() as f64 / samples.len() as f64;
+            let mean = heights.iter().sum::<f64>() / heights.len() as f64;
+            let spread = heights.iter().map(|h| (h - mean).abs()).sum::<f64>() / heights.len() as f64;
+            let inside = rivers.iter().filter(|&&r| arc(c, r) < radius).count();
+            // A chain or a rift close by, not underneath.
+            let near = ring(1.5, 8).map(|d| land.plates(d)).fold(0.0f64, |m, (ch, rift)| m.max(ch).max(rift));
+            let score = 3.0 * dry + near.min(0.8) + mean.min(500.0) / 400.0 - spread / 250.0 - 4.0 * low - 6.0 * lakes - inside as f64 * 0.04;
+            if best.is_none_or(|b| score > b.0) {
+                best = Some((score, c, dry, inside));
+            }
+        }
+        let Some((_, centre, dry_share, rivers_inside)) = best else { return Badlands::default() };
+        let (e, n) = tangent_frame(centre);
+        let top = (sea + spec.top_over_sea_m).min(ceiling * 0.9);
+        let mut out = Badlands { centre, radius_m: radius, top_m: top, e, n, planet_radius, seed: (seed % 977) as f64 * 0.731, dry_share, rivers_inside, ..Default::default() };
+        let mut rng = Rng(seed.wrapping_mul(0x9E3779B97F4A7C15) | 1);
+
+        // The strata: irregular thickness, hard and soft mostly by turns.
+        let mut z = sea - 60.0;
+        let mut hard = false;
+        while z < top - 85.0 {
+            z += if hard { rng.within(30.0, 110.0) } else { rng.within(22.0, 80.0) };
+            let i = out.layers.len();
+            let color = spec.strata_colors[(i * 3 + (rng.next() * 2.0) as usize) % spec.strata_colors.len()];
+            out.layers.push(Layer { top: z, hard, color });
+            hard = if rng.next() < 0.2 { hard } else { !hard };
+        }
+        // The caprock: one hard bed at the brink, soft dust over it.
+        for (up, hard) in [(6.0, true), (130.0, false)] {
+            let i = out.layers.len();
+            out.layers.push(Layer { top: top + up, hard, color: spec.strata_colors[(i * 3) % spec.strata_colors.len()] });
+        }
+
+        // The mouth faces the lowest ground around.
+        let out_dir = (0..24)
+            .map(|k| {
+                let a = k as f64 / 24.0 * std::f64::consts::TAU;
+                [a.cos(), a.sin()]
+            })
+            .min_by(|a, b| {
+                let h = |d: &[f64; 2]| land.ground(out.dir_at([d[0] * radius * 1.3, d[1] * radius * 1.3]));
+                h(a).total_cmp(&h(b))
+            })
+            .unwrap_or([1.0, 0.0]);
+        let across = [-out_dir[1], out_dir[0]];
+        let floor_min = sea + DRY_M;
+        let [deep_lo, deep_hi] = spec.depth_m;
+        let [narrow, bowl] = spec.floor_half_m;
+
+        // The great canyon: from a head inside the plateau to past its edge.
+        let (from, to) = (-0.68 * radius, 1.3 * radius);
+        let count = ((to - from) / STEP_M).ceil() as usize + 1;
+        for i in 0..count {
+            let s = from + (to - from) * i as f64 / (count - 1) as f64;
+            let t = i as f64 / (count - 1) as f64;
+            let meander = noise([s, 0.0], 2600.0, out.seed + 41.0) * 1100.0 + noise([s, 0.0], 800.0, out.seed + 43.0) * 260.0;
+            let at = [out_dir[0] * s + across[0] * meander, out_dir[1] * s + across[1] * meander];
+            // Narrows and bowls by turns, a few kilometres apart.
+            let wave = (s / 3100.0 * std::f64::consts::TAU + out.seed).sin() + noise([s, 0.0], 900.0, out.seed + 47.0) * 0.7;
+            let wide = smoothstep(0.1, 1.2, wave);
+            let half = narrow + (bowl - narrow) * wide * wide + 18.0 * smoothstep(-1.0, 0.0, wave);
+            let depth = deep_lo + (deep_hi - deep_lo) * smoothstep(0.0, 0.65, t) + noise([s, 0.0], 700.0, out.seed + 53.0) * 45.0;
+            let floor = (top - depth + noise([s, 0.0], 450.0, out.seed + 59.0) * 14.0).max(floor_min);
+            out.points.push(Point {
+                at,
+                floor,
+                half,
+                inner: 150.0 + 70.0 * noise([s, 0.0], 1500.0, out.seed + 61.0),
+                bench: (150.0 + 200.0 * noise([s, 0.0], 1100.0, out.seed + 67.0)).max(0.0),
+                lean: (noise([s, 0.0], 2000.0, out.seed + 71.0) * 1.8).clamp(-1.0, 1.0),
+            });
+        }
+        out.courses.push((0, count));
+
+        // Side canyons, each rising to a cirque.
+        let main: Vec<Point> = out.points.clone();
+        let mut i = 8;
+        let mut side = 1.0;
+        while i + 8 < main.len() * 4 / 5 {
+            let p = main[i];
+            let (a, b) = (main[i - 2].at, main[i + 2].at);
+            let l = ((b[0] - a[0]).powi(2) + (b[1] - a[1]).powi(2)).sqrt().max(1e-9);
+            let turn = rng.within(-0.6, 0.6);
+            let base = [-(b[1] - a[1]) / l * side, (b[0] - a[0]) / l * side];
+            let dir = [base[0] * turn.cos() - base[1] * turn.sin(), base[0] * turn.sin() + base[1] * turn.cos()];
+            let length = p.half + rng.within(800.0, 2300.0);
+            let steps = (length / STEP_M).ceil() as usize;
+            let climb = (top - p.floor) * rng.within(0.3, 0.55);
+            let salt = out.seed + 100.0 + i as f64;
+            let first = out.points.len();
+            for k in 0..=steps {
+                let t = k as f64 / steps as f64;
+                let s = length * t;
+                let bend = noise([s, 0.0], 650.0, salt) * 260.0 * smoothstep(0.0, 0.3, t);
+                let cirque = smoothstep(0.72, 0.95, t) * rng.within(0.9, 1.0);
+                out.points.push(Point {
+                    at: [p.at[0] + dir[0] * s - dir[1] * bend, p.at[1] + dir[1] * s + dir[0] * bend],
+                    floor: p.floor + climb * t.powf(1.7),
+                    half: narrow * 0.7 + 30.0 * (noise([s, 0.0], 300.0, salt + 1.0) + 1.0) * 0.5 + 110.0 * cirque,
+                    inner: 70.0,
+                    bench: 40.0,
+                    lean: noise([s, 0.0], 700.0, salt + 2.0),
+                });
+            }
+            out.courses.push((first, out.points.len()));
+            side = -side;
+            i += 8 + (rng.next() * 9.0) as usize;
+        }
+
+        // Buttes and mesas where the floor is wide, off the middle.
+        for k in (4..main.len().saturating_sub(4)).step_by(5) {
+            let p = main[k];
+            if p.half < 190.0 {
+                continue;
+            }
+            let (a, b) = (main[k - 2].at, main[k + 2].at);
+            let l = ((b[0] - a[0]).powi(2) + (b[1] - a[1]).powi(2)).sqrt().max(1e-9);
+            let off = p.half * rng.within(0.35, 0.8) * if rng.next() < 0.5 { -1.0 } else { 1.0 };
+            let size = rng.within(80.0, (p.half * 0.42).max(100.0));
+            // No higher than the mesa is wide: flat tops, not needles.
+            let top_here = p.floor + ((top - p.floor) * rng.within(0.2, 0.75)).min(60.0 + size * 1.7);
+            out.buttes.push(Butte { at: [p.at[0] - (b[1] - a[1]) / l * off, p.at[1] + (b[0] - a[0]) / l * off], radius: size, top: top_here, floor: p.floor });
+        }
+
+        for &(first, end) in &out.courses {
+            for i in first..end - 1 {
+                let (p, q) = (out.points[i], out.points[i + 1]);
+                let reach = p.half.max(q.half) + WALL_REACH_M;
+                let lo = [p.at[0].min(q.at[0]) - reach, p.at[1].min(q.at[1]) - reach];
+                let hi = [p.at[0].max(q.at[0]) + reach, p.at[1].max(q.at[1]) + reach];
+                for x in (lo[0] / CELL_M).floor() as i32..=(hi[0] / CELL_M).floor() as i32 {
+                    for y in (lo[1] / CELL_M).floor() as i32..=(hi[1] / CELL_M).floor() as i32 {
+                        // Only cells the segment's reach touches.
+                        let c = [(x as f64 + 0.5) * CELL_M, (y as f64 + 0.5) * CELL_M];
+                        let ab = [q.at[0] - p.at[0], q.at[1] - p.at[1]];
+                        let t = (((c[0] - p.at[0]) * ab[0] + (c[1] - p.at[1]) * ab[1]) / (ab[0] * ab[0] + ab[1] * ab[1]).max(1e-9)).clamp(0.0, 1.0);
+                        if (c[0] - p.at[0] - ab[0] * t).hypot(c[1] - p.at[1] - ab[1] * t) < reach + CELL_M * 0.71 {
+                            out.cells.entry((x, y)).or_default().push(i as u32);
+                        }
+                    }
+                }
+            }
+        }
+        out
+    }
+}

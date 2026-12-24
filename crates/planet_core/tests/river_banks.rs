@@ -11,7 +11,7 @@ const RADIUS_M: f64 = 30_000.0;
 const OVER_M: f64 = 0.3;
 
 fn hearth(seed: i32) -> Planet {
-    let pieces = Pieces::parse("relief,plates,rain,valleys,alpine,canyons").unwrap();
+    let pieces = Pieces::parse("relief,plates,rain,valleys,alpine,canyons,badlands").unwrap();
     let mut p = Planet::new(Recipe::for_planet_with(HEARTH, seed, RADIUS_M, pieces).unwrap());
     p.ceiling_m = p.recipe.terrain_ceiling(Ceilings::with_atmosphere(RADIUS_M, 10_000.0).terrain_max);
     p.bake_with(0, None, false);

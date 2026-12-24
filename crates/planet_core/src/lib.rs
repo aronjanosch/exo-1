@@ -1,4 +1,5 @@
 //! planet_core: plain Rust, no engine types. Recipe, bake, height function, chunk build, scatter, sites, statistics.
+pub mod badlands;
 pub mod canyons;
 pub mod ceilings;
 pub mod chunk;

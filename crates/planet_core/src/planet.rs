@@ -235,6 +235,8 @@ pub struct Planet {
     pub plate_model: Option<PlateModel>,
     /// The canyons of the `canyons` piece; empty without it.
     pub canyons: crate::canyons::Canyons,
+    /// The region of the `badlands` piece; empty without it.
+    pub badlands: crate::badlands::Badlands,
     /// The wind of piece 3, when it is on.
     pub rain_model: Option<RainModel>,
     /// The factor on the climate's metres and temperature lapse: the relief's scale at
@@ -358,6 +360,7 @@ impl Planet {
             relief_rt,
             plate_model,
             canyons: Default::default(),
+            badlands: Default::default(),
             rain_model,
             biome_scale,
             bands,
@@ -632,14 +635,15 @@ impl Planet {
     /// Water surface at face coordinates (m above the base radius), lakes and rivers only;
     /// None where no surface is defined. Wet where it lies above the ground.
     pub fn water_level_ab(&self, face: usize, a: f64, b: f64) -> Option<f64> {
-        if self.coarse.water.is_empty() {
+        let dir = cube_to_sphere(face, a, b);
+        // The region is dry ground: no river crosses it.
+        if self.coarse.water.is_empty() || self.badlands.covers(dir) {
             return None;
         }
         let lake = self.lake_level_ab(face, a, b);
         if self.river_idx.is_empty() {
             return lake;
         }
-        let dir = cube_to_sphere(face, a, b);
         match (lake, self.river_idx.carve(self.rivers(), dir * self.radius, 0.0).level) {
             (Some(x), Some(y)) => Some(x.max(y)),
             (x, y) => x.or(y),
@@ -648,7 +652,7 @@ impl Planet {
 
     /// The lakes' share of `water_level_ab`: the coarse water grid.
     pub(crate) fn lake_level_ab(&self, face: usize, a: f64, b: f64) -> Option<f64> {
-        if self.coarse.water.is_empty() {
+        if self.coarse.water.is_empty() || self.badlands.covers(cube_to_sphere(face, a, b)) {
             return None;
         }
         let w = &self.coarse.water;
@@ -735,7 +739,22 @@ impl Planet {
         if dry > 0.0 {
             f.moist += (f.moist.min(self.canyons.dry_moisture) - f.moist) * dry;
         }
-        (self.canyons.cut(dir, self.soft_ceiling(self.apply_edits(dir, h))), f, lf)
+        let g = self.canyons.cut(dir, self.soft_ceiling(self.apply_edits(dir, h)));
+        if self.badlands.is_empty() {
+            return (g, f, lf);
+        }
+        let (g, place) = self.badlands.apply(dir, g);
+        let w = place.weight;
+        if w <= 0.0 {
+            return (g, f, lf);
+        }
+        // Desert from rim to floor, whatever the grid and the height say: the plateau would
+        // otherwise be cold enough for snow.
+        let mix = |a: f64, b: f64| a + (b - a) * w;
+        f.moist = mix(f.moist, -0.6);
+        f.land = mix(f.land, -0.3);
+        f.temp = mix(f.temp, 0.9 + self.recipe.macro_.temperature.lapse_per_m / self.biome_scale * (g - self.sea).max(0.0));
+        (g, f, if w > 0.5 { None } else { lf })
     }
 
     /// The tallest terrain is planet data (ceilings first): above 70 % of `ceiling_m` the
@@ -1003,7 +1022,7 @@ impl Planet {
         }
         st.sites_ms = t0.elapsed().as_secs_f64() * 1e3;
 
-        let hr;
+        let mut hr;
         let t0 = Instant::now();
         {
             let this = &*self;
@@ -1069,6 +1088,9 @@ impl Planet {
                 }
             }
         }
+        if !self.badlands.is_empty() {
+            hr.1 = hr.1.max(self.badlands.top_m + 20.0);
+        }
         self.height_range = hr;
         if full_stats {
             self.feature_stats(&mut st);
@@ -1104,8 +1126,17 @@ impl Planet {
         self.river_idx = crate::rivers::RiverIndex::build(&self.coarse.rivers, self.radius, spacing, fill);
         self.river_idx.banks = self.recipe.pieces.bits() != 0;
         self.canyons = Default::default();
+        self.badlands = Default::default();
+        let mut avoid: Vec<(V3, f64)> = self.places.iter().map(|p| (p.dir(), p.site(0.0, self.radius).reach_m)).collect();
+        if let Some(spec) = self.recipe.piece_data.badlands.clone().filter(|_| self.recipe.pieces.badlands) {
+            let nodes: Vec<V3> = self.coarse.rivers.iter().map(|r| r.dir).collect();
+            let built = crate::badlands::Badlands::build(&spec, self.recipe.seed as u64, self.radius, self.sea, self.ceiling_m, &Planetside(self), &nodes, &avoid);
+            self.badlands = built;
+            if !self.badlands.is_empty() {
+                avoid.push((self.badlands.centre, self.badlands.radius_m * 1.3));
+            }
+        }
         let Some(spec) = self.recipe.piece_data.canyons.clone().filter(|_| self.recipe.pieces.canyons) else { return };
-        let avoid: Vec<(V3, f64)> = self.places.iter().map(|p| (p.dir(), p.site(0.0, self.radius).reach_m)).collect();
         self.canyons = crate::canyons::Canyons::build(&spec, &self.coarse.rivers, &self.river_idx, self.radius, self.sea, &Planetside(self), &avoid);
     }
 
@@ -1548,6 +1579,28 @@ impl crate::canyons::Land for Planetside<'_> {
         let face = face_of(dir);
         let (a, b) = sphere_to_face_ab(face, dir);
         self.0.plates_ab(face, a, b).1
+    }
+}
+
+impl crate::badlands::Country for Planetside<'_> {
+    fn ground(&self, dir: V3) -> f64 {
+        crate::canyons::Land::ground(self, dir)
+    }
+
+    fn moisture(&self, dir: V3) -> f64 {
+        crate::canyons::Land::moisture(self, dir)
+    }
+
+    fn plates(&self, dir: V3) -> (f64, f64) {
+        let face = face_of(dir);
+        let (a, b) = sphere_to_face_ab(face, dir);
+        self.0.plates_ab(face, a, b)
+    }
+
+    fn lake(&self, dir: V3) -> bool {
+        let face = face_of(dir);
+        let (a, b) = sphere_to_face_ab(face, dir);
+        self.0.lake_level_ab(face, a, b).is_some()
     }
 }
 

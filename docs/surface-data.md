@@ -1,7 +1,7 @@
 # Surface data
 
 What the ground is made of, passed to the renderer beside today's colours. Spike 15, part Q.
-Source: `Planet::surface` in `crates/planet_core/src/surface.rs`. The look does not read it yet.
+Source: `Planet::surface` in `crates/planet_core/src/surface.rs`. The look reads one part of it: with the piece `regions` the terrain shader draws each rock type's face on steep ground by the rock weights (commit `94a06748`: `terrain.wesl`, `terrain_vertex.wesl`, `terrain_material.rs`), for the graphics spike to take over.
 
 ## Where it is
 
@@ -12,7 +12,7 @@ Source: `Planet::surface` in `crates/planet_core/src/surface.rs`. The look does 
 | river and lake water | vertex attribute `ATTRIBUTE_RIVER`, `Uint32x2`, on the inland water mesh | 8 B per vertex |
 | CPU | `Planet::surface_at(dir)` | |
 
-The far maps exist only with the terrain piece `farmap`. Bind `surface` in the material that reads it; no look material does today.
+The far maps exist only with the terrain piece `farmap`. Bind `surface` in the material that reads it.
 
 ## Surface channels
 

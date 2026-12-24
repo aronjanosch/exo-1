@@ -694,13 +694,12 @@ impl Regions {
             (d, (t - d * d.dot(t)).normalized())
         };
         // A walk over the border on dry land: (outwards, metres to the border).
-        let border = || {
+        let border = |dry_at: &[f64]| {
             (0..16).filter_map(|i| {
                 let a = i as f64 * std::f64::consts::FRAC_PI_8 + std::f64::consts::PI;
                 let out = [a.cos(), a.sin()];
                 let reach = (1..200).map(|m| m as f64 * 60.0).find(|&m| self.locate(dir_of([out[0] * m, out[1] * m])).is_none_or(|l| l.weight < 0.5))?;
-                // Dry where the three cameras stand, and ahead of the one inside (no lake there).
-                if ![900.0, 0.0, -900.0, -1000.0, -1100.0, -1250.0, -1400.0].iter().all(|&o| ground(dir_of([out[0] * (reach + o), out[1] * (reach + o)])) > self.sea + 4.0) {
+                if !dry_at.iter().all(|&o| ground(dir_of([out[0] * (reach + o), out[1] * (reach + o)])) > self.sea + 4.0) {
                     return None;
                 }
                 // How steeply the ground rises before the three cameras.
@@ -797,8 +796,11 @@ impl Regions {
             "far" => spot([main[0] - 4500.0, main[1] - 2200.0], main),
             // Three places on one line from outside to inside, looking in.
             "out" | "edge" | "in" => {
-                let (out, reach) = border()?;
-                let m = reach + match view { "out" => 900.0, "edge" => 0.0, _ => -900.0 };
+                // Dry where the three cameras stand, and ahead of the one inside (no lake there);
+                // where no heading gives that, the three cameras; on a coast, this view's own.
+                let own = match view { "out" => 900.0, "edge" => 0.0, _ => -900.0 };
+                let (out, reach) = border(&[900.0, 0.0, -900.0, -1000.0, -1100.0, -1250.0, -1400.0]).or_else(|| border(&[900.0, 0.0, -900.0])).or_else(|| border(&[own]))?;
+                let m = reach + own;
                 spot([out[0] * m, out[1] * m], [out[0] * (m - 1000.0), out[1] * (m - 1000.0)])
             }
             _ => return None,

@@ -284,7 +284,8 @@ fn settle(rivers: &mut [River]) {
             let Mouth::River(j) = rivers[i].next else { continue };
             let (bed, level, wet) = (rivers[i].bed_m, rivers[i].level_m, rivers[i].wet);
             let down = &mut rivers[j as usize];
-            if wet > 0.0 && down.wet > 0.0 && (down.bed_m > bed || wet >= 1.0 && down.level_m > level.max(down.bed_m)) {
+            // (A dried stretch's bed still hands the height on.)
+            if (wet > 0.0 || down.wet > 0.0) && (down.bed_m > bed || wet >= 1.0 && down.level_m > level.max(down.bed_m)) {
                 down.bed_m = down.bed_m.min(bed);
                 if wet >= 1.0 {
                     down.level_m = down.level_m.min(level).max(down.bed_m);
@@ -1332,20 +1333,21 @@ impl Planet {
             }
         }
         let largest = |list: &[usize]| list.iter().copied().filter(|&j| inside[j]).max_by(|&a, &b| rivers[a].catchment_km2.total_cmp(&rivers[b].catchment_km2));
-        let all: Vec<usize> = (0..rivers.len()).collect();
-        let Some(big) = largest(&all) else { return Default::default() };
-        let mut main = vec![big];
-        while let Some(j) = largest(&inflow[main[0]]) {
-            main.insert(0, j);
-        }
-        let mut at = big;
-        while let Mouth::River(j) = rivers[at].next {
-            at = j as usize;
-            if !inside[at] || main.len() > 600 {
-                break;
+        // How far a way runs inside, from a vertex down.
+        let down = |mut at: usize| {
+            let mut line = vec![at];
+            while let Mouth::River(j) = rivers[at].next {
+                at = j as usize;
+                if !inside[at] || line.len() > 600 {
+                    break;
+                }
+                line.push(at);
             }
-            main.push(at);
-        }
+            line
+        };
+        // The main stem: the way through with the most water over the most ground.
+        let worth = |line: &[usize]| line.iter().map(|&i| rivers[i].catchment_km2.sqrt()).sum::<f64>();
+        let Some(main) = (0..rivers.len()).filter(|&i| inside[i] && !inflow[i].iter().any(|&j| inside[j])).map(down).max_by(|a, b| worth(a).total_cmp(&worth(b))) else { return Default::default() };
         let course = |nodes: &[usize]| -> Vec<(V3, f64, f64)> {
             nodes.iter().map(|&i| (self.river_point(i, 0.0), rivers[i].bed_m + rivers[i].depth_m, rivers[i].half_width_m)).collect()
         };

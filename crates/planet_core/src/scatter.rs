@@ -305,6 +305,31 @@ impl Planet {
                     if let Some(rr) = rare {
                         sc *= rr.scale;
                     }
+                    // With the `regions` piece trees have heights in metres: most of them one
+                    // range, giants in dense damp forest, dwarfs under the tree line, none in
+                    // the snow.
+                    if let Some(sizes) = self.recipe.piece_data.regions.as_ref().filter(|_| self.recipe.pieces.regions).map(|s| &s.trees)
+                        && let Some(&model) = sizes.model_m.get(&spec.mesh)
+                    {
+                        let row = self.recipe.biomes.iter().find(|b| b.id == g.biome).map_or("", |b| b.name.as_str());
+                        let place = self.regions.place_at(g.dir, g.h);
+                        let line = match place {
+                            Some(p) if p.kind == crate::regions::Kind::Mountains && p.weight > 0.5 => p.base + 380.0,
+                            _ => self.sea + (self.recipe.material.cap_height_m + self.recipe.material.cap_fade_m) as f64 * self.look_scale(),
+                        };
+                        if row == "snow" || g.h > line {
+                            continue;
+                        }
+                        let damp = row == "forest" || place.is_some_and(|p| p.kind == crate::regions::Kind::Needles);
+                        let range = if g.h > self.sea + 0.7 * (line - self.sea) {
+                            sizes.dwarf_m
+                        } else if damp && (hm(6) as f64) < sizes.giant_share {
+                            sizes.giant_m
+                        } else {
+                            sizes.normal_m
+                        };
+                        sc = ((range[0] + (range[1] - range[0]) * hm(2) as f64) / model) as f32;
+                    }
                     let mut base = tints.map(|b| b.tints.get(&spec.tint).copied().unwrap_or(b.color)).unwrap_or([1.0; 3]);
                     // In the badlands rock has its layer's colour, mixed with the talus it
                     // lies on, and under the cliffs one in forty is a fallen block.

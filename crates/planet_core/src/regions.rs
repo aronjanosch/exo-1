@@ -48,7 +48,7 @@ pub struct Region {
 /// this far; one in each square of this side.
 const PAD_FLAT_M: f64 = 58.0;
 const PAD_EDGE_M: f64 = 105.0;
-const PAD_CELL_M: f64 = 1800.0;
+const PAD_CELL_M: f64 = 1350.0;
 
 /// A region's own flat coordinates and numbers.
 #[derive(Debug, Clone)]
@@ -216,7 +216,7 @@ impl Regions {
         let p = dir * (self.planet_radius / 3600.0);
         let broad = vnoise(p + v3(self.seed, 0.0, 0.0)) + 0.45 * vnoise(p * 2.7 + v3(0.0, self.seed, 0.0));
         let region = loc.map_or(0.0, |l| smoothstep(-1800.0, -200.0, l.sd));
-        smoothstep(-0.22, 0.12, broad) * (1.0 - region) * (1.0 - smoothstep(0.03, 0.25, chain))
+        smoothstep(-0.42, -0.04, broad) * (1.0 - region) * (1.0 - smoothstep(0.03, 0.25, chain))
     }
 
     /// Where `dir` lies with respect to a region near it.
@@ -531,7 +531,8 @@ impl Regions {
         let mut pads = Vec::with_capacity(self.frames.len());
         for (k, f) in self.frames.iter().enumerate() {
             let mut list = Vec::new();
-            let cells = (1.6 * f.radius_m / PAD_CELL_M).ceil() as i32;
+            // Regions are far from round.
+            let cells = (2.4 * f.radius_m / PAD_CELL_M).ceil() as i32;
             for i in -cells..cells {
                 for j in -cells..cells {
                     let mut best: Option<(f64, [f64; 2], f64)> = None;

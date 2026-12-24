@@ -22,6 +22,9 @@ fn bin(a: f64) -> usize {
 pub const MEANDER: f64 = 0.3;
 /// Wavelength of the meander's noise, in grid spacings.
 const MEANDER_WAVE: f64 = 4.0;
+/// Swing and wavelength of shaped rivers' long bends on flats, in grid spacings.
+const LONG_MEANDER: f64 = 2.4;
+const LONG_WAVE: f64 = 11.0;
 
 #[derive(Default)]
 pub struct RiverIndex {
@@ -143,7 +146,15 @@ impl RiverIndex {
                 let along = smooth[j] - smooth[u as usize];
                 let across = smooth[i].cross(along).normalized();
                 let shift = MEANDER * spacing_m * vnoise(smooth[i] * (1.0 / (MEANDER_WAVE * spacing_m)));
-                pts[i] = (smooth[i] + across * shift).normalized() * radius;
+                // Over flats the drainage runs straight along its grid for kilometres: a long
+                // swing bends those reaches.
+                let long = if shaped {
+                    let grade = (rivers[u as usize].bed_m - rivers[j].bed_m).max(0.0) / along.length().max(1.0);
+                    LONG_MEANDER * spacing_m * (1.0 - smoothstep(0.004, 0.02, grade)) * vnoise(smooth[i] * (1.0 / (LONG_WAVE * spacing_m)) + v3(17.0, 5.0, 29.0))
+                } else {
+                    0.0
+                };
+                pts[i] = (smooth[i] + across * (shift + long)).normalized() * radius;
             }
         }
         let course = if shaped {

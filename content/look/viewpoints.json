@@ -9,6 +9,10 @@
     { "id": "night", "viewpoint": "basin-hill", "hour": 0.0 }
   ],
   "viewpoints": [
+    {"id": "n-fly", "spot": "needles_fly", "height_m": 45.0, "pitch_deg": -3.0, "sun_elevation_deg": 55.0},
+    {"id": "m-fly", "spot": "mountains_fly", "height_m": 45.0, "pitch_deg": -3.0, "sun_elevation_deg": 55.0},
+    {"id": "b-fly", "spot": "basalt_fly", "height_m": 45.0, "pitch_deg": -3.0, "sun_elevation_deg": 55.0},
+    {"id": "p-fly", "spot": "badlands_fly", "height_m": 45.0, "pitch_deg": -3.0, "sun_elevation_deg": 55.0},
     {"id": "n-far", "spot": "needles_far", "height_m": 500.0, "pitch_deg": -4.0, "sun_elevation_deg": 55.0},
     {"id": "n-high", "spot": "needles_high", "height_m": 350.0, "pitch_deg": -22.0, "sun_elevation_deg": 55.0},
     {"id": "n-ship", "spot": "needles_floor", "height_m": 1.7, "pitch_deg": 8.0, "ship_m": 70.0, "sun_elevation_deg": 55.0},

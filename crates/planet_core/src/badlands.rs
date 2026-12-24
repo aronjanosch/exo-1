@@ -267,7 +267,8 @@ impl Badlands {
                 (nearest, wide) = (u, half);
             }
             // (The narrows are too tight for the walls to wander.)
-            u += wander * smoothstep(-10.0, 70.0, u) * (0.05 + 0.95 * smoothstep(NARROW_HALF_M + 4.0, 60.0, half));
+            let calm = if self.outlined { 0.05 + 0.95 * smoothstep(NARROW_HALF_M + 4.0, 60.0, half) } else { 1.0 };
+            u += wander * smoothstep(-10.0, 70.0, u) * calm;
             let floor = mix(p.floor, q.floor);
             let mut rise = 0.0;
             if u > 0.0 {

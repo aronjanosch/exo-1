@@ -71,13 +71,14 @@ impl Planet {
         let mut spots: Vec<(u32, i32, i32)> = (-cells..=cells).flat_map(|i| (-cells..=cells).map(move |j| (i, j))).map(|(i, j)| (hash(key, 0, i as u32, j as u32, 0), i, j)).collect();
         // In an order of their own, so the caps do not fill from one side.
         spots.sort_unstable();
-        let mut placed = std::collections::HashMap::<&str, usize>::new();
-        for (_, i, j) in spots {
+        // What could stand on each spot (in parallel), then the caps in the spots' order.
+        let found = crate::planet::par_map(spots.len(), |n| -> Option<(&Form, Piece)> {
+            let (_, i, j) = spots[n];
             let h = |k: u32| hash01(key, k, i as u32, j as u32, 0) as f64;
             let at = [(i as f64 + h(1) - 0.5) * GRID_M, (j as f64 + h(2) - 0.5) * GRID_M];
             let d = at[0].hypot(at[1]);
             if d > reach || d < 1.0 {
-                continue;
+                return None;
             }
             let dir = walk(area.centre, e * (at[0] / d) + north * (at[1] / d), d, self.radius);
             let ground = self.height_at(dir);
@@ -97,9 +98,6 @@ impl Planet {
             }
             let brink = drop > BRINK_DROP_M && (self.height_at(walk(dir, out_way * -1.0, BRINK_OUT_M, self.radius)) - ground).abs() < 7.0;
             let form = if brink { &OVERHANG } else { area.open[(h(3) * area.open.len() as f64) as usize % area.open.len()] };
-            if placed.get(form.prop).copied().unwrap_or(0) >= form.cap {
-                continue;
-            }
             let scale = form.scale[0] + (form.scale[1] - form.scale[0]) * h(4);
             let foot = form.foot_m * scale;
             let base = if brink {
@@ -108,7 +106,7 @@ impl Planet {
             } else {
                 let (lo, hi) = around(dir, foot).map(|(_, p)| self.height_at(p)).fold((ground, ground), |(lo, hi), x| (lo.min(x), hi.max(x)));
                 if hi - lo > 0.45 * foot || self.water_within(dir, foot) {
-                    continue;
+                    return None;
                 }
                 lo - 0.5
             };
@@ -116,8 +114,15 @@ impl Planet {
             let x = if brink { out_way } else { te * yaw.cos() + tn * yaw.sin() };
             let z = x.cross(dir);
             let tint = area.rock.unwrap_or_else(|| self.badlands.layer_at(ground + 4.0).map_or([0.7, 0.45, 0.3], |l| l.color));
-            *placed.entry(form.prop).or_default() += 1;
-            out.push(Piece { prop: form.prop.to_string(), pos: dir * (self.radius + base), basis: [x, dir, z], scale, tint, ground_m: ground, sink_m: ground - base });
+            Some((form, Piece { prop: form.prop.to_string(), pos: dir * (self.radius + base), basis: [x, dir, z], scale, tint, ground_m: ground, sink_m: ground - base }))
+        });
+        let mut placed = std::collections::HashMap::<&str, usize>::new();
+        for (form, piece) in found.into_iter().flatten() {
+            let count = placed.entry(form.prop).or_default();
+            if *count < form.cap {
+                *count += 1;
+                out.push(piece);
+            }
         }
     }
 }

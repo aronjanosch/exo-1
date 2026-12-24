@@ -489,20 +489,21 @@ impl Regions {
             for j in cj - 1..=cj + 1 {
                 let h = |k: u32| cell_hash(i, j, salt.wrapping_add(k));
                 let centre = [(i as f64 + 0.15 + 0.7 * h(1)) * s, (j as f64 + 0.15 + 0.7 * h(2)) * s];
+                let (long, short) = (0.1 * s + 0.3 * s * h(3) * h(3), 0.075 * s + 0.09 * s * h(4));
+                let p = [at[0] - centre[0], at[1] - centre[1]];
+                // Too far to matter: before the costlier questions.
+                if p[0].abs().max(p[1].abs()) > long + 55.0 {
+                    continue;
+                }
                 // Clusters, lines along two sets of joints, and clearings between.
                 let cluster = noise(centre, 750.0, f.seed + 17.0);
                 let line = joint(centre, first, 430.0, f.seed + 18.0).max(joint(centre, first + 1.15, 610.0, f.seed + 20.0));
                 if h(0) > dense * (0.4 + 0.9 * line) * (1.0 + 1.2 * cluster) {
                     continue;
                 }
-                let (long, short) = (0.1 * s + 0.3 * s * h(3) * h(3), 0.075 * s + 0.09 * s * h(4));
                 // A lane wide enough to fly runs between the clusters.
                 let (lane, half) = lane_at(f, centre);
                 if lane < half + 0.6 * long + 14.0 {
-                    continue;
-                }
-                let p = [at[0] - centre[0], at[1] - centre[1]];
-                if p[0].abs().max(p[1].abs()) > long + 55.0 {
                     continue;
                 }
                 // Fins of a neighbourhood run the same way.
@@ -591,14 +592,14 @@ impl Regions {
 
     /// Levels one landing spot in each `PAD_CELL_M` square of every region, where the ground
     /// is flattest; `ground` without any pad, `wet` where water is near.
-    pub fn lay_pads(&mut self, ground: impl Fn(V3) -> f64, wet: impl Fn(V3) -> bool) {
+    pub fn lay_pads(&mut self, ground: impl Fn(V3) -> f64 + Sync, wet: impl Fn(V3) -> bool + Sync) {
         let mut pads = Vec::with_capacity(self.frames.len());
         for (k, f) in self.frames.iter().enumerate() {
-            let mut list = Vec::new();
             // Regions are far from round.
             let cells = (2.4 * f.radius_m / PAD_CELL_M).ceil() as i32;
-            for i in -cells..cells {
-                for j in -cells..cells {
+            let side = (2 * cells).max(0) as usize;
+            let list = crate::planet::par_map(side * side, |n| {
+                    let (i, j) = ((n / side) as i32 - cells, (n % side) as i32 - cells);
                     let mut best: Option<(f64, [f64; 2], f64)> = None;
                     for c in 0..16 {
                         let at = [(i as f64 + 0.14 + 0.24 * (c % 4) as f64) * PAD_CELL_M, (j as f64 + 0.14 + 0.24 * (c / 4) as f64) * PAD_CELL_M];
@@ -619,12 +620,9 @@ impl Regions {
                             best = Some((score, at, h));
                         }
                     }
-                    if let Some((_, at, h)) = best {
-                        list.push((at, h));
-                    }
-                }
-            }
-            pads.push(list);
+                    best.map(|(_, at, h)| (at, h))
+            });
+            pads.push(list.into_iter().flatten().collect());
         }
         self.pads = pads;
     }

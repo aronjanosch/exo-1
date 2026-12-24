@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 
 /// Bump when the bake's output changes for the same recipe, seed and radius: an old cache is then
 /// ignored and baked again.
-pub const CODE_VERSION: u32 = 4;
+pub const CODE_VERSION: u32 = 5;
 
 pub const UNIT_M: f32 = 0.1;
 /// Stored water level 0 = none; otherwise (level + WATER_OFFSET_M) / UNIT_M.
@@ -44,8 +44,9 @@ pub struct Coarse {
     /// Where the regions lie; empty without the piece.
     pub layout: Layout,
     /// The coarse ground's uphill slope per vertex, `SLOPE_UNIT` rise per metre per step, on
-    /// the planet's axes; empty without the `regions` piece.
-    pub slope: Vec<[i8; 3]>,
+    /// the planet's axes, and fourth how much the vertex lies at the foot of a cliff (0..100);
+    /// empty without the `regions` piece.
+    pub slope: Vec<[i8; 4]>,
 }
 
 pub const SLOPE_UNIT: f64 = 1.0 / 60.0;
@@ -373,7 +374,7 @@ impl Coarse {
         let mut slope = Vec::new();
         if r.1 < body.len() {
             let len = r.u64()? as usize;
-            slope = r.take(len * 3)?.chunks_exact(3).map(|c| [c[0] as i8, c[1] as i8, c[2] as i8]).collect();
+            slope = r.take(len * 4)?.chunks_exact(4).map(|c| [c[0] as i8, c[1] as i8, c[2] as i8, c[3] as i8]).collect();
         }
         Ok(Coarse { n, sea, carve, water, rivers, lakes, sites, plates, rain, layout, slope })
     }

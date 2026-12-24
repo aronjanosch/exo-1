@@ -300,16 +300,16 @@ fn settle(rivers: &mut [River]) {
 }
 
 /// The uphill slope of the ground at every vertex of the macro grid (`Coarse::slope`).
-fn slopes(grid: &crate::drainage::MacroGrid, radius: f64, ground: impl Fn(usize) -> f32 + Sync, threads: usize) -> Vec<[i8; 3]> {
+fn slopes(grid: &crate::drainage::MacroGrid, radius: f64, ground: impl Fn(usize) -> f32 + Sync, threads: usize) -> Vec<[i8; 4]> {
     use crate::drainage::Mesh;
     let w = grid.len() / 6;
     let side = (w as f64).sqrt() as usize;
-    let mut out: Vec<[i8; 3]> = par_rows(6 * side, threads, |r0, r1| {
+    let mut out: Vec<[i8; 4]> = par_rows(6 * side, threads, |r0, r1| {
         let mut nb = Vec::with_capacity(16);
         (r0 * side..r1 * side)
             .map(|k| {
                 if !grid.is_node(k) {
-                    return [0; 3];
+                    return [0; 4];
                 }
                 let (here, h) = (grid.dir(k), ground(k));
                 grid.neighbours(k, &mut nb);
@@ -323,7 +323,8 @@ fn slopes(grid: &crate::drainage::MacroGrid, radius: f64, ground: impl Fn(usize)
                 // Least squares over neighbours spread all round: twice the mean.
                 let g = sum * (2.0 / f64::max(n, 1.0));
                 let g = g - here * here.dot(g);
-                [g.x, g.y, g.z].map(|c| (c / coarse::SLOPE_UNIT).round().clamp(-127.0, 127.0) as i8)
+                let q = |c: f64| (c / coarse::SLOPE_UNIT).round().clamp(-127.0, 127.0) as i8;
+                [q(g.x), q(g.y), q(g.z), 0]
             })
             .collect::<Vec<_>>()
     })
@@ -333,7 +334,32 @@ fn slopes(grid: &crate::drainage::MacroGrid, radius: f64, ground: impl Fn(usize)
     for k in 0..out.len() {
         out[k] = out[grid.canon(k)];
     }
+    // The foot of a cliff: steeper ground among the neighbours uphill, gentler here.
+    let steep = |s: [i8; 4]| (s[0] as f64).hypot(s[1] as f64).hypot(s[2] as f64) * coarse::SLOPE_UNIT;
+    let mut nb = Vec::with_capacity(16);
+    for k in 0..out.len() {
+        if !grid.is_node(k) {
+            continue;
+        }
+        let here = steep(out[k]);
+        let up = v3(out[k][0] as f64, out[k][1] as f64, out[k][2] as f64);
+        if here < 0.08 {
+            continue;
+        }
+        grid.neighbours(k, &mut nb);
+        let above = nb.iter().filter(|&&u| (grid.dir(u) - grid.dir(k)).dot(up) > 0.0).map(|&u| steep(out[u])).fold(0.0f64, f64::max);
+        out[k][3] = (100.0 * smoothstep(0.55, 1.0, above) * smoothstep(0.05, 0.4, above - here)).round() as i8;
+    }
+    for k in 0..out.len() {
+        out[k] = out[grid.canon(k)];
+    }
     out
+}
+
+/// `f(0..n)` on all cores, in order.
+pub(crate) fn par_map<T: Send>(n: usize, f: impl Fn(usize) -> T + Sync) -> Vec<T> {
+    let threads = std::thread::available_parallelism().map_or(1, |t| t.get());
+    par_rows(n, threads, |r0, r1| (r0..r1).map(&f).collect::<Vec<_>>()).into_iter().flatten().collect()
 }
 
 pub(crate) fn par_rows<T: Send, F: Fn(usize, usize) -> T + Sync>(rows: usize, threads: usize, f: F) -> Vec<T> {
@@ -692,13 +718,13 @@ impl Planet {
     }
 
     /// The coarse ground's uphill slope (rise per metre), tangent to the sphere.
-    pub(crate) fn slope_ab(&self, face: usize, a: f64, b: f64) -> V3 {
+    pub(crate) fn slope_ab(&self, face: usize, a: f64, b: f64) -> (V3, f64) {
         if self.coarse.slope.is_empty() {
-            return v3(0.0, 0.0, 0.0);
+            return (v3(0.0, 0.0, 0.0), 0.0);
         }
         let c = self.macro_cell(face, a, b);
         let at = |i: usize| c.bil(|k| self.coarse.slope[k][i] as f64);
-        v3(at(0), at(1), at(2)) * coarse::SLOPE_UNIT
+        (v3(at(0), at(1), at(2)) * coarse::SLOPE_UNIT, at(3) * 0.01)
     }
 
     /// The `regions` piece's rock detail on the ground `h` (`detail.rs`), for the two vertex
@@ -712,7 +738,7 @@ impl Planet {
         if keep <= 0.0 || spacing[0].min(spacing[1]) > 75.0 {
             return [0.0; 2];
         }
-        let slope = self.slope_ab(face, a, b);
+        let (slope, below) = self.slope_ab(face, a, b);
         if slope.dot(slope) < 0.16 * 0.16 {
             return [0.0; 2];
         }
@@ -722,7 +748,6 @@ impl Planet {
         }
         let ground = crate::detail::Ground { p: dir * self.radius, up: dir, slope, h, rock: &rocks };
         // Under the cliffs the fallen rock lies in smooth fans that cover the breaking.
-        let below = self.below_cliffs(dir);
         let tongue = if below > 0.0 { below * smoothstep(-0.35, 0.45, crate::rivers::vnoise(dir * (self.radius / 55.0))) } else { 0.0 };
         let [own, up] = crate::detail::detail(&ground, spacing);
         [own, up].map(|m| (m * (1.0 - 0.75 * tongue) + 7.0 * tongue) * keep)
@@ -1881,13 +1906,11 @@ impl Planet {
         // The massifs stand on uplift of their own, and their valleys cut into that.
         if let Some(regions) = self.recipe.piece_data.regions.as_ref().filter(|_| !self.regions.is_empty()) {
             let own = &regions.mountains.valleys;
-            let massif: Vec<f32> = (0..grid.len())
-                .map(|k| {
-                    let (row, i) = (k / w, k % w);
-                    let dir = cube_to_sphere(row / w, -1.0 + i as f64 * 2.0 / n as f64, -1.0 + (row % w) as f64 * 2.0 / n as f64);
-                    self.regions.weight_of(self.regions.locate(dir), crate::layout::Code::Mountains) as f32
-                })
-                .collect();
+            let massif: Vec<f32> = par_map(grid.len(), |k| {
+                let (row, i) = (k / w, k % w);
+                let dir = cube_to_sphere(row / w, -1.0 + i as f64 * 2.0 / n as f64, -1.0 + (row % w) as f64 * 2.0 / n as f64);
+                self.regions.weight_of(self.regions.locate(dir), crate::layout::Code::Mountains) as f32
+            });
             let own = crate::recipe::ValleySpec { foot_m: own.foot_m * k, max_step_m: own.max_step_m, ..own.clone() };
             cut = crate::valleys::grow(grid, &cut, &massif, self.sea as f32, &own);
         }

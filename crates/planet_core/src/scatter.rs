@@ -254,7 +254,9 @@ impl Planet {
                 // With the `regions` piece loose rock lies in clumps, and most under cliffs.
                 let mut below = 0.0;
                 if self.recipe.pieces.regions && mine.iter().any(|&i| is_rock(specs[i])) {
-                    below = self.below_cliffs(dir);
+                    let face = face_of(dir);
+                    let (a, b) = sphere_to_face_ab(face, dir);
+                    below = self.slope_ab(face, a, b).1;
                     let clump = 0.12 + 2.4 * smoothstep(-0.05, 0.35, crate::rivers::vnoise(dir * (self.radius / 42.0)));
                     total = 0.0;
                     for (k, &i) in mine.iter().enumerate() {
@@ -397,25 +399,6 @@ impl Planet {
             }
         }
         out
-    }
-}
-
-impl Planet {
-    /// How much `dir` lies at the foot of a cliff (0..1): steep coarse ground a little way up
-    /// from it, gentler here.
-    pub(crate) fn below_cliffs(&self, dir: V3) -> f64 {
-        let slope = |d: V3| {
-            let face = face_of(d);
-            let (a, b) = sphere_to_face_ab(face, d);
-            self.slope_ab(face, a, b)
-        };
-        let here = slope(dir);
-        let steep = here.length();
-        if steep < 0.08 {
-            return 0.0;
-        }
-        let above = slope((dir + here * (80.0 / steep / self.radius)).normalized()).length();
-        smoothstep(0.55, 1.0, above) * smoothstep(0.05, 0.4, above - steep)
     }
 }
 

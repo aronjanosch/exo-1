@@ -176,12 +176,10 @@ impl RiverIndex {
             Vec::new()
         };
         let mut idx = RiverIndex { shaped, course, banks: false, cell: 0.0, fill, map: HashMap::new(), ends: Vec::new(), pts, up, bins: Vec::new() };
-        idx.ends = (0..n * CURVE_STEPS)
-            .map(|code| {
-                let (i, k) = (code / CURVE_STEPS, code % CURVE_STEPS);
-                [k, k + 1].map(|k| idx.curve_point(rivers, radius, i, k as f64 / CURVE_STEPS as f64))
-            })
-            .collect();
+        idx.ends = crate::planet::par_map(n * CURVE_STEPS, |code| {
+            let (i, k) = (code / CURVE_STEPS, code % CURVE_STEPS);
+            [k, k + 1].map(|k| idx.curve_point(rivers, radius, i, k as f64 / CURVE_STEPS as f64))
+        });
         idx.bins = vec![Vec::new(); 6 * BINS * BINS];
         for (code, [a, b]) in idx.ends.iter().enumerate() {
             let d = ((*a + *b) * 0.5).normalized();
@@ -193,22 +191,21 @@ impl RiverIndex {
         let cell = (2.0 * spacing_m).max(REACH_HALF_WIDTHS * hw_max).max(1.0);
         idx.cell = cell;
         let mut map: HashMap<u64, Vec<u32>> = HashMap::new();
-        for i in 0..n {
-            for k in 0..CURVE_STEPS {
-                let s = idx.seg(rivers, i, k);
-                let reach = REACH_HALF_WIDTHS * s.va[3].max(s.vb[3]) + SHORE_M;
-                let lo = |f: fn(V3) -> f64| (f(s.a).min(f(s.b)) - reach) / cell;
-                let hi = |f: fn(V3) -> f64| (f(s.a).max(f(s.b)) + reach) / cell;
-                let (x0, y0, z0) = (lo(|v| v.x).floor() as i64, lo(|v| v.y).floor() as i64, lo(|v| v.z).floor() as i64);
-                let (x1, y1, z1) = (hi(|v| v.x).floor() as i64, hi(|v| v.y).floor() as i64, hi(|v| v.z).floor() as i64);
-                for x in x0..=x1 {
-                    for y in y0..=y1 {
-                        for z in z0..=z1 {
-                            let e = map.entry(key([x, y, z])).or_default();
-                            let code = (i * CURVE_STEPS + k) as u32;
-                            if e.last() != Some(&code) {
-                                e.push(code);
-                            }
+        // Which cells each curve piece reaches: found in parallel, filled in order.
+        let spans = crate::planet::par_map(n * CURVE_STEPS, |code| {
+            let s = idx.seg(rivers, code / CURVE_STEPS, code % CURVE_STEPS);
+            let reach = REACH_HALF_WIDTHS * s.va[3].max(s.vb[3]) + SHORE_M;
+            let lo = |f: fn(V3) -> f64| ((f(s.a).min(f(s.b)) - reach) / cell).floor() as i64;
+            let hi = |f: fn(V3) -> f64| ((f(s.a).max(f(s.b)) + reach) / cell).floor() as i64;
+            [[lo(|v| v.x), lo(|v| v.y), lo(|v| v.z)], [hi(|v| v.x), hi(|v| v.y), hi(|v| v.z)]]
+        });
+        for (code, [from, to]) in spans.into_iter().enumerate() {
+            for x in from[0]..=to[0] {
+                for y in from[1]..=to[1] {
+                    for z in from[2]..=to[2] {
+                        let e = map.entry(key([x, y, z])).or_default();
+                        if e.last() != Some(&(code as u32)) {
+                            e.push(code as u32);
                         }
                     }
                 }

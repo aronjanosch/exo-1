@@ -71,9 +71,12 @@ fn stripes(p: V3, side: V3, cell: f64, salt: u32) -> (f64, f64) {
             continue;
         }
         let w = near * near * near;
-        let (sin, cos) = (off.dot(side) * std::f64::consts::TAU + (h & 7) as f64 * 0.25).sin_cos();
-        sum += w * cos;
-        slope -= w * sin;
+        // A cosine and its slope from two cubics: `sin_cos` was most of the detail's cost.
+        let turns = off.dot(side) + (h & 7) as f64 * 0.04;
+        let t = turns - turns.floor();
+        let (up, sign) = if t < 0.5 { (2.0 * t, 1.0) } else { (2.0 - 2.0 * t, -1.0) };
+        sum += w * (1.0 - 2.0 * up * up * (3.0 - 2.0 * up));
+        slope -= w * sign * (12.0 / std::f64::consts::PI) * up * (1.0 - up);
         total += w;
     }
     if total <= 1e-9 {

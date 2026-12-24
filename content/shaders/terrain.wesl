@@ -191,8 +191,9 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
 
     // Where the mesh is coarser than the far maps, they take over colour, normal and water edge,
     // by the pixel's distance, so there is no step between chunks.
-    let ddx = dpdx(up);
-    let ddy = dpdy(up);
+    // The warped lookup moves 4/pi as fast as the direction at a face's centre (mip choice).
+    let ddx = dpdx(up) * 1.2732395;
+    let ddy = dpdy(up) * 1.2732395;
     var far_t = 0.0;
     if far.fade.y > 0.0 {
         far_t = smoothstep(far.fade.x, far.fade.y, dist);

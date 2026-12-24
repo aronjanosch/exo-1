@@ -243,10 +243,21 @@ fn coarse_pattern(i: usize, j: usize) -> [(usize, usize); 2] {
 
 fn morph_targets(out: &mut ChunkOut, pos: &[V3], dirs: &[V3], centre: V3, skirt_depth: f64) {
     let at = |(i, j): (usize, usize)| j * M + i;
-    // Normals of the coarse mesh at the even vertices: central differences two cells wide.
+    // Normals of the coarse mesh at the even vertices: central differences two cells wide. On the
+    // border the outer sample would lie two cells out; a second order difference through the
+    // apron vertex stands in for it. A one-sided one differed from the coarse neighbour's normal
+    // and showed as a straight dark line between levels.
+    let tangent = |k: usize, p: &dyn Fn(usize) -> V3| {
+        if k == 1 {
+            p(1) * 0.5 + p(3) * (1.0 / 6.0) - p(0) * (2.0 / 3.0)
+        } else if k == M - 2 {
+            p(M - 1) * (2.0 / 3.0) - p(M - 2) * 0.5 - p(M - 4) * (1.0 / 6.0)
+        } else {
+            p(k + 2) - p(k - 2)
+        }
+    };
     let coarse_n = |i: usize, j: usize| {
-        let (i0, i1, j0, j1) = (i.saturating_sub(2).max(1), (i + 2).min(M - 2), j.saturating_sub(2).max(1), (j + 2).min(M - 2));
-        let n = (pos[at((i1, j))] - pos[at((i0, j))]).cross(pos[at((i, j1))] - pos[at((i, j0))]).normalized();
+        let n = tangent(i, &|x| pos[at((x, j))]).cross(tangent(j, &|y| pos[at((i, y))])).normalized();
         if n.dot(dirs[at((i, j))]) < 0.0 { -n } else { n }
     };
     let mut tp = vec![V3::default(); M * M];

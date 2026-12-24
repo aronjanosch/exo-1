@@ -35,7 +35,7 @@ pub const ALL: u8 = SHADOWS | SKY | BLOOM | HAZE;
 const SHADOW_M: f32 = 6000.0;
 const FIRST_CASCADE_M: f32 = 30.0;
 /// How much the ambient grows with the sky part on, outdoors.
-const SKY_GAIN: f32 = 2.6;
+const SKY_GAIN: f32 = 3.4;
 /// How far the aerial view reaches near the ground (m), up to what height over it, and the low
 /// haze's factor.
 const AERIAL_NEAR_M: f32 = 32_000.0;

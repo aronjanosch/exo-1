@@ -259,7 +259,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         col = mix(col, mix(flat_col, badlands_rock(rel, h, slope), steep), clamp(strata_share - 2.0, 0.0, 1.0));
         // Rough rock finer than the mesh: the normal breaks into knobs and blocks.
         let dist = length(in.world_position.xyz - view.world_position);
-        let rough = steep * (noise_slope(rel * 0.11) * 0.9 * (1.0 - smoothstep(250.0, 900.0, dist)) + noise_slope(rel * 0.43) * 0.6 * (1.0 - smoothstep(60.0, 220.0, dist)));
+        let rough = steep * (noise_slope(rel * 0.11) * 0.45 * (1.0 - smoothstep(250.0, 900.0, dist)) + noise_slope(rel * 0.43) * 0.3 * (1.0 - smoothstep(60.0, 220.0, dist)));
         pbr_input.N = normalize(pbr_input.N + rough - pbr_input.N * dot(rough, pbr_input.N));
     }
 
@@ -313,7 +313,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         // Fill light: cool from the sky, weak and warm off the ground, a little more from the
         // sun's side of the sky so two faces in shade still differ.
         let facing = clamp(dot(pbr_input.N, up) * 0.5 + 0.5, 0.0, 1.0);
-        var tone = mix(vec3(0.5, 0.39, 0.32), vec3(0.92, 0.99, 1.22), facing * facing * (3.0 - 2.0 * facing));
+        var tone = mix(vec3(0.58, 0.48, 0.44), vec3(0.98, 1.0, 1.18), facing * facing * (3.0 - 2.0 * facing));
         let towards = normalize(sky.xyz - up * dot(sky.xyz, up));
         let flank = pbr_input.N - up * dot(pbr_input.N, up);
         tone *= max(1.0 + 0.6 * dot(flank, towards) + 0.45 * dot(flank, cross(up, towards)), 0.3);
@@ -322,9 +322,6 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
             let rim = badlands.layers[max(i32(badlands.talus.w) - 2, 0)].w - 6.0;
             tone *= 1.0 - 0.22 * smoothstep(15.0, 550.0, rim - h) * clamp(strata_share - 2.0, 0.0, 1.0);
         }
-        // In shade the rock's own colour fades towards the sky's: blue-grey, not brown.
-        let grey = vec3(dot(col, vec3(0.3, 0.55, 0.15))) / max(col, vec3(0.03));
-        tone *= mix(vec3(1.0), min(grey, vec3(2.5)), 0.2);
         pbr_input.diffuse_occlusion *= mix(vec3(1.0), tone, sky.w);
     }
     pbr_input.material.base_color = vec4(col, 1.0);

@@ -94,6 +94,7 @@ impl Planet {
         let mut pos = vec![V3::default(); M * M];
         let mut dirs = vec![V3::default(); M * M];
         let mut hs = vec![0.0f64; M * M];
+        let mut moist = vec![0.0f64; M * M];
         let mut places = vec![crate::badlands::Place::default(); M * M];
         let mut rows = vec![0u8; M * M];
         let mut pairs = vec![BiomePair::new(0, 0, 0.0, 0.0); M * M];
@@ -114,6 +115,7 @@ impl Planet {
                 pos[k] = dir * (r + h);
                 dirs[k] = dir;
                 hs[k] = h;
+                moist[k] = f.moist;
                 places[k] = place;
                 pairs[k] = self.biome_pair(h - self.sea, &f, lf);
                 rows[k] = pairs[k].nearest;
@@ -190,7 +192,7 @@ impl Planet {
                 // With regions, rock decides: bands only on dry hills, and a region has its own
                 // ground, no bands.
                 if let Some(g) = self.recipe.piece_data.regions.as_ref().filter(|_| !self.regions.is_empty()) {
-                    strata *= if self.fields_at(dirs[k]).moist < 0.0 { g.desert_strata } else { 0.0 };
+                    strata *= if moist[k] < 0.0 { g.desert_strata } else { 0.0 };
                     if let Some(p) = place.region {
                         let spec = match p.kind {
                             crate::regions::Kind::Needles => &g.needles.rock,

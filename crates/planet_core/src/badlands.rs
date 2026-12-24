@@ -56,7 +56,6 @@ struct Butte {
     at: [f64; 2],
     radius: f64,
     top: f64,
-    floor: f64,
 }
 
 /// What a place in the region is, for colour and scatter.
@@ -658,7 +657,7 @@ impl Badlands {
             let size = rng.within(80.0, (p.half * 0.42).max(100.0));
             // No higher than the mesa is wide: flat tops, not needles.
             let top_here = p.floor + ((top - p.floor) * rng.within(0.2, 0.75)).min(60.0 + size * 1.7);
-            out.buttes.push(Butte { at: [p.at[0] - (b[1] - a[1]) / l * off, p.at[1] + (b[0] - a[0]) / l * off], radius: size, top: top_here, floor: p.floor });
+            out.buttes.push(Butte { at: [p.at[0] - (b[1] - a[1]) / l * off, p.at[1] + (b[0] - a[0]) / l * off], radius: size, top: top_here });
         }
 
         for &(first, end) in &out.courses {

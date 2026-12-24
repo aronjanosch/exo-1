@@ -709,8 +709,10 @@ impl Planet {
     /// height bends towards it and never reaches it. Infinite = no ceiling.
     pub fn soft_ceiling(&self, h: f64) -> f64 {
         let c = self.ceiling_m;
-        let share = self.recipe.alpine().map_or(0.7, |a| a.ceiling_knee);
-        let (knee, room) = (share * c, (1.0 - share) * c);
+        // The room is written out: `1.0 - 0.7` is not `0.3` to the last bit, and the ground of a
+        // planet without the piece must not move.
+        let (share, rest) = self.recipe.alpine().map_or((0.7, 0.3), |a| (a.ceiling_knee, 1.0 - a.ceiling_knee));
+        let (knee, room) = (share * c, rest * c);
         if h <= knee || !c.is_finite() { h } else { knee + room * ((h - knee) / room).tanh() }
     }
 

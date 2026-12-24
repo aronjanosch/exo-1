@@ -12,6 +12,8 @@ use crate::rivers::vnoise;
 use std::collections::HashMap;
 
 /// Sample spacing along the courses (m) and the size of the lookup cells.
+/// Half width of the side narrows (m).
+const NARROW_HALF_M: f64 = 22.5;
 const STEP_M: f64 = 80.0;
 const CELL_M: f64 = 250.0;
 /// How far from a floor's edge a wall can still be under the plateau (m).
@@ -264,7 +266,8 @@ impl Badlands {
             if u < nearest {
                 (nearest, wide) = (u, half);
             }
-            u += wander * smoothstep(-10.0, 70.0, u);
+            // (The narrows are too tight for the walls to wander.)
+            u += wander * smoothstep(-10.0, 70.0, u) * (0.05 + 0.95 * smoothstep(NARROW_HALF_M + 4.0, 60.0, half));
             let floor = mix(p.floor, q.floor);
             let mut rise = 0.0;
             if u > 0.0 {
@@ -692,6 +695,39 @@ impl Badlands {
             // No higher than the mesa is wide: flat tops, not needles.
             let top_here = p.floor + ((top - p.floor) * rng.within(0.2, 0.75)).min(60.0 + size * 1.7);
             self.buttes.push(Butte { at: [p.at[0] - (b[1] - a[1]) / l * off, p.at[1] + (b[0] - a[0]) / l * off], radius: size, top: top_here });
+        }
+
+        // Two narrows beside the flyable line: slots some 45 m wide, straight walls.
+        if self.outlined {
+            for (nth, at) in [main.len() * 3 / 10, main.len() * 2 / 5].into_iter().enumerate() {
+                if at < 3 || at + 3 >= main.len() {
+                    continue;
+                }
+                let p = main[at];
+                let (a, b) = (main[at - 2].at, main[at + 2].at);
+                let l = ((b[0] - a[0]).powi(2) + (b[1] - a[1]).powi(2)).sqrt().max(1e-9);
+                let side = if nth == 0 { 1.0 } else { -1.0 };
+                let dir = [-(b[1] - a[1]) / l * side, (b[0] - a[0]) / l * side];
+                let length = p.half + 800.0;
+                let steps = (length / STEP_M).ceil() as usize;
+                let salt = self.seed + 300.0 + at as f64;
+                let first = self.points.len();
+                for k in 0..=steps {
+                    let t = k as f64 / steps as f64;
+                    let s = length * t;
+                    // Winding, but only past the main floor.
+                    let bend = noise([s, 0.0], 260.0, salt) * 90.0 * smoothstep(p.half, p.half + 200.0, s);
+                    self.points.push(Point {
+                        at: [p.at[0] + dir[0] * s - dir[1] * bend, p.at[1] + dir[1] * s + dir[0] * bend],
+                        floor: p.floor + (top - p.floor) * 0.18 * t * t,
+                        half: NARROW_HALF_M,
+                        inner: 260.0,
+                        bench: 0.0,
+                        lean: 0.0,
+                    });
+                }
+                self.courses.push((first, self.points.len()));
+            }
         }
 
         for &(first, end) in &self.courses {

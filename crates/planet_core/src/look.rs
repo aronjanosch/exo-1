@@ -752,6 +752,18 @@ impl Planet {
             // Spike 15, where a flight begins (`--start`): ground flat and dry enough for the
             // ship and the player, beside the signature canyon's mouth, on its rim, or at the foot
             // of a chain. `facing` points at what there is to see.
+            // Beside a region's landing spot (the `regions` piece): on its level square.
+            "start_needles" | "start_massif" | "start_basalt" => {
+                let region = match kind {
+                    "start_needles" => "needles_pad",
+                    "start_massif" => "mountains_pad",
+                    _ => "basalt_pad",
+                };
+                let (dir, facing) = self.regions.view(region, |d| self.height_at(d))?;
+                // (The view's camera stands 32 m short of the spot's middle.)
+                let at = walk(dir, facing, 32.0, self.radius);
+                Some(Spot { dir: at, facing: (facing - at * at.dot(facing)).normalized() })
+            }
             "start_canyon" => self.canyon_mouth_start(),
             "start_canyon_rim" => self.canyon_rim_start(),
             // `site`: the first site proper; `site:<kind>`: the first of a kind; `landmark`: the

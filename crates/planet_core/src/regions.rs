@@ -294,21 +294,68 @@ impl Regions {
         let top = top - 260.0 * (1.0 - smoothstep(-1.0, 0.5, along)) + noise(at, 700.0, f.seed + 29.0) * 9.0 + noise(at, 160.0, f.seed + 31.0) * 2.0;
         let rise = (top - g).max(0.0);
         let mut h = g + rise * l.weight;
-        // A lower step some hundred metres in front of the scarp.
-        let step = smoothstep(-160.0, 160.0, l.sd + 850.0 + noise(at, 380.0, f.seed + 33.0) * 320.0);
-        h = h.max(g + rise * (0.34 + 0.08 * noise(at, 900.0, f.seed + 34.0)) * step * side);
-        // Outliers: what is left of the plateau further out.
-        if side > 0.3 && l.sd > -2300.0 && l.sd < -100.0 {
+        let (step, outlier) = self.remains(f, at, l.sd, side);
+        h = h.max(g + rise * step).max(g + rise * outlier);
+        h
+    }
+
+    /// What is left of the plateau in front of its scarp, as shares of its rise: a lower step some
+    /// hundred metres out, and outliers further out.
+    fn remains(&self, f: &Frame, at: [f64; 2], sd: f64, side: f64) -> (f64, f64) {
+        let step = smoothstep(-160.0, 160.0, sd + 850.0 + noise(at, 380.0, f.seed + 33.0) * 320.0);
+        let step = (0.34 + 0.08 * noise(at, 900.0, f.seed + 34.0)) * step * side;
+        let mut outlier = 0.0;
+        if side > 0.3 && sd > -2300.0 && sd < -100.0 {
             let ((i, j), _, d, _) = cells(at, 520.0, f.seed.to_bits() as u32);
             let k = |n: u32| cell_hash(i, j, f.seed.to_bits() as u32 ^ n);
             if k(1) < 0.42 {
                 let radius = 45.0 + 150.0 * k(2) * k(2);
                 let d = d + noise(at, 70.0, f.seed + 35.0) * 26.0 + (noise(at, 24.0, f.seed + 36.0).abs() - 0.3) * 14.0;
                 let share = if d < radius { 1.0 } else if d < radius + 22.0 { 1.0 - 0.6 * (d - radius) / 22.0 } else { 0.4 * (1.0 - (d - radius - 22.0) / (130.0 + radius)).max(0.0).powf(1.4) };
-                h = h.max(g + rise * (0.3 + 0.65 * k(3)) * share * smoothstep(0.3, 0.6, side));
+                outlier = (0.3 + 0.65 * k(3)) * share * smoothstep(0.3, 0.6, side);
             }
         }
-        h
+        (step, outlier)
+    }
+
+    /// How much `loc` stands on such a remnant (0..1): there the rock is the plateau's own.
+    pub fn remnant(&self, loc: Option<Loc>) -> f64 {
+        let Some(l) = loc else { return 0.0 };
+        let f = &self.frames[l.frame];
+        if f.code != Code::Badlands {
+            return 0.0;
+        }
+        let (step, outlier) = self.remains(f, l.at, l.sd, self.scarp_side(f, l.at));
+        smoothstep(0.04, 0.2, step.max(outlier))
+    }
+
+    /// The plateau's top (m over its broad height): shallow washes that branch, low ledges, a
+    /// pavement of blocks and small mesas.
+    fn plateau_top(&self, f: &Frame, at: [f64; 2]) -> f64 {
+        let s = f.seed;
+        let warp = [at[0] + noise(at, 130.0, s + 51.0) * 45.0, at[1] + noise(at, 130.0, s + 52.0) * 45.0];
+        let wash = |wave: f64, salt: f64, width: f64| 1.0 - smoothstep(0.02, width, noise(warp, wave, s + salt).abs());
+        let washes = -6.0 * wash(340.0, 53.0, 0.13) - 2.5 * wash(105.0, 54.0, 0.14) * (1.0 - wash(340.0, 53.0, 0.3));
+        // Ledges: a slow swell cut into level steps with short risers.
+        let swell = noise(warp, 480.0, s + 55.0) * 16.0 + noise(at, 90.0, s + 56.0) * 2.0;
+        let level = swell / 4.0;
+        let ledges = 4.0 * (level.floor() + smoothstep(0.82, 1.0, level - level.floor()));
+        // Pavement: slabs a few metres across, standing a step apart, where the rock is bare.
+        let bare = smoothstep(-0.05, 0.2, noise(at, 260.0, s + 57.0));
+        let ((i, j), _, _, edge) = cells(warp, 9.0, s.to_bits() as u32 ^ 0x5a);
+        let slab = (cell_hash(i, j, 0x71) - 0.5) * 1.3 - 0.7 * (1.0 - smoothstep(0.2, 1.1, edge));
+        // Small mesas.
+        let ((i, j), _, d, _) = cells(at, 380.0, s.to_bits() as u32 ^ 0xa5);
+        let k = |n: u32| cell_hash(i, j, s.to_bits() as u32 ^ n);
+        let mut mesa = 0.0;
+        if k(11) < 0.3 {
+            let radius = 22.0 + 50.0 * k(12) * k(12);
+            let d = d + noise(at, 38.0, s + 58.0) * 14.0 + noise(at, 11.0, s + 59.0) * 4.0;
+            let high = 9.0 + 20.0 * k(13);
+            // A scree foot, then a short cliff.
+            mesa = high * (0.3 * (1.0 - smoothstep(radius, radius + 34.0, d)) + 0.7 * (1.0 - smoothstep(radius - 5.0, radius + 3.0, d)));
+        }
+        washes + ledges + slab * bare + mesa
     }
 
     /// The canyon as the drainage sees it: a broad floor along the river's way, so the river
@@ -403,7 +450,7 @@ impl Regions {
                 };
                 ((step * strength + block + crack + columns) * l.weight, 0.0)
             }
-            Code::Badlands => (0.0, 0.0),
+            Code::Badlands => (self.plateau_top(f, at) * smoothstep(0.55, 0.95, l.weight), 0.0),
         }
     }
 
@@ -523,6 +570,11 @@ impl Regions {
         let Some((p, height)) = at else { return g };
         let d = (loc.at[0] - p[0]).hypot(loc.at[1] - p[1]);
         height + (g - height) * smoothstep(PAD_FLAT_M, PAD_EDGE_M, d)
+    }
+
+    /// Whether `loc` is on a landing spot's level square: nothing grows there.
+    pub fn on_landing_spot(&self, loc: Option<Loc>) -> bool {
+        loc.is_some_and(|l| self.pads.get(l.frame).is_some_and(|list| list.iter().any(|&(p, _)| (l.at[0] - p[0]).hypot(l.at[1] - p[1]) < PAD_FLAT_M + 4.0)))
     }
 
     /// Levels one landing spot in each `PAD_CELL_M` square of every region, where the ground

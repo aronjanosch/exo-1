@@ -419,6 +419,9 @@ fn spike_start(o: &Options) -> Option<&'static str> {
         "canyon" => Some("start_canyon"),
         "canyon_rim" => Some("start_canyon_rim"),
         "chain" => Some("start_chain"),
+        "needles" => Some("start_needles"),
+        "massif" => Some("start_massif"),
+        "basalt" => Some("start_basalt"),
         _ => None,
     }
 }

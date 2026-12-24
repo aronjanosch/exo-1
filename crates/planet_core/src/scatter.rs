@@ -223,6 +223,10 @@ impl Planet {
                 let (a, b) = (a0 + s * size, b0 + t * size);
                 let dir = cube_to_sphere(face, a, b);
                 let p = self.p32(dir);
+                // The regions' landing spots stay clear of trees and bushes.
+                if self.scatter.storeys[storey].0 != "ground" && self.recipe.pieces.regions && self.regions.on_landing_spot(self.regions.locate(dir)) {
+                    continue;
+                }
                 // Cheap part first: weights from the biome at the point and the masks.
                 let (hh, fl) = self.height_ab(face, a.clamp(-1.0, 1.0), b.clamp(-1.0, 1.0), dir);
                 let lf = self.stamp_height(dir).1;

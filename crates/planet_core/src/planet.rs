@@ -801,6 +801,7 @@ impl Planet {
             let p = dir * self.radius;
             let dry = if outline > 0.0 && self.river_idx.near(p) { self.river_idx.carve(self.rivers(), p, g).relief } else { 1.0 };
             (g, place) = self.badlands.apply(dir, g, outline, dry);
+            place.weight = place.weight.max(self.regions.remnant(loc));
         }
         let w = place.weight;
         let mut lf = lf;

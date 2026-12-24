@@ -18,6 +18,8 @@ import bevy_pbr::render::forward_io::VertexOutput;
 struct MorphParams {
     // x 1 when morphing is on (F4 toggles it); y, z the morph range in chunk edges (near, far)
     on: vec4<f32>,
+    // xyz the camera, w 1 to measure from it (the shadow passes draw from the light)
+    eye: vec4<f32>,
 }
 @group(constants::MATERIAL_BIND_GROUP) @binding(101) var<uniform> morph_params: MorphParams;
 
@@ -58,7 +60,8 @@ fn vertex(v: TerrainVertex) -> VertexOutput {
     if tag != 0u {
         let edge = exp2(f32(tag & 0xffffu) / 4096.0);
         let bound = exp2(f32(tag >> 16u) / 4096.0);
-        let d = max(length(view.world_position - world_from_local[3].xyz) - bound, 0.0);
+        let eye = select(view.world_position, morph_params.eye.xyz, morph_params.eye.w > 0.5);
+        let d = max(length(eye - world_from_local[3].xyz) - bound, 0.0);
         m = clamp((d / edge - morph_params.on.y) / (morph_params.on.z - morph_params.on.y), 0.0, 1.0) * morph_params.on.x;
     }
     let local = v.position + v.morph_delta * m;

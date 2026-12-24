@@ -16,12 +16,15 @@ pub const ATTRIBUTE_MORPH_NORMAL: MeshVertexAttribute = MeshVertexAttribute::new
 #[derive(Clone, Copy, Debug, ShaderType, Reflect)]
 pub struct MorphUniform {
     pub on: Vec4,
+    /// xyz the camera in render space, w 1 to use it instead of the view being drawn (the
+    /// shadow passes draw from the light).
+    pub eye: Vec4,
 }
 
 impl Default for MorphUniform {
     fn default() -> Self {
         // x: on (F4), y and z: the morph range in chunk edges (`terrain::MORPH_NEAR`, `MORPH_FAR`).
-        MorphUniform { on: Vec4::new(f32::from(morph_default()), crate::terrain::MORPH_NEAR as f32, crate::terrain::MORPH_FAR as f32, 0.0) }
+        MorphUniform { on: Vec4::new(f32::from(morph_default()), crate::terrain::MORPH_NEAR as f32, crate::terrain::MORPH_FAR as f32, 0.0), eye: Vec4::ZERO }
     }
 }
 

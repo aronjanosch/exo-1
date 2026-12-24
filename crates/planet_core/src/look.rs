@@ -72,7 +72,7 @@ pub struct TimeShot {
 impl Viewpoints {
     pub fn from_json(s: &str) -> Result<Viewpoints, String> {
         let v: Viewpoints = serde_json::from_str(s).map_err(|e| e.to_string())?;
-        let known = ["orbit", "basin", "rim", "plateau", "crater", "canyon", "mesa", "spire", "caldera", "signature", "site", "forest_edge", "coast", "river", "lake", "plain", "valley"];
+        let known = ["orbit", "basin", "rim", "plateau", "crater", "canyon", "mesa", "spire", "caldera", "signature", "site", "forest_edge", "coast", "river", "lake", "plain", "valley", "gorge", "gorge_rim"];
         for p in &v.viewpoints {
             if !known.contains(&p.spot.as_str()) && !p.spot.starts_with("site:") && p.spot != "landmark" {
                 return Err(format!("viewpoint {}: unknown spot {}", p.id, p.spot));
@@ -444,6 +444,26 @@ impl Planet {
                     return (v.len() == 6).then(|| Spot { dir: v3(v[0], v[1], v[2]).normalized(), facing: v3(v[3], v[4], v[5]).normalized() });
                 }
                 self.valley_spot()
+            }
+            // Spike 15, the signature canyon: `gorge` on its floor looking down it, `gorge_rim`
+            // on its rim looking across and along. Without canyons, a river.
+            "gorge" | "gorge_rim" => {
+                let Some(c) = self.canyons.list.first() else { return self.spot("river") };
+                let k = c.course.len() / 2;
+                let (d, floor) = c.course[k];
+                // Downstream, towards the mouth.
+                let ahead = c.course[k.saturating_sub(3)].0;
+                let along = (ahead - d * d.dot(ahead)).normalized();
+                if kind == "gorge" {
+                    return Some(Spot { dir: d, facing: along });
+                }
+                let side = d.cross(along).normalized();
+                let mut m = c.floor_m * 0.5;
+                while m < 900.0 && self.height_at(walk(d, side, m, self.radius)) < floor + 0.9 * c.median_depth_m {
+                    m += 10.0;
+                }
+                let at = walk(d, side, m + 25.0, self.radius);
+                Some(Spot { dir: at, facing: ((along - side) - at * at.dot(along - side)).normalized() })
             }
             // `site`: the first site proper; `site:<kind>`: the first of a kind; `landmark`: the
             // first landmark. Standing outside the footprint, facing the centre.

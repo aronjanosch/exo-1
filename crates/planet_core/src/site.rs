@@ -222,6 +222,10 @@ impl Planet {
                     }) {
                         continue;
                     }
+                    // No site on a canyon's floor or wall: its edits would fill it.
+                    if self.canyons.touches(d, reach_k) {
+                        continue;
+                    }
                     let smp = self.sample(d);
                     let ha = smp.height_above_sea;
                     if ha < k.height_above_sea_m[0] || ha > k.height_above_sea_m[1] || smp.slope_deg < k.slope_deg[0] || smp.slope_deg > k.slope_deg[1] || smp.water_depth > 0.0 {

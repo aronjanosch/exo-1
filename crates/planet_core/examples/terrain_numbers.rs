@@ -441,6 +441,10 @@ fn main() {
             high += (h > knee) as usize;
         }
     }
+    for (i, c) in p.canyons.list.iter().enumerate() {
+        let d = c.course[c.course.len() / 2].0;
+        println!("canyon {i}: {:.1} km, depth median {:.0} m max {:.0} m, floor {:.0} m, dry {:.0} %, rift {:.0} %, side canyons {}, mouth floor {:.0} m above sea, mid at {:.3},{:.3},{:.3}", c.length_m * 1e-3, c.median_depth_m, c.max_depth_m, c.floor_m, c.dry_share * 100.0, c.rift_share * 100.0, c.side_canyons, c.course[0].1 - p.sea, d.x, d.y, d.z);
+    }
     println!("pieces {pieces:?}, ceiling {:.0} m", p.ceiling_m);
     println!("tallest above radius {:.0} m, above sea {:.0} m, p99 land above sea {:.0} m, sea {:.1} m", sh.max_above_radius_m, sh.max_above_sea_m, sh.p99_land_above_sea_m, p.sea);
     println!("plain {:.1} % of land, dry land {:.1} % (bake land {:.1} %), biomes present {}", sh.plain_share_land * 100.0, sh.land_share * 100.0, st.land_fraction_full * 100.0, sh.biomes_present);

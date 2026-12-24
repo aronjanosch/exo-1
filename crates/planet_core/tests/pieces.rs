@@ -4,10 +4,11 @@ use std::path::{Path, PathBuf};
 const HEARTH: &str = include_str!("../../../content/planet/hearth.json");
 const RADIUS_M: f64 = 30_000.0;
 const CEILING_M: f64 = 1000.0;
-const RELIEF: Pieces = Pieces { relief: true, plates: false, rain: false, valleys: false, alpine: false, farmap: false };
-const PLATES: Pieces = Pieces { relief: true, plates: true, rain: false, valleys: false, alpine: false, farmap: false };
-const RAIN: Pieces = Pieces { relief: true, plates: true, rain: true, valleys: false, alpine: false, farmap: false };
-const VALLEYS: Pieces = Pieces { relief: true, plates: true, rain: true, valleys: true, alpine: false, farmap: false };
+const RELIEF: Pieces = Pieces { relief: true, plates: false, rain: false, valleys: false, alpine: false, canyons: false, farmap: false };
+const PLATES: Pieces = Pieces { relief: true, plates: true, rain: false, valleys: false, alpine: false, canyons: false, farmap: false };
+const RAIN: Pieces = Pieces { relief: true, plates: true, rain: true, valleys: false, alpine: false, canyons: false, farmap: false };
+const VALLEYS: Pieces = Pieces { relief: true, plates: true, rain: true, valleys: true, alpine: false, canyons: false, farmap: false };
+const CANYONS: Pieces = Pieces { relief: true, plates: true, rain: true, valleys: true, alpine: true, canyons: true, farmap: false };
 
 fn baked(text: &str, pieces: Pieces, ceiling: f64, threads: usize, cache: Option<&Path>) -> (Planet, BakeStats) {
     let text = text.replace("\"resolution\": 512", "\"resolution\": 128");
@@ -38,7 +39,7 @@ fn a_switched_off_piece_leaves_the_planet_alone() {
 
 #[test]
 fn switched_on_pieces_are_deterministic_and_their_heights_finite() {
-    for (name, pieces) in [("relief", RELIEF), ("plates", PLATES), ("rain", RAIN), ("valleys", VALLEYS)] {
+    for (name, pieces) in [("relief", RELIEF), ("plates", PLATES), ("rain", RAIN), ("valleys", VALLEYS), ("canyons", CANYONS)] {
         let d = dir(name);
         let (a, _) = baked(HEARTH, pieces, CEILING_M, 1, None);
         let (b, st) = baked(HEARTH, pieces, CEILING_M, 0, Some(&d));
@@ -48,6 +49,7 @@ fn switched_on_pieces_are_deterministic_and_their_heights_finite() {
         let chunk = a.build_chunk(2, -0.3, 0.1, 0.0625).hash();
         for p in [&b, &c] {
             assert_eq!(a.coarse.hash(), p.coarse.hash(), "{name}");
+            assert_eq!(format!("{:?}", a.canyons.list), format!("{:?}", p.canyons.list), "{name}");
             assert_eq!(chunk, p.build_chunk(2, -0.3, 0.1, 0.0625).hash(), "{name}");
         }
         for face in 0..6 {
@@ -182,4 +184,21 @@ fn valleys_only_lower_chain_ground_and_stop_at_the_foot() {
         cut = cut.max(h0[v] - h[v]);
     }
     assert!(cut > 20.0, "no valley: {cut}");
+}
+
+#[test]
+fn canyon_floors_fall_to_their_mouths_with_the_river_on_them_and_no_site_on_them() {
+    let (p, _) = baked(HEARTH, CANYONS, 1600.0, 0, None);
+    assert!(!p.canyons.list.is_empty());
+    for c in &p.canyons.list {
+        assert!(c.course.windows(2).all(|w| w[1].1 >= w[0].1 - 1e-9), "the floor runs uphill");
+        for &(d, floor) in &c.course {
+            let s = p.sample(d);
+            assert!(s.height <= floor + 1e-6, "the floor is not cut: {} over {floor}", s.height);
+            assert!(s.water_depth < 40.0 || s.height < p.sea, "water hangs {} m over the floor", s.water_depth);
+        }
+    }
+    for s in p.sites.iter().filter(|s| s.kind.is_some()) {
+        assert!(!p.canyons.touches(s.dir, s.footprint_m), "site {} on a canyon", s.id);
+    }
 }

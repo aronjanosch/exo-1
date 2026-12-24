@@ -52,6 +52,7 @@
     },
     "valleys": { "core_m": 1050, "ridge_m": 1950, "foot_m": 60, "rounds": 20, "channel_km2": 0.5, "wall_slope": 0.45, "strength": 3.0, "max_step_m": 200 },
     "alpine": { "terrain_share": 0.16, "ceiling_knee": 0.85, "core_m": 1600, "ridge_m": 3100, "sharpness": 1.5, "summit_wavelength_m": 9000, "summit_factor": [0.65, 1.35], "wall_slope": 0.9, "strength": 4.0, "max_step_m": 300, "cap_height_m": 390, "cap_steep_cut": 0.6 },
+    "canyons": { "count": 5, "length_m": [3000, 15000], "depth_m": [150, 350], "floor_m": [120, 220], "deep_share": 0.6, "grade": 0.004, "wall_slope": 1.7, "step_m": 48, "side_floor_m": 70, "side_length_m": 2000, "side_grade": 0.12, "dry_moisture": 0.05 },
     "farmap": { "resolution": 512, "normal_strength": 1.8, "occlusion": 0.5, "occlusion_radius_m": 700.0, "occlusion_depth_m": 120.0, "fade_texels": [48.0, 96.0] },
     "plates_look": { "chain_rock": [0.22, 0.18, 0.17], "chain_rock_height_m": [40.0, 110.0], "cap_height_m": 225.0, "cap_fade_m": 14.0, "cap_steep_cut": 0.25, "cloud_coverage": 0.3 },
     "plates": {

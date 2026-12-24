@@ -230,6 +230,8 @@ pub struct Pieces {
     pub valleys: bool,
     /// Higher, sharper chains under a higher ceiling. Needs `valleys`.
     pub alpine: bool,
+    /// Canyons along river courses through high dry ground. Needs `rain`.
+    pub canyons: bool,
     /// Far relief maps. Needs no other piece. View only, so it is not part of `bits`.
     pub farmap: bool,
 }
@@ -245,8 +247,9 @@ impl Pieces {
                 "rain" => p.rain = true,
                 "valleys" => p.valleys = true,
                 "alpine" => p.alpine = true,
+                "canyons" => p.canyons = true,
                 "farmap" => p.farmap = true,
-                _ => return Err(format!("unknown terrain piece '{name}' (known: relief, plates, rain, valleys, alpine, farmap)")),
+                _ => return Err(format!("unknown terrain piece '{name}' (known: relief, plates, rain, valleys, alpine, canyons, farmap)")),
             }
         }
         if p.plates && !p.relief {
@@ -261,11 +264,14 @@ impl Pieces {
         if p.alpine && !p.valleys {
             return Err("terrain piece 'alpine' needs 'valleys'".into());
         }
+        if p.canyons && !p.rain {
+            return Err("terrain piece 'canyons' needs 'rain'".into());
+        }
         Ok(p)
     }
 
     pub fn bits(&self) -> u8 {
-        self.relief as u8 | (self.plates as u8) << 1 | (self.rain as u8) << 2 | (self.valleys as u8) << 3 | (self.alpine as u8) << 4
+        self.relief as u8 | (self.plates as u8) << 1 | (self.rain as u8) << 2 | (self.valleys as u8) << 3 | (self.alpine as u8) << 4 | (self.canyons as u8) << 5
     }
 }
 
@@ -286,6 +292,8 @@ pub struct PieceData {
     pub plates: Option<PlateSpec>,
     #[serde(default)]
     pub alpine: Option<AlpineSpec>,
+    #[serde(default)]
+    pub canyons: Option<CanyonSpec>,
     /// Piece 3.
     #[serde(default)]
     pub rain: Option<RainSpec>,
@@ -430,6 +438,32 @@ pub struct AlpineSpec {
     /// Snow line and how much steep faces shed, in place of the plates look's.
     pub cap_height_m: f32,
     pub cap_steep_cut: f32,
+}
+
+/// Piece `canyons` (#154). Metres as they are on the planet: a ship flies these, at any radius.
+#[derive(Deserialize, Clone, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct CanyonSpec {
+    /// Canyons on a planet, the signature one counted, where enough courses qualify.
+    pub count: usize,
+    pub length_m: [f64; 2],
+    /// The depth a course must reach to count, and the most the cut is made for.
+    pub depth_m: [f64; 2],
+    /// Floor width: the smaller canyons' and the signature one's.
+    pub floor_m: [f64; 2],
+    /// Share of a course that has to be at least the least depth.
+    pub deep_share: f64,
+    /// Rise of the floor per metre upstream.
+    pub grade: f64,
+    /// The walls' mean rise per metre out, and the height of one ledge.
+    pub wall_slope: f64,
+    pub step_m: f64,
+    /// Side canyons up the tributaries: floor width, longest, rise per metre.
+    pub side_floor_m: f64,
+    pub side_length_m: f64,
+    pub side_grade: f64,
+    /// Moisture under which ground counts as dry (the courses prefer it).
+    pub dry_moisture: f64,
 }
 
 /// Piece 2: plates that raise chains and open rifts. Metres are as written at the relief's
@@ -1199,6 +1233,12 @@ impl Recipe {
             for c in &p.climate {
                 let row = r.biomes.iter_mut().find(|b| b.id == c.id).ok_or(format!("pieces.rain.climate: no biome {}", c.id))?;
                 row.climate = c.climate.clone();
+            }
+        }
+        if pieces.canyons {
+            let c = r.piece_data.canyons.as_ref().ok_or("pieces.canyons: this recipe has no data for the piece")?;
+            if !(c.count > 0 && c.wall_slope > 0.0 && c.step_m > 0.0 && c.length_m[0] <= c.length_m[1] && c.depth_m[0] <= c.depth_m[1]) {
+                return Err("pieces.canyons: count, wall_slope and step_m above 0, ranges from low to high".into());
             }
         }
         if pieces.alpine {

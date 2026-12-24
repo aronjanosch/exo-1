@@ -231,6 +231,8 @@ pub struct Planet {
     relief_rt: Option<ReliefRt>,
     /// The plates of piece 2, when it is on.
     pub plate_model: Option<PlateModel>,
+    /// The canyons of the `canyons` piece; empty without it.
+    pub canyons: crate::canyons::Canyons,
     /// The wind of piece 3, when it is on.
     pub rain_model: Option<RainModel>,
     /// The factor on the climate's metres and temperature lapse: the relief's scale at
@@ -353,6 +355,7 @@ impl Planet {
             n_erosion,
             relief_rt,
             plate_model,
+            canyons: Default::default(),
             rain_model,
             biome_scale,
             bands,
@@ -641,12 +644,15 @@ impl Planet {
         }
         // A river's channel: its level where the point lies in it (the ground is not needed).
         let dir = cube_to_sphere(face, a, b);
-        let c = self.river_idx.carve(&self.coarse.rivers, self.radius, dir * self.radius, 0.0, margin);
-        let level = match (lake, c.level) {
+        let c = self.river_idx.carve(self.rivers(), self.radius, dir * self.radius, 0.0, margin);
+        // A river that is not on a canyon floor must not hang in the canyon's air.
+        let top = self.canyons.cut(dir, f64::MAX) + 6.0;
+        let (c_level, c_near) = (c.level.filter(|&l| l <= top), c.near.filter(|&l| l <= top));
+        let level = match (lake, c_level) {
             (Some(x), Some(y)) => Some(x.max(y)),
             (x, y) => x.or(y),
         };
-        (level, if level.is_none() { c.near } else { None })
+        (level, if level.is_none() { c_near } else { None })
     }
 
     /// Whether a lake or river is near: any macro vertex within about `radius_m` (a square on the
@@ -656,7 +662,7 @@ impl Planet {
             return false;
         }
         let d = dir.normalized();
-        if self.river_idx.within(&self.coarse.rivers, self.radius, d * self.radius, radius_m) {
+        if self.river_idx.within(self.rivers(), self.radius, d * self.radius, radius_m) {
             return true;
         }
         let face = face_of(d);
@@ -696,7 +702,7 @@ impl Planet {
     pub(crate) fn height_lf_ab(&self, face: usize, a: f64, b: f64, dir: V3) -> (f64, Fields, Option<f64>) {
         let (sh, lf) = self.stamp_height(dir);
         let (h, f) = self.base_height_with(face, a, b, dir, sh);
-        (self.soft_ceiling(self.apply_edits(dir, h)), f, lf)
+        (self.canyons.cut(dir, self.soft_ceiling(self.apply_edits(dir, h))), f, lf)
     }
 
     /// The tallest terrain is planet data (ceilings first): above 70 % of `ceiling_m` the
@@ -722,7 +728,7 @@ impl Planet {
         if self.river_idx.is_empty() {
             return (g + hi, f);
         }
-        let c = self.river_idx.carve(&self.coarse.rivers, self.radius, dir * self.radius, g, 0.0);
+        let c = self.river_idx.carve(self.rivers(), self.radius, dir * self.radius, g, 0.0);
         (c.ground + hi * c.relief, f)
     }
 
@@ -1060,6 +1066,15 @@ impl Planet {
         let spacing = std::f64::consts::FRAC_PI_2 * self.radius / self.recipe.macro_.resolution as f64;
         let fill = self.recipe.drainage.as_ref().map_or(0.0, |d| d.river_fill);
         self.river_idx = crate::rivers::RiverIndex::build(&self.coarse.rivers, self.radius, spacing, fill);
+        self.canyons = Default::default();
+        let Some(spec) = self.recipe.piece_data.canyons.clone().filter(|_| self.recipe.pieces.canyons) else { return };
+        let avoid: Vec<(V3, f64)> = self.places.iter().map(|p| (p.dir(), p.site(0.0, self.radius).reach_m)).collect();
+        self.canyons = crate::canyons::Canyons::build(&spec, &self.coarse.rivers, &self.river_idx, self.radius, self.sea, &Planetside(self), &avoid);
+    }
+
+    /// The rivers as the ground sees them: on the canyon floors where there are canyons.
+    pub fn rivers(&self) -> &[River] {
+        if self.canyons.rivers.is_empty() { &self.coarse.rivers } else { &self.canyons.rivers }
     }
 
     /// The coarse global layer from recipe and seed: the sea level (an area-weighted percentile of
@@ -1476,6 +1491,25 @@ impl Planet {
         st.site_min_pair_m = min_pair;
         st.site_mean_nn_m = sum / n as f64;
         st.site_max_nn_m = max;
+    }
+}
+
+/// What the choice of canyon courses reads: the planet before its canyons.
+struct Planetside<'a>(&'a Planet);
+
+impl crate::canyons::Land for Planetside<'_> {
+    fn ground(&self, dir: V3) -> f64 {
+        self.0.soft_ceiling(self.0.base_height_at(dir))
+    }
+
+    fn moisture(&self, dir: V3) -> f64 {
+        self.0.fields_at(dir).moist
+    }
+
+    fn rift(&self, dir: V3) -> f64 {
+        let face = face_of(dir);
+        let (a, b) = sphere_to_face_ab(face, dir);
+        self.0.plates_ab(face, a, b).1
     }
 }
 

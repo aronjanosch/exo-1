@@ -58,7 +58,7 @@ fn values(r: &River) -> [f64; 4] {
 }
 
 /// Smooth value noise in 3D, -1..1 (deterministic, no seed: the river layout is the seed's).
-fn vnoise(p: V3) -> f64 {
+pub(crate) fn vnoise(p: V3) -> f64 {
     let h = |x: i64, y: i64, z: i64| {
         let mut n = (x as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15) ^ (y as u64).wrapping_mul(0xC2B2_AE3D_27D4_EB4F) ^ (z as u64).wrapping_mul(0x1656_67B1_9E37_79F9);
         n ^= n >> 29;

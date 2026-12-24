@@ -63,6 +63,10 @@ pub struct TerrainExt {
     pub far_color: Option<Handle<Image>>,
     #[texture(105, dimension = "cube")]
     pub far_normal: Option<Handle<Image>>,
+    /// w: how much the ambient light takes a sky tone from above and a ground tone from
+    /// below (`look_light`).
+    #[uniform(106)]
+    pub sky: Vec4,
 }
 
 impl MaterialExtension for TerrainExt {

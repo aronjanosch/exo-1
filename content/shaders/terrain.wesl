@@ -43,6 +43,8 @@ struct TerrainLook {
 }
 
 @group(constants::MATERIAL_BIND_GROUP) @binding(100) var<uniform> look: TerrainLook;
+// w: how much the ambient light takes a sky tone from above and a ground tone from below
+@group(constants::MATERIAL_BIND_GROUP) @binding(106) var<uniform> sky: vec4<f32>;
 
 struct Far {
     // x, y: camera distance where the far maps start and are all (m; y 0 = none), z normal
@@ -218,6 +220,11 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         pbr_input.material.perceptual_roughness = mix(pbr_input.material.perceptual_roughness, mix(0.95, FAR_WATER_ROUGHNESS, wet), t);
     }
 
+    if sky.w > 0.0 {
+        let facing = dot(pbr_input.N, up) * 0.5 + 0.5;
+        let tone = mix(vec3(1.0, 0.68, 0.5), vec3(0.85, 1.05, 1.35), facing);
+        pbr_input.diffuse_occlusion *= mix(vec3(1.0), tone, sky.w);
+    }
     pbr_input.material.base_color = vec4(col, 1.0);
     pbr_input.material.base_color = alpha_discard(pbr_input.material.flags, pbr_input.material.alpha_cutoff, pbr_input.material.base_color);
 

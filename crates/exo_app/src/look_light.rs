@@ -4,7 +4,8 @@
 //!
 //! - `shadows`: cascaded sun shadows out to `SHADOW_M`, far enough for a wall to shade the floor
 //!   of a canyon several km long (no horizon term needed).
-//! - `sky`: ambient light from a sky tone above and a ground tone below instead of one colour.
+//! - `sky`: stronger fill, and on the terrain a sky tone from above and a ground tone from below
+//!   instead of one colour.
 //! - `bloom`: mild bloom (the camera is HDR already, for the atmosphere).
 //! - `haze`: the distance haze scatters blue and takes the sun's glow, so ridges step apart.
 //! - `--look-ssao` (not part of `--look-light`): screen-space occlusion; turns MSAA off.
@@ -14,7 +15,7 @@ use flight_core::PlanetEnv;
 use crate::origin::RenderOrigin;
 use crate::view::MainCamera;
 use bevy::core_pipeline::tonemapping::Tonemapping;
-use bevy::light::{CascadeShadowConfigBuilder, EnvironmentMapLight, GlobalAmbientLight};
+use bevy::light::{CascadeShadowConfigBuilder, GlobalAmbientLight};
 use bevy::pbr::{DistanceFog, FogFalloff, ScreenSpaceAmbientOcclusion};
 use bevy::post_process::bloom::Bloom;
 use bevy::prelude::*;
@@ -28,9 +29,8 @@ pub const ALL: u8 = SHADOWS | SKY | BLOOM | HAZE;
 /// How far the sun's shadows reach from the camera (m), and the far bound of the finest cascade.
 const SHADOW_M: f32 = 6000.0;
 const FIRST_CASCADE_M: f32 = 30.0;
-/// Share of the flat ambient that stays under the sky's, and the sky's strength against it.
-const FLAT_SHARE: f32 = 0.15;
-const SKY_GAIN: f32 = 2.8;
+/// How much the ambient grows with the sky part on, outdoors.
+const SKY_GAIN: f32 = 3.8;
 
 #[derive(Resource, Clone, Copy, Debug, Default, PartialEq)]
 pub struct LookLight {
@@ -112,9 +112,6 @@ fn apply(
     } else if before.has(BLOOM) {
         cam.remove::<Bloom>();
     }
-    if !look.has(SKY) && before.has(SKY) {
-        cam.remove::<EnvironmentMapLight>();
-    }
     if look.ssao {
         cam.insert((ScreenSpaceAmbientOcclusion::default(), Msaa::Off));
     } else if before.ssao {
@@ -129,19 +126,17 @@ fn apply(
     *done = Some(*look);
 }
 
-#[allow(clippy::too_many_arguments)]
 fn sky_and_haze(
-    mut commands: Commands,
     look: Res<LookLight>,
     planet: Res<PlanetRes>,
     origin: Res<RenderOrigin>,
     interior: Res<crate::interior::Interior>,
-    mut images: ResMut<Assets<Image>>,
-    mut cams: Query<(Entity, &mut DistanceFog, Option<&mut EnvironmentMapLight>), With<MainCamera>>,
+    mut cams: Query<&mut DistanceFog, With<MainCamera>>,
     mut ambient: ResMut<GlobalAmbientLight>,
-    mut made: Local<Option<(LinearRgba, EnvironmentMapLight)>>,
+    terrain: Option<Res<crate::terrain::Terrain>>,
+    mut mats: ResMut<Assets<crate::terrain_material::TerrainMaterial>>,
 ) {
-    let Ok((cam, mut fog, env)) = cams.single_mut() else { return };
+    let Ok(mut fog) = cams.single_mut() else { return };
     if look.has(HAZE) {
         if let FogFalloff::Exponential { density } = fog.falloff {
             // Blue is scattered in sooner than it is lost: near ridges stay warm, far ones turn
@@ -153,27 +148,16 @@ fn sky_and_haze(
         }
     }
     if look.has(SKY) {
-        let sky = ambient.color.to_linear();
-        // Rebuilt only when the day has moved the colour.
-        let stale = made.as_ref().is_none_or(|(c, _)| (c.red - sky.red).abs() + (c.green - sky.green).abs() + (c.blue - sky.blue).abs() > 0.03);
-        if stale {
-            let tone = |k: LinearRgba, r: f32, g: f32, b: f32| Color::linear_rgb(k.red * r, k.green * g, k.blue * b);
-            let map = EnvironmentMapLight::hemispherical_gradient(&mut images, tone(sky, 0.8, 1.0, 1.35), tone(sky, 1.0, 0.95, 0.95), tone(sky, 0.95, 0.6, 0.4));
-            *made = Some((sky, map));
-        }
-        let Some((_, map)) = made.as_ref() else { return };
-        let intensity = ambient.brightness * SKY_GAIN * (1.0 - interior.amount);
-        let rotation = Quat::from_rotation_arc(Vec3::Y, planet.up(origin.view).as_vec3());
-        match env {
-            Some(mut e) if !stale => {
-                e.intensity = intensity;
-                e.rotation = rotation;
-            }
-            _ => {
-                commands.entity(cam).insert(EnvironmentMapLight { intensity, rotation, ..map.clone() });
-            }
-        }
-        ambient.brightness *= FLAT_SHARE + (1.0 - FLAT_SHARE) * interior.amount;
+        // More fill for everything; the terrain shader tints it by which way a face looks.
+        // (An environment map did this properly and doubled the frame time on a small GPU.)
+        ambient.brightness *= SKY_GAIN + (1.0 - SKY_GAIN) * interior.amount;
+    }
+    let Some(t) = terrain else { return };
+    let want = Vec4::new(0.0, 0.0, 0.0, if look.has(SKY) { 1.0 - interior.amount } else { 0.0 });
+    if mats.get(&t.material).is_some_and(|m| (m.extension.sky.w - want.w).abs() > 0.01)
+        && let Some(mut m) = mats.get_mut(&t.material)
+    {
+        m.extension.sky = want;
     }
 }
 

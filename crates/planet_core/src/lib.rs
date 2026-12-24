@@ -6,6 +6,7 @@ pub mod chunk;
 pub mod coarse;
 pub mod drainage;
 pub mod farmap;
+pub mod formations;
 pub mod grid;
 pub mod landform;
 pub mod look;

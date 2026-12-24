@@ -8,7 +8,7 @@ use crate::planet::{par_rows, Fields, Planet};
 use std::path::Path;
 
 /// Bump when the maps' content changes without a change of the recipe.
-const VERSION: u32 = 2;
+const VERSION: u32 = 3;
 const MAGIC: &[u8; 4] = b"XFAR";
 
 /// Level 0 of both maps, faces +x, -x, +y, -y, +z, -z one after another, rows of RGBA8.
@@ -80,7 +80,11 @@ impl Planet {
         let pick = smooth(0.45, 0.55, t);
         let slope = slope_deg as f32;
         let rock_t = smooth(m.rock_slope_deg[0], m.rock_slope_deg[1], slope);
-        let strata = mix(pa.strata, pb.strata, t) * smooth(30.0, 45.0, slope) * m.strata_strength;
+        let mut strata = mix(pa.strata, pb.strata, t) * smooth(30.0, 45.0, slope) * m.strata_strength;
+        // With regions, bands stay on dry hills only, as in `chunk.rs`.
+        if let Some(g) = self.recipe.piece_data.regions.as_ref().filter(|_| !self.regions.is_empty()) {
+            strata *= if s.fields.moist < 0.0 { g.desert_strata } else { 0.0 };
+        }
         let k = self.look_scale() as f32;
         let cap = smooth(m.cap_height_m * k, (m.cap_height_m + m.cap_fade_m) * k, ha as f32) * mix(pa.cap, pb.cap, t) * (1.0 - m.cap_steep_cut * rock_t);
         let mut rock = [0.0f32; 3];
@@ -94,6 +98,24 @@ impl Planet {
             let layer = m.strata_colors.iter().map(|s| to_linear(s[c])).sum::<f32>() / m.strata_colors.len().max(1) as f32;
             let banded = mix(rock[c], layer * (rock[c] / brightest * 0.35 + 0.65), strata);
             out[c] = mix(mix(ground, banded, rock_t), to_linear(m.cap_color[c]), cap);
+        }
+        // A region's own ground, rock and snow, or it would turn planet brown with distance.
+        if let Some(g) = self.recipe.piece_data.regions.as_ref().filter(|_| !self.regions.is_empty())
+            && let (_, Some(p)) = self.regions.apply(s.dir, s.h)
+        {
+            let spec = match p.kind {
+                crate::regions::Kind::Needles => &g.needles.rock,
+                crate::regions::Kind::Basalt => &g.basalt.rock,
+                crate::regions::Kind::Mountains => &g.mountains.rock,
+            };
+            let steep = smooth(27.0, 40.0, slope);
+            let snow = self.regions.list.iter().find(|r| r.kind == p.kind && r.kind == crate::regions::Kind::Mountains).map_or(0.0, |r| ((s.h - r.base - 420.0) / 160.0).clamp(0.0, 1.0) as f32);
+            for c in 0..3 {
+                let ground = spec.ground[c] + (spec.floor[c] - spec.ground[c]) * p.floor as f32;
+                let ground = mix(to_linear(ground), to_linear(m.cap_color[c]), snow);
+                let rock = mix(to_linear(spec.color[c]), to_linear(spec.dark[c]), 0.2);
+                out[c] = mix(out[c], mix(ground, rock, steep), p.weight as f32);
+            }
         }
         let place = self.badlands.place(s.dir);
         if let (Some(b), true) = (&self.recipe.piece_data.badlands, place.weight > 0.0) {
@@ -182,6 +204,7 @@ impl Planet {
         let places = fnv(format!("{:?}", self.places).as_bytes(), FNV_START);
         let mut key = self.cache_key(places);
         let region = fnv(format!("{:?}", self.recipe.piece_data.badlands.as_ref().filter(|_| self.recipe.pieces.badlands)).as_bytes(), FNV_START);
+        let region = fnv(format!("{:?}", self.recipe.piece_data.regions.as_ref().filter(|_| self.recipe.pieces.regions)).as_bytes(), region);
         for v in [VERSION as u64, n as u64, self.ceiling_m.to_bits(), self.coarse.hash(), region] {
             key = fnv(&v.to_le_bytes(), key);
         }

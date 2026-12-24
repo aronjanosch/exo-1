@@ -25,6 +25,8 @@ pub struct SiteView {
     pub pieces: usize,
 }
 
+const FORMATION_RANGE_M: f64 = 4500.0;
+
 fn range_of(c: SiteCategory) -> f64 {
     if c == SiteCategory::Landmark { LANDMARK_RANGE_M } else { SITE_RANGE_M }
 }
@@ -47,19 +49,30 @@ pub fn update_sites(mut commands: Commands, planet: Res<PlanetRes>, origin: Res<
     let r = planet.radius;
     let dist = |d: planet_core::V3| from_v3(d).dot(up).clamp(-1.0, 1.0).acos() * r;
     let sites = &planet.pgen.sites;
-    let gone: Vec<usize> = view.shown.keys().copied().filter(|&i| dist(sites[i].dir) > range_of(sites[i].category) * KEEP_FACTOR).collect();
+    let formations = &planet.pgen.formations;
+    // How far an entry is and how far it is shown from.
+    let seen = |i: usize| match i.checked_sub(sites.len()) {
+        None => (dist(sites[i].dir), range_of(sites[i].category)),
+        Some(k) => (dist(formations[k].pos.normalized()), FORMATION_RANGE_M),
+    };
+    let gone: Vec<usize> = view.shown.keys().copied().filter(|&i| seen(i).0 > seen(i).1 * KEEP_FACTOR).collect();
     for i in gone {
         for e in view.shown.remove(&i).unwrap_or_default() {
             commands.entity(e).try_despawn();
         }
     }
     let lin = crate::terrain_material::srgb_to_linear;
-    for i in 0..sites.len() {
-        if view.shown.contains_key(&i) || dist(sites[i].dir) > range_of(sites[i].category) {
+    for i in 0..sites.len() + formations.len() {
+        if view.shown.contains_key(&i) || seen(i).0 > seen(i).1 {
             continue;
         }
         let mut entities = Vec::new();
-        for p in planet.pgen.site_pieces(i) {
+        // Past the sites come the `regions` formations, one piece each.
+        let pieces = match i.checked_sub(sites.len()) {
+            None => planet.pgen.site_pieces(i),
+            Some(k) => vec![planet.pgen.formations[k].clone()],
+        };
+        for p in pieces {
             let [x, u, z] = p.basis.map(|v| from_v3(v).as_vec3());
             let transform = Transform { rotation: Quat::from_mat3(&Mat3::from_cols(x, u, z)), scale: Vec3::splat(p.scale as f32), ..default() };
             let at = WorldPos(planet.centre + from_v3(p.pos));

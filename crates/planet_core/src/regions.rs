@@ -473,6 +473,8 @@ impl Regions {
                     spot(from, main)
                 }
             }
+            // The massif from 5 km off its main summit; the towers from 5 km off their edge.
+            "far" if r.kind == Kind::Mountains => spot([main[0] - 4500.0, main[1] - 2200.0], main),
             "far" => spot([-5000.0 - r.radius_m * 0.4, -2500.0], main),
             // Over a cirque's lake, looking back at its head wall.
             "tarn" => {

@@ -319,7 +319,8 @@ impl Planet {
                         }
                     }
                     // In a region loose rock is the region's rock.
-                    if is_rock(spec)
+                    let foliage = spec.tint == "foliage";
+                    if (is_rock(spec) || foliage)
                         && let Some(spec) = &self.recipe.piece_data.regions
                         && let (_, Some(p)) = self.regions.apply(g.dir, g.h)
                     {
@@ -328,7 +329,9 @@ impl Planet {
                             crate::regions::Kind::Basalt => &spec.basalt.rock,
                             crate::regions::Kind::Mountains => &spec.mountains.rock,
                         };
-                        base = crate::look::lerp3(base, rock.color, p.weight as f32);
+                        if let Some(own) = if foliage { rock.foliage } else { Some(rock.color) } {
+                            base = crate::look::lerp3(base, own, p.weight as f32);
+                        }
                     }
                     let tint = rare.and_then(|rr| rr.tint).unwrap_or(base);
                     let v = 0.88 + 0.24 * hm(3);

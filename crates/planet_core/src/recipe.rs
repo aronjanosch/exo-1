@@ -497,6 +497,9 @@ pub struct RockSpec {
     /// The ground on the rock's ledges and slopes, and on the region's floors.
     pub ground: [f32; 3],
     pub floor: [f32; 3],
+    /// Trees and shrubs in the region, instead of the biome's tint.
+    #[serde(default)]
+    pub foliage: Option<[f32; 3]>,
 }
 
 #[derive(Deserialize, Clone, Debug)]

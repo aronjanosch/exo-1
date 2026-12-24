@@ -20,6 +20,14 @@ fn regions_are_whole_and_leave_the_rest_alone() {
     let kinds: Vec<Kind> = on.regions.list.iter().map(|r| r.kind).collect();
     assert!(kinds.contains(&Kind::Needles) && kinds.contains(&Kind::Mountains), "{kinds:?}");
 
+    // The formations stand in the ground, not over it.
+    assert!(on.formations.len() > 60, "{}", on.formations.len());
+    for f in &on.formations {
+        let dir = f.pos.normalized();
+        let under = f.pos.length() - 30_000.0;
+        assert!(under.is_finite() && under <= on.height_at(dir) - 0.4, "{} stands {} over the ground", f.prop, under - on.height_at(dir));
+    }
+
     for r in &on.regions.list {
         let east = V3 { x: -r.centre.z, y: 0.0, z: r.centre.x }.normalized();
         // Straight out from the middle, well past the border, a metre at a time.

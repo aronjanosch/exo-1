@@ -523,4 +523,5 @@ def main():
             review(obj, f"{args.renders.rstrip('/')}/{obj.name}.png")
 
 
-main()
+if __name__ == "__main__":
+    main()

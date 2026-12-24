@@ -72,7 +72,7 @@ pub struct TimeShot {
 impl Viewpoints {
     pub fn from_json(s: &str) -> Result<Viewpoints, String> {
         let v: Viewpoints = serde_json::from_str(s).map_err(|e| e.to_string())?;
-        let known = ["orbit", "basin", "rim", "plateau", "crater", "canyon", "mesa", "spire", "caldera", "signature", "site", "forest_edge", "coast", "river", "lake", "plain", "valley", "gorge", "gorge_rim", "gorge_bank", "drygorge", "drygorge_rim", "drygorge_bank", "badlands_rim", "badlands_narrow", "badlands_bowl", "badlands_fly", "badlands_side", "needles_floor", "needles_high", "needles_fly", "needles_far", "mountains_floor", "mountains_high", "mountains_fly", "mountains_far", "mountains_tarn", "basalt_floor", "basalt_high", "basalt_fly", "basalt_far"];
+        let known = ["orbit", "basin", "rim", "plateau", "crater", "canyon", "mesa", "spire", "caldera", "signature", "site", "forest_edge", "coast", "river", "lake", "plain", "valley", "gorge", "gorge_rim", "gorge_bank", "drygorge", "drygorge_rim", "drygorge_bank", "badlands_rim", "badlands_narrow", "badlands_bowl", "badlands_fly", "badlands_side", "needles_floor", "needles_high", "needles_fly", "needles_far", "mountains_floor", "mountains_high", "mountains_fly", "mountains_far", "mountains_tarn", "form_arch", "form_overhang", "form_balanced", "form_stack", "regions_pair", "basalt_floor", "basalt_high", "basalt_fly", "basalt_far"];
         for p in &v.viewpoints {
             if !known.contains(&p.spot.as_str()) && !p.spot.starts_with("site:") && p.spot != "landmark" {
                 return Err(format!("viewpoint {}: unknown spot {}", p.id, p.spot));
@@ -537,6 +537,65 @@ impl Planet {
         best.map(|b| b.1)
     }
 
+    /// Beside the first formation whose prop ends in `name`: where the ground is lowest around
+    /// it, some way off.
+    fn formation_spot(&self, name: &str) -> Option<Spot> {
+        let found = self.formations.iter().filter(|f| f.prop.contains(name));
+        // The overhang with the deepest drop before it, the others as they come.
+        let f = if name == "overhang" {
+            found.max_by(|a, b| {
+                let drop = |f: &crate::site::Piece| f.ground_m - self.height_at(walk(f.pos.normalized(), f.basis[0], 60.0, self.radius));
+                drop(a).total_cmp(&drop(b))
+            })?
+        } else {
+            { found }.next()?
+        };
+        let at = f.pos.normalized();
+        let off = match name {
+            "arch" => 85.0,
+            "overhang" => 70.0,
+            _ => 55.0,
+        } * f.scale;
+        let e = if at.y.abs() < 0.9 { v3(0.0, 1.0, 0.0) } else { v3(1.0, 0.0, 0.0) }.cross(at).normalized();
+        let n = at.cross(e);
+        // An overhang is looked at from below and beside: out over its drop.
+        let towards = |k: u32| {
+            let a = k as f64 * std::f64::consts::FRAC_PI_6;
+            walk(at, e * a.cos() + n * a.sin(), off, self.radius)
+        };
+        let dry = |d: &V3| !self.water_within(*d, 8.0);
+        let stand = if name == "overhang" {
+            // Along the brink, a little out: the shelf stands in profile against the drop.
+            let side = (f.basis[2] * 1.0 + f.basis[0] * 0.25).normalized();
+            walk(at, (side - at * at.dot(side)).normalized(), 34.0 * f.scale, self.radius)
+        } else {
+            (0..12).map(towards).filter(dry).min_by(|&a, &b| self.height_at(a).total_cmp(&self.height_at(b)))?
+        };
+        let aim = if name == "overhang" { walk(at, f.basis[0] - at * at.dot(f.basis[0]), 9.0 * f.scale, self.radius) } else { at };
+        Some(Spot { dir: stand, facing: (aim - stand * stand.dot(aim)).normalized() })
+    }
+
+    /// Between the closest two regions, facing one of them.
+    fn pair_spot(&self) -> Option<Spot> {
+        let mut centres: Vec<V3> = self.regions.list.iter().map(|r| r.centre).collect();
+        if !self.badlands.is_empty() {
+            centres.push(self.badlands.centre);
+        }
+        let mut best: Option<(f64, V3, V3)> = None;
+        for (i, &a) in centres.iter().enumerate() {
+            for &b in &centres[i + 1..] {
+                if best.is_none_or(|x| a.dot(b) > x.0) {
+                    best = Some((a.dot(b), a, b));
+                }
+            }
+        }
+        let (_, a, b) = best?;
+        // The horizon hides one from the other near the ground: over the middle, high up,
+        // the two to the left and right.
+        let mid = (a + b).normalized();
+        Some(Spot { dir: mid, facing: mid.cross(b).normalized() })
+    }
+
     /// A named spot for the look harness: `basin` (its shore, facing the centre), `rim` (on
     /// top of the escarpment, facing down it), `plateau` (near the top's edge, facing out),
     /// `site` (30 m from the first site, facing it), `forest_edge` (outside a forest, facing
@@ -606,6 +665,16 @@ impl Planet {
             // bowl, and the start of the low flight through. Without the piece, the gorge.
             "needles_floor" | "needles_high" | "needles_fly" | "needles_far" | "mountains_floor" | "mountains_high" | "mountains_fly" | "mountains_far" | "mountains_tarn" | "basalt_floor" | "basalt_high" | "basalt_fly" | "basalt_far" => match self.regions.view(kind, |d| self.height_at(d)) {
                 Some((dir, facing)) => Some(Spot { dir, facing }),
+                None => return self.spot("river"),
+            },
+            // Near a rock formation of each kind, looking at it.
+            "form_arch" | "form_overhang" | "form_balanced" | "form_stack" => match self.formation_spot(&kind["form_".len()..]) {
+                Some(s) => Some(s),
+                None => return self.spot("river"),
+            },
+            // Over one region, looking at its nearest neighbour.
+            "regions_pair" => match self.pair_spot() {
+                Some(s) => Some(s),
                 None => return self.spot("river"),
             },
             "badlands_rim" | "badlands_narrow" | "badlands_bowl" | "badlands_fly" | "badlands_side" => match self.badlands.view(&kind["badlands_".len()..], |d| self.height_at(d)) {

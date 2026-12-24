@@ -238,6 +238,8 @@ pub struct Planet {
     /// The region of the `badlands` piece; empty without it.
     /// Piece `regions`.
     pub regions: crate::regions::Regions,
+    /// Their rock formations (`formations.rs`), laid at the end of the bake.
+    pub formations: Vec<crate::site::Piece>,
     pub badlands: crate::badlands::Badlands,
     /// The wind of piece 3, when it is on.
     pub rain_model: Option<RainModel>,
@@ -364,6 +366,7 @@ impl Planet {
             canyons: Default::default(),
             badlands: Default::default(),
             regions: Default::default(),
+            formations: Vec::new(),
             rain_model,
             biome_scale,
             bands,
@@ -705,6 +708,20 @@ impl Planet {
             return false;
         }
         let d = dir.normalized();
+        // A region has its own lakes and no rivers: look at the ground itself.
+        if !self.regions.is_empty() && self.regions.water(d).is_some() {
+            let (e, n) = crate::look::tangent_frame(d);
+            return (0..17).any(|k| {
+                let p = if k == 0 {
+                    d
+                } else {
+                    let a = k as f64 * std::f64::consts::FRAC_PI_4;
+                    let t = e * a.cos() + n * a.sin();
+                    crate::look::walk(d, t, radius_m * if k > 8 { 0.5 } else { 1.0 }, self.radius)
+                };
+                self.regions.water(p).flatten().is_some_and(|level| level > self.height_at(p) - 0.5)
+            });
+        }
         if self.river_idx.within(self.rivers(), d * self.radius, radius_m) {
             return true;
         }
@@ -1156,6 +1173,7 @@ impl Planet {
         st.stats_ms = t0.elapsed().as_secs_f64() * 1e3;
 
         self.baked = true;
+        self.formations = self.lay_formations();
         st.bake_ms = t_all.elapsed().as_secs_f64() * 1e3;
         st
     }

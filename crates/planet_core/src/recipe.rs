@@ -226,6 +226,8 @@ pub struct Pieces {
     pub plates: bool,
     /// Needs `plates`.
     pub rain: bool,
+    /// Far relief maps. Needs no other piece. View only, so it is not part of `bits`.
+    pub farmap: bool,
 }
 
 impl Pieces {
@@ -237,7 +239,8 @@ impl Pieces {
                 "relief" => p.relief = true,
                 "plates" => p.plates = true,
                 "rain" => p.rain = true,
-                _ => return Err(format!("unknown terrain piece '{name}' (known: relief, plates, rain)")),
+                "farmap" => p.farmap = true,
+                _ => return Err(format!("unknown terrain piece '{name}' (known: relief, plates, rain, farmap)")),
             }
         }
         if p.plates && !p.relief {
@@ -272,9 +275,36 @@ pub struct PieceData {
     /// Piece 3.
     #[serde(default)]
     pub rain: Option<RainSpec>,
+    /// The far relief maps.
+    #[serde(default)]
+    pub farmap: Option<FarSpec>,
     /// How piece 2's chains are told apart from other high ground.
     #[serde(default)]
     pub plates_look: Option<PlatesLook>,
+}
+
+/// The far relief maps (`farmap.rs`).
+#[derive(Deserialize, Clone, Debug)]
+#[serde(deny_unknown_fields, default)]
+pub struct FarSpec {
+    /// Texels along a cube face's edge; a power of two.
+    pub resolution: usize,
+    /// Exaggeration of the far normal's slope.
+    pub normal_strength: f32,
+    /// How much a closed valley darkens (0..1).
+    pub occlusion: f32,
+    /// A point this far below the mean ground around it (radius and depth in m) is fully closed.
+    pub occlusion_radius_m: f64,
+    pub occlusion_depth_m: f64,
+    /// The camera distance where the maps start to show and where they are all, in texels. A
+    /// chunk's vertex spacing is about 1/48 to 1/96 of its distance.
+    pub fade_texels: [f64; 2],
+}
+
+impl Default for FarSpec {
+    fn default() -> Self {
+        FarSpec { resolution: 512, normal_strength: 1.8, occlusion: 0.5, occlusion_radius_m: 700.0, occlusion_depth_m: 120.0, fade_texels: [48.0, 96.0] }
+    }
 }
 
 #[derive(Deserialize, Clone, Debug)]
@@ -1051,6 +1081,11 @@ impl Recipe {
         }
         if pieces.rain && r.piece_data.rain.is_none() {
             return Err("pieces.rain: this recipe has no data for the piece".into());
+        }
+        if let Some(f) = &r.piece_data.farmap
+            && !(f.resolution.is_power_of_two() && f.resolution >= 16)
+        {
+            return Err("pieces.farmap.resolution: a power of two from 16".into());
         }
         if pieces.relief {
             r.relief = Some(r.piece_data.relief.clone().ok_or("pieces.relief: this recipe has no data for the piece")?);

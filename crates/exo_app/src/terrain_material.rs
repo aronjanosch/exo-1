@@ -1,4 +1,5 @@
 use crate::env::PlanetRes;
+use crate::farmap::FarUniform;
 use crate::origin::RenderOrigin;
 use bevy::mesh::{MeshVertexAttribute, MeshVertexBufferLayoutRef, VertexFormat};
 use bevy::pbr::{ExtendedMaterial, MaterialExtension, MaterialExtensionKey, MaterialExtensionPipeline};
@@ -52,6 +53,13 @@ pub struct TerrainExt {
     pub look: TerrainLookUniform,
     #[uniform(101)]
     pub morph: MorphUniform,
+    #[uniform(102)]
+    pub far: FarUniform,
+    #[texture(103, dimension = "cube")]
+    #[sampler(104)]
+    pub far_color: Option<Handle<Image>>,
+    #[texture(105, dimension = "cube")]
+    pub far_normal: Option<Handle<Image>>,
 }
 
 impl MaterialExtension for TerrainExt {
@@ -117,7 +125,7 @@ pub fn look_uniform(planet: &PlanetRes, centre_render: Vec3) -> TerrainLookUnifo
 pub fn new_material(planet: &PlanetRes, origin: &RenderOrigin) -> TerrainMaterial {
     ExtendedMaterial {
         base: StandardMaterial { base_color: Color::WHITE, perceptual_roughness: 0.95, ..default() },
-        extension: TerrainExt { look: look_uniform(planet, (planet.centre - origin.origin).as_vec3()), morph: MorphUniform::default() },
+        extension: TerrainExt { look: look_uniform(planet, (planet.centre - origin.origin).as_vec3()), morph: MorphUniform::default(), ..default() },
     }
 }
 

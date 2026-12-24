@@ -50,6 +50,7 @@
         { "id": 3, "climate": { "temperature": [-2.0, 0.45], "height_above_sea": [2.6, 10.0], "moisture": [-0.15, 1.0] } }
       ]
     },
+    "farmap": { "resolution": 512, "normal_strength": 1.8, "occlusion": 0.5, "occlusion_radius_m": 700.0, "occlusion_depth_m": 120.0, "fade_texels": [48.0, 96.0] },
     "plates_look": { "chain_rock": [0.22, 0.18, 0.17], "chain_rock_height_m": [40.0, 110.0], "cap_height_m": 225.0, "cap_fade_m": 14.0, "cap_steep_cut": 0.25, "cloud_coverage": 0.3 },
     "plates": {
       "seed_offset": 40, "count": 10, "warp": 0.3, "warp_fine": 0.07,

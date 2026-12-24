@@ -185,6 +185,7 @@ fn settled(w: &World) -> bool {
     let ring = w.resource::<Ring>();
     ring.pending() == 0
         && w.get_resource::<Terrain>().is_none_or(|t| t.pending == 0)
+        && w.get_resource::<crate::farmap::FarMapState>().is_none_or(|f| !f.pending())
         && w.get_resource::<crate::scatter::ScatterView>().is_none_or(|s| s.pending == 0)
 }
 

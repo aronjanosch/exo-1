@@ -30,6 +30,9 @@ pub struct WaterLookUniform {
 pub struct WaterExt {
     #[uniform(100)]
     pub look: WaterLookUniform,
+    /// The far maps draw the water themselves: the sheet fades out where they take over.
+    #[uniform(101)]
+    pub far: crate::farmap::FarUniform,
 }
 
 impl MaterialExtension for WaterExt {
@@ -60,7 +63,7 @@ pub fn new_water(planet: &PlanetRes, origin: &RenderOrigin) -> WaterMaterial {
             perceptual_roughness: 0.25,
             ..default()
         },
-        extension: WaterExt { look: water_uniform(planet, (planet.centre - origin.origin).as_vec3()) },
+        extension: WaterExt { look: water_uniform(planet, (planet.centre - origin.origin).as_vec3()), ..default() },
     }
 }
 
@@ -191,6 +194,13 @@ pub struct ImpostorExt {
     pub map: Handle<Image>,
     #[uniform(102)]
     pub water: ImpostorWater,
+    #[uniform(103)]
+    pub far: crate::farmap::FarUniform,
+    #[texture(104, dimension = "cube")]
+    #[sampler(105)]
+    pub far_color: Option<Handle<Image>>,
+    #[texture(106, dimension = "cube")]
+    pub far_normal: Option<Handle<Image>>,
 }
 
 /// The water the impostor shader draws over the map's dryness: linear colours, and in
@@ -249,6 +259,9 @@ pub fn update_impostor_map(
                 surface: crate::terrain_material::lin_pub(planet.pgen.recipe.water.surface).truncate().extend(planet.radius as f32),
                 deep: crate::terrain_material::lin_pub(planet.pgen.recipe.water.deep),
             },
+            far: default(),
+            far_color: None,
+            far_normal: None,
         },
     });
     for (e, i) in &impostors {

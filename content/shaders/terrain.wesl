@@ -44,6 +44,37 @@ struct TerrainLook {
 
 @group(constants::MATERIAL_BIND_GROUP) @binding(100) var<uniform> look: TerrainLook;
 
+struct Far {
+    // x, y: camera distance where the far maps start and are all (m; y 0 = none), z normal
+    // exaggeration, w occlusion strength
+    fade: vec4<f32>,
+    surface: vec4<f32>,
+    deep: vec4<f32>,
+}
+@group(constants::MATERIAL_BIND_GROUP) @binding(102) var<uniform> far: Far;
+@group(constants::MATERIAL_BIND_GROUP) @binding(103) var far_color: texture_cube<f32>;
+@group(constants::MATERIAL_BIND_GROUP) @binding(104) var far_sampler: sampler;
+@group(constants::MATERIAL_BIND_GROUP) @binding(105) var far_normal: texture_cube<f32>;
+
+// Equal-angle cube map, as planet_core::farmap::cube_dir bakes it.
+fn far_lookup(d: vec3<f32>) -> vec3<f32> {
+    let a = abs(d);
+    return atan(d / max(a.x, max(a.y, a.z))) * 1.2732395;
+}
+
+// The far maps at direction `d`: xyz colour, and through `normal` and `wet` the rest. Water is
+// drawn per pixel from the dryness (0.5 at a shore), flat.
+fn far_surface(c: vec4<f32>, m: vec4<f32>, d: vec3<f32>, normal: ptr<function, vec3<f32>>, wet: ptr<function, f32>) -> vec3<f32> {
+    let water = smoothstep(0.45, 0.55, 1.0 - c.a);
+    let sea = mix(far.surface.rgb, far.deep.rgb, smoothstep(0.5, 0.0, c.a));
+    let nm = normalize(m.xyz * 2.0 - 1.0);
+    let tangent = nm - d * dot(nm, d);
+    let land_normal = normalize(d * max(dot(nm, d), 0.05) + tangent * far.fade.z);
+    *normal = normalize(mix(land_normal, d, water));
+    *wet = water;
+    return mix(c.rgb * mix(1.0, m.a, far.fade.w), sea, water);
+}
+
 fn hash3(p: vec3<f32>) -> f32 {
     let q = fract(p * 0.1031);
     let r = q + dot(q, q.yzx + 33.33);
@@ -157,6 +188,24 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     col = mix(col, look.water.rgb, smoothstep(0.0, max(look.water.w, 0.1), depth) * (1.0 - inland));
     let shore_t = 1.0 - smoothstep(0.0, max(look.shore.w, 0.01), abs(above_sea - look.shore.w * 0.5));
     col = mix(col, look.shore.rgb, shore_t * 0.6 * (1.0 - inland));
+
+    // Where the mesh is coarser than the far maps, they take over colour, normal and water edge,
+    // by the pixel's distance, so there is no step between chunks.
+    let ddx = dpdx(up);
+    let ddy = dpdy(up);
+    var far_t = 0.0;
+    if far.fade.y > 0.0 {
+        far_t = smoothstep(far.fade.x, far.fade.y, dist);
+    }
+    if far_t > 0.0 {
+        var far_n = up;
+        var wet = 0.0;
+        let far_col = far_surface(textureSampleGrad(far_color, far_sampler, far_lookup(up), ddx, ddy), textureSampleGrad(far_normal, far_sampler, far_lookup(up), ddx, ddy), up, &far_n, &wet);
+        col = mix(col, far_col, far_t);
+        pbr_input.N = normalize(mix(pbr_input.N, far_n, far_t));
+        pbr_input.world_normal = normalize(mix(pbr_input.world_normal, far_n, far_t));
+        pbr_input.material.perceptual_roughness = mix(pbr_input.material.perceptual_roughness, mix(0.95, 0.25, wet), far_t);
+    }
 
     pbr_input.material.base_color = vec4(col, 1.0);
     pbr_input.material.base_color = alpha_discard(pbr_input.material.flags, pbr_input.material.alpha_cutoff, pbr_input.material.base_color);

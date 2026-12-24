@@ -3,7 +3,7 @@
 // reflections, no simulation. Colours come from the recipe (uniform).
 import bevy_pbr::render::{
     pbr_fragment::pbr_input_from_standard_material,
-    mesh_view_bindings::globals,
+    mesh_view_bindings::{globals, view},
 };
 @if(PREPASS_PIPELINE)
 import bevy_pbr::{
@@ -26,6 +26,15 @@ struct WaterLook {
 }
 
 @group(constants::MATERIAL_BIND_GROUP) @binding(100) var<uniform> water: WaterLook;
+
+struct Far {
+    // x, y: camera distance where the far maps start and are all (m; y 0 = none), z normal
+    // exaggeration, w occlusion strength
+    fade: vec4<f32>,
+    surface: vec4<f32>,
+    deep: vec4<f32>,
+}
+@group(constants::MATERIAL_BIND_GROUP) @binding(101) var<uniform> far: Far;
 
 fn hash3(p: vec3<f32>) -> f32 {
     let q = fract(p * 0.1031);
@@ -67,7 +76,10 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     pbr_input.N = n;
     pbr_input.world_normal = n;
     let facing = clamp(dot(n, pbr_input.V), 0.0, 1.0);
-    let alpha = mix(water.surface.a, 1.0, pow(1.0 - facing, 4.0));
+    var alpha = mix(water.surface.a, 1.0, pow(1.0 - facing, 4.0));
+    if far.fade.y > 0.0 {
+        alpha *= 1.0 - smoothstep(far.fade.x, far.fade.y, length(in.world_position.xyz - view.world_position));
+    }
     pbr_input.material.base_color = vec4(water.surface.rgb, alpha);
     var out: FragmentOutput;
 @if(PREPASS_PIPELINE) {

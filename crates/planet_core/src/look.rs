@@ -80,7 +80,7 @@ impl Viewpoints {
         let known = ["orbit", "basin", "rim", "plateau", "crater", "canyon", "mesa", "spire", "caldera", "signature", "site", "forest_edge", "coast", "river", "lake", "plain", "valley", "gorge", "gorge_rim", "gorge_bank", "drygorge", "drygorge_rim", "drygorge_bank", "badlands_rim", "badlands_narrow", "badlands_bowl", "badlands_fly", "badlands_side", "needles_floor", "needles_high", "needles_fly", "needles_far", "needles_pad", "mountains_pad", "basalt_pad", "plateau_pad", "mountains_floor", "mountains_high", "mountains_fly", "mountains_far", "mountains_tarn", "form_arch", "form_overhang", "form_balanced", "form_stack", "regions_pair", "basalt_floor", "basalt_high", "basalt_fly", "basalt_far", "river_source", "river_middle", "river_mouth"];
         for p in &v.viewpoints {
             let region = ["needles", "mountains", "basalt", "plateau"].iter().any(|r| p.spot.starts_with(r));
-            if !region && !known.contains(&p.spot.as_str()) && !p.spot.starts_with("site:") && p.spot != "landmark" {
+            if !region && !known.contains(&p.spot.as_str()) && !p.spot.starts_with("site:") && !p.spot.starts_with("pin:") && p.spot != "landmark" {
                 return Err(format!("viewpoint {}: unknown spot {}", p.id, p.spot));
             }
             if p.spot == "orbit" && p.from.is_none() {
@@ -686,6 +686,11 @@ impl Planet {
                     }
                 }
                 None
+            }
+            // Fixed coordinates, direction then facing: the same ground whatever terrain moves.
+            _ if kind.starts_with("pin:") => {
+                let v: Vec<f64> = kind["pin:".len()..].split(',').filter_map(|x| x.trim().parse().ok()).collect();
+                (v.len() == 6).then(|| Spot { dir: v3(v[0], v[1], v[2]).normalized(), facing: v3(v[3], v[4], v[5]).normalized() })
             }
             // Spike 15: a mountain valley, looking up it. `valley:x,y,z,x,y,z` pins the dir and
             // facing, so runs with other pieces stand on the same spot.

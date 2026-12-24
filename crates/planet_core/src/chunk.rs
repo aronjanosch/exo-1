@@ -125,12 +125,20 @@ impl Planet {
         out.colors.reserve_exact(M * M);
         out.ground_b.reserve_exact(M * M);
         out.uvs.reserve_exact(M * M);
+        let smooth = self.recipe.pieces.bits() != 0;
         let mut nrms = vec![V3::default(); M * M];
         for j in 0..M {
             for i in 0..M {
                 let k = j * M + i;
                 let ck = j.clamp(1, M - 2) * M + i.clamp(1, M - 2);
-                let mut nrm = (pos[ck + 1] - pos[ck - 1]).cross(pos[ck + M] - pos[ck - M]).normalized();
+                // With the terrain pieces on, each difference is averaged over three rows (1-2-1):
+                // beside a ledge as narrow as the vertex spacing single rows flip between flat
+                // and cliff, and the shading comes out as saw teeth.
+                let along = |step: usize, across: usize| {
+                    let row = |k: usize| pos[k + step] - pos[k - step];
+                    if smooth { row(ck - across) + row(ck) * 2.0 + row(ck + across) } else { row(ck) }
+                };
+                let mut nrm = along(1, M).cross(along(M, 1)).normalized();
                 if nrm.dot(dirs[ck]) < 0.0 {
                     nrm = -nrm;
                 }
@@ -193,7 +201,7 @@ impl Planet {
             }
         }
         out.biomes = rows;
-        morph_targets(&mut out, &pos, &dirs, centre, skirt_depth);
+        morph_targets(&mut out, &pos, &dirs, centre, skirt_depth, smooth);
         if (out.min_h as f64) < self.sea {
             let mut w = Vec::with_capacity(M * M);
             for j in 0..M {
@@ -352,7 +360,7 @@ fn coarse_pattern(i: usize, j: usize) -> [(usize, usize); 2] {
     }
 }
 
-fn morph_targets(out: &mut ChunkOut, pos: &[V3], dirs: &[V3], centre: V3, skirt_depth: f64) {
+fn morph_targets(out: &mut ChunkOut, pos: &[V3], dirs: &[V3], centre: V3, skirt_depth: f64, smooth: bool) {
     let at = |(i, j): (usize, usize)| j * M + i;
     // Normals of the coarse mesh at the even vertices: central differences two cells wide. On the
     // border the outer sample would lie two cells out; a second order difference through the
@@ -367,8 +375,20 @@ fn morph_targets(out: &mut ChunkOut, pos: &[V3], dirs: &[V3], centre: V3, skirt_
             p(k + 2) - p(k - 2)
         }
     };
+    // The parent's three rows, two cells apart here. The outer one of a border row would lie
+    // two cells out: a straight line through the row and the apron stands in for it.
+    let rows = |k: usize, t: &dyn Fn(usize) -> V3| {
+        if !smooth {
+            return t(k);
+        }
+        let before = if k == 1 { t(0) * 2.0 - t(1) } else { t(k - 2) };
+        let after = if k == M - 2 { t(M - 1) * 2.0 - t(M - 2) } else { t(k + 2) };
+        before + t(k) * 2.0 + after
+    };
     let coarse_n = |i: usize, j: usize| {
-        let n = tangent(i, &|x| pos[at((x, j))]).cross(tangent(j, &|y| pos[at((i, y))])).normalized();
+        let du = rows(j, &|y| tangent(i, &|x| pos[at((x, y))]));
+        let dv = rows(i, &|x| tangent(j, &|y| pos[at((x, y))]));
+        let n = du.cross(dv).normalized();
         if n.dot(dirs[at((i, j))]) < 0.0 { -n } else { n }
     };
     let mut tp = vec![V3::default(); M * M];

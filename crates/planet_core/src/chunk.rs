@@ -156,6 +156,20 @@ impl Planet {
                 // under the sea.
                 let depth = levels[k] - hs[k];
                 let mut alpha = mix(pa.cap, pb.cap);
+                let (gravel, stone) = self.dry_bed(dirs[k]);
+                if gravel > 0.0 {
+                    for c in 0..3 {
+                        ga[c] += (stone[c] - ga[c]) * gravel;
+                        gb[c] += (stone[c] - gb[c]) * gravel;
+                    }
+                }
+                let (gravel, stone) = self.dry_bed(dirs[k]);
+                if gravel > 0.0 {
+                    for c in 0..3 {
+                        ga[c] += (stone[c] - ga[c]) * gravel;
+                        gb[c] += (stone[c] - gb[c]) * gravel;
+                    }
+                }
                 if depth > 0.0 {
                     alpha = -(depth.min(1.0) as f32);
                     let wl = &self.recipe.water;

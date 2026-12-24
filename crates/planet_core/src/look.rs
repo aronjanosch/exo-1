@@ -72,7 +72,7 @@ pub struct TimeShot {
 impl Viewpoints {
     pub fn from_json(s: &str) -> Result<Viewpoints, String> {
         let v: Viewpoints = serde_json::from_str(s).map_err(|e| e.to_string())?;
-        let known = ["orbit", "basin", "rim", "plateau", "crater", "canyon", "mesa", "spire", "caldera", "signature", "site", "forest_edge", "coast", "river", "lake", "plain", "valley", "gorge", "gorge_rim"];
+        let known = ["orbit", "basin", "rim", "plateau", "crater", "canyon", "mesa", "spire", "caldera", "signature", "site", "forest_edge", "coast", "river", "lake", "plain", "valley", "gorge", "gorge_rim", "gorge_bank", "drygorge", "drygorge_rim", "drygorge_bank"];
         for p in &v.viewpoints {
             if !known.contains(&p.spot.as_str()) && !p.spot.starts_with("site:") && p.spot != "landmark" {
                 return Err(format!("viewpoint {}: unknown spot {}", p.id, p.spot));
@@ -567,17 +567,25 @@ impl Planet {
             }
             // Spike 15, the signature canyon: `gorge` on its floor looking down it, `gorge_rim`
             // on its rim looking across and along. Without canyons, a river.
-            "gorge" | "gorge_rim" => {
-                let Some(c) = self.canyons.list.first() else { return self.spot("river") };
+            // `drygorge*`: the same on the first dry canyon. `*_bank`: low beside the bed, looking
+            // across it.
+            "gorge" | "gorge_rim" | "gorge_bank" | "drygorge" | "drygorge_rim" | "drygorge_bank" => {
+                let canyon = if kind.starts_with("dry") { self.canyons.list.iter().find(|c| c.dry) } else { self.canyons.list.first() };
+                let Some(c) = canyon else { return self.spot("river") };
                 let k = c.course.len() / 2;
                 let (d, floor) = c.course[k];
                 // Downstream, towards the mouth.
                 let ahead = c.course[k.saturating_sub(3)].0;
                 let along = (ahead - d * d.dot(ahead)).normalized();
-                if kind == "gorge" {
+                if kind.ends_with("gorge") {
                     return Some(Spot { dir: d, facing: along });
                 }
                 let side = d.cross(along).normalized();
+                if kind.ends_with("_bank") {
+                    let at = walk(d, side, 24.0, self.radius);
+                    let f = along * 0.6 - side;
+                    return Some(Spot { dir: at, facing: (f - at * at.dot(f)).normalized() });
+                }
                 let mut m = c.floor_m * 0.5;
                 while m < 900.0 && self.height_at(walk(d, side, m, self.radius)) < floor + 0.9 * c.median_depth_m {
                     m += 10.0;

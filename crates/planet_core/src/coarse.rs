@@ -275,6 +275,7 @@ impl Coarse {
                 depth_m: r.f64()?,
                 half_width_m: r.f64()?,
                 next: get_mouth(&mut r)?,
+                wet: 1.0,
             });
         }
         let len = r.u64()? as usize;

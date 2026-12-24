@@ -9,6 +9,8 @@ pub const REACH_HALF_WIDTHS: f64 = 6.0;
 /// The water is defined this far (m) beyond the half width, so a chunk's quads see the bank.
 pub const SHORE_M: f64 = 3.0;
 pub const CURVE_STEPS: usize = 4;
+/// The most curve pieces whose banks count at one point.
+const BANKS: usize = 32;
 /// How far a river vertex moves across the flow, at most, in grid spacings (the river stays in
 /// the valley the drainage cut along the grid). TODO(initiator): value.
 pub const MEANDER: f64 = 0.3;
@@ -19,6 +21,10 @@ const MEANDER_WAVE: f64 = 4.0;
 pub struct RiverIndex {
     cell: f64,
     fill: f64,
+    /// The carve builds a river's banks where the ground lies lower, and water stands only
+    /// between them (spike 15, with any terrain piece). Without it a river crossing a slope
+    /// hangs in the air; the planet without pieces stays as it was.
+    pub banks: bool,
     /// Pieces near each cell: river index * CURVE_STEPS + piece.
     map: HashMap<u64, Vec<u32>>,
     /// Each river vertex's point on the curve (metres from the centre), smoothed and meandered.
@@ -39,6 +45,8 @@ pub struct Carved {
     pub level: Option<f64>,
     /// Beyond the shore but within the margin asked for: that river's water surface.
     pub near: Option<f64>,
+    /// How much the point lies on a bed without its water (0..1).
+    pub gravel: f64,
 }
 
 fn key(c: [i64; 3]) -> u64 {
@@ -50,13 +58,16 @@ fn key(c: [i64; 3]) -> u64 {
 struct Seg {
     a: V3,
     b: V3,
-    /// bed, level, depth, half width at each end
-    va: [f64; 4],
-    vb: [f64; 4],
+    /// bed, level, depth, half width, water's share at each end
+    va: [f64; 5],
+    vb: [f64; 5],
 }
 
-fn values(r: &River) -> [f64; 4] {
-    [r.bed_m, r.level_m, r.depth_m, r.half_width_m]
+/// A channel with less water than this (m) is dry.
+const DRY_M: f64 = 0.05;
+
+fn values(r: &River) -> [f64; 5] {
+    [r.bed_m, r.level_m, r.depth_m, r.half_width_m, r.wet]
 }
 
 /// Smooth value noise in 3D, -1..1 (deterministic, no seed: the river layout is the seed's).
@@ -121,7 +132,7 @@ impl RiverIndex {
                 pts[i] = (smooth[i] + across * shift).normalized() * radius;
             }
         }
-        let mut idx = RiverIndex { cell: 0.0, fill, map: HashMap::new(), ends: Vec::new(), pts, up };
+        let mut idx = RiverIndex { banks: false, cell: 0.0, fill, map: HashMap::new(), ends: Vec::new(), pts, up };
         idx.ends = (0..n * CURVE_STEPS)
             .map(|code| {
                 let (i, k) = (code / CURVE_STEPS, code % CURVE_STEPS);
@@ -210,11 +221,17 @@ impl RiverIndex {
     /// The rivers' cross-sections applied to the ground `g` at the point `p` (on the sphere of the
     /// planet, metres from the centre).
     pub fn carve(&self, rivers: &[River], p: V3, g: f64, margin: f64) -> Carved {
-        let mut out = Carved { ground: g, relief: 1.0, level: None, near: None };
+        let mut out = Carved { ground: g, relief: 1.0, level: None, near: None, gravel: 0.0 };
         let mut best_near = f64::MAX;
         let Some(list) = self.bucket(p) else { return out };
         let mut best = f64::MAX;
         let mut hit = false;
+        // With banks: the lowest cross-section; the lowest channel whose water covers the point
+        // (bed here, surface), the lowest dry rim of a channel with water and the lowest bed of
+        // one without; and the banks in reach (rim height, distance, half width).
+        let (mut cut, mut covered, mut rim_of, mut empty) = (g, (f64::MAX, 0.0), (f64::MAX, f64::MAX), f64::MAX);
+        let mut banks = [(0.0f64, 0.0f64, 0.0f64); BANKS];
+        let mut count = 0;
         for &code in list {
             let s = self.seg(rivers, code as usize / CURVE_STEPS, code as usize % CURVE_STEPS);
             let ab = s.b - s.a;
@@ -223,24 +240,74 @@ impl RiverIndex {
             let d = (p - (s.a + ab * t)).length();
             let lerp = |k: usize| s.va[k] + (s.vb[k] - s.va[k]) * t;
             let (bed, depth, hw) = (lerp(0), lerp(2), lerp(3).max(1e-3));
-            if d > hw + SHORE_M && d <= hw + margin && d < best_near {
+            let shore = if self.banks { 0.0 } else { SHORE_M };
+            if d > hw + shore && d <= hw + margin && d < best_near {
                 best_near = d;
-                out.near = Some(bed + depth * self.fill);
+                out.near = (depth * self.fill * lerp(4) > DRY_M).then(|| bed + depth * self.fill * lerp(4));
             }
             if d > REACH_HALF_WIDTHS * hw {
                 continue;
             }
             let f = bed + depth * (d / hw).powi(2);
+            out.relief = out.relief.min(smoothstep(hw, REACH_HALF_WIDTHS * hw, d));
+            if self.banks {
+                cut = cut.min(f);
+                if count < BANKS && d > hw {
+                    banks[count] = (bed + depth, d, hw);
+                    count += 1;
+                }
+                // A bed a canyon's floor is painted with: at least a few metres wide, to be seen.
+                out.gravel = out.gravel.max((1.0 - lerp(4)) * (1.0 - smoothstep(0.8, 1.4, d / hw.max(6.0))));
+                if d <= hw {
+                    let water = depth * self.fill * lerp(4);
+                    if water <= DRY_M {
+                        empty = empty.min(f);
+                    } else if f < bed + water {
+                        if f < covered.0 {
+                            covered = (f, bed + water);
+                        }
+                    } else {
+                        rim_of = (rim_of.0.min(f), rim_of.1.min(bed + water));
+                        // Beside a lower channel this rim is that channel's bank.
+                        if count < BANKS {
+                            banks[count] = (f, hw, hw);
+                            count += 1;
+                        }
+                    }
+                }
+                continue;
+            }
             // Each river's cross-section from the ground without rivers; the lowest wins, so a
             // river's channel is never filled up to another's bank at a confluence.
             let gi = if g >= f { f } else { f + (g - f) * smoothstep(hw, 2.0 * hw, d) };
             out.ground = if hit { out.ground.min(gi) } else { gi };
             hit = true;
-            out.relief = out.relief.min(smoothstep(hw, REACH_HALF_WIDTHS * hw, d));
             if d <= hw + SHORE_M && d < best {
                 best = d;
                 out.level = Some(bed + depth * self.fill);
             }
+        }
+        if self.banks {
+            // Under water the ground is that channel's bed: no other valley cuts under it, and no
+            // other rim stands in it. Elsewhere a bank reaches up to the rim and slopes down to
+            // the ground over at least a half width, further the higher it stands. A bed without
+            // water stays as it is.
+            let bank = |from: f64| {
+                banks[..count].iter().fold(from, |ground, &(rim, d, hw)| {
+                    let height = (rim - from).max(0.0);
+                    let run = (2.0 * height).clamp(hw, (REACH_HALF_WIDTHS - 1.0) * hw);
+                    ground.max(from + height * (1.0 - smoothstep(hw, hw + run, d)))
+                })
+            };
+            (out.ground, out.level) = if covered.0 < f64::MAX {
+                (covered.0, Some(covered.1))
+            } else if rim_of.0 < f64::MAX {
+                (bank(rim_of.0), Some(rim_of.1))
+            } else if empty < f64::MAX {
+                (empty, None)
+            } else {
+                (bank(cut), None)
+            };
         }
         out
     }

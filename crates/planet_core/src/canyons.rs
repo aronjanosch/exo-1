@@ -1,7 +1,8 @@
 //! Spike 15, piece `canyons` (#154): connected canyons along the river courses the drainage has,
 //! where a river runs under high dry ground. The courses are chosen once after the drainage; the
-//! rivers on them are lowered to the canyon floor, so their water lies on it, and the ground is cut
-//! to a flat floor with stepped walls. A point away from every canyon costs one grid lookup.
+//! ground is cut to a flat floor with stepped walls, and every river there is bedded under that
+//! floor, so its water stands below the banks. In a dry climate the bed stays empty. A point away
+//! from every canyon costs one grid lookup.
 use crate::drainage::Mouth;
 use crate::grid::Grid;
 use crate::math::*;
@@ -44,6 +45,8 @@ pub struct Canyon {
     pub dry_share: f64,
     pub rift_share: f64,
     pub side_canyons: usize,
+    /// No water in it or its side canyons.
+    pub dry: bool,
     /// The floor's line from the mouth up: direction and height above the base radius.
     pub course: Vec<(V3, f64)>,
 }
@@ -54,6 +57,7 @@ struct Seg {
     b: V3,
     floor: [f64; 2],
     half: [f64; 2],
+    dry: bool,
 }
 
 #[derive(Default)]
@@ -68,6 +72,9 @@ pub struct Canyons {
     wall_slope: f64,
     step_m: f64,
     max_depth_m: f64,
+    /// Ground of a dry canyon: the most moisture it has, and the colour of its bed.
+    pub dry_moisture: f64,
+    pub bed_color: [f32; 3],
 }
 
 struct Node {
@@ -103,9 +110,11 @@ impl Canyons {
         let p = dir * self.radius;
         let reach = self.reach_u();
         let full = reach - SKIRT_M;
-        // The floor under the point, and the lowest wall over it with that wall's floor. The
-        // ledges rise with the wall, so they are cut once, for the lowest.
-        let mut bottom = f64::MAX;
+        // The floor under the point, from the segment it lies furthest inside (so a step in the
+        // floor lies where the course takes it, and the river with it), and the lowest wall over
+        // it with that wall's floor. The ledges rise with the wall, so they are cut once, for the
+        // lowest.
+        let (mut bottom, mut inside) = (f64::MAX, f64::MAX);
         let mut wall = (f64::MAX, 0.0);
         let mut wobble = None;
         for &i in near {
@@ -122,13 +131,15 @@ impl Canyons {
                 continue;
             }
             let floor = s.floor[0] + (s.floor[1] - s.floor[0]) * t;
-            // No lower than what is already found: the rest cannot change the result.
-            if floor >= wall.0.min(bottom) {
-                continue;
-            }
             let mut u = d2.sqrt() - half;
             if u <= 0.0 {
-                bottom = bottom.min(floor);
+                if u < inside {
+                    (bottom, inside) = (floor, u);
+                }
+                continue;
+            }
+            // On a floor no wall counts, and no wall lower than the one found changes it.
+            if inside < f64::MAX || floor >= wall.0 {
                 continue;
             }
             // Grows from the floor's edge, so the floor keeps its width.
@@ -139,13 +150,31 @@ impl Canyons {
                 wall = (smooth, floor);
             }
         }
-        if wall.0 < f64::MAX {
+        if inside == f64::MAX && wall.0 < f64::MAX {
             // Ledges and risers at fixed heights, as the rock's strata lie.
             let k = wall.0 / self.step_m;
             let f = k - k.floor();
             bottom = bottom.min((self.step_m * (k.floor() + smoothstep(0.45, 1.0, f))).max(wall.1));
         }
         g.min(bottom)
+    }
+
+    /// How much `dir` belongs to a dry canyon (0..1): its floor and walls, fading out above.
+    pub fn dryness(&self, dir: V3) -> f64 {
+        let Some(grid) = &self.grid else { return 0.0 };
+        let p = dir * self.radius;
+        let mut out = 0.0f64;
+        for &i in grid.at(dir) {
+            let s = &self.segs[i as usize];
+            if !s.dry {
+                continue;
+            }
+            let ab = s.b - s.a;
+            let t = ((p - s.a).dot(ab) / ab.dot(ab).max(1e-9)).clamp(0.0, 1.0);
+            let u = (p - (s.a + ab * t)).length() - (s.half[0] + (s.half[1] - s.half[0]) * t);
+            out = out.max(1.0 - smoothstep(80.0, 200.0, u));
+        }
+        out
     }
 
     /// Whether a canyon's walls come within `within_m` of `dir`.
@@ -242,19 +271,11 @@ impl Canyons {
             }
         }
 
-        let mut out = Canyons { radius, wall_slope: spec.wall_slope, step_m: spec.step_m, max_depth_m: max_depth, ..Default::default() };
+        let mut out = Canyons { radius, wall_slope: spec.wall_slope, step_m: spec.step_m, max_depth_m: max_depth, dry_moisture: spec.dry_to, bed_color: spec.bed_color, ..Default::default() };
         if chosen.is_empty() {
             return out;
         }
-        let mut cut = rivers.to_vec();
-        let lower = |i: usize, floor: f64, cut: &mut Vec<River>| {
-            if floor < cut[i].bed_m {
-                let water = cut[i].level_m - cut[i].bed_m;
-                cut[i].bed_m = floor;
-                cut[i].level_m = floor + water;
-            }
-        };
-        let mut lines: Vec<(Vec<usize>, Vec<f64>, f64)> = Vec::new();
+        let mut lines: Vec<(Vec<usize>, Vec<f64>, f64, bool)> = Vec::new();
         for (rank, c) in chosen.iter().enumerate() {
             let width = if rank == 0 { spec.floor_m[1] } else { spec.floor_m[0] };
             let len = *c.along.last().unwrap();
@@ -267,8 +288,10 @@ impl Canyons {
                 .map(|((&i, &f), &s)| f + (rivers[i].bed_m - 1.0 - f) * smoothstep(len - HEAD_M, len, s))
                 .collect();
             let mut sides = 0;
+            let mut moisture: Vec<f64> = c.path.iter().map(|&i| land.moisture(pts[i].normalized())).collect();
+            moisture.sort_by(f64::total_cmp);
+            let dry = moisture[moisture.len() / 2] < spec.dry_below;
             for (k, &i) in c.path.iter().enumerate() {
-                lower(i, floors[k], &mut cut);
                 for &t in &into[i] {
                     if c.path.contains(&t) {
                         continue;
@@ -279,7 +302,6 @@ impl Canyons {
                     loop {
                         let floor = (floors[k] + spec.side_grade * s).min(rivers[j].bed_m - 1.0).max(floors[k]);
                         side_floors.push(floor);
-                        lower(j, floor, &mut cut);
                         let Some(next) = up[j] else { break };
                         if s > spec.side_length_m || floor >= rivers[j].bed_m - 1.5 {
                             break;
@@ -291,7 +313,7 @@ impl Canyons {
                     if floors[k] < rivers[t].bed_m - min_depth * 0.3 {
                         sides += 1;
                     }
-                    lines.push((path, side_floors, spec.side_floor_m));
+                    lines.push((path, side_floors, spec.side_floor_m, dry));
                 }
             }
             let depths: Vec<f64> = c.path.iter().zip(&floors).map(|(&i, &f)| nodes[i].rim - f).collect();
@@ -305,14 +327,15 @@ impl Canyons {
                 dry_share: c.path.iter().map(|&i| nodes[i].dry).sum::<f64>() / c.path.len() as f64,
                 rift_share: c.path.iter().filter(|&&i| nodes[i].rift > 0.2).count() as f64 / c.path.len() as f64,
                 side_canyons: sides,
+                dry,
                 course: c.path.iter().zip(&floors).map(|(&i, &f)| (pts[i].normalized(), f)).collect(),
             });
-            lines.push((c.path.clone(), floors, width));
+            lines.push((c.path.clone(), floors, width, dry));
         }
 
         let reach_u = out.reach_u();
         let mut grid = Grid::new(200.0, radius);
-        for (path, floors, width) in &lines {
+        for (path, floors, width, dry) in &lines {
             for k in 0..path.len() - 1 {
                 // The curve runs downstream: from the upper node to the lower one.
                 let high = path[k + 1];
@@ -323,7 +346,7 @@ impl Canyons {
                     let a = idx.curve_point(rivers, radius, high, t0);
                     let b = idx.curve_point(rivers, radius, high, t1);
                     let at = |t: f64| floors[k + 1] + (floors[k] - floors[k + 1]) * t;
-                    let seg = Seg { a, b, floor: [at(t0), at(t1)], half: [width * 0.5; 2] };
+                    let seg = Seg { a, b, floor: [at(t0), at(t1)], half: [width * 0.5; 2], dry: *dry };
                     let reach = (b - a).length() * 0.5 + width * 0.5 + reach_u + WOBBLE_M;
                     grid.insert_reach(out.segs.len() as u32, ((a + b) * 0.5).normalized(), reach);
                     out.segs.push(seg);
@@ -331,7 +354,106 @@ impl Canyons {
             }
         }
         out.grid = Some(grid);
-        out.rivers = cut;
+        out.rivers = out.bed_rivers(spec.bed_m, rivers, idx, &up, &into);
+        out
+    }
+
+    /// The rivers bedded under the cut ground: wherever a bank would stand above it, the channel
+    /// goes `bed_m` under it. Beds then fall downstream, and the water fades out into a dry
+    /// canyon over a few nodes.
+    fn bed_rivers(&self, bed_m: f64, rivers: &[River], idx: &RiverIndex, up: &[Option<usize>], into: &[Vec<usize>]) -> Vec<River> {
+        /// How far a rim may stand over the floor between two nodes (m): the water stays under.
+        const PROUD_M: f64 = 0.5;
+        /// Nodes over which the water runs out towards a dry canyon.
+        const FADE_NODES: u32 = 4;
+        let n = rivers.len();
+        let next = |i: usize| match rivers[i].next {
+            Mouth::River(j) => Some(j as usize),
+            _ => None,
+        };
+        let mut out = rivers.to_vec();
+        let mut dry = vec![false; n];
+        // Nodes bedded under a canyon's floor: they keep that floor's level.
+        let mut floored = vec![false; n];
+        // The channel's rim and the floor at `t` of the piece from node `i`: the lowest ground
+        // across it, `None` away from every canyon.
+        let floor_at = |i: usize, t: f64, half_width_m: f64| {
+            let p = idx.curve_point(rivers, self.radius, i, t);
+            let along = idx.curve_point(rivers, self.radius, i, t + 0.1) - p;
+            let side = p.normalized().cross(along.normalized()).normalized();
+            let reach = half_width_m + 1.0;
+            let floor = [-reach, -reach * 0.5, 0.0, reach * 0.5, reach].iter().map(|&m| self.cut((p + side * m).normalized(), f64::MAX)).fold(f64::MAX, f64::min);
+            (floor < f64::MAX).then_some((p.normalized(), floor))
+        };
+        // Every node first takes the floor under itself. Then the pieces between: only what
+        // still stands proud of the floor there comes down, at both ends (a floor is all but
+        // straight along a piece; on a step, taking the lower end's height for both would dig a
+        // slot above it).
+        for i in 0..n {
+            let Some((d, floor)) = floor_at(i, 0.0, out[i].half_width_m) else { continue };
+            dry[i] |= self.dryness(d) >= 1.0;
+            if out[i].bed_m + out[i].depth_m > floor {
+                out[i].bed_m = out[i].bed_m.min(floor - bed_m);
+                out[i].depth_m = bed_m;
+                floored[i] = true;
+            }
+        }
+        for _ in 0..4 {
+            let mut changed = false;
+            for i in 0..n {
+                let j = next(i).unwrap_or(i);
+                for t in [0.25, 0.5, 0.75] {
+                    let Some((d, floor)) = floor_at(i, t, out[i].half_width_m) else { continue };
+                    dry[i] |= self.dryness(d) >= 1.0;
+                    let lerp = |a: f64, b: f64| a + (b - a) * t;
+                    let excess = lerp(out[i].bed_m + out[i].depth_m, out[j].bed_m + out[j].depth_m) - (floor + PROUD_M);
+                    if excess <= 0.0 {
+                        continue;
+                    }
+                    for k in [i, j] {
+                        out[k].bed_m -= excess;
+                        out[k].depth_m = bed_m;
+                        floored[k] = true;
+                    }
+                    changed = true;
+                }
+            }
+            // Below a canyon no bed lies over the one upstream of it. (A bed on a floor is left
+            // where it is: a tributary dipping low on a wall would else drag it into a slot.)
+            let mut stack: Vec<usize> = (0..n).filter(|&i| out[i].bed_m < rivers[i].bed_m).collect();
+            while let Some(i) = stack.pop() {
+                if let Some(j) = next(i).filter(|&j| !floored[j] && out[j].bed_m > out[i].bed_m) {
+                    out[j].bed_m = out[i].bed_m;
+                    stack.push(j);
+                    changed = true;
+                }
+            }
+            if !changed {
+                break;
+            }
+        }
+        // Steps along the river graph from the dry ground, both ways.
+        let mut steps = vec![FADE_NODES; n];
+        let mut front: Vec<usize> = (0..n).filter(|&i| dry[i]).collect();
+        for &i in &front {
+            steps[i] = 0;
+        }
+        for step in 1..FADE_NODES {
+            let mut after = Vec::new();
+            for &i in &front {
+                for k in next(i).into_iter().chain(into[i].iter().copied()).chain(up[i]) {
+                    if steps[k] > step {
+                        steps[k] = step;
+                        after.push(k);
+                    }
+                }
+            }
+            front = after;
+        }
+        for i in 0..n {
+            out[i].wet = steps[i] as f64 / FADE_NODES as f64;
+            out[i].level_m = out[i].bed_m + (rivers[i].level_m - rivers[i].bed_m) * out[i].wet;
+        }
         out
     }
 }

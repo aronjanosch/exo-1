@@ -190,6 +190,8 @@ pub struct River {
     /// Depth of the bed under the ground and half its width (m).
     pub depth_m: f64,
     pub half_width_m: f64,
+    /// Share of the channel's water that is there: 0 in a dry canyon, 1 elsewhere.
+    pub wet: f64,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -648,14 +650,40 @@ impl Planet {
         // A river's channel: its level where the point lies in it (the ground is not needed).
         let dir = cube_to_sphere(face, a, b);
         let c = self.river_idx.carve(self.rivers(), dir * self.radius, 0.0, margin);
-        // A river that is not on a canyon floor must not hang in the canyon's air.
-        let top = if c.level.or(c.near).is_some() { self.canyons.cut(dir, f64::MAX) + 6.0 } else { f64::MAX };
-        let (c_level, c_near) = (c.level.filter(|&l| l <= top), c.near.filter(|&l| l <= top));
-        let level = match (lake, c_level) {
+        let level = match (lake, c.level) {
             (Some(x), Some(y)) => Some(x.max(y)),
             (x, y) => x.or(y),
         };
-        (level, if level.is_none() { c_near } else { None })
+        (level, if level.is_none() { c.near } else { None })
+    }
+
+    /// The surface of a river's water at `dir` (m above the base radius), `None` outside every
+    /// channel: the river's share of `water_level_ab`.
+    pub fn river_surface(&self, dir: V3) -> Option<f64> {
+        if self.river_idx.is_empty() {
+            return None;
+        }
+        let d = dir.normalized();
+        let face = face_of(d);
+        let (a, b) = sphere_to_face_ab(face, d);
+        self.water_around_ab(face, a, b, 0.0).0.filter(|&l| {
+            let lake = self.macro_cell(face, a, b).bil(|k| coarse::dequantize_water(self.coarse.water[k]) as f64);
+            l > lake + 0.01
+        })
+    }
+
+    /// How much `dir` is a dry canyon's gravel bed (0..1), and the gravel's colour.
+    pub(crate) fn dry_bed(&self, dir: V3) -> (f32, [f32; 3]) {
+        if self.canyons.dryness(dir) <= 0.0 {
+            return (0.0, [0.0; 3]);
+        }
+        let gravel = self.river_idx.carve(self.rivers(), dir * self.radius, 0.0, 0.0).gravel;
+        (gravel as f32, self.canyons.bed_color)
+    }
+
+    /// The point of river `i`'s curve at `t` (0 at its node, 1 where it runs to), a direction.
+    pub fn river_point(&self, i: usize, t: f64) -> V3 {
+        self.river_idx.curve_point(self.rivers(), self.radius, i, t).normalized()
     }
 
     /// Whether a lake or river is near: any macro vertex within about `radius_m` (a square on the
@@ -704,7 +732,12 @@ impl Planet {
     /// `height_ab` with the stamps' forced landform too (the stamps are summed once).
     pub(crate) fn height_lf_ab(&self, face: usize, a: f64, b: f64, dir: V3) -> (f64, Fields, Option<f64>) {
         let (sh, lf) = self.stamp_height(dir);
-        let (h, f) = self.base_height_with(face, a, b, dir, sh);
+        let (h, mut f) = self.base_height_with(face, a, b, dir, sh);
+        // A dry canyon is steppe down to its floor, whatever the climate grid says in a corner.
+        let dry = self.canyons.dryness(dir);
+        if dry > 0.0 {
+            f.moist += (f.moist.min(self.canyons.dry_moisture) - f.moist) * dry;
+        }
         (self.canyons.cut(dir, self.soft_ceiling(self.apply_edits(dir, h))), f, lf)
     }
 
@@ -1072,6 +1105,7 @@ impl Planet {
         let spacing = std::f64::consts::FRAC_PI_2 * self.radius / self.recipe.macro_.resolution as f64;
         let fill = self.recipe.drainage.as_ref().map_or(0.0, |d| d.river_fill);
         self.river_idx = crate::rivers::RiverIndex::build(&self.coarse.rivers, self.radius, spacing, fill);
+        self.river_idx.banks = self.recipe.pieces.bits() != 0;
         self.canyons = Default::default();
         let Some(spec) = self.recipe.piece_data.canyons.clone().filter(|_| self.recipe.pieces.canyons) else { return };
         let avoid: Vec<(V3, f64)> = self.places.iter().map(|p| (p.dir(), p.site(0.0, self.radius).reach_m)).collect();
@@ -1243,6 +1277,7 @@ impl Planet {
                     to: if r.rcv == drainage::NONE { dir } else { grid.dir(r.rcv as usize) },
                     depth_m: r.depth_m as f64,
                     half_width_m: r.half_width_m as f64,
+                    wet: 1.0,
                 }
             })
             .collect();

@@ -444,6 +444,13 @@ pub struct AlpineSpec {
 #[derive(Deserialize, Clone, Debug)]
 #[serde(deny_unknown_fields)]
 pub struct CanyonSpec {
+    /// The channel under the floor (m): the water stands the drainage's `river_fill` of it high.
+    pub bed_m: f64,
+    /// A canyon whose median moisture lies under this is dry (the rain piece's steppe edge).
+    pub dry_below: f64,
+    /// The moisture of a dry canyon's ground at most, and the colour of its bed.
+    pub dry_to: f64,
+    pub bed_color: [f32; 3],
     /// Canyons on a planet, the signature one counted, where enough courses qualify.
     pub count: usize,
     pub length_m: [f64; 2],

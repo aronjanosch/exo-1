@@ -154,6 +154,10 @@ impl Planet {
         if ha < spec.height_above_sea_m[0] || ha > spec.height_above_sea_m[1] || c < e.cos_slope[0] - 1e-9 || c > e.cos_slope[1] + 1e-9 {
             return false;
         }
+        // Nothing grows in a dry canyon's bed: the water that would keep it clear is not there.
+        if self.dry_bed(g.dir).0 > 0.5 {
+            return false;
+        }
         !(spec.clear_sites && sites.iter().any(|s| self.radius * s.dir.dot(g.dir).clamp(-1.0, 1.0).acos() < s.footprint_m))
     }
 

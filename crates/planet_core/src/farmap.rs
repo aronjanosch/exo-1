@@ -63,7 +63,7 @@ impl Planet {
     fn far_sample(&self, d: V3) -> Sample {
         let face = face_of(d);
         let (a, b) = sphere_to_face_ab(face, d);
-        let (h, fields, forced_landform) = self.height_lf_ab(face, a, b, d);
+        let (h, fields, forced_landform, _) = self.height_lf_ab(face, a, b, d);
         let wet = self.water_level_ab(face, a, b).map_or(self.sea - h, |l| (self.sea - h).max(l - h));
         Sample { dir: d, h, wet, fields, forced_landform, chain: self.plates_ab(face, a, b).0 }
     }

@@ -201,8 +201,11 @@ impl Badlands {
         // Flutes and gullies are creased (the absolute value), so cliffs break into ribs.
         let wander = noise(at, 620.0, self.seed) * 210.0 + noise(at, 210.0, self.seed + 3.0) * 85.0 + (noise(at, 75.0, self.seed + 7.0).abs() - 0.3) * 40.0 + (noise(at, 24.0, self.seed + 9.0).abs() - 0.3) * 11.0;
         let (mut low, mut floor_at, mut nearest, mut wide) = (f64::MAX, 0.0, f64::MAX, 0.0);
-        let crags = (noise(at, 17.0, self.seed + 5.0).abs() - 0.3) * 13.0 + (noise(at, 6.0, self.seed + 6.0).abs() - 0.3) * 4.0;
-        let ledge = noise(at, 260.0, self.seed + 91.0) * 16.0 + noise(at, 40.0, self.seed + 93.0) * 4.0;
+        // (The fine noises are built by the first segment that needs them.)
+        let mut crags = None;
+        let crag_noise = || (noise(at, 17.0, self.seed + 5.0).abs() - 0.3) * 13.0 + (noise(at, 6.0, self.seed + 6.0).abs() - 0.3) * 4.0;
+        let mut ledge = None;
+        let ledge_noise = || noise(at, 260.0, self.seed + 91.0) * 16.0 + noise(at, 40.0, self.seed + 93.0) * 4.0;
         let lift = self.lift(at);
         let ledges = [noise(at, 520.0, self.seed + 103.0), noise(at, 360.0, self.seed + 107.0)];
         // Stretches where the wall is one cliff through several layers, others where it is
@@ -212,8 +215,17 @@ impl Badlands {
         let widen = (1.0 + 1.3 * noise(at, 330.0, self.seed + 127.0)).max(0.0);
         let talus = smoothstep(0.3, 0.5, noise(at, 300.0, self.seed + 131.0));
         // Rubble: lumps, and rills running down it.
-        let rubble = (noise(at, 13.0, self.seed + 139.0).abs() - 0.3) * 6.0 + (noise(at, 38.0, self.seed + 149.0).abs() - 0.3) * 11.0;
-        let talus_top = 150.0 + 110.0 * noise(at, 500.0, self.seed + 137.0);
+        let mut rubble = None;
+        let rubble_noise = || (noise(at, 13.0, self.seed + 139.0).abs() - 0.3) * 6.0 + (noise(at, 38.0, self.seed + 149.0).abs() - 0.3) * 11.0;
+        let mut talus_top = None;
+        // The most the layers, crags and ledges below take off a wall's smooth profile
+        // (a layer's height, a thin bed, the crags' and ledges' depth).
+        let thickest = self.layers.windows(2).fold(0.0f64, |m, l| m.max(l[1].top - l[0].top));
+        let dent = thickest + 13.0 + 6.0 + 23.0;
+        // Where `at` lies against each segment. The one whose floor is closest goes first, so
+        // the rest have something low to be measured against.
+        let mut near = Vec::with_capacity(list.len() + 1);
+        near.push((f64::MAX, 0u32, 0.0, 0.0, [0.0; 2], [0.0; 2], 0.0, 0.0));
         for &i in list {
             let (p, q) = (self.points[i as usize], self.points[i as usize + 1]);
             let ab = [q.at[0] - p.at[0], q.at[1] - p.at[1]];
@@ -222,12 +234,23 @@ impl Badlands {
             let t = ((ap[0] * ab[0] + ap[1] * ab[1]) / len2).clamp(0.0, 1.0);
             let off = [ap[0] - ab[0] * t, ap[1] - ab[1] * t];
             let d = (off[0] * off[0] + off[1] * off[1]).sqrt();
-            let mix = |a: f64, b: f64| a + (b - a) * t;
-            let half = mix(p.half, q.half);
-            let mut u = d - half;
-            if u > WALL_REACH_M {
+            let half = p.half + (q.half - p.half) * t;
+            if d - half > WALL_REACH_M {
                 continue;
             }
+            let entry = (d - half, i, t, d, off, ab, len2, half);
+            if entry.0 < near[0].0 {
+                near[0] = entry;
+            }
+            near.push(entry);
+        }
+        if near[0].0 == f64::MAX {
+            near.clear();
+        }
+        for &(edge, i, t, d, off, ab, len2, half) in &near {
+            let (p, q) = (self.points[i as usize], self.points[i as usize + 1]);
+            let mix = |a: f64, b: f64| a + (b - a) * t;
+            let mut u = edge;
             if u < nearest {
                 (nearest, wide) = (u, half);
             }
@@ -250,6 +273,13 @@ impl Badlands {
                 };
             }
             let smooth = floor + rise;
+            // (Not in the narrows: there the walls are bare rock.)
+            let cone = if u > -30.0 { talus * smoothstep(45.0, 100.0, half) } else { 0.0 };
+            let slope = if cone > 0.0 { floor + (u + 30.0) * 0.62 + *rubble.get_or_insert_with(rubble_noise) * smoothstep(-25.0, 0.0, u) } else { f64::MAX };
+            // Most segments in reach are far off and lie above what a nearer one already cut.
+            if (smooth - dent).min(slope).max(floor) >= low {
+                continue;
+            }
             // The floor keeps its own shape; the layers take over up the wall.
             // Thin beds inside the layers: small ledges all the way up.
             let bedded = smooth - lift;
@@ -261,14 +291,14 @@ impl Badlands {
             let inner = mix(p.inner, q.inner);
             let craggy = smoothstep(4.0, 18.0, rise) * (1.0 - smoothstep(inner, inner + 60.0, rise));
             if craggy > 0.0 {
-                z += craggy * crags;
+                z += craggy * *crags.get_or_insert_with(crag_noise);
             }
             // Ledges in the inner gorge: benches at uneven heights, a few metres deep. After
             // the layers, which would flatten them again.
             let up = z - floor;
             let ledged = smoothstep(8.0, 24.0, up) * (1.0 - smoothstep(inner - 10.0, inner + 40.0, up)) * (1.0 - 0.7 * cliff);
             if ledged > 0.0 {
-                let v = (up + ledge) / 23.0;
+                let v = (up + *ledge.get_or_insert_with(ledge_noise)) / 23.0;
                 let stepped = up + 23.0 * (v.floor() + smoothstep(0.52, 0.94, v - v.floor()) - v);
                 z += (floor + stepped - z) * ledged * 0.9;
             }
@@ -277,11 +307,9 @@ impl Badlands {
                 z = z.max(floor + 9.0 * smoothstep(0.0, 3.0, u));
             }
             // Talus: a slope of rubble from the floor's edge up over the ledges.
-            // (Not in the narrows: there the walls are bare rock.)
-            let cone = talus * smoothstep(45.0, 100.0, half);
-            if cone > 0.0 && u > -30.0 {
-                let slope = floor + (u + 30.0) * 0.62 + rubble * smoothstep(-25.0, 0.0, u);
+            if cone > 0.0 {
                 let here = slope.max(z) - floor;
+                let talus_top = *talus_top.get_or_insert_with(|| 150.0 + 110.0 * noise(at, 500.0, self.seed + 137.0));
                 z += (slope - z) * cone * (1.0 - smoothstep(talus_top * 0.7, talus_top, here));
             }
             let z = z.max(floor);
@@ -360,6 +388,13 @@ impl Badlands {
     fn placed(plateau: f64, cut: f64, from_floor: f64, bed: f64) -> Place {
         let near = if cut < f64::MAX { 1.0 - smoothstep(150.0, 400.0, from_floor) } else { 0.0 };
         Place { weight: plateau.max(near), from_floor, bed }
+    }
+
+    /// Whether the plateau has replaced the ground at `dir` entirely: whatever `apply` is
+    /// given there, it does not matter.
+    pub fn replaces(&self, dir: V3) -> Option<f64> {
+        let at = self.local(dir)?;
+        (self.plateau_weight(at) >= 1.0).then_some(self.top_m)
     }
 
     /// The region at `dir`: weight 0 away from it.

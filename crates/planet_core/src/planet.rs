@@ -726,27 +726,25 @@ impl Planet {
     /// THE height function: metres above the base radius, from face coordinates. The noise
     /// ground (shape, stamps, bands), then the ground edits of the sites.
     pub fn height_ab(&self, face: usize, a: f64, b: f64, dir: V3) -> (f64, Fields) {
-        let (h, f, _) = self.height_lf_ab(face, a, b, dir);
+        let (h, f, _, _) = self.height_lf_ab(face, a, b, dir);
         (h, f)
     }
 
     /// `height_ab` with the stamps' forced landform too (the stamps are summed once).
-    pub(crate) fn height_lf_ab(&self, face: usize, a: f64, b: f64, dir: V3) -> (f64, Fields, Option<f64>) {
-        let (sh, lf) = self.stamp_height(dir);
-        let (h, mut f) = self.base_height_with(face, a, b, dir, sh);
-        // A dry canyon is steppe down to its floor, whatever the climate grid says in a corner.
-        let dry = self.canyons.dryness(dir);
-        if dry > 0.0 {
-            f.moist += (f.moist.min(self.canyons.dry_moisture) - f.moist) * dry;
-        }
-        let g = self.canyons.cut(dir, self.soft_ceiling(self.apply_edits(dir, h)));
+    pub(crate) fn height_lf_ab(&self, face: usize, a: f64, b: f64, dir: V3) -> (f64, Fields, Option<f64>, crate::badlands::Place) {
+        // Where a region's plateau replaces the ground, the ground under it is not built.
+        let replaced = if self.badlands.is_empty() { None } else { self.badlands.replaces(dir) };
+        let (g, mut f, lf) = match replaced {
+            Some(top) => (top, self.fields_on(dir, Some((face, a, b))), None),
+            None => self.ground_ab(face, a, b, dir),
+        };
         if self.badlands.is_empty() {
-            return (g, f, lf);
+            return (g, f, lf, Default::default());
         }
         let (g, place) = self.badlands.apply(dir, g);
         let w = place.weight;
         if w <= 0.0 {
-            return (g, f, lf);
+            return (g, f, lf, place);
         }
         // Desert from rim to floor, whatever the grid and the height say: the plateau would
         // otherwise be cold enough for snow.
@@ -754,7 +752,19 @@ impl Planet {
         f.moist = mix(f.moist, -0.6);
         f.land = mix(f.land, -0.3);
         f.temp = mix(f.temp, 0.9 + self.recipe.macro_.temperature.lapse_per_m / self.biome_scale * (g - self.sea).max(0.0));
-        (g, f, if w > 0.5 { None } else { lf })
+        (g, f, if w > 0.5 { None } else { lf }, place)
+    }
+
+    /// The ground without any region: the noise, the edits and the canyons.
+    fn ground_ab(&self, face: usize, a: f64, b: f64, dir: V3) -> (f64, Fields, Option<f64>) {
+        let (sh, lf) = self.stamp_height(dir);
+        let (h, mut f) = self.base_height_with(face, a, b, dir, sh);
+        // A dry canyon is steppe down to its floor, whatever the climate grid says in a corner.
+        let dry = self.canyons.dryness(dir);
+        if dry > 0.0 {
+            f.moist += (f.moist.min(self.canyons.dry_moisture) - f.moist) * dry;
+        }
+        (self.canyons.cut(dir, self.soft_ceiling(self.apply_edits(dir, h))), f, lf)
     }
 
     /// The tallest terrain is planet data (ceilings first): above 70 % of `ceiling_m` the

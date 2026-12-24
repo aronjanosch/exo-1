@@ -94,6 +94,7 @@ impl Planet {
         let mut pos = vec![V3::default(); M * M];
         let mut dirs = vec![V3::default(); M * M];
         let mut hs = vec![0.0f64; M * M];
+        let mut places = vec![crate::badlands::Place::default(); M * M];
         let mut rows = vec![0u8; M * M];
         let mut pairs = vec![BiomePair::new(0, 0, 0.0, 0.0); M * M];
         let mut chains = vec![0.0f64; M * M];
@@ -105,7 +106,7 @@ impl Planet {
                 let a = a0 + (i as f64 - 1.0) * step;
                 let b = b0 + (j as f64 - 1.0) * step;
                 let dir = cube_to_sphere(face, a, b);
-                let (h, f, lf) = self.height_lf_ab(face, a.clamp(-1.0, 1.0), b.clamp(-1.0, 1.0), dir);
+                let (h, f, lf, place) = self.height_lf_ab(face, a.clamp(-1.0, 1.0), b.clamp(-1.0, 1.0), dir);
                 let k = j * M + i;
                 let (ca, cb) = (a.clamp(-1.0, 1.0), b.clamp(-1.0, 1.0));
                 levels[k] = self.water_level_ab(face, ca, cb).unwrap_or(f64::NAN);
@@ -113,6 +114,7 @@ impl Planet {
                 pos[k] = dir * (r + h);
                 dirs[k] = dir;
                 hs[k] = h;
+                places[k] = place;
                 pairs[k] = self.biome_pair(h - self.sea, &f, lf);
                 rows[k] = pairs[k].nearest;
                 chains[k] = self.plates_ab(face, a.clamp(-1.0, 1.0), b.clamp(-1.0, 1.0)).0;
@@ -186,7 +188,7 @@ impl Planet {
                 let mut strata = mix(pa.strata, pb.strata);
                 // The badlands paint their own ground: no snow, their dust and gravel, and the
                 // mark (2 + weight) that makes the shader draw their rock layers.
-                let place = self.badlands.place(dirs[k]);
+                let place = places[k];
                 if place.weight > 0.0 {
                     if let Some(b) = &self.recipe.piece_data.badlands {
                         let w = place.weight as f32;

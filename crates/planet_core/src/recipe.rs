@@ -492,6 +492,8 @@ pub struct RegionsSpec {
     pub desert_strata: f32,
     /// Ground between two regions (m).
     pub gap_m: f64,
+    /// Land share the sea level is solved for, in place of the planet's.
+    pub land_fraction: f64,
     pub badlands: RegionSize,
     pub trees: TreeSizes,
     pub needles: NeedlesSpec,

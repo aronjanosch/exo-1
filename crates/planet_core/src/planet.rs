@@ -869,6 +869,13 @@ impl Planet {
     }
 
     /// What the regions make of the ground before water cuts into it: their broad shapes.
+    /// The calm country's ground: flatter than `full`, held on its side of the sea so the coasts
+    /// stay where they were.
+    fn calmed(&self, full: f64, damped: f64) -> f64 {
+        let keep = 0.85 * (full - self.sea).abs();
+        full - (full - damped).clamp(-keep, keep)
+    }
+
     fn regional(&self, loc: Option<crate::regions::Loc>, g: f64) -> f64 {
         if loc.is_none() {
             return g;
@@ -918,7 +925,9 @@ impl Planet {
         let massif = self.regions.weight_of(loc, crate::layout::Code::Mountains);
         let calm = self.regions.calm(loc, dir, plates.0);
         let hi = hi * (1.0 - 0.75 * calm);
-        let g = self.regional(loc, self.shape_offset(&f) + ridge_lo * (1.0 - 0.92 * calm) + stamp_m + lo * (1.0 - 0.85 * calm)) + self.carve_ab(face, a, b, 0.5 * massif);
+        let base = self.shape_offset(&f);
+        let g = self.calmed(base + ridge_lo + stamp_m + lo, base + ridge_lo * (1.0 - 0.92 * calm) + stamp_m + lo * (1.0 - 0.85 * calm));
+        let g = self.regional(loc, g) + self.carve_ab(face, a, b, 0.5 * massif);
         let (fine, floor) = self.regions.fine(loc, dir, g);
         if self.river_idx.is_empty() {
             return (g + hi + fine, f, floor);
@@ -935,7 +944,9 @@ impl Planet {
         let plates = self.plates_ab(face, a, b);
         let loc = self.regions.locate(dir);
         let calm = self.regions.calm(loc, dir, plates.0);
-        let g = self.shape_offset(&f) + self.relief_ridge(self.p32(dir), &f, plates, true).0 * (1.0 - 0.92 * calm) + self.stamp_height(dir).0 + self.bands_split(self.p32(dir), &f, plates.0).0 * (1.0 - 0.85 * calm);
+        let (base, stamp) = (self.shape_offset(&f), self.stamp_height(dir).0);
+        let (ridge, lo) = (self.relief_ridge(self.p32(dir), &f, plates, true).0, self.bands_split(self.p32(dir), &f, plates.0).0);
+        let g = self.calmed(base + ridge + stamp + lo, base + ridge * (1.0 - 0.92 * calm) + stamp + lo * (1.0 - 0.85 * calm));
         (self.regions.canyon_for_drainage(loc, self.regional(loc, g)), f)
     }
 
@@ -1525,7 +1536,10 @@ impl Planet {
         let t0 = Instant::now();
         pairs.sort_unstable_by(|a, b| a.0.partial_cmp(&b.0).unwrap());
         let total: f64 = pairs.iter().map(|p| p.1 as f64).sum();
-        let target = total * (1.0 - self.recipe.sea_level.land_fraction);
+        // (With regions the calm country keeps every bit of land above the sea, and broad shapes
+        // add some: less of it is asked for.)
+        let asked = self.recipe.piece_data.regions.as_ref().filter(|_| self.recipe.pieces.regions).map_or(self.recipe.sea_level.land_fraction, |r| r.land_fraction);
+        let target = total * (1.0 - asked);
         let mut acc = 0.0;
         self.sea = pairs.last().unwrap().0 as f64;
         for p in &pairs {

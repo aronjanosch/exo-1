@@ -23,6 +23,8 @@ pub struct RiverIndex {
     map: HashMap<u64, Vec<u32>>,
     /// Each river vertex's point on the curve (metres from the centre), smoothed and meandered.
     pts: Vec<V3>,
+    /// The ends of each curve piece, by the same code as in `map`: computed once.
+    ends: Vec<[V3; 2]>,
     /// The main river flowing into each vertex (the largest catchment), if any.
     up: Vec<Option<u32>>,
 }
@@ -119,14 +121,20 @@ impl RiverIndex {
                 pts[i] = (smooth[i] + across * shift).normalized() * radius;
             }
         }
-        let mut idx = RiverIndex { cell: 0.0, fill, map: HashMap::new(), pts, up };
+        let mut idx = RiverIndex { cell: 0.0, fill, map: HashMap::new(), ends: Vec::new(), pts, up };
+        idx.ends = (0..n * CURVE_STEPS)
+            .map(|code| {
+                let (i, k) = (code / CURVE_STEPS, code % CURVE_STEPS);
+                [k, k + 1].map(|k| idx.curve_point(rivers, radius, i, k as f64 / CURVE_STEPS as f64))
+            })
+            .collect();
         let hw_max = rivers.iter().map(|r| r.half_width_m).fold(0.0, f64::max);
         let cell = (2.0 * spacing_m).max(REACH_HALF_WIDTHS * hw_max).max(1.0);
         idx.cell = cell;
         let mut map: HashMap<u64, Vec<u32>> = HashMap::new();
         for i in 0..n {
             for k in 0..CURVE_STEPS {
-                let s = idx.seg(rivers, radius, i, k);
+                let s = idx.seg(rivers, i, k);
                 let reach = REACH_HALF_WIDTHS * s.va[3].max(s.vb[3]) + SHORE_M;
                 let lo = |f: fn(V3) -> f64| (f(s.a).min(f(s.b)) - reach) / cell;
                 let hi = |f: fn(V3) -> f64| (f(s.a).max(f(s.b)) + reach) / cell;
@@ -173,7 +181,7 @@ impl RiverIndex {
         catmull(p0, p1, p2, p3, t).normalized() * radius
     }
 
-    fn seg(&self, rivers: &[River], radius: f64, i: usize, k: usize) -> Seg {
+    fn seg(&self, rivers: &[River], i: usize, k: usize) -> Seg {
         let r = &rivers[i];
         let va = values(r);
         let vb = match r.next {
@@ -182,11 +190,17 @@ impl RiverIndex {
         };
         let (t0, t1) = (k as f64 / CURVE_STEPS as f64, (k + 1) as f64 / CURVE_STEPS as f64);
         let lerp = |t: f64| std::array::from_fn(|c| va[c] + (vb[c] - va[c]) * t);
-        Seg { a: self.curve_point(rivers, radius, i, t0), b: self.curve_point(rivers, radius, i, t1), va: lerp(t0), vb: lerp(t1) }
+        let [a, b] = self.ends[i * CURVE_STEPS + k];
+        Seg { a, b, va: lerp(t0), vb: lerp(t1) }
     }
 
     pub fn is_empty(&self) -> bool {
         self.map.is_empty()
+    }
+
+    /// Whether any river's cross-section could reach `p`.
+    pub fn near(&self, p: V3) -> bool {
+        self.bucket(p).is_some()
     }
 
     fn bucket(&self, p: V3) -> Option<&Vec<u32>> {
@@ -195,14 +209,14 @@ impl RiverIndex {
 
     /// The rivers' cross-sections applied to the ground `g` at the point `p` (on the sphere of the
     /// planet, metres from the centre).
-    pub fn carve(&self, rivers: &[River], radius: f64, p: V3, g: f64, margin: f64) -> Carved {
+    pub fn carve(&self, rivers: &[River], p: V3, g: f64, margin: f64) -> Carved {
         let mut out = Carved { ground: g, relief: 1.0, level: None, near: None };
         let mut best_near = f64::MAX;
         let Some(list) = self.bucket(p) else { return out };
         let mut best = f64::MAX;
         let mut hit = false;
         for &code in list {
-            let s = self.seg(rivers, radius, code as usize / CURVE_STEPS, code as usize % CURVE_STEPS);
+            let s = self.seg(rivers, code as usize / CURVE_STEPS, code as usize % CURVE_STEPS);
             let ab = s.b - s.a;
             let len2 = ab.dot(ab);
             let t = if len2 > 0.0 { ((p - s.a).dot(ab) / len2).clamp(0.0, 1.0) } else { 0.0 };
@@ -232,7 +246,7 @@ impl RiverIndex {
     }
 
     /// Whether a river lies within `radius_m` of `p` (its half width counted in).
-    pub fn within(&self, rivers: &[River], radius: f64, p: V3, radius_m: f64) -> bool {
+    pub fn within(&self, rivers: &[River], p: V3, radius_m: f64) -> bool {
         let c = self.cell;
         let (x0, x1) = (((p.x - radius_m) / c).floor() as i64, ((p.x + radius_m) / c).floor() as i64);
         let (y0, y1) = (((p.y - radius_m) / c).floor() as i64, ((p.y + radius_m) / c).floor() as i64);
@@ -242,7 +256,7 @@ impl RiverIndex {
                 for z in z0..=z1 {
                     let Some(list) = self.map.get(&key([x, y, z])) else { continue };
                     for &code in list {
-                        let s = self.seg(rivers, radius, code as usize / CURVE_STEPS, code as usize % CURVE_STEPS);
+                        let s = self.seg(rivers, code as usize / CURVE_STEPS, code as usize % CURVE_STEPS);
                         let ab = s.b - s.a;
                         let len2 = ab.dot(ab);
                         let t = if len2 > 0.0 { ((p - s.a).dot(ab) / len2).clamp(0.0, 1.0) } else { 0.0 };

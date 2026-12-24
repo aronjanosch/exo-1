@@ -103,33 +103,49 @@ impl Canyons {
         let p = dir * self.radius;
         let reach = self.reach_u();
         let full = reach - SKIRT_M;
-        let mut out = g;
+        // The floor under the point, and the lowest wall over it with that wall's floor. The
+        // ledges rise with the wall, so they are cut once, for the lowest.
+        let mut bottom = f64::MAX;
+        let mut wall = (f64::MAX, 0.0);
         let mut wobble = None;
         for &i in near {
             let s = &self.segs[i as usize];
             let ab = s.b - s.a;
+            let ap = p - s.a;
             let len2 = ab.dot(ab);
-            let t = if len2 > 0.0 { ((p - s.a).dot(ab) / len2).clamp(0.0, 1.0) } else { 0.0 };
-            let d = (p - (s.a + ab * t)).length();
-            let mut u = d - (s.half[0] + (s.half[1] - s.half[0]) * t);
-            if u > reach + WOBBLE_M {
+            let t = if len2 > 0.0 { (ap.dot(ab) / len2).clamp(0.0, 1.0) } else { 0.0 };
+            let off = ap - ab * t;
+            let half = s.half[0] + (s.half[1] - s.half[0]) * t;
+            let far = half + reach + WOBBLE_M;
+            let d2 = off.dot(off);
+            if d2 > far * far {
                 continue;
             }
             let floor = s.floor[0] + (s.floor[1] - s.floor[0]) * t;
-            let mut z = floor;
-            if u > 0.0 {
-                // Grows from the floor's edge, so the floor keeps its width.
-                u += *wobble.get_or_insert_with(|| vnoise(p * (1.0 / WOBBLE_WAVE_M))) * WOBBLE_M * (u / WOBBLE_M).min(1.0);
-                let over = (u - full).max(0.0) / SKIRT_M;
-                let smooth = floor + self.wall_slope * u.max(0.0) + SKIRT_RISE_M * over * over;
-                // Ledges and risers at fixed heights, as the rock's strata lie.
-                let k = smooth / self.step_m;
-                let f = k - k.floor();
-                z = (self.step_m * (k.floor() + smoothstep(0.45, 1.0, f))).max(floor);
+            // No lower than what is already found: the rest cannot change the result.
+            if floor >= wall.0.min(bottom) {
+                continue;
             }
-            out = out.min(z);
+            let mut u = d2.sqrt() - half;
+            if u <= 0.0 {
+                bottom = bottom.min(floor);
+                continue;
+            }
+            // Grows from the floor's edge, so the floor keeps its width.
+            u += *wobble.get_or_insert_with(|| vnoise(p * (1.0 / WOBBLE_WAVE_M))) * WOBBLE_M * (u / WOBBLE_M).min(1.0);
+            let over = (u - full).max(0.0) / SKIRT_M;
+            let smooth = floor + self.wall_slope * u.max(0.0) + SKIRT_RISE_M * over * over;
+            if smooth < wall.0 {
+                wall = (smooth, floor);
+            }
         }
-        out
+        if wall.0 < f64::MAX {
+            // Ledges and risers at fixed heights, as the rock's strata lie.
+            let k = wall.0 / self.step_m;
+            let f = k - k.floor();
+            bottom = bottom.min((self.step_m * (k.floor() + smoothstep(0.45, 1.0, f))).max(wall.1));
+        }
+        g.min(bottom)
     }
 
     /// Whether a canyon's walls come within `within_m` of `dir`.
@@ -295,13 +311,15 @@ impl Canyons {
         }
 
         let reach_u = out.reach_u();
-        let mut grid = Grid::new(400.0, radius);
+        let mut grid = Grid::new(200.0, radius);
         for (path, floors, width) in &lines {
             for k in 0..path.len() - 1 {
                 // The curve runs downstream: from the upper node to the lower one.
                 let high = path[k + 1];
-                for q in 0..CURVE_STEPS {
-                    let (t0, t1) = (q as f64 / CURVE_STEPS as f64, (q + 1) as f64 / CURVE_STEPS as f64);
+                // Half the river's pieces: chords of some 50 m carry walls this wide.
+                for q in 0..CURVE_STEPS / 2 {
+                    let step = 2.0 / CURVE_STEPS as f64;
+                    let (t0, t1) = (q as f64 * step, (q + 1) as f64 * step);
                     let a = idx.curve_point(rivers, radius, high, t0);
                     let b = idx.curve_point(rivers, radius, high, t1);
                     let at = |t: f64| floors[k + 1] + (floors[k] - floors[k + 1]) * t;

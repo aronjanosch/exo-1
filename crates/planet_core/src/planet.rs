@@ -548,7 +548,7 @@ impl Planet {
     /// The relief's ridges (m): the part the coarse grid resolves, and the finer rest. With
     /// plates the high ridges stand on the chains, only hills and lone massifs elsewhere, and
     /// the rifts are cut here.
-    fn relief_ridge(&self, p: [f32; 3], f: &Fields, plates: (f64, f64)) -> (f64, f64) {
+    fn relief_ridge(&self, p: [f32; 3], f: &Fields, plates: (f64, f64), split: bool) -> (f64, f64) {
         let (Some(r), Some(rt)) = (&self.recipe.relief, &self.relief_rt) else {
             return (0.0, 0.0);
         };
@@ -590,6 +590,9 @@ impl Planet {
         };
         let full = k * unit(nz(&rt.ridge, q));
         let lo = match &rt.ridge_split {
+            // Only a river's valley treats the two parts differently; away from the rivers the
+            // coarse octaves need not be summed a second time.
+            _ if !split => full,
             RidgeSplit::AllCoarse => full,
             RidgeSplit::AllFine => 0.0,
             RidgeSplit::Coarse(n) => k * unit(nz(n, q)),
@@ -644,9 +647,9 @@ impl Planet {
         }
         // A river's channel: its level where the point lies in it (the ground is not needed).
         let dir = cube_to_sphere(face, a, b);
-        let c = self.river_idx.carve(self.rivers(), self.radius, dir * self.radius, 0.0, margin);
+        let c = self.river_idx.carve(self.rivers(), dir * self.radius, 0.0, margin);
         // A river that is not on a canyon floor must not hang in the canyon's air.
-        let top = self.canyons.cut(dir, f64::MAX) + 6.0;
+        let top = if c.level.or(c.near).is_some() { self.canyons.cut(dir, f64::MAX) + 6.0 } else { f64::MAX };
         let (c_level, c_near) = (c.level.filter(|&l| l <= top), c.near.filter(|&l| l <= top));
         let level = match (lake, c_level) {
             (Some(x), Some(y)) => Some(x.max(y)),
@@ -662,7 +665,7 @@ impl Planet {
             return false;
         }
         let d = dir.normalized();
-        if self.river_idx.within(self.rivers(), self.radius, d * self.radius, radius_m) {
+        if self.river_idx.within(self.rivers(), d * self.radius, radius_m) {
             return true;
         }
         let face = face_of(d);
@@ -724,13 +727,14 @@ impl Planet {
         let f = self.fields_on(dir, Some((face, a, b)));
         let plates = self.plates_ab(face, a, b);
         let (lo, hi) = self.bands_split(self.p32(dir), &f, plates.0);
-        let (ridge_lo, ridge_hi) = self.relief_ridge(self.p32(dir), &f, plates);
+        let split = self.river_idx.near(dir * self.radius);
+        let (ridge_lo, ridge_hi) = self.relief_ridge(self.p32(dir), &f, plates, split);
         let hi = hi + ridge_hi;
         let g = self.shape_offset(&f) + ridge_lo + stamp_m + lo + self.carve_ab(face, a, b);
         if self.river_idx.is_empty() {
             return (g + hi, f);
         }
-        let c = self.river_idx.carve(self.rivers(), self.radius, dir * self.radius, g, 0.0);
+        let c = self.river_idx.carve(self.rivers(), dir * self.radius, g, 0.0);
         (c.ground + hi * c.relief, f)
     }
 
@@ -739,7 +743,7 @@ impl Planet {
         let dir = cube_to_sphere(face, a, b);
         let f = self.fields_on(dir, Some((face, a, b)));
         let plates = self.plates_ab(face, a, b);
-        (self.shape_offset(&f) + self.relief_ridge(self.p32(dir), &f, plates).0 + self.stamp_height(dir).0 + self.bands_split(self.p32(dir), &f, plates.0).0, f)
+        (self.shape_offset(&f) + self.relief_ridge(self.p32(dir), &f, plates, true).0 + self.stamp_height(dir).0 + self.bands_split(self.p32(dir), &f, plates.0).0, f)
     }
 
     pub fn base_height_at(&self, dir: V3) -> f64 {
@@ -1102,7 +1106,7 @@ impl Planet {
                         let a = -1.0 + i as f64 * 2.0 / n as f64;
                         let dir = cube_to_sphere(face, a, b);
                         let f = this.fields_at(dir);
-                        out.push(((this.shape_offset(&f) + this.relief_ridge(this.p32(dir), &f, this.plates_ab(face, a, b)).0 + this.stamp_height(dir).0) as f32, this.area_weight(face, a, b) as f32));
+                        out.push(((this.shape_offset(&f) + this.relief_ridge(this.p32(dir), &f, this.plates_ab(face, a, b), true).0 + this.stamp_height(dir).0) as f32, this.area_weight(face, a, b) as f32));
                     }
                 }
                 out
@@ -1482,7 +1486,7 @@ impl Planet {
             let f = self.fields_at(d);
             let face = face_of(d);
             let (a, b) = sphere_to_face_ab(face, d);
-            if self.shape_offset(&f) + self.relief_ridge(self.p32(d), &f, self.plates_ab(face, a, b)).0 + self.stamp_height(d).0 <= self.sea {
+            if self.shape_offset(&f) + self.relief_ridge(self.p32(d), &f, self.plates_ab(face, a, b), true).0 + self.stamp_height(d).0 <= self.sea {
                 continue;
             }
             cover.push(sites.iter().map(|s| dist(s, &d)).fold(f64::MAX, f64::min));

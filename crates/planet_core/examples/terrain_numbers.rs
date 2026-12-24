@@ -492,6 +492,46 @@ fn main() {
     }
     println!("chunk all depths: median {:.2} ms, p99 {:.2} ms", percentile(&mut all, 0.5), percentile(&mut all, 0.99));
 
+    // One thread, the same directions at every run.
+    let mut rng = Rng(0xD1B54A32D192ED03);
+    let dirs: Vec<_> = (0..100_000).map(|_| rng.dir()).collect();
+    let mut ns = Vec::new();
+    for _ in 0..5 {
+        let t = Instant::now();
+        std::hint::black_box(dirs.iter().map(|&d| p.height_at(d)).sum::<f64>());
+        ns.push(t.elapsed().as_secs_f64() * 1e9 / dirs.len() as f64);
+    }
+    println!("height sample: {:.0} ns (median of 5 passes)", percentile(&mut ns, 0.5));
+
+    // Chunks with and without a canyon in them, at the depths a player flies and walks at.
+    if let Some(c) = p.canyons.list.first().cloned() {
+        for depth in [6u32, 8, 10] {
+            let per = 1u32 << depth;
+            let size = 2.0 / per as f64;
+            let chunk = |d| {
+                let face = face_of(d);
+                let (a, b) = sphere_to_face_ab(face, d);
+                let at = |x: f64| -1.0 + (((x + 1.0) / size) as u32).min(per - 1) as f64 * size;
+                (face, at(a), at(b))
+            };
+            let timed = |list: &[(usize, f64, f64)]| {
+                let mut ms: Vec<f64> = list
+                    .iter()
+                    .map(|&(face, a, b)| {
+                        let t = Instant::now();
+                        std::hint::black_box(p.build_chunk(face, a, b, size));
+                        t.elapsed().as_secs_f64() * 1e3
+                    })
+                    .collect();
+                (percentile(&mut ms, 0.5), percentile(&mut ms, 0.99))
+            };
+            let with: Vec<_> = p.canyons.list.iter().flat_map(|c| c.course.iter()).take(100).map(|&(d, _)| chunk(d)).collect();
+            let without: Vec<_> = dirs.iter().filter(|&&d| !p.canyons.touches(d, RADIUS_M * size)).take(with.len()).map(|&d| chunk(d)).collect();
+            let (w, n) = (timed(&with), timed(&without));
+            println!("chunk depth {depth}: with a canyon median {:.2} p99 {:.2} ms, without median {:.2} p99 {:.2} ms ({} each), signature {:.1} km", w.0, w.1, n.0, n.1, with.len(), c.length_m * 1e-3);
+        }
+    }
+
     let mut rng = Rng(0x2545F4914F6CDD1D);
     let mut ms = Vec::new();
     for _ in 0..200 {

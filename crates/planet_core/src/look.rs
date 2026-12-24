@@ -345,7 +345,7 @@ impl Planet {
         }
     }
 
-    /// The point of the chains with the highest walls on two opposite sides and an open axis
+    /// The point of the chains (of all land without plates) with the highest walls on two opposite sides and an open axis
     /// between them, facing up that axis.
     fn valley_spot(&self) -> Option<Spot> {
         const POINTS: usize = 40_000;
@@ -357,7 +357,8 @@ impl Planet {
             let d = v3(q * (golden * i as f64).cos(), y, q * (golden * i as f64).sin());
             let face = face_of(d);
             let (a, b) = sphere_to_face_ab(face, d);
-            if self.plates_ab(face, a, b).0 < 0.4 {
+            // Without plates there are no chains: any land will do.
+            if self.plate_model.is_some() && self.plates_ab(face, a, b).0 < 0.4 {
                 continue;
             }
             let h = self.height_at(d);

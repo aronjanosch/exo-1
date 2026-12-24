@@ -401,6 +401,40 @@ pub fn content_files(sub: &str) -> Vec<content_core::File> {
     out
 }
 
+/// Spike 15: the planet's spot a `--start` of the spike stands for.
+fn spike_start(o: &Options) -> Option<&'static str> {
+    match o.start.as_deref()? {
+        "canyon" => Some("start_canyon"),
+        "canyon_rim" => Some("start_canyon_rim"),
+        "chain" => Some("start_chain"),
+        _ => None,
+    }
+}
+
+/// Spike 15: the day clock at two hours before the start's highest sun, so the spot is lit.
+fn spike_morning(mut clock: ResMut<daynight::DayClock>, dn: Res<daynight::DayNightRes>, sys: Res<warp::SystemRes>, planet: Res<env::PlanetRes>, players: Query<&walker::Player>) {
+    let Ok(p) = players.single() else { return };
+    let Ok((ps, _)) = dn.0.planet(&sys.0.planet(planet.id).recipe) else { return };
+    let up = (p.w.pos - planet.centre).normalize();
+    let to_star = daynight_core::to_star(sys.0.star.position(), planet.centre);
+    let day = ps.day_length_s;
+    let noon = (0..240).map(|i| day * i as f64 / 240.0).max_by(|&a, &b| ps.elevation_deg(up, to_star, a).total_cmp(&ps.elevation_deg(up, to_star, b))).unwrap_or(0.0);
+    // Far from the equator that is still dark or dusk: then noon.
+    let morning = (noon - day / 12.0).rem_euclid(day);
+    clock.t = if ps.elevation_deg(up, to_star, morning) > 20.0 { morning } else { noon };
+    println!("--start: sun {:.0} deg up (noon {:.0})", ps.elevation_deg(up, to_star, clock.t), ps.elevation_deg(up, to_star, noon));
+}
+
+/// Spike 15: how high the first system's sun gets over `up` of planet `id`.
+fn noon_elevation_deg(id: warp_core::PlanetId, up: DVec3) -> f64 {
+    let dn = daynight_core::DayNight::from_json(daynight::DAYNIGHT).unwrap_or_else(|e| panic!("{e}"));
+    let sys = warp_core::System::from_json(warp::SYSTEM).expect("system.json");
+    let def = sys.planet(id);
+    let (ps, _) = dn.planet(&def.recipe).unwrap_or_else(|e| panic!("{e}"));
+    let latitude = up.dot(ps.axis()).clamp(-1.0, 1.0).asin().to_degrees();
+    90.0 - (latitude - ps.declination_deg(daynight_core::to_star(sys.star.position(), def.centre()))).abs()
+}
+
 /// Where this run keeps its save. Players keep `saves/`; scripted and headless runs keep theirs in
 /// the output. A trial gets a subfolder of its own: it raises content flags that must never be
 /// loaded into a normal game, nor a normal save into the trial.
@@ -409,6 +443,15 @@ pub fn save_dir(o: &Options, player_run: bool) -> std::path::PathBuf {
         _ if !player_run => o.out_dir.join("saves"),
         Some(p) => p.join("saves"),
         None => savefile::SaveDir::default_dir(),
+    };
+    // Spike 15: a planet with terrain pieces is another planet, and must not overwrite the
+    // player's save.
+    let base = match &o.terrain_pieces {
+        _ if !player_run => base,
+        Some(p) if p.is_empty() => base.join("spike15-off"),
+        Some(_) => base.join("spike15"),
+        None if spike_start(o).is_some() => base.join("spike15"),
+        None => base,
     };
     match o.trial.as_deref() {
         Some(t) => base.join(format!("trial-{t}{}", if o.delivery { "-delivery" } else { "" })),
@@ -482,8 +525,17 @@ pub fn build_app(o: &Options) -> App {
     let home = warp_core::PlanetId(0);
     let planet = env::PlanetRes::load(home, sys.planet(home));
     println!("planet: radius {} m, sea {:.2} m, bake {:.0} ms", planet.radius, planet.sea, planet.bake_ms);
+    // Spike 15: `--start=canyon|canyon_rim|chain` begins at a spot searched on the planet.
+    let spike = spike_start(o).map(|kind| {
+        let found = if kind == "start_chain" { planet.pgen.chain_foot_start(|d| noon_elevation_deg(planet.id, env::from_v3(d)) > 40.0) } else { planet.pgen.spot(kind) };
+        let s = found.unwrap_or_else(|| panic!("--start={}: no such spot on this planet (canyon needs the canyons piece, chain needs plates)", o.start.as_deref().unwrap_or("")));
+        let (up, ahead) = (env::from_v3(s.dir), env::from_v3(s.facing));
+        println!("--start={}: {:.0} m above sea", o.start.as_deref().unwrap_or(""), planet.surface(up) - planet.radius - planet.sea);
+        (up, (ahead - up * ahead.dot(up)).normalize())
+    });
     // The start direction: the pole, or 15 m south of a place's main pad, so the ship (parked 15 m
     let start_up = match &o.start {
+        _ if spike.is_some() => spike.map_or(DVec3::Y, |s| s.0),
         None => DVec3::Y,
         Some(place) => {
             let pad = planet.pgen.pad(place, "main").unwrap_or_else(|| panic!("--start: no place '{place}' with a pad 'main' on this planet"));
@@ -584,7 +636,7 @@ pub fn build_app(o: &Options) -> App {
     // The dev area starts a fresh ship every run: an autosave would bring back the last run's state
     // (an empty coolant tank, a broken pump), not the ready ship the playtest starts from. A trial
     // keeps its own save folder (`save_dir`).
-    let load_save = player_run && o.start.as_deref() != Some(dev_area::PLACE);
+    let load_save = player_run && o.start.as_deref() != Some(dev_area::PLACE) && spike_start(o).is_none();
     savefile::plugin(&mut app, save_dir(o, player_run), load_save);
     app.add_plugins((flight_events::plugin, map::plugin, help::plugin, dev::plugin));
     // Scenarios start with the licences earned (their pilots are not the examinees), except the
@@ -592,6 +644,14 @@ pub fn build_app(o: &Options) -> App {
     // access run, which takes the player's path (#375).
     if o.scenario.as_deref().is_some_and(|n| n != "licence" && n != "dev-menu" && n != "starter_ship_access") {
         app.add_systems(Startup, gameplay::grant_starting_licences);
+    }
+    // Spike runs are for flying and looking: nobody sits an exam first, and at a spike start it is
+    // morning.
+    if o.scenario.is_none() && (o.terrain_pieces.is_some() || spike_start(o).is_some()) {
+        app.add_systems(Startup, gameplay::grant_starting_licences);
+    }
+    if spike_start(o).is_some() {
+        app.add_systems(PostStartup, spike_morning);
     }
     if let Some(name) = &o.scenario {
         app.add_plugins(scenario::plugin(name, o.headless));
@@ -602,8 +662,24 @@ pub fn build_app(o: &Options) -> App {
     if !starter { app.add_systems(Startup, move |mut commands: Commands, planet: Res<env::PlanetRes>, tuning: Res<tuning::Tuning>, off: Res<SpawnOffset>, crates: Res<cargo::Crates>| {
         // In the dev area the walker starts inside the mini ship; the flight ship parks on the pad.
         let walker_up = if dev_area_start { dev_area::spawn_up(&planet).unwrap_or(start_up) } else { start_up };
-        walker::spawn_player_at(&mut commands, &planet, &tuning.walker, walker_up, off.0);
-        let ship = ship::spawn_ship(&mut commands, &planet, &tuning, start_up, off.0);
+        match spike {
+            // The player 18 m behind the ship, both looking at what there is to see.
+            Some((up, ahead)) => {
+                let back = (up * planet.radius - ahead * 18.0 + ahead.cross(up) * off.0).normalize();
+                walker::spawn_player_facing(&mut commands, &planet, &tuning.walker, back, ahead);
+            }
+            None => {
+                walker::spawn_player_at(&mut commands, &planet, &tuning.walker, walker_up, off.0);
+            }
+        }
+        let ship = match spike {
+            Some((up, ahead)) => {
+                let dir = (up * planet.radius + ahead.cross(up) * off.0).normalize();
+                let rot = bevy::math::DQuat::from_mat3(&bevy::math::DMat3::from_cols(ahead.cross(dir).normalize(), dir, -ahead));
+                ship::spawn_ship_at(&mut commands, &planet, &tuning, dir, rot.normalize())
+            }
+            None => ship::spawn_ship(&mut commands, &planet, &tuning, start_up, off.0),
+        };
         if test_crates {
             let t = &crates.0;
             commands.spawn(cargo::crate_bundle(t, "small", Some(ship), cargo::cabin_floor_pos(t, "small", 1.2, 1.5), DVec3::NEG_Z));

@@ -345,6 +345,126 @@ impl Planet {
         }
     }
 
+    /// The steepest slope (rise over run) over the ship and the player beside it; `None` on wet
+    /// ground.
+    fn slope_dry(&self, d: V3) -> Option<f64> {
+        let h = self.height_at(d);
+        if h <= self.sea + 2.0 || self.sample(d).water_depth > 0.0 {
+            return None;
+        }
+        let (e, n) = tangent_frame(d);
+        let mut worst = 0.0f64;
+        for m in [6.0, 14.0, 24.0] {
+            for k in 0..8 {
+                let t = k as f64 * std::f64::consts::FRAC_PI_4;
+                let p = walk(d, e * t.cos() + n * t.sin(), m, self.radius);
+                if self.sample(p).water_depth > 0.0 {
+                    return None;
+                }
+                worst = worst.max((self.height_at(p) - h).abs() / m);
+            }
+        }
+        Some(worst)
+    }
+
+    fn level_dry(&self, d: V3) -> bool {
+        self.slope_dry(d).is_some_and(|s| s < 0.07)
+    }
+
+    fn canyon_mouth_start(&self) -> Option<Spot> {
+        let c = self.canyons.list.first()?;
+        for k in 1..c.course.len().saturating_sub(1) {
+            let (d, floor) = c.course[k];
+            let next = c.course[k + 1].0;
+            let along = (next - d * d.dot(next)).normalized();
+            let side = d.cross(along).normalized();
+            for m in [40.0, 55.0, 70.0, 85.0] {
+                for s in [side, -side] {
+                    let p = walk(d, s, m, self.radius);
+                    if (self.height_at(p) - floor).abs() < 8.0 && self.level_dry(p) {
+                        return Some(Spot { dir: p, facing: (along - p * p.dot(along)).normalized() });
+                    }
+                }
+            }
+        }
+        None
+    }
+
+    /// The country above a canyon is often mountain, so not the first level spot but the best one:
+    /// flat and near the edge.
+    fn canyon_rim_start(&self) -> Option<Spot> {
+        const STEEPEST: f64 = 0.2;
+        let c = self.canyons.list.first()?;
+        let mut best: Option<(f64, Spot)> = None;
+        for k in (1..c.course.len().saturating_sub(1)).step_by(2) {
+            let (d, floor) = c.course[k];
+            let ahead = c.course[k - 1].0;
+            let along = (ahead - d * d.dot(ahead)).normalized();
+            for side in [d.cross(along).normalized(), -d.cross(along).normalized()] {
+                let mut m = c.floor_m * 0.5;
+                while m < 900.0 && self.height_at(walk(d, side, m, self.radius)) < floor + 0.85 * c.median_depth_m {
+                    m += 10.0;
+                }
+                for extra in (2..16).map(|i| i as f64 * 15.0) {
+                    let p = walk(d, side, m + extra, self.radius);
+                    if self.height_at(p) <= floor + 0.6 * c.median_depth_m {
+                        continue;
+                    }
+                    let Some(slope) = self.slope_dry(p).filter(|&s| s < STEEPEST) else { continue };
+                    let score = slope + extra / 2000.0;
+                    if best.as_ref().is_none_or(|b| score < b.0) {
+                        let f = along - side;
+                        best = Some((score, Spot { dir: p, facing: (f - p * p.dot(f)).normalized() }));
+                    }
+                }
+            }
+        }
+        best.map(|b| b.1)
+    }
+
+    /// The foot of the chain with the most mountain above it, among the places `lit` accepts (the
+    /// caller knows the sun: far from the equator a foot can lie in polar night).
+    pub fn chain_foot_start(&self, lit: impl Fn(V3) -> bool) -> Option<Spot> {
+        const POINTS: usize = 60_000;
+        self.plate_model.as_ref()?;
+        let golden = std::f64::consts::PI * (3.0 - 5f64.sqrt());
+        let chain = |d: V3| {
+            let face = face_of(d);
+            let (a, b) = sphere_to_face_ab(face, d);
+            self.plates_ab(face, a, b).0
+        };
+        let mut found: Vec<(f64, Spot)> = Vec::new();
+        for i in 0..POINTS {
+            let y = 1.0 - 2.0 * (i as f64 + 0.5) / POINTS as f64;
+            let q = (1.0 - y * y).sqrt();
+            let d = v3(q * (golden * i as f64).cos(), y, q * (golden * i as f64).sin());
+            if chain(d) > 0.1 || !lit(d) {
+                continue;
+            }
+            let (e, n) = tangent_frame(d);
+            let towards: Vec<(V3, V3)> = (0..8)
+                .map(|k| {
+                    let t = k as f64 * std::f64::consts::FRAC_PI_4;
+                    let dir = e * t.cos() + n * t.sin();
+                    (dir, walk(d, dir, 2500.0, self.radius))
+                })
+                .filter(|&(_, p)| chain(p) > 0.5)
+                .collect();
+            if towards.is_empty() {
+                continue;
+            }
+            let h = self.height_at(d);
+            if h < self.sea + 3.0 {
+                continue;
+            }
+            if let Some((rise, facing)) = towards.iter().map(|&(dir, p)| (self.height_at(p) - h, dir)).max_by(|a, b| a.0.total_cmp(&b.0)) {
+                found.push((rise, Spot { dir: d, facing }));
+            }
+        }
+        found.sort_by(|a, b| b.0.total_cmp(&a.0));
+        found.into_iter().map(|f| f.1).find(|s| self.level_dry(s.dir))
+    }
+
     /// The point of the chains (of all land without plates) with the highest walls on two opposite sides and an open axis
     /// between them, facing up that axis.
     fn valley_spot(&self) -> Option<Spot> {
@@ -465,6 +585,11 @@ impl Planet {
                 let at = walk(d, side, m + 25.0, self.radius);
                 Some(Spot { dir: at, facing: ((along - side) - at * at.dot(along - side)).normalized() })
             }
+            // Spike 15, where a flight begins (`--start`): ground flat and dry enough for the
+            // ship and the player, beside the signature canyon's mouth, on its rim, or at the foot
+            // of a chain. `facing` points at what there is to see.
+            "start_canyon" => self.canyon_mouth_start(),
+            "start_canyon_rim" => self.canyon_rim_start(),
             // `site`: the first site proper; `site:<kind>`: the first of a kind; `landmark`: the
             // first landmark. Standing outside the footprint, facing the centre.
             _ if kind == "site" || kind == "landmark" || kind.starts_with("site:") => {

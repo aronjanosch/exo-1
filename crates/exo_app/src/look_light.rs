@@ -141,7 +141,7 @@ fn sky_and_haze(
         if let FogFalloff::Exponential { density } = fog.falloff {
             // Blue is scattered in sooner than it is lost: near ridges stay warm, far ones turn
             // blue, so the layers separate.
-            fog.falloff = FogFalloff::Atmospheric { extinction: Vec3::new(1.1, 1.5, 1.9) * density, inscattering: Vec3::new(1.0, 1.7, 3.0) * density };
+            fog.falloff = FogFalloff::Atmospheric { extinction: Vec3::new(0.7, 0.95, 1.2) * density, inscattering: Vec3::new(0.7, 1.15, 2.0) * density };
             let air = planet.density_at(origin.view) as f32;
             fog.directional_light_color = Color::srgba(1.0, 0.85, 0.6, 0.5 * air);
             fog.directional_light_exponent = 20.0;
@@ -151,6 +151,8 @@ fn sky_and_haze(
         // More fill for everything; the terrain shader tints it by which way a face looks.
         // (An environment map did this properly and doubled the frame time on a small GPU.)
         ambient.brightness *= SKY_GAIN + (1.0 - SKY_GAIN) * interior.amount;
+        // Much of the fill in open country is light off the ground, not only the blue above.
+        ambient.color = ambient.color.mix(&Color::srgb(0.78, 0.72, 0.66), 0.55);
     }
     let Some(t) = terrain else { return };
     let want = Vec4::new(0.0, 0.0, 0.0, if look.has(SKY) { 1.0 - interior.amount } else { 0.0 });

@@ -47,6 +47,7 @@
     { "id": "river-ground", "spot": "river", "height_m": 1.7, "pitch_deg": -3.0 },
     { "id": "lake-hill", "spot": "lake", "height_m": 200.0, "back_m": 350.0, "pitch_deg": -18.0 },
     { "id": "lake-ground", "spot": "lake", "height_m": 1.7, "pitch_deg": -2.0 },
+    { "id": "valley-floor", "spot": "valley", "height_m": 8.0, "pitch_deg": 14.0 },
     { "id": "approach", "spot": "plain", "height_m": 1200.0, "back_m": 8000.0, "aim": true, "sun_elevation_deg": 15.0 },
     { "id": "landed", "spot": "plain", "height_m": 1.7, "pitch_deg": 3.0 }
   ]

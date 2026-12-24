@@ -59,7 +59,10 @@ impl PlanetRes {
     pub fn load_with_stats(id: PlanetId, def: &PlanetDef) -> (PlanetRes, BakeStats) {
         let recipe = recipe_for(def).unwrap_or_else(|e| panic!("{e}"));
         let mut p = Planet::new(recipe);
-        p.ceiling_m = def.terrain_ceiling_m.unwrap_or(f64::INFINITY);
+        p.ceiling_m = def.terrain_ceiling_m.map_or(f64::INFINITY, |c| p.recipe.terrain_ceiling(c));
+        if p.recipe.alpine().is_some() {
+            println!("alpine: {} has a terrain ceiling of {:.0} m", def.name, p.ceiling_m);
+        }
         p.set_places(places_for(&def.recipe)).unwrap_or_else(|e| panic!("content/place: {e}"));
         let st = p.bake_with(0, Some(&cache_dir()), false);
         if let Some(e) = p.placement_error() {

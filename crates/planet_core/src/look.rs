@@ -72,7 +72,7 @@ pub struct TimeShot {
 impl Viewpoints {
     pub fn from_json(s: &str) -> Result<Viewpoints, String> {
         let v: Viewpoints = serde_json::from_str(s).map_err(|e| e.to_string())?;
-        let known = ["orbit", "basin", "rim", "plateau", "crater", "canyon", "mesa", "spire", "caldera", "signature", "site", "forest_edge", "coast", "river", "lake", "plain"];
+        let known = ["orbit", "basin", "rim", "plateau", "crater", "canyon", "mesa", "spire", "caldera", "signature", "site", "forest_edge", "coast", "river", "lake", "plain", "valley"];
         for p in &v.viewpoints {
             if !known.contains(&p.spot.as_str()) && !p.spot.starts_with("site:") && p.spot != "landmark" {
                 return Err(format!("viewpoint {}: unknown spot {}", p.id, p.spot));
@@ -345,6 +345,44 @@ impl Planet {
         }
     }
 
+    /// The point of the chains with the highest walls on two opposite sides and an open axis
+    /// between them, facing up that axis.
+    fn valley_spot(&self) -> Option<Spot> {
+        const POINTS: usize = 40_000;
+        let golden = std::f64::consts::PI * (3.0 - 5f64.sqrt());
+        let mut best: Option<(f64, Spot)> = None;
+        for i in 0..POINTS {
+            let y = 1.0 - 2.0 * (i as f64 + 0.5) / POINTS as f64;
+            let q = (1.0 - y * y).sqrt();
+            let d = v3(q * (golden * i as f64).cos(), y, q * (golden * i as f64).sin());
+            let face = face_of(d);
+            let (a, b) = sphere_to_face_ab(face, d);
+            if self.plates_ab(face, a, b).0 < 0.4 {
+                continue;
+            }
+            let h = self.height_at(d);
+            if h < self.sea + 30.0 {
+                continue;
+            }
+            let (e, n) = tangent_frame(d);
+            let at = |k: usize, m: f64| {
+                let t = k as f64 * std::f64::consts::FRAC_PI_4;
+                let dir = e * t.cos() + n * t.sin();
+                (dir, self.height_at(walk(d, dir, m, self.radius)) - h)
+            };
+            let rise: Vec<(V3, f64)> = (0..8).map(|k| at(k, 500.0)).collect();
+            for k in 0..4 {
+                let walls = rise[(k + 2) % 8].1.min(rise[(k + 6) % 8].1);
+                let (up, down) = if rise[k].1 > rise[k + 4].1 { (k, k + 4) } else { (k + 4, k) };
+                let score = walls - rise[up].1.abs() * 0.5 - rise[down].1.abs() * 0.5;
+                if best.as_ref().is_none_or(|(s, _)| score > *s) {
+                    best = Some((score, Spot { dir: d, facing: rise[up].0 }));
+                }
+            }
+        }
+        best.map(|b| b.1)
+    }
+
     /// A named spot for the look harness: `basin` (its shore, facing the centre), `rim` (on
     /// top of the escarpment, facing down it), `plateau` (near the top's edge, facing out),
     /// `site` (30 m from the first site, facing it), `forest_edge` (outside a forest, facing
@@ -396,6 +434,15 @@ impl Planet {
                     }
                 }
                 None
+            }
+            // Spike 15: a mountain valley, looking up it. `valley:x,y,z,x,y,z` pins the dir and
+            // facing, so runs with other pieces stand on the same spot.
+            _ if kind == "valley" || kind.starts_with("valley:") => {
+                if let Some(pin) = kind.strip_prefix("valley:") {
+                    let v: Vec<f64> = pin.split(',').filter_map(|x| x.trim().parse().ok()).collect();
+                    return (v.len() == 6).then(|| Spot { dir: v3(v[0], v[1], v[2]).normalized(), facing: v3(v[3], v[4], v[5]).normalized() });
+                }
+                self.valley_spot()
             }
             // `site`: the first site proper; `site:<kind>`: the first of a kind; `landmark`: the
             // first landmark. Standing outside the footprint, facing the centre.

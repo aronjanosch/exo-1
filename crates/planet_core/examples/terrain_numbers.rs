@@ -424,7 +424,7 @@ fn main() {
     let text = std::env::var("TERRAIN_RECIPE").map_or(HEARTH.to_string(), |p| std::fs::read_to_string(p).unwrap());
     let seed = std::env::var("TERRAIN_SEED").map_or(1337, |s| s.parse().unwrap());
     let mut p = Planet::new(Recipe::for_planet_with(&text, seed, RADIUS_M, pieces).unwrap());
-    p.ceiling_m = ceilings.terrain_max;
+    p.ceiling_m = p.recipe.terrain_ceiling(ceilings.terrain_max);
     let st = p.bake_with(THREADS, None, false);
     let sh = p.shape_stats(SAMPLES, THREADS);
     let knee = 0.7 * p.ceiling_m;

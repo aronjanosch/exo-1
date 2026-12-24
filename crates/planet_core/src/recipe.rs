@@ -228,6 +228,8 @@ pub struct Pieces {
     pub rain: bool,
     /// Valleys cut into the chains. Needs `plates`.
     pub valleys: bool,
+    /// Higher, sharper chains under a higher ceiling. Needs `valleys`.
+    pub alpine: bool,
     /// Far relief maps. Needs no other piece. View only, so it is not part of `bits`.
     pub farmap: bool,
 }
@@ -242,8 +244,9 @@ impl Pieces {
                 "plates" => p.plates = true,
                 "rain" => p.rain = true,
                 "valleys" => p.valleys = true,
+                "alpine" => p.alpine = true,
                 "farmap" => p.farmap = true,
-                _ => return Err(format!("unknown terrain piece '{name}' (known: relief, plates, rain, valleys, farmap)")),
+                _ => return Err(format!("unknown terrain piece '{name}' (known: relief, plates, rain, valleys, alpine, farmap)")),
             }
         }
         if p.plates && !p.relief {
@@ -255,11 +258,14 @@ impl Pieces {
         if p.valleys && !p.plates {
             return Err("terrain piece 'valleys' needs 'plates'".into());
         }
+        if p.alpine && !p.valleys {
+            return Err("terrain piece 'alpine' needs 'valleys'".into());
+        }
         Ok(p)
     }
 
     pub fn bits(&self) -> u8 {
-        self.relief as u8 | (self.plates as u8) << 1 | (self.rain as u8) << 2 | (self.valleys as u8) << 3
+        self.relief as u8 | (self.plates as u8) << 1 | (self.rain as u8) << 2 | (self.valleys as u8) << 3 | (self.alpine as u8) << 4
     }
 }
 
@@ -278,6 +284,8 @@ pub struct PieceData {
     /// Piece 2.
     #[serde(default)]
     pub plates: Option<PlateSpec>,
+    #[serde(default)]
+    pub alpine: Option<AlpineSpec>,
     /// Piece 3.
     #[serde(default)]
     pub rain: Option<RainSpec>,
@@ -396,6 +404,32 @@ pub struct ValleySpec {
     pub strength: f64,
     /// The most a node sinks in one step.
     pub max_step_m: f64,
+}
+
+/// Piece `alpine`: what it changes on top of `plates` and `valleys`. Metres are as written at the
+/// relief's `radius_m`, like theirs.
+#[derive(Deserialize, Clone, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct AlpineSpec {
+    /// Tallest terrain as a share of the atmosphere height, in place of `ceilings::TERRAIN_SHARE`.
+    pub terrain_share: f64,
+    /// The share of the ceiling from which it bends the ground (0.7 without the piece): higher
+    /// leaves the summits pointed.
+    pub ceiling_knee: f64,
+    pub core_m: f64,
+    pub ridge_m: f64,
+    /// Exponent on the chains' ridge profile (1 = as it is): narrower crests, broader troughs.
+    pub sharpness: f64,
+    /// A broad noise that lets a few summits stand above their neighbours: its wavelength, and
+    /// the factor on the chain's height between and on the summits.
+    pub summit_wavelength_m: f64,
+    pub summit_factor: [f64; 2],
+    pub wall_slope: f64,
+    pub strength: f64,
+    pub max_step_m: f64,
+    /// Snow line and how much steep faces shed, in place of the plates look's.
+    pub cap_height_m: f32,
+    pub cap_steep_cut: f32,
 }
 
 /// Piece 2: plates that raise chains and open rifts. Metres are as written at the relief's
@@ -1167,10 +1201,38 @@ impl Recipe {
                 row.climate = c.climate.clone();
             }
         }
+        if pieces.alpine {
+            let a = r.piece_data.alpine.clone().ok_or("pieces.alpine: this recipe has no data for the piece")?;
+            // A third of the atmosphere is where the obstruction radius lies: paths stay above it.
+            if !(a.terrain_share > 0.0 && a.terrain_share < 1.0 / 3.0 && a.ceiling_knee > 0.0 && a.ceiling_knee < 1.0) {
+                return Err("pieces.alpine: terrain_share between 0 and 1/3, ceiling_knee between 0 and 1".into());
+            }
+            if let Some(p) = &mut r.piece_data.plates {
+                p.core_m = a.core_m;
+                p.ridge_m = a.ridge_m;
+            }
+            if let Some(v) = &mut r.piece_data.valleys {
+                v.wall_slope = a.wall_slope;
+                v.strength = a.strength;
+                v.max_step_m = a.max_step_m;
+            }
+            r.material.cap_height_m = a.cap_height_m;
+            r.material.cap_steep_cut = a.cap_steep_cut;
+        }
         r.seed = seed;
         r.radius = radius;
         r.resolve_wavelengths(radius);
         Ok(r)
+    }
+
+    /// The `alpine` piece's data when its switch is on.
+    pub fn alpine(&self) -> Option<&AlpineSpec> {
+        self.piece_data.alpine.as_ref().filter(|_| self.pieces.alpine)
+    }
+
+    /// The planet's ceiling in metres, from the ceiling the ceilings' rule gives.
+    pub fn terrain_ceiling(&self, by_rule_m: f64) -> f64 {
+        self.alpine().map_or(by_rule_m, |a| by_rule_m * a.terrain_share / crate::ceilings::TERRAIN_SHARE)
     }
 
     /// Relative wavelengths become frequencies at this radius. The relief is self-similar:

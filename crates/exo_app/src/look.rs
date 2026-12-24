@@ -75,6 +75,7 @@ pub fn camera_pose(planet: &PlanetRes, vp: &Viewpoint) -> Option<(DVec3, DQuat, 
 fn spot_kind(vp: &Viewpoint) -> String {
     match std::env::var("EXO_LOOK_PLAIN") {
         Ok(pin) if vp.spot == "plain" && !pin.is_empty() => format!("plain:{pin}"),
+        _ if vp.spot == "valley" => std::env::var("EXO_LOOK_VALLEY").ok().filter(|p| !p.is_empty()).map_or_else(|| "valley".into(), |p| format!("valley:{p}")),
         _ => vp.spot.clone(),
     }
 }
@@ -236,6 +237,11 @@ fn shoot(out: PathBuf, vps: Viewpoints, k: usize, time: Option<TimeShot>) -> Ste
             c.phase = "look settle".into();
             let s = pl.pgen.sample(to_v3(ground));
             println!("look {name} {}: spot biome {}, {:.1} m above sea, slope {:.1} deg", vp.id, s.biome, s.height_above_sea, s.slope_deg);
+            if vp.spot == "valley"
+                && let Some(at) = pl.pgen.spot(&spot_kind(vp))
+            {
+                println!("look {name} {}: pin EXO_LOOK_VALLEY={},{},{},{},{},{}", vp.id, at.dir.x, at.dir.y, at.dir.z, at.facing.x, at.facing.y, at.facing.z);
+            }
             if vp.spot == "plain" {
                 let kind = spot_kind(vp);
                 let pin = match kind.strip_prefix("plain:") {

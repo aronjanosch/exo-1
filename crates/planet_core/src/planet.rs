@@ -51,6 +51,8 @@ struct ReliefRt {
     /// high band.
     ridge_split: RidgeSplit,
     warp: Option<(FastNoiseLite, f64)>,
+    /// Piece `alpine`: where the summits stand.
+    summits: Option<FastNoiseLite>,
     scale: f64,
 }
 
@@ -303,6 +305,12 @@ impl Planet {
         let cell_m = std::f64::consts::FRAC_PI_2 * radius / m.resolution as f64;
         let relief_rt = recipe.relief.as_ref().map(|r| ReliefRt {
             ridge: make_noise(&r.ridge_noise, seed),
+            summits: recipe.alpine().map(|a| {
+                let mut n = FastNoiseLite::with_seed(seed.wrapping_add(r.ridge_noise.seed_offset + 100));
+                n.set_noise_type(Some(NoiseType::OpenSimplex2S));
+                n.set_frequency(Some((1.0 / (a.summit_wavelength_m * r.scale_at(radius))) as f32));
+                n
+            }),
             ridge_split: {
                 let top = 1.0 / r.ridge_noise.frequency as f64;
                 let n = r.ridge_noise.octaves;
@@ -552,15 +560,28 @@ impl Planet {
             }
             None => p,
         };
+        // Piece `alpine`, on chains only: summits, and a sharper profile.
+        let alpine = self.recipe.alpine().filter(|_| plates.0 > 0.0);
+        let summit = alpine.zip(rt.summits.as_ref()).map_or(1.0, |(a, n)| {
+            let t = (nz(n, p) as f64 / 0.6).clamp(0.0, 1.0);
+            let [lo, hi] = a.summit_factor;
+            1.0 + (lo + (hi - lo) * t * t * (3.0 - 2.0 * t) - 1.0) * plates.0.min(1.0)
+        });
+        let sharp = alpine.map(|a| (a.sharpness, plates.0.min(1.0)));
         // The ridged fBm sits mostly between -0.2 and 0.8: that span is the ridge, 0..1.
-        let unit = |v: f32| ((v as f64 - RIDGE_NOISE_LOW) / (RIDGE_NOISE_TOP - RIDGE_NOISE_LOW)).clamp(0.0, 1.0);
+        // On alpine chains nothing is clipped at the top: clipped ridge noise is a flat summit.
+        let top = sharp.map_or(RIDGE_NOISE_TOP, |(_, w)| RIDGE_NOISE_TOP + (1.0 - RIDGE_NOISE_TOP) * w);
+        let unit = |v: f32| {
+            let u = ((v as f64 - RIDGE_NOISE_LOW) / (top - RIDGE_NOISE_LOW)).clamp(0.0, 1.0);
+            sharp.map_or(u, |(e, w)| u + (u.powf(e) - u) * w)
+        };
         let gate = r.land_gate.eval(f.get(r.land_gate.field));
         let (k, base) = match &self.recipe.piece_data.plates {
             Some(spec) if self.plate_model.is_some() => {
                 let (chain, rift) = plates;
                 let hills = spec.hills.eval(f.get(spec.hills.field)) * gate * self.flatness(f);
                 let on_chain = chain * gate.max(spec.sea_gate);
-                (rt.scale * (hills * (1.0 - chain) + spec.ridge_m * on_chain), rt.scale * (spec.core_m * on_chain - spec.rift_m * rift))
+                (rt.scale * (hills * (1.0 - chain) + spec.ridge_m * on_chain * summit), rt.scale * (spec.core_m * on_chain * (0.5 + 0.5 * summit) - spec.rift_m * rift))
             }
             _ => (rt.scale * r.ridge.eval(f.get(r.ridge.field)) * gate * self.flatness(f), 0.0),
         };
@@ -682,8 +703,9 @@ impl Planet {
     /// height bends towards it and never reaches it. Infinite = no ceiling.
     pub fn soft_ceiling(&self, h: f64) -> f64 {
         let c = self.ceiling_m;
-        let knee = 0.7 * c;
-        if h <= knee || !c.is_finite() { h } else { knee + 0.3 * c * ((h - knee) / (0.3 * c)).tanh() }
+        let share = self.recipe.alpine().map_or(0.7, |a| a.ceiling_knee);
+        let (knee, room) = (share * c, (1.0 - share) * c);
+        if h <= knee || !c.is_finite() { h } else { knee + room * ((h - knee) / room).tanh() }
     }
 
     pub fn base_height_ab(&self, face: usize, a: f64, b: f64, dir: V3) -> (f64, Fields) {

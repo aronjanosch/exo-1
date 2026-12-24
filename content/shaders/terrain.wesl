@@ -62,6 +62,10 @@ fn far_lookup(d: vec3<f32>) -> vec3<f32> {
     return atan(d / max(a.x, max(a.y, a.z))) * 1.2732395;
 }
 
+// Rougher than the near water (0.25): its ripples break the sun's glint into specks, and on the
+// far maps' smooth water the same glint is a white patch that reads as snow.
+const FAR_WATER_ROUGHNESS: f32 = 0.45;
+
 // The far maps at direction `d`: xyz colour, and through `normal` and `wet` the rest. Water is
 // drawn per pixel from the dryness (0.5 at a shore), flat.
 fn far_surface(c: vec4<f32>, m: vec4<f32>, d: vec3<f32>, normal: ptr<function, vec3<f32>>, wet: ptr<function, f32>) -> vec3<f32> {
@@ -207,7 +211,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         col = mix(col, far_col, far_t);
         pbr_input.N = normalize(mix(pbr_input.N, far_n, far_t));
         pbr_input.world_normal = normalize(mix(pbr_input.world_normal, far_n, far_t));
-        pbr_input.material.perceptual_roughness = mix(pbr_input.material.perceptual_roughness, mix(0.95, 0.25, wet), far_t);
+        pbr_input.material.perceptual_roughness = mix(pbr_input.material.perceptual_roughness, mix(0.95, FAR_WATER_ROUGHNESS, wet), far_t);
     }
 
     pbr_input.material.base_color = vec4(col, 1.0);

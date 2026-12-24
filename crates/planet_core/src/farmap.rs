@@ -8,7 +8,7 @@ use crate::planet::{par_rows, Fields, Planet};
 use std::path::Path;
 
 /// Bump when the maps' content changes without a change of the recipe.
-const VERSION: u32 = 1;
+const VERSION: u32 = 2;
 const MAGIC: &[u8; 4] = b"XFAR";
 
 /// Level 0 of both maps, faces +x, -x, +y, -y, +z, -z one after another, rows of RGBA8.
@@ -143,7 +143,11 @@ impl Planet {
                         }
                         let slope = nrm.dot(d).clamp(-1.0, 1.0).acos().to_degrees();
                         let c = self.far_colour(&samples[k], slope);
-                        let dry = (0.5 - samples[k].wet / water_fade).clamp(0.0, 1.0);
+                        // The ramp is at least as wide as the depth changes per texel: a narrower one is all
+                        // wet or all dry texels, and filtering those draws the shore in stair steps.
+                        let wet = |i: usize, j: usize| samples[j * w + i].wet;
+                        let step = ((wet(i + 1, j) - wet(i - 1, j)).hypot(wet(i, j + 1) - wet(i, j - 1))) * 0.5;
+                        let dry = (0.5 - samples[k].wet / water_fade.max(step)).clamp(0.0, 1.0);
                         let open = 1.0 - ((low[k] - ground[k]) / depth).clamp(0.0, 1.0);
                         let byte = |v: f64| (v.clamp(0.0, 1.0) * 255.0).round() as u8;
                         out.push((

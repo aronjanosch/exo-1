@@ -111,6 +111,8 @@ impl Planet {
         let mut parent = vec![V3::default(); M * M];
         let mut plain = vec![0.0f64; M * M];
         let mut lakes = vec![f64::NAN; M * M];
+        // With the `regions` piece the smooth inputs come from a coarser grid (`lattice.rs`).
+        let mut lattice = self.recipe.pieces.regions.then(|| crate::lattice::Lattice::new(face, a0, b0, size, GRID)).flatten();
         for j in 0..M {
             for i in 0..M {
                 let a = a0 + (i as f64 - 1.0) * step;
@@ -118,7 +120,8 @@ impl Planet {
                 let dir = cube_to_sphere(face, a, b);
                 // The parent keeps the even vertices; its rock detail is its own.
                 let coarser = if i % 2 == 1 && j % 2 == 1 { 2.0 * spacing } else { spacing };
-                let (h, f, lf, place, up, own) = self.height_spaced(face, a.clamp(-1.0, 1.0), b.clamp(-1.0, 1.0), dir, [spacing, coarser]);
+                let broad = lattice.as_mut().map(|l| l.sample(self, a.clamp(-1.0, 1.0), b.clamp(-1.0, 1.0), dir));
+                let (h, f, lf, place, up, own) = self.height_spaced(face, a.clamp(-1.0, 1.0), b.clamp(-1.0, 1.0), dir, [spacing, coarser], broad);
                 let k = j * M + i;
                 let (ca, cb) = (a.clamp(-1.0, 1.0), b.clamp(-1.0, 1.0));
                 levels[k] = self.water_level_ab(face, ca, cb).unwrap_or(f64::NAN);

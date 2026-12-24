@@ -210,21 +210,46 @@ impl Regions {
     /// How calm the country at `dir` is (0..1): broad plains away from every region and chain,
     /// where hills and fine relief lie low.
     pub fn calm(&self, loc: Option<Loc>, dir: V3, chain: f64) -> f64 {
+        self.calm_of(loc, self.calm_noise(dir), chain)
+    }
+
+    /// The noise of `calm`, kilometres wide.
+    pub(crate) fn calm_noise(&self, dir: V3) -> f64 {
         if !self.planned {
             return 0.0;
         }
         let p = dir * (self.planet_radius / 3600.0);
-        let broad = vnoise(p + v3(self.seed, 0.0, 0.0)) + 0.45 * vnoise(p * 2.7 + v3(0.0, self.seed, 0.0));
+        vnoise(p + v3(self.seed, 0.0, 0.0)) + 0.45 * vnoise(p * 2.7 + v3(0.0, self.seed, 0.0))
+    }
+
+    /// `calm` with its noise already known.
+    pub(crate) fn calm_of(&self, loc: Option<Loc>, broad: f64, chain: f64) -> f64 {
+        if !self.planned {
+            return 0.0;
+        }
         let region = loc.map_or(0.0, |l| smoothstep(-1800.0, -200.0, l.sd));
         smoothstep(-0.42, -0.04, broad) * (1.0 - region) * (1.0 - smoothstep(0.03, 0.25, chain))
     }
 
     /// Where `dir` lies with respect to a region near it.
     pub fn locate(&self, dir: V3) -> Option<Loc> {
-        let (k, sd) = self.layout.at(dir)?;
+        let (k, sd) = self.outline(dir)?;
+        let (off, width) = self.warp(k, dir);
+        Some(self.loc_from(k, dir, sd + off, width))
+    }
+
+    /// The layout's region near `dir` and the signed distance to its border before the noise: a
+    /// cheap lookup, creased at its grid's lines.
+    pub(crate) fn outline(&self, dir: V3) -> Option<(usize, f64)> {
+        self.layout.at(dir)
+    }
+
+    /// What noise adds to frame `k`'s border distance at `dir`, and the width of its mixed
+    /// zone: dear, and smooth over metres.
+    pub(crate) fn warp(&self, k: usize, dir: V3) -> (f64, f64) {
         let f = &self.frames[k];
         let at = f.local(dir, self.planet_radius);
-        let sd = sd + noise(at, 1400.0, f.seed + 3.0) * 520.0 + noise(at, 420.0, f.seed + 4.0) * 210.0 + noise(at, 130.0, f.seed + 5.0) * 60.0;
+        let off = noise(at, 1400.0, f.seed + 3.0) * 520.0 + noise(at, 420.0, f.seed + 4.0) * 210.0 + noise(at, 130.0, f.seed + 5.0) * 60.0;
         let mut width = 2000.0 + 1000.0 * noise(at, 2600.0, f.seed + 6.0).clamp(-1.0, 1.0);
         // A small region's mixed zone is no wider than its heart; a lava flow ends in a front.
         width = width.min(0.8 * f.radius_m);
@@ -234,7 +259,11 @@ impl Regions {
         if f.code == Code::Basalt {
             width = 340.0 + 120.0 * noise(at, 900.0, f.seed + 7.0);
         }
-        Some(Loc { frame: k, at, sd, weight: smoothstep(-0.5 * width, 0.5 * width, sd) })
+        (off, width)
+    }
+
+    pub(crate) fn loc_from(&self, k: usize, dir: V3, sd: f64, width: f64) -> Loc {
+        Loc { frame: k, at: self.frames[k].local(dir, self.planet_radius), sd, weight: smoothstep(-0.5 * width, 0.5 * width, sd) }
     }
 
     /// 1 on the side of a badlands plateau that breaks off, 0 on the side it rises from.

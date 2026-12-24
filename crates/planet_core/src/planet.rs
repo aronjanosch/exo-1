@@ -489,7 +489,7 @@ impl Planet {
     }
 
     /// `fields_at` where the face coordinates of `dir` are known.
-    fn fields_on(&self, dir: V3, at: Option<(usize, f64, f64)>) -> Fields {
+    pub(crate) fn fields_on(&self, dir: V3, at: Option<(usize, f64, f64)>) -> Fields {
         let p = self.p32(dir);
         let tm = &self.recipe.macro_.temperature;
         Fields {
@@ -582,7 +582,16 @@ impl Planet {
     }
 
     /// The bands' height split into the part the coarse grid resolves and the finer relief.
-    fn bands_split(&self, p: [f32; 3], f: &Fields, chain: f64) -> (f64, f64) {
+    /// How far the warped band's noise is shifted at `p`; 0 without one.
+    pub(crate) fn band_warp(&self, p: [f32; 3]) -> [f32; 3] {
+        self.bands.iter().find_map(|b| b.warp.as_ref()).map_or([0.0; 3], |(w, wa)| {
+            let wa = *wa as f32;
+            [wa * nz(w, [p[0] + 1013.0, p[1], p[2]]), wa * nz(w, [p[0], p[1] + 2027.0, p[2]]), wa * nz(w, [p[0], p[1], p[2] + 3041.0])]
+        })
+    }
+
+    /// `warp` is `band_warp` at `p` where the caller knows it.
+    fn bands_split(&self, p: [f32; 3], f: &Fields, chain: f64, warp: Option<[f32; 3]>) -> (f64, f64) {
         let sh = &self.recipe.shape;
         let stretch = sh.stretch.eval(f.get(sh.stretch.field));
         let rough = sh.roughness.eval(f.get(sh.roughness.field));
@@ -591,13 +600,13 @@ impl Planet {
         let (mut lo, mut hi) = (0.0, 0.0);
         for b in &self.bands {
             let v = if let Some((w, wa)) = &b.warp {
-                let wa = *wa as f32;
-                let q = [
-                    p[0] + wa * nz(w, [p[0] + 1013.0, p[1], p[2]]),
-                    p[1] + wa * nz(w, [p[0], p[1] + 2027.0, p[2]]),
-                    p[2] + wa * nz(w, [p[0], p[1], p[2] + 3041.0]),
-                ];
-                nz(&b.noise, q)
+                // (One warped band's offset may come in ready; another's is its own.)
+                let first = self.bands.iter().find(|x| x.warp.is_some()).is_some_and(|x| std::ptr::eq(x, b));
+                let off = warp.filter(|_| first).unwrap_or_else(|| {
+                    let wa = *wa as f32;
+                    [wa * nz(w, [p[0] + 1013.0, p[1], p[2]]), wa * nz(w, [p[0], p[1] + 2027.0, p[2]]), wa * nz(w, [p[0], p[1], p[2] + 3041.0])]
+                });
+                nz(&b.noise, [p[0] + off[0], p[1] + off[1], p[2] + off[2]])
             } else {
                 nz(&b.noise, p)
             };
@@ -891,7 +900,7 @@ impl Planet {
 
     /// `height_ab` with the stamps' forced landform too (the stamps are summed once).
     pub(crate) fn height_lf_ab(&self, face: usize, a: f64, b: f64, dir: V3) -> (f64, Fields, Option<f64>, crate::badlands::Place) {
-        let (h, f, lf, place, _, _) = self.height_spaced(face, a, b, dir, [0.0; 2]);
+        let (h, f, lf, place, _, _) = self.height_spaced(face, a, b, dir, [0.0; 2], None);
         (h, f, lf, place)
     }
 
@@ -899,13 +908,16 @@ impl Planet {
     /// with `spacing[1]` would (rock detail fades with the spacing; 0 is all of it); and how
     /// much of the height is rock detail, which climate, biome and surface data look past so
     /// they are the same at every spacing.
-    pub(crate) fn height_spaced(&self, face: usize, a: f64, b: f64, dir: V3, spacing: [f64; 2]) -> (f64, Fields, Option<f64>, crate::badlands::Place, f64, f64) {
-        let loc = self.regions.locate(dir);
+    pub(crate) fn height_spaced(&self, face: usize, a: f64, b: f64, dir: V3, spacing: [f64; 2], broad: Option<crate::lattice::Broad>) -> (f64, Fields, Option<f64>, crate::badlands::Place, f64, f64) {
+        let loc = match &broad {
+            Some(b) => b.loc,
+            None => self.regions.locate(dir),
+        };
         // Where a region's plateau replaces the ground, the ground under it is not built.
         let replaced = if self.badlands.is_empty() { None } else { self.badlands.replaces(dir) };
         let (g, mut f, lf, floor, parent, own) = match replaced {
             Some(top) => (top, self.fields_on(dir, Some((face, a, b))), None, 1.0, 0.0, 0.0),
-            None => self.ground_ab(face, a, b, dir, loc, spacing),
+            None => self.ground_ab(face, a, b, dir, loc, spacing, broad.as_ref()),
         };
         let mut place = crate::badlands::Place::default();
         let mut g = g;
@@ -975,15 +987,17 @@ impl Planet {
 
     /// The ground without the badlands: the noise, the regions, the edits and the canyons; and
     /// how much it is a region's floor.
-    fn ground_ab(&self, face: usize, a: f64, b: f64, dir: V3, loc: Option<crate::regions::Loc>, spacing: [f64; 2]) -> (f64, Fields, Option<f64>, f64, f64, f64) {
+    fn ground_ab(&self, face: usize, a: f64, b: f64, dir: V3, loc: Option<crate::regions::Loc>, spacing: [f64; 2], broad: Option<&crate::lattice::Broad>) -> (f64, Fields, Option<f64>, f64, f64, f64) {
         let (sh, lf) = self.stamp_height(dir);
-        let (h, mut f, floor, relief) = self.base_height_with(face, a, b, dir, sh, loc);
+        let (h, mut f, floor, relief) = self.base_height_with(face, a, b, dir, sh, loc, broad);
         let [mine, up] = if self.coarse.slope.is_empty() { [0.0; 2] } else { self.detail_at(face, a, b, dir, loc, &f, h, relief, spacing) };
         // What the detail is worth after the ground's edits and canyons.
         let finish = |g: f64| self.canyons.cut(dir, self.soft_ceiling(self.apply_edits(dir, g)));
         let whole = finish(h + mine);
         let own = if mine == 0.0 { 0.0 } else { whole - finish(h) };
-        let parent = up - mine;
+        // Through the same edits and ceiling: under a ceiling that bends the ground, the bare
+        // difference of the details stepped by metres between a level and the next.
+        let parent = if up == mine { 0.0 } else { finish(h + up) - whole };
         // A dry canyon is steppe down to its floor, whatever the climate grid says in a corner.
         let dry = self.canyons.dryness(dir);
         if dry > 0.0 {
@@ -1035,19 +1049,19 @@ impl Planet {
     }
 
     pub fn base_height_ab(&self, face: usize, a: f64, b: f64, dir: V3) -> (f64, Fields) {
-        let (h, f, _, _) = self.base_height_with(face, a, b, dir, self.stamp_height(dir).0, self.regions.locate(dir));
+        let (h, f, _, _) = self.base_height_with(face, a, b, dir, self.stamp_height(dir).0, self.regions.locate(dir), None);
         (h, f)
     }
 
-    fn base_height_with(&self, face: usize, a: f64, b: f64, dir: V3, stamp_m: f64, loc: Option<crate::regions::Loc>) -> (f64, Fields, f64, f64) {
-        let f = self.fields_on(dir, Some((face, a, b)));
+    fn base_height_with(&self, face: usize, a: f64, b: f64, dir: V3, stamp_m: f64, loc: Option<crate::regions::Loc>, broad: Option<&crate::lattice::Broad>) -> (f64, Fields, f64, f64) {
+        let f = broad.map_or_else(|| self.fields_on(dir, Some((face, a, b))), |x| x.f);
         let plates = self.plates_ab(face, a, b);
-        let (lo, hi) = self.bands_split(self.p32(dir), &f, plates.0);
+        let (lo, hi) = self.bands_split(self.p32(dir), &f, plates.0, broad.map(|x| x.band_warp));
         let split = self.river_idx.near(dir * self.radius);
         let (ridge_lo, ridge_hi) = self.relief_ridge(self.p32(dir), &f, plates, split);
         let hi = hi + ridge_hi;
         let massif = self.regions.weight_of(loc, crate::layout::Code::Mountains);
-        let calm = self.regions.calm(loc, dir, plates.0);
+        let calm = self.regions.calm_of(loc, broad.map_or_else(|| self.regions.calm_noise(dir), |x| x.calm), plates.0);
         let hi = hi * (1.0 - 0.75 * calm);
         let base = self.shape_offset(&f);
         let g = self.calmed(base + ridge_lo + stamp_m + lo, base + ridge_lo * (1.0 - 0.92 * calm) + stamp_m + lo * (1.0 - 0.85 * calm));
@@ -1069,7 +1083,7 @@ impl Planet {
         let loc = self.regions.locate(dir);
         let calm = self.regions.calm(loc, dir, plates.0);
         let (base, stamp) = (self.shape_offset(&f), self.stamp_height(dir).0);
-        let (ridge, lo) = (self.relief_ridge(self.p32(dir), &f, plates, true).0, self.bands_split(self.p32(dir), &f, plates.0).0);
+        let (ridge, lo) = (self.relief_ridge(self.p32(dir), &f, plates, true).0, self.bands_split(self.p32(dir), &f, plates.0, None).0);
         let g = self.calmed(base + ridge + stamp + lo, base + ridge * (1.0 - 0.92 * calm) + stamp + lo * (1.0 - 0.85 * calm));
         (self.regions.canyon_for_drainage(loc, self.regional(loc, g)), f)
     }

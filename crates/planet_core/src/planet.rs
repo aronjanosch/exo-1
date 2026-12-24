@@ -603,22 +603,29 @@ impl Planet {
     /// Water surface at face coordinates (m above the base radius), lakes and rivers only;
     /// None where no surface is defined. Wet where it lies above the ground.
     pub fn water_level_ab(&self, face: usize, a: f64, b: f64) -> Option<f64> {
+        self.water_around_ab(face, a, b, 0.0).0
+    }
+
+    /// `water_level_ab`, and where there is none the surface of a river whose channel lies within
+    /// `margin` metres: a mesh coarser than the shore draws its water sheet out to there.
+    pub(crate) fn water_around_ab(&self, face: usize, a: f64, b: f64, margin: f64) -> (Option<f64>, Option<f64>) {
         if self.coarse.water.is_empty() {
-            return None;
+            return (None, None);
         }
         let w = &self.coarse.water;
         let l = self.macro_cell(face, a, b).bil(|k| coarse::dequantize_water(w[k]) as f64);
         let lake = (l > crate::drainage::DRY_BELOW).then_some(l);
         if self.river_idx.is_empty() {
-            return lake;
+            return (lake, None);
         }
         // A river's channel: its level where the point lies in it (the ground is not needed).
         let dir = cube_to_sphere(face, a, b);
-        let river = self.river_idx.carve(&self.coarse.rivers, self.radius, dir * self.radius, 0.0).level;
-        match (lake, river) {
+        let c = self.river_idx.carve(&self.coarse.rivers, self.radius, dir * self.radius, 0.0, margin);
+        let level = match (lake, c.level) {
             (Some(x), Some(y)) => Some(x.max(y)),
             (x, y) => x.or(y),
-        }
+        };
+        (level, if level.is_none() { c.near } else { None })
     }
 
     /// Whether a lake or river is near: any macro vertex within about `radius_m` (a square on the
@@ -693,7 +700,7 @@ impl Planet {
         if self.river_idx.is_empty() {
             return (g + hi, f);
         }
-        let c = self.river_idx.carve(&self.coarse.rivers, self.radius, dir * self.radius, g);
+        let c = self.river_idx.carve(&self.coarse.rivers, self.radius, dir * self.radius, g, 0.0);
         (c.ground + hi * c.relief, f)
     }
 

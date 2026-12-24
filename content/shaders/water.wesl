@@ -60,7 +60,9 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     var pbr_input = pbr_input_from_standard_material(in, is_front);
     let rel = in.world_position.xyz - water.centre.xyz;
     var up = normalize(rel);
-    if !is_front {
+    // Seen from below, by where the camera is: a sheet that dips into its bank has triangles
+    // facing away from a camera above it, and by winding they shaded as dark teeth.
+    if dot(view.world_position - in.world_position.xyz, up) < 0.0 {
         up = -up;
     }
     let size = max(water.ripple.x, 0.1);

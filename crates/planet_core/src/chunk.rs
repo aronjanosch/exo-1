@@ -97,6 +97,10 @@ impl Planet {
         let mut pairs = vec![BiomePair::new(0, 0, 0.0, 0.0); M * M];
         let mut chains = vec![0.0f64; M * M];
         let mut levels = vec![f64::NAN; M * M];
+        // Rivers narrower than the vertex spacing: the water sheet reaches past the bank and dips
+        // under the ground there, so it meets the terrain instead of breaking into triangles.
+        let spacing = edge_m / GRID as f64;
+        let margin = spacing * 1.5;
         for j in 0..M {
             for i in 0..M {
                 let a = a0 + (i as f64 - 1.0) * step;
@@ -104,7 +108,8 @@ impl Planet {
                 let dir = cube_to_sphere(face, a, b);
                 let (h, f, lf) = self.height_lf_ab(face, a.clamp(-1.0, 1.0), b.clamp(-1.0, 1.0), dir);
                 let k = j * M + i;
-                levels[k] = self.water_level_ab(face, a.clamp(-1.0, 1.0), b.clamp(-1.0, 1.0)).unwrap_or(f64::NAN);
+                let (level, near) = self.water_around_ab(face, a.clamp(-1.0, 1.0), b.clamp(-1.0, 1.0), margin);
+                levels[k] = level.or_else(|| near.map(|l| l.min(h - 1.0 - 0.15 * spacing))).unwrap_or(f64::NAN);
                 pos[k] = dir * (r + h);
                 dirs[k] = dir;
                 hs[k] = h;

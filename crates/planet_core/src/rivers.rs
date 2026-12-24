@@ -35,6 +35,8 @@ pub struct Carved {
     pub relief: f64,
     /// Water surface where the point lies in a channel or on its shore.
     pub level: Option<f64>,
+    /// Beyond the shore but within the margin asked for: that river's water surface.
+    pub near: Option<f64>,
 }
 
 fn key(c: [i64; 3]) -> u64 {
@@ -193,8 +195,9 @@ impl RiverIndex {
 
     /// The rivers' cross-sections applied to the ground `g` at the point `p` (on the sphere of the
     /// planet, metres from the centre).
-    pub fn carve(&self, rivers: &[River], radius: f64, p: V3, g: f64) -> Carved {
-        let mut out = Carved { ground: g, relief: 1.0, level: None };
+    pub fn carve(&self, rivers: &[River], radius: f64, p: V3, g: f64, margin: f64) -> Carved {
+        let mut out = Carved { ground: g, relief: 1.0, level: None, near: None };
+        let mut best_near = f64::MAX;
         let Some(list) = self.bucket(p) else { return out };
         let mut best = f64::MAX;
         let mut hit = false;
@@ -206,6 +209,10 @@ impl RiverIndex {
             let d = (p - (s.a + ab * t)).length();
             let lerp = |k: usize| s.va[k] + (s.vb[k] - s.va[k]) * t;
             let (bed, depth, hw) = (lerp(0), lerp(2), lerp(3).max(1e-3));
+            if d > hw + SHORE_M && d <= hw + margin && d < best_near {
+                best_near = d;
+                out.near = Some(bed + depth * self.fill);
+            }
             if d > REACH_HALF_WIDTHS * hw {
                 continue;
             }

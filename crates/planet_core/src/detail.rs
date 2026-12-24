@@ -152,21 +152,29 @@ pub fn detail(g: &Ground, spacing: [f64; 2]) -> [f64; 2] {
         return out;
     }
     let across = g.up.cross(g.slope).normalized();
-    if slate > 0.15 && shows(16.0, finest) > 0.0 {
+    // Each part is left out only where its own length no longer shows: a gate by another part's
+    // length drops it from a parent's mesh while the child's parent shape still has it.
+    let band_wave = 44.0 / steep.max(0.6);
+    if slate > 0.15 && shows(band_wave.max(19.0), finest) > 0.0 {
         // Tilted slabs that rise slowly and break off, and sharp ribs down the face.
-        let tilt = v3(0.62, 0.55, -0.56);
-        let t = (g.p.dot(tilt) + g.h * 0.8) / 19.0 + noise(g.p * (1.0 / 55.0), 11) * 0.9;
-        let saw = t - t.floor();
-        let slab = if saw < 0.82 { saw / 0.82 } else { (1.0 - saw) / 0.18 };
+        let near = shows(19.0, finest) > 0.0;
         let patch = smoothstep(-0.35, 0.2, noise(g.p * (1.0 / 90.0), 12));
-        add((slab - 0.5) * 8.0 * face * slate * patch, 19.0);
+        if near {
+            let tilt = v3(0.62, 0.55, -0.56);
+            let t = (g.p.dot(tilt) + g.h * 0.8) / 19.0 + noise(g.p * (1.0 / 55.0), 11) * 0.9;
+            let saw = t - t.floor();
+            let slab = if saw < 0.82 { saw / 0.82 } else { (1.0 - saw) / 0.18 };
+            add((slab - 0.5) * 8.0 * face * slate * patch, 19.0);
+        }
         // Broken cliff bands: walls with ledges over them, in stretches.
         // Tilted and bent, so no two stand level or equally far apart.
         let band = smoothstep(0.05, 0.4, noise(g.p * (1.0 / 110.0), 14));
         let lie = g.h + g.p.dot(v3(0.21, -0.17, 0.26)) + noise(g.p * (1.0 / 130.0), 15) * 34.0 + noise(g.p * (1.0 / 31.0), 16) * 9.0;
-        add(terrace(lie, 44.0, 0.3) * 0.65 * face * slate * band, 44.0 / steep.max(0.6));
-        let rib = 1.0 - noise(v3(g.p.dot(across) / 9.0, g.p.dot(g.up.cross(across)) / 70.0, 0.5), 13).abs() * 2.2;
-        add(rib.max(0.0).powi(2) * 4.0 * face * slate * (1.0 - patch * 0.6), 9.0);
+        add(terrace(lie, 44.0, 0.3) * 0.65 * face * slate * band, band_wave);
+        if near {
+            let rib = 1.0 - noise(v3(g.p.dot(across) / 9.0, g.p.dot(g.up.cross(across)) / 70.0, 0.5), 13).abs() * 2.2;
+            add(rib.max(0.0).powi(2) * 4.0 * face * slate * (1.0 - patch * 0.6), 9.0);
+        }
     }
     if granite > 0.15 && shows(15.0, finest) > 0.0 {
         // Upright joints (grooves in plan, so they stand on a face) and block steps.
@@ -185,7 +193,7 @@ pub fn detail(g: &Ground, spacing: [f64; 2]) -> [f64; 2] {
             add(((id - 0.5) * 3.0 - 1.1 * (1.0 - smoothstep(0.02, 0.16, edge))) * face * hard * loose, 8.0);
         }
     }
-    if basalt > 0.15 && shows(6.0, finest) > 0.0 {
+    if basalt > 0.15 && shows(7.0, finest) > 0.0 {
         // Columns, each its own height, and rubble.
         let (edge, id) = cell(g.p * (1.0 / 5.5), 31);
         add(((id - 0.5) * 2.8 - 0.9 * (1.0 - smoothstep(0.02, 0.18, edge))) * face * basalt, 7.0);

@@ -67,6 +67,26 @@ pub struct TerrainExt {
     /// below (`look_light`).
     #[uniform(106)]
     pub sky: Vec4,
+    #[uniform(107)]
+    pub badlands: RockUniform,
+}
+
+/// The badlands' talus colour and rock layers (`terrain.wesl`); zero layers without the piece.
+#[derive(Clone, Copy, Debug, Default, ShaderType, Reflect)]
+pub struct RockUniform {
+    pub talus: Vec4,
+    pub layers: [Vec4; 32],
+}
+
+fn rock_uniform(planet: &PlanetRes) -> RockUniform {
+    let mut out = RockUniform::default();
+    let region = &planet.pgen.badlands;
+    let Some(spec) = planet.pgen.recipe.piece_data.badlands.as_ref().filter(|_| !region.is_empty()) else { return out };
+    for (to, l) in out.layers.iter_mut().zip(&region.layers) {
+        *to = lin(l.color).truncate().extend(l.top as f32);
+    }
+    out.talus = lin(spec.talus_color).truncate().extend(region.layers.len().min(32) as f32);
+    out
 }
 
 impl MaterialExtension for TerrainExt {
@@ -132,7 +152,7 @@ pub fn look_uniform(planet: &PlanetRes, centre_render: Vec3) -> TerrainLookUnifo
 pub fn new_material(planet: &PlanetRes, origin: &RenderOrigin) -> TerrainMaterial {
     ExtendedMaterial {
         base: StandardMaterial { base_color: Color::WHITE, perceptual_roughness: 0.95, ..default() },
-        extension: TerrainExt { look: look_uniform(planet, (planet.centre - origin.origin).as_vec3()), morph: MorphUniform::default(), ..default() },
+        extension: TerrainExt { look: look_uniform(planet, (planet.centre - origin.origin).as_vec3()), morph: MorphUniform::default(), badlands: rock_uniform(planet), ..default() },
     }
 }
 

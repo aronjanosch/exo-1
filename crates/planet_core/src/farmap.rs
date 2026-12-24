@@ -50,6 +50,7 @@ fn smooth(a: f32, b: f32, x: f32) -> f32 {
 }
 
 struct Sample {
+    dir: V3,
     h: f64,
     /// Depth below the sea or a lake or river (negative above).
     wet: f64,
@@ -64,7 +65,7 @@ impl Planet {
         let (a, b) = sphere_to_face_ab(face, d);
         let (h, fields, forced_landform) = self.height_lf_ab(face, a, b, d);
         let wet = self.water_level_ab(face, a, b).map_or(self.sea - h, |l| (self.sea - h).max(l - h));
-        Sample { h, wet, fields, forced_landform, chain: self.plates_ab(face, a, b).0 }
+        Sample { dir: d, h, wet, fields, forced_landform, chain: self.plates_ab(face, a, b).0 }
     }
 
     /// The ground colour as the terrain shader draws it from far away: the two biomes, rock on
@@ -93,6 +94,15 @@ impl Planet {
             let layer = m.strata_colors.iter().map(|s| to_linear(s[c])).sum::<f32>() / m.strata_colors.len().max(1) as f32;
             let banded = mix(rock[c], layer * (rock[c] / brightest * 0.35 + 0.65), strata);
             out[c] = mix(mix(ground, banded, rock_t), to_linear(m.cap_color[c]), cap);
+        }
+        let place = self.badlands.place(s.dir);
+        if let (Some(b), true) = (&self.recipe.piece_data.badlands, place.weight > 0.0) {
+            let layer = self.badlands.layer_at(s.h).map_or(b.ground_color, |l| l.color);
+            let steep = smooth(18.0, 32.0, slope);
+            for c in 0..3 {
+                let own = mix(to_linear(b.ground_color[c]), to_linear(layer[c]), steep);
+                out[c] = mix(out[c], own, place.weight as f32);
+            }
         }
         out
     }
@@ -171,7 +181,8 @@ impl Planet {
     pub fn far_key(&self, n: usize) -> u64 {
         let places = fnv(format!("{:?}", self.places).as_bytes(), FNV_START);
         let mut key = self.cache_key(places);
-        for v in [VERSION as u64, n as u64, self.ceiling_m.to_bits(), self.coarse.hash()] {
+        let region = fnv(format!("{:?}", self.recipe.piece_data.badlands.as_ref().filter(|_| self.recipe.pieces.badlands)).as_bytes(), FNV_START);
+        for v in [VERSION as u64, n as u64, self.ceiling_m.to_bits(), self.coarse.hash(), region] {
             key = fnv(&v.to_le_bytes(), key);
         }
         key

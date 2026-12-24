@@ -154,6 +154,19 @@ impl Planet {
         if ha < spec.height_above_sea_m[0] || ha > spec.height_above_sea_m[1] || c < e.cos_slope[0] - 1e-9 || c > e.cos_slope[1] + 1e-9 {
             return false;
         }
+        // Badlands: rock on the floors and talus; plants only where it is damp, on the floor and
+        // at its shaded foot.
+        let place = self.badlands.place(g.dir);
+        if place.weight > 0.5 {
+            let rock = ["boulder", "slab"].contains(&spec.mesh.as_str());
+            // Boulders on the floor and the scree, a few on the plateau.
+            if rock && place.from_floor > 250.0 && !damp(g.dir, self.radius * 0.4) {
+                return false;
+            }
+            if !rock && !(place.from_floor < 30.0 && damp(g.dir, self.radius)) {
+                return false;
+            }
+        }
         // Nothing grows in a dry canyon's bed: the water that would keep it clear is not there.
         if self.dry_bed(g.dir).0 > 0.5 {
             return false;
@@ -296,4 +309,9 @@ impl Planet {
         }
         out
     }
+}
+
+/// Damp patches on the badlands' floors: some 60 m across, a third of the ground.
+fn damp(dir: V3, radius: f64) -> bool {
+    crate::rivers::vnoise(dir * (radius / 60.0)) > 0.25
 }

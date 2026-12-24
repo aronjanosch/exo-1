@@ -190,9 +190,27 @@ impl Planet {
                         rock[c] += (wl.deep[c] - rock[c]) * w;
                     }
                 }
+                let mut strata = mix(pa.strata, pb.strata);
+                // The badlands paint their own ground: no snow, their dust and gravel, and the
+                // mark (2 + weight) that makes the shader draw their rock layers.
+                let place = self.badlands.place(dirs[k]);
+                if place.weight > 0.0 {
+                    if let Some(b) = &self.recipe.piece_data.badlands {
+                        let w = place.weight as f32;
+                        let floor = (1.0 - smoothstep(0.0, 25.0, place.from_floor)) as f32;
+                        for c in 0..3 {
+                            let own = b.ground_color[c] + (b.gravel_color[c] - b.ground_color[c]) * floor;
+                            ga[c] += (own - ga[c]) * w;
+                            gb[c] += (own - gb[c]) * w;
+                            rock[c] += (b.talus_color[c] - rock[c]) * w;
+                        }
+                        alpha *= 1.0 - w;
+                        strata = 2.0 + w;
+                    }
+                }
                 out.colors.push([ga[0], ga[1], ga[2], alpha]);
                 out.ground_b.push([gb[0], gb[1], gb[2], t]);
-                out.rock.push([rock[0], rock[1], rock[2], mix(pa.strata, pb.strata)]);
+                out.rock.push([rock[0], rock[1], rock[2], strata]);
                 out.heights.push(hs[k] as f32);
                 if k == ck {
                     out.min_h = out.min_h.min(hs[k] as f32);

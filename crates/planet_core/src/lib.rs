@@ -4,6 +4,7 @@ pub mod canyons;
 pub mod ceilings;
 pub mod chunk;
 pub mod coarse;
+pub mod detail;
 pub mod drainage;
 pub mod farmap;
 pub mod formations;

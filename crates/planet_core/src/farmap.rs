@@ -69,7 +69,8 @@ impl Planet {
     fn far_sample(&self, d: V3) -> Sample {
         let face = face_of(d);
         let (a, b) = sphere_to_face_ab(face, d);
-        let (h, fields, forced_landform, place) = self.height_lf_ab(face, a, b, d);
+        // (A far texel is far too wide for any rock detail.)
+        let (h, fields, forced_landform, place, _, _) = self.height_spaced(face, a, b, d, [1000.0; 2]);
         let water = self.water_level_ab(face, a, b);
         let wet = water.map_or(self.sea - h, |l| (self.sea - h).max(l - h));
         let (chain, rift) = self.plates_ab(face, a, b);

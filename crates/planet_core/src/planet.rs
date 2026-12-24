@@ -299,6 +299,43 @@ fn settle(rivers: &mut [River]) {
     }
 }
 
+/// The uphill slope of the ground at every vertex of the macro grid (`Coarse::slope`).
+fn slopes(grid: &crate::drainage::MacroGrid, radius: f64, ground: impl Fn(usize) -> f32 + Sync, threads: usize) -> Vec<[i8; 3]> {
+    use crate::drainage::Mesh;
+    let w = grid.len() / 6;
+    let side = (w as f64).sqrt() as usize;
+    let mut out: Vec<[i8; 3]> = par_rows(6 * side, threads, |r0, r1| {
+        let mut nb = Vec::with_capacity(16);
+        (r0 * side..r1 * side)
+            .map(|k| {
+                if !grid.is_node(k) {
+                    return [0; 3];
+                }
+                let (here, h) = (grid.dir(k), ground(k));
+                grid.neighbours(k, &mut nb);
+                let (mut sum, mut n) = (v3(0.0, 0.0, 0.0), 0.0);
+                for &u in &nb {
+                    let to = grid.dir(u) - here;
+                    let len = to.length() * radius;
+                    sum = sum + to * (((ground(u) - h) as f64) / (len * len) * radius);
+                    n += 1.0;
+                }
+                // Least squares over neighbours spread all round: twice the mean.
+                let g = sum * (2.0 / f64::max(n, 1.0));
+                let g = g - here * here.dot(g);
+                [g.x, g.y, g.z].map(|c| (c / coarse::SLOPE_UNIT).round().clamp(-127.0, 127.0) as i8)
+            })
+            .collect::<Vec<_>>()
+    })
+    .into_iter()
+    .flatten()
+    .collect();
+    for k in 0..out.len() {
+        out[k] = out[grid.canon(k)];
+    }
+    out
+}
+
 pub(crate) fn par_rows<T: Send, F: Fn(usize, usize) -> T + Sync>(rows: usize, threads: usize, f: F) -> Vec<T> {
     let threads = threads.max(1);
     let per = rows.div_ceil(threads);
@@ -654,6 +691,39 @@ impl Planet {
         MacroCell { k: [idx(i0, j0), idx(i0 + 1, j0), idx(i0, j0 + 1), idx(i0 + 1, j0 + 1)], fu: u - i0 as f64, fv: v - j0 as f64 }
     }
 
+    /// The coarse ground's uphill slope (rise per metre), tangent to the sphere.
+    fn slope_ab(&self, face: usize, a: f64, b: f64) -> V3 {
+        if self.coarse.slope.is_empty() {
+            return v3(0.0, 0.0, 0.0);
+        }
+        let c = self.macro_cell(face, a, b);
+        let at = |i: usize| c.bil(|k| self.coarse.slope[k][i] as f64);
+        v3(at(0), at(1), at(2)) * coarse::SLOPE_UNIT
+    }
+
+    /// The `regions` piece's rock detail on the ground `h` (`detail.rs`), for the two vertex
+    /// spacings. None in rivers, on the badlands (they cut their own) and near the sea.
+    #[allow(clippy::too_many_arguments)]
+    fn detail_at(&self, face: usize, a: f64, b: f64, dir: V3, loc: Option<crate::regions::Loc>, f: &Fields, h: f64, relief: f64, spacing: [f64; 2]) -> [f64; 2] {
+        use crate::layout::Code;
+        let badlands = self.regions.weight_of(loc, Code::Badlands);
+        let keep = relief * (1.0 - badlands) * smoothstep(self.sea + 1.0, self.sea + 9.0, h);
+        // Nothing shows on a mesh this wide.
+        if keep <= 0.0 || spacing[0].min(spacing[1]) > 75.0 {
+            return [0.0; 2];
+        }
+        let slope = self.slope_ab(face, a, b);
+        if slope.dot(slope) < 0.16 * 0.16 {
+            return [0.0; 2];
+        }
+        let mut rocks = self.rock_of(dir, f, self.plates_ab(face, a, b));
+        for (code, kind) in [(Code::Needles, crate::surface::rock::GRANITE), (Code::Basalt, crate::surface::rock::BASALT), (Code::Mountains, crate::surface::rock::SLATE)] {
+            crate::surface::towards(&mut rocks, kind, self.regions.weight_of(loc, code));
+        }
+        let ground = crate::detail::Ground { p: dir * self.radius, up: dir, slope, h, rock: &rocks };
+        crate::detail::detail(&ground, spacing).map(|m| m * keep)
+    }
+
     /// The drainage's change of the ground at face coordinates (m); 0 before the bake.
     fn carve_ab(&self, face: usize, a: f64, b: f64, smooth: f64) -> f64 {
         if self.coarse.carve.is_empty() {
@@ -787,12 +857,21 @@ impl Planet {
 
     /// `height_ab` with the stamps' forced landform too (the stamps are summed once).
     pub(crate) fn height_lf_ab(&self, face: usize, a: f64, b: f64, dir: V3) -> (f64, Fields, Option<f64>, crate::badlands::Place) {
+        let (h, f, lf, place, _, _) = self.height_spaced(face, a, b, dir, [0.0; 2]);
+        (h, f, lf, place)
+    }
+
+    /// `height_lf_ab` as a mesh with vertices `spacing[0]` apart draws it; how much higher one
+    /// with `spacing[1]` would (rock detail fades with the spacing; 0 is all of it); and how
+    /// much of the height is rock detail, which climate, biome and surface data look past so
+    /// they are the same at every spacing.
+    pub(crate) fn height_spaced(&self, face: usize, a: f64, b: f64, dir: V3, spacing: [f64; 2]) -> (f64, Fields, Option<f64>, crate::badlands::Place, f64, f64) {
         let loc = self.regions.locate(dir);
         // Where a region's plateau replaces the ground, the ground under it is not built.
         let replaced = if self.badlands.is_empty() { None } else { self.badlands.replaces(dir) };
-        let (g, mut f, lf, floor) = match replaced {
-            Some(top) => (top, self.fields_on(dir, Some((face, a, b))), None, 1.0),
-            None => self.ground_ab(face, a, b, dir, loc),
+        let (g, mut f, lf, floor, parent, own) = match replaced {
+            Some(top) => (top, self.fields_on(dir, Some((face, a, b))), None, 1.0, 0.0, 0.0),
+            None => self.ground_ab(face, a, b, dir, loc, spacing),
         };
         let mut place = crate::badlands::Place::default();
         let mut g = g;
@@ -811,20 +890,24 @@ impl Planet {
             let mix = |a: f64, b: f64| a + (b - a) * w;
             f.moist = mix(f.moist, -0.6);
             f.land = mix(f.land, -0.3);
-            f.temp = mix(f.temp, 0.9 + self.recipe.macro_.temperature.lapse_per_m / self.biome_scale * (g - self.sea).max(0.0));
+            f.temp = mix(f.temp, 0.9 + self.recipe.macro_.temperature.lapse_per_m / self.biome_scale * (g - own - self.sea).max(0.0));
             if w > 0.5 {
                 lf = None;
             }
         } else {
             place.region = self.regions.place(loc, g, floor);
             if let Some(p) = place.region {
-                self.region_climate(p, g, &mut f);
+                self.region_climate(p, g - own, &mut f);
                 if p.weight > 0.5 {
                     lf = None;
                 }
             }
         }
-        (self.on_pad(loc, dir, g), f, lf, place)
+        let h = self.on_pad(loc, dir, g);
+        let own = if own != 0.0 && h != g { h - self.on_pad(loc, dir, g - own) } else { own };
+        // (A landing spot is level at every spacing.)
+        let parent = if parent != 0.0 && h != g { self.on_pad(loc, dir, g + parent) - h } else { parent };
+        (h, f, lf, place, parent, own)
     }
 
     /// The regions' share of the climate.
@@ -858,15 +941,21 @@ impl Planet {
 
     /// The ground without the badlands: the noise, the regions, the edits and the canyons; and
     /// how much it is a region's floor.
-    fn ground_ab(&self, face: usize, a: f64, b: f64, dir: V3, loc: Option<crate::regions::Loc>) -> (f64, Fields, Option<f64>, f64) {
+    fn ground_ab(&self, face: usize, a: f64, b: f64, dir: V3, loc: Option<crate::regions::Loc>, spacing: [f64; 2]) -> (f64, Fields, Option<f64>, f64, f64, f64) {
         let (sh, lf) = self.stamp_height(dir);
-        let (h, mut f, floor) = self.base_height_with(face, a, b, dir, sh, loc);
+        let (h, mut f, floor, relief) = self.base_height_with(face, a, b, dir, sh, loc);
+        let [mine, up] = if self.coarse.slope.is_empty() { [0.0; 2] } else { self.detail_at(face, a, b, dir, loc, &f, h, relief, spacing) };
+        // What the detail is worth after the ground's edits and canyons.
+        let finish = |g: f64| self.canyons.cut(dir, self.soft_ceiling(self.apply_edits(dir, g)));
+        let whole = finish(h + mine);
+        let own = if mine == 0.0 { 0.0 } else { whole - finish(h) };
+        let parent = up - mine;
         // A dry canyon is steppe down to its floor, whatever the climate grid says in a corner.
         let dry = self.canyons.dryness(dir);
         if dry > 0.0 {
             f.moist += (f.moist.min(self.canyons.dry_moisture) - f.moist) * dry;
         }
-        (self.canyons.cut(dir, self.soft_ceiling(self.apply_edits(dir, h))), f, lf, floor)
+        (whole, f, lf, floor, parent, own)
     }
 
     /// What the regions make of the ground before water cuts into it: their broad shapes.
@@ -912,11 +1001,11 @@ impl Planet {
     }
 
     pub fn base_height_ab(&self, face: usize, a: f64, b: f64, dir: V3) -> (f64, Fields) {
-        let (h, f, _) = self.base_height_with(face, a, b, dir, self.stamp_height(dir).0, self.regions.locate(dir));
+        let (h, f, _, _) = self.base_height_with(face, a, b, dir, self.stamp_height(dir).0, self.regions.locate(dir));
         (h, f)
     }
 
-    fn base_height_with(&self, face: usize, a: f64, b: f64, dir: V3, stamp_m: f64, loc: Option<crate::regions::Loc>) -> (f64, Fields, f64) {
+    fn base_height_with(&self, face: usize, a: f64, b: f64, dir: V3, stamp_m: f64, loc: Option<crate::regions::Loc>) -> (f64, Fields, f64, f64) {
         let f = self.fields_on(dir, Some((face, a, b)));
         let plates = self.plates_ab(face, a, b);
         let (lo, hi) = self.bands_split(self.p32(dir), &f, plates.0);
@@ -931,10 +1020,10 @@ impl Planet {
         let g = self.regional(loc, g) + self.carve_ab(face, a, b, 0.5 * massif);
         let (fine, floor) = self.regions.fine(loc, dir, g);
         if self.river_idx.is_empty() {
-            return (g + hi + fine, f, floor);
+            return (g + hi + fine, f, floor, 1.0);
         }
         let c = self.river_idx.carve(self.rivers(), dir * self.radius, g);
-        (c.ground + (hi + fine) * c.relief, f, floor)
+        (c.ground + (hi + fine) * c.relief, f, floor, c.relief)
     }
 
     /// The noise ground alone (shape, stamps, bands) and the regions' broad shapes: what the
@@ -1702,6 +1791,9 @@ impl Planet {
             let valley = cut.as_ref().map_or(0.0, |h| h[c] - h0[c]);
             self.coarse.carve[k] = coarse::quantize_carve(d.erosion[c] + valley);
             self.coarse.water[k] = coarse::quantize_water(d.lake_water[c]);
+        }
+        if self.recipe.pieces.regions {
+            self.coarse.slope = slopes(&grid, self.radius, |v| h0[v] + self.coarse.carve[v] as f32 * coarse::UNIT_M, threads);
         }
         self.coarse.lakes = d
             .lakes

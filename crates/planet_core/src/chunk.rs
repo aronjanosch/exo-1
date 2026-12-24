@@ -108,23 +108,29 @@ impl Planet {
         let mut chains = vec![0.0f64; M * M];
         let mut levels = vec![f64::NAN; M * M];
         let spacing = edge_m / GRID as f64;
+        let mut parent = vec![V3::default(); M * M];
+        let mut plain = vec![0.0f64; M * M];
         let mut lakes = vec![f64::NAN; M * M];
         for j in 0..M {
             for i in 0..M {
                 let a = a0 + (i as f64 - 1.0) * step;
                 let b = b0 + (j as f64 - 1.0) * step;
                 let dir = cube_to_sphere(face, a, b);
-                let (h, f, lf, place) = self.height_lf_ab(face, a.clamp(-1.0, 1.0), b.clamp(-1.0, 1.0), dir);
+                // The parent keeps the even vertices; its rock detail is its own.
+                let coarser = if i % 2 == 1 && j % 2 == 1 { 2.0 * spacing } else { spacing };
+                let (h, f, lf, place, up, own) = self.height_spaced(face, a.clamp(-1.0, 1.0), b.clamp(-1.0, 1.0), dir, [spacing, coarser]);
                 let k = j * M + i;
                 let (ca, cb) = (a.clamp(-1.0, 1.0), b.clamp(-1.0, 1.0));
                 levels[k] = self.water_level_ab(face, ca, cb).unwrap_or(f64::NAN);
                 lakes[k] = self.lake_level_ab(face, ca, cb).unwrap_or(f64::NAN);
                 pos[k] = dir * (r + h);
+                parent[k] = dir * (r + h + up);
                 dirs[k] = dir;
                 hs[k] = h;
+                plain[k] = h - own;
                 fields.push(f);
                 places[k] = place;
-                pairs[k] = self.biome_pair(h - self.sea, &f, lf);
+                pairs[k] = self.biome_pair(h - own - self.sea, &f, lf);
                 rows[k] = pairs[k].nearest;
                 (chains[k], rifts[k]) = self.plates_ab(face, a.clamp(-1.0, 1.0), b.clamp(-1.0, 1.0));
             }
@@ -249,7 +255,7 @@ impl Planet {
             }
         }
         out.biomes = rows;
-        morph_targets(&mut out, &pos, &dirs, centre, skirt_depth, smooth);
+        morph_targets(&mut out, &parent, &dirs, centre, skirt_depth, smooth);
         if (out.min_h as f64) < self.sea {
             let mut w = Vec::with_capacity(M * M);
             for j in 0..M {
@@ -286,7 +292,7 @@ impl Planet {
                 let around = [hs[k - 1], hs[k + 1], hs[k - M], hs[k + M]];
                 self.surface(&SurfaceAt {
                     dir: dirs[k],
-                    h: hs[k],
+                    h: plain[k],
                     fields: &fields[k],
                     pair: pairs[k],
                     plates: (chains[k], rifts[k]),

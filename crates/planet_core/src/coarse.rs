@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 
 /// Bump when the bake's output changes for the same recipe, seed and radius: an old cache is then
 /// ignored and baked again.
-pub const CODE_VERSION: u32 = 3;
+pub const CODE_VERSION: u32 = 4;
 
 pub const UNIT_M: f32 = 0.1;
 /// Stored water level 0 = none; otherwise (level + WATER_OFFSET_M) / UNIT_M.
@@ -43,7 +43,12 @@ pub struct Coarse {
     pub rain: RainGrid,
     /// Where the regions lie; empty without the piece.
     pub layout: Layout,
+    /// The coarse ground's uphill slope per vertex, `SLOPE_UNIT` rise per metre per step, on
+    /// the planet's axes; empty without the `regions` piece.
+    pub slope: Vec<[i8; 3]>,
 }
+
+pub const SLOPE_UNIT: f64 = 1.0 / 60.0;
 
 pub fn quantize_carve(m: f32) -> i16 {
     (m / UNIT_M).round().clamp(i16::MIN as f32, i16::MAX as f32) as i16
@@ -260,6 +265,11 @@ impl Coarse {
                 w.0.extend(d.to_le_bytes());
             }
         }
+        // Last, with the layout.
+        if !self.slope.is_empty() {
+            w.u64(self.slope.len() as u64);
+            w.0.extend(self.slope.iter().flatten().map(|&c| c as u8));
+        }
         let sum = fnv(&w.0, FNV_START);
         w.u64(sum);
         w.0
@@ -360,7 +370,12 @@ impl Coarse {
             layout.id = r.take(len)?.to_vec();
             layout.sd = r.take(len * 2)?.chunks_exact(2).map(|c| i16::from_le_bytes([c[0], c[1]])).collect();
         }
-        Ok(Coarse { n, sea, carve, water, rivers, lakes, sites, plates, rain, layout })
+        let mut slope = Vec::new();
+        if r.1 < body.len() {
+            let len = r.u64()? as usize;
+            slope = r.take(len * 3)?.chunks_exact(3).map(|c| [c[0] as i8, c[1] as i8, c[2] as i8]).collect();
+        }
+        Ok(Coarse { n, sea, carve, water, rivers, lakes, sites, plates, rain, layout, slope })
     }
 
     /// Loads the layer cached under `key`, or None when there is none or it does not fit.

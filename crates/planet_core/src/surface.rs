@@ -22,6 +22,7 @@ use crate::badlands::Place;
 use crate::math::*;
 use crate::planet::{BiomePair, Fields, Planet};
 use crate::regions::Kind;
+use crate::rivers::vnoise;
 
 /// Rock type ids; their names are `rock_types` in the planet's recipe.
 pub mod rock {
@@ -93,6 +94,13 @@ pub struct SurfaceAt<'a> {
     pub convexity: f64,
 }
 
+/// Moves the weights `share` of the way to all of `kind`.
+pub(crate) fn towards(w: &mut [f32; rock::COUNT], kind: usize, share: f64) {
+    for (k, v) in w.iter_mut().enumerate() {
+        *v += (if k == kind { 1.0 } else { 0.0 } - *v) * share as f32;
+    }
+}
+
 fn smooth(a: f64, b: f64, x: f64) -> f64 {
     let t = ((x - a) / (b - a)).clamp(0.0, 1.0);
     t * t * (3.0 - 2.0 * t)
@@ -158,29 +166,38 @@ impl Surface {
 }
 
 impl Planet {
-    /// The rock at a point, planet-wide: slate on the plates' chains, basalt in their rifts,
-    /// sediment in dry and low country, granite in the rest; a region has its own.
-    fn rock_weights(&self, at: &SurfaceAt) -> [f32; rock::COUNT] {
-        let (chain, rift) = at.plates;
-        let slate = smooth(0.05, 0.3, chain);
-        let basalt = smooth(0.05, 0.35, rift) * (1.0 - slate);
+    /// The rock under a point, planet-wide: slate and gneiss on the plates' chains with granite
+    /// where old intrusions show through them, basalt in the rifts and on scattered volcanic
+    /// fields, sediment in dry and low country, granite in the rest.
+    pub(crate) fn rock_of(&self, dir: V3, fields: &Fields, plates: (f64, f64)) -> [f32; rock::COUNT] {
+        let (chain, rift) = plates;
+        let p = dir * (self.radius / 5200.0);
+        let seed = (self.recipe.seed % 1000) as f64;
+        // Age: old cores, a few kilometres wide. Volcanism: rarer and smaller.
+        let age = vnoise(p + v3(seed, 3.1, 7.7));
+        let fire = vnoise(p * 1.8 + v3(5.3, seed, 1.9));
+        let uplift = smooth(0.05, 0.3, chain);
+        let slate = uplift * (1.0 - 0.85 * smooth(0.25, 0.5, age));
+        let basalt = smooth(0.05, 0.35, rift).max(smooth(0.45, 0.62, fire)) * (1.0 - uplift);
         let rest = 1.0 - slate - basalt;
-        let sediment = rest * smooth(0.1, -0.25, at.fields.moist).max(smooth(0.05, -0.3, at.fields.land));
+        // Sediment lies where nothing lifted it away.
+        let sediment = rest * smooth(0.1, -0.25, fields.moist).max(smooth(0.05, -0.3, fields.land)) * (1.0 - uplift);
         let mut w = [0.0; rock::COUNT];
-        w[rock::SEDIMENT] = sediment;
-        w[rock::GRANITE] = rest - sediment;
-        w[rock::BASALT] = basalt;
-        w[rock::SLATE] = slate;
-        let mut towards = |kind: usize, share: f64| {
-            for (k, v) in w.iter_mut().enumerate() {
-                *v += (if k == kind { 1.0 } else { 0.0 } - *v) * share;
-            }
-        };
+        w[rock::SEDIMENT] = sediment as f32;
+        w[rock::GRANITE] = (rest - sediment) as f32;
+        w[rock::BASALT] = basalt as f32;
+        w[rock::SLATE] = slate as f32;
+        w
+    }
+
+    /// `rock_of` with the region's own rock and the badlands' sediment.
+    fn rock_weights(&self, at: &SurfaceAt) -> [f32; rock::COUNT] {
+        let mut w = self.rock_of(at.dir, at.fields, at.plates);
         if let Some(p) = at.place.region {
-            towards(p.kind.rock_type(), p.weight);
+            towards(&mut w, p.kind.rock_type(), p.weight);
         }
-        towards(rock::SEDIMENT, at.place.weight);
-        w.map(|v| v as f32)
+        towards(&mut w, rock::SEDIMENT, at.place.weight);
+        w
     }
 
     /// How far the beds are lifted or folded at `dir`, taken off the height: flat in granite
@@ -253,7 +270,8 @@ impl Planet {
         let d = dir.normalized();
         let face = face_of(d);
         let (a, b) = sphere_to_face_ab(face, d);
-        let (h, fields, forced, place) = self.height_lf_ab(face, a, b, d);
+        let (h, fields, forced, place, _, own) = self.height_spaced(face, a, b, d, [0.0; 2]);
+        let h = h - own;
         let (e, n) = crate::look::tangent_frame(d);
         let around = [(e, 1.0), (e, -1.0), (n, 1.0), (n, -1.0)].map(|(t, s)| self.height_at(crate::look::walk(d, t * s, SURFACE_STEP_M, self.radius)));
         let slope = ((around[0] - around[1]).hypot(around[2] - around[3]) / (2.0 * SURFACE_STEP_M)).atan().to_degrees();

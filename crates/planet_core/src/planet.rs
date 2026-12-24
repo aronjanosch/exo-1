@@ -632,29 +632,28 @@ impl Planet {
     /// Water surface at face coordinates (m above the base radius), lakes and rivers only;
     /// None where no surface is defined. Wet where it lies above the ground.
     pub fn water_level_ab(&self, face: usize, a: f64, b: f64) -> Option<f64> {
-        self.water_around_ab(face, a, b, 0.0).0
+        if self.coarse.water.is_empty() {
+            return None;
+        }
+        let lake = self.lake_level_ab(face, a, b);
+        if self.river_idx.is_empty() {
+            return lake;
+        }
+        let dir = cube_to_sphere(face, a, b);
+        match (lake, self.river_idx.carve(self.rivers(), dir * self.radius, 0.0).level) {
+            (Some(x), Some(y)) => Some(x.max(y)),
+            (x, y) => x.or(y),
+        }
     }
 
-    /// `water_level_ab`, and where there is none the surface of a river whose channel lies within
-    /// `margin` metres: a mesh coarser than the shore draws its water sheet out to there.
-    pub(crate) fn water_around_ab(&self, face: usize, a: f64, b: f64, margin: f64) -> (Option<f64>, Option<f64>) {
+    /// The lakes' share of `water_level_ab`: the coarse water grid.
+    pub(crate) fn lake_level_ab(&self, face: usize, a: f64, b: f64) -> Option<f64> {
         if self.coarse.water.is_empty() {
-            return (None, None);
+            return None;
         }
         let w = &self.coarse.water;
         let l = self.macro_cell(face, a, b).bil(|k| coarse::dequantize_water(w[k]) as f64);
-        let lake = (l > crate::drainage::DRY_BELOW).then_some(l);
-        if self.river_idx.is_empty() {
-            return (lake, None);
-        }
-        // A river's channel: its level where the point lies in it (the ground is not needed).
-        let dir = cube_to_sphere(face, a, b);
-        let c = self.river_idx.carve(self.rivers(), dir * self.radius, 0.0, margin);
-        let level = match (lake, c.level) {
-            (Some(x), Some(y)) => Some(x.max(y)),
-            (x, y) => x.or(y),
-        };
-        (level, if level.is_none() { c.near } else { None })
+        (l > crate::drainage::DRY_BELOW).then_some(l)
     }
 
     /// The surface of a river's water at `dir` (m above the base radius), `None` outside every
@@ -666,10 +665,8 @@ impl Planet {
         let d = dir.normalized();
         let face = face_of(d);
         let (a, b) = sphere_to_face_ab(face, d);
-        self.water_around_ab(face, a, b, 0.0).0.filter(|&l| {
-            let lake = self.macro_cell(face, a, b).bil(|k| coarse::dequantize_water(self.coarse.water[k]) as f64);
-            l > lake + 0.01
-        })
+        let lake = self.lake_level_ab(face, a, b).unwrap_or(f64::MIN);
+        self.river_idx.carve(self.rivers(), d * self.radius, 0.0).level.filter(|&l| l > lake + 0.01)
     }
 
     /// How much `dir` is a dry canyon's gravel bed (0..1), and the gravel's colour.
@@ -677,7 +674,7 @@ impl Planet {
         if self.canyons.dryness(dir) <= 0.0 {
             return (0.0, [0.0; 3]);
         }
-        let gravel = self.river_idx.carve(self.rivers(), dir * self.radius, 0.0, 0.0).gravel;
+        let gravel = self.river_idx.carve(self.rivers(), dir * self.radius, 0.0).gravel;
         (gravel as f32, self.canyons.bed_color)
     }
 
@@ -767,7 +764,7 @@ impl Planet {
         if self.river_idx.is_empty() {
             return (g + hi, f);
         }
-        let c = self.river_idx.carve(self.rivers(), dir * self.radius, g, 0.0);
+        let c = self.river_idx.carve(self.rivers(), dir * self.radius, g);
         (c.ground + hi * c.relief, f)
     }
 

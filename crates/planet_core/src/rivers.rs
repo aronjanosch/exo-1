@@ -11,6 +11,12 @@ pub const SHORE_M: f64 = 3.0;
 pub const CURVE_STEPS: usize = 4;
 /// The most curve pieces whose banks count at one point.
 const BANKS: usize = 32;
+/// Bins along a cube face's edge for the pieces' middles.
+const BINS: usize = 64;
+
+fn bin(a: f64) -> usize {
+    (((a + 1.0) * 0.5 * BINS as f64).max(0.0) as usize).min(BINS - 1)
+}
 /// How far a river vertex moves across the flow, at most, in grid spacings (the river stays in
 /// the valley the drainage cut along the grid). TODO(initiator): value.
 pub const MEANDER: f64 = 0.3;
@@ -33,6 +39,9 @@ pub struct RiverIndex {
     ends: Vec<[V3; 2]>,
     /// The main river flowing into each vertex (the largest catchment), if any.
     up: Vec<Option<u32>>,
+    /// The curve pieces by the cube face and face coordinates of their middle, `BINS` x `BINS`
+    /// per face: what a chunk's water ribbon is built from.
+    bins: Vec<Vec<(u32, f64, f64)>>,
 }
 
 #[derive(Copy, Clone, Debug)]
@@ -43,8 +52,6 @@ pub struct Carved {
     pub relief: f64,
     /// Water surface where the point lies in a channel or on its shore.
     pub level: Option<f64>,
-    /// Beyond the shore but within the margin asked for: that river's water surface.
-    pub near: Option<f64>,
     /// How much the point lies on a bed without its water (0..1).
     pub gravel: f64,
 }
@@ -132,13 +139,20 @@ impl RiverIndex {
                 pts[i] = (smooth[i] + across * shift).normalized() * radius;
             }
         }
-        let mut idx = RiverIndex { banks: false, cell: 0.0, fill, map: HashMap::new(), ends: Vec::new(), pts, up };
+        let mut idx = RiverIndex { banks: false, cell: 0.0, fill, map: HashMap::new(), ends: Vec::new(), pts, up, bins: Vec::new() };
         idx.ends = (0..n * CURVE_STEPS)
             .map(|code| {
                 let (i, k) = (code / CURVE_STEPS, code % CURVE_STEPS);
                 [k, k + 1].map(|k| idx.curve_point(rivers, radius, i, k as f64 / CURVE_STEPS as f64))
             })
             .collect();
+        idx.bins = vec![Vec::new(); 6 * BINS * BINS];
+        for (code, [a, b]) in idx.ends.iter().enumerate() {
+            let d = ((*a + *b) * 0.5).normalized();
+            let face = face_of(d);
+            let (a, b) = sphere_to_face_ab(face, d);
+            idx.bins[(face * BINS + bin(b)) * BINS + bin(a)].push((code as u32, a, b));
+        }
         let hw_max = rivers.iter().map(|r| r.half_width_m).fold(0.0, f64::max);
         let cell = (2.0 * spacing_m).max(REACH_HALF_WIDTHS * hw_max).max(1.0);
         idx.cell = cell;
@@ -205,6 +219,33 @@ impl RiverIndex {
         Seg { a, b, va: lerp(t0), vb: lerp(t1) }
     }
 
+    /// The curve pieces whose middle lies in the chunk `[a0, a0 + size) x [b0, b0 + size)` of
+    /// `face` (its far edge included on the face's edge): each piece belongs to one chunk of a
+    /// level.
+    pub fn pieces_in(&self, face: usize, a0: f64, b0: f64, size: f64) -> impl Iterator<Item = usize> + '_ {
+        let inside = move |v: f64, from: f64| v >= from && (v < from + size || from + size >= 1.0 - 1e-9);
+        let rows = if self.bins.is_empty() { 1..=0 } else { bin(b0)..=bin(b0 + size) };
+        rows.flat_map(move |j| (bin(a0)..=bin(a0 + size)).flat_map(move |i| self.bins[(face * BINS + j) * BINS + i].iter()))
+            .filter(move |&&(_, a, b)| inside(a, a0) && inside(b, b0))
+            .map(|&(code, _, _)| code as usize)
+    }
+
+    /// The ends of curve piece `code` (metres from the centre), the curve's direction at each
+    /// and the drawn half width there (m): 0 where the channel is dry.
+    pub fn piece(&self, rivers: &[River], radius: f64, code: usize) -> [(V3, V3, f64); 2] {
+        let (i, k) = (code / CURVE_STEPS, code % CURVE_STEPS);
+        let s = self.seg(rivers, i, k);
+        [(k, s.a, s.va), (k + 1, s.b, s.vb)].map(|(k, p, v)| {
+            let t = k as f64 / CURVE_STEPS as f64;
+            let along = self.curve_point(rivers, radius, i, t + 0.02) - self.curve_point(rivers, radius, i, t - 0.02);
+            // The water meets the bed at sqrt(fill) of the half width; a little further, into
+            // the bank.
+            let wet = self.fill * v[4];
+            let half = if wet * v[2] > DRY_M { v[3] * (wet.sqrt() * 1.12).min(1.0) } else { 0.0 };
+            (p, along.normalized(), half)
+        })
+    }
+
     pub fn is_empty(&self) -> bool {
         self.map.is_empty()
     }
@@ -220,9 +261,8 @@ impl RiverIndex {
 
     /// The rivers' cross-sections applied to the ground `g` at the point `p` (on the sphere of the
     /// planet, metres from the centre).
-    pub fn carve(&self, rivers: &[River], p: V3, g: f64, margin: f64) -> Carved {
-        let mut out = Carved { ground: g, relief: 1.0, level: None, near: None, gravel: 0.0 };
-        let mut best_near = f64::MAX;
+    pub fn carve(&self, rivers: &[River], p: V3, g: f64) -> Carved {
+        let mut out = Carved { ground: g, relief: 1.0, level: None, gravel: 0.0 };
         let Some(list) = self.bucket(p) else { return out };
         let mut best = f64::MAX;
         let mut hit = false;
@@ -240,11 +280,6 @@ impl RiverIndex {
             let d = (p - (s.a + ab * t)).length();
             let lerp = |k: usize| s.va[k] + (s.vb[k] - s.va[k]) * t;
             let (bed, depth, hw) = (lerp(0), lerp(2), lerp(3).max(1e-3));
-            let shore = if self.banks { 0.0 } else { SHORE_M };
-            if d > hw + shore && d <= hw + margin && d < best_near {
-                best_near = d;
-                out.near = (depth * self.fill * lerp(4) > DRY_M).then(|| bed + depth * self.fill * lerp(4));
-            }
             if d > REACH_HALF_WIDTHS * hw {
                 continue;
             }

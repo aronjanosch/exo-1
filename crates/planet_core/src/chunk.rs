@@ -1,5 +1,6 @@
 //! Chunk build: crust mesh arrays (scatter: scatter.rs). `&self` only, thread-safe after bake.
 use crate::math::*;
+use crate::look::walk;
 use crate::planet::*;
 
 pub const GRID: usize = 32;
@@ -97,10 +98,8 @@ impl Planet {
         let mut pairs = vec![BiomePair::new(0, 0, 0.0, 0.0); M * M];
         let mut chains = vec![0.0f64; M * M];
         let mut levels = vec![f64::NAN; M * M];
-        // Rivers narrower than the vertex spacing: the water sheet reaches past the bank and dips
-        // under the ground there, so it meets the terrain instead of breaking into triangles.
         let spacing = edge_m / GRID as f64;
-        let margin = spacing * 1.5;
+        let mut lakes = vec![f64::NAN; M * M];
         for j in 0..M {
             for i in 0..M {
                 let a = a0 + (i as f64 - 1.0) * step;
@@ -108,8 +107,9 @@ impl Planet {
                 let dir = cube_to_sphere(face, a, b);
                 let (h, f, lf) = self.height_lf_ab(face, a.clamp(-1.0, 1.0), b.clamp(-1.0, 1.0), dir);
                 let k = j * M + i;
-                let (level, near) = self.water_around_ab(face, a.clamp(-1.0, 1.0), b.clamp(-1.0, 1.0), margin);
-                levels[k] = level.or_else(|| near.map(|l| l.min(h - 1.0 - 0.15 * spacing))).unwrap_or(f64::NAN);
+                let (ca, cb) = (a.clamp(-1.0, 1.0), b.clamp(-1.0, 1.0));
+                levels[k] = self.water_level_ab(face, ca, cb).unwrap_or(f64::NAN);
+                lakes[k] = self.lake_level_ab(face, ca, cb).unwrap_or(f64::NAN);
                 pos[k] = dir * (r + h);
                 dirs[k] = dir;
                 hs[k] = h;
@@ -154,7 +154,9 @@ impl Planet {
                 }
                 // Under a lake or river the ground darkens with depth, as the terrain shader does
                 // under the sea.
-                let depth = levels[k] - hs[k];
+                // Where the vertices are too far apart to find a river's bed, tinting the ones
+                // that happen to fall in it would draw blotches: the ribbon shows the river.
+                let depth = if spacing < TINT_SPACING_M { levels[k] } else { lakes[k] } - hs[k];
                 let mut alpha = mix(pa.cap, pb.cap);
                 let (gravel, stone) = self.dry_bed(dirs[k]);
                 if gravel > 0.0 {
@@ -223,23 +225,118 @@ impl Planet {
             for i in 1..=GRID {
                 let (k00, k10, k01, k11) = (j * M + i, j * M + i + 1, (j + 1) * M + i, (j + 1) * M + i + 1);
                 let q = [k00, k10, k01, k11];
-                if q.iter().all(|&k| levels[k].is_finite()) && q.iter().any(|&k| levels[k] > hs[k]) {
+                if q.iter().all(|&k| lakes[k].is_finite()) && q.iter().any(|&k| lakes[k] > hs[k]) {
                     tris.extend([k00, k10, k01, k10, k11, k01].map(|k| k as u32));
                 }
             }
         }
-        if !tris.is_empty() {
-            let w = (0..M * M)
+        let mut w: Vec<[f32; 3]> = if tris.is_empty() {
+            Vec::new()
+        } else {
+            (0..M * M)
                 .map(|k| {
-                    let level = if levels[k].is_finite() { levels[k] } else { hs[k] };
+                    let level = if lakes[k].is_finite() { lakes[k] } else { hs[k] };
                     let p = dirs[k] * (r + level) - centre;
                     [p.x as f32, p.y as f32, p.z as f32]
                 })
-                .collect();
+                .collect()
+        };
+        if spacing < RIBBON_SPACING_M {
+            self.river_ribbon(face, a0, b0, size, spacing, &hs, centre, &mut w, &mut tris);
+        }
+        if !tris.is_empty() {
             out.inland_water = Some((w, tris));
         }
 
         out
+    }
+}
+
+/// Vertex spacing (m) up to which the ground under a river is tinted as under water, and up to
+/// which chunks draw rivers at all (beyond, a river is far under a pixel).
+const TINT_SPACING_M: f64 = 12.0;
+const RIBBON_SPACING_M: f64 = 250.0;
+
+impl Planet {
+    /// The rivers' water of one chunk: a strip along each curve piece whose middle lies in it,
+    /// three vertices across, at the level the water query gives there. Where the chunk is too
+    /// coarse to show the bed (`spacing` over half the width) the strip is draped onto the
+    /// chunk's own triangles and drawn a little wider, so it does not break into dashes.
+    #[allow(clippy::too_many_arguments)]
+    fn river_ribbon(&self, face: usize, a0: f64, b0: f64, size: f64, spacing: f64, hs: &[f64], centre: V3, verts: &mut Vec<[f32; 3]>, tris: &mut Vec<u32>) {
+        let r = self.radius;
+        let step = size / GRID as f64;
+        // The heights of the parent's mesh at this grid: the drawn ground morphs towards them
+        // with distance, so a strip has to clear both.
+        let parent: Vec<f64> = (0..M * M)
+            .map(|k| {
+                let [a, b] = coarse_pattern((k % M).clamp(1, M - 2), (k / M).clamp(1, M - 2));
+                (hs[a.1 * M + a.0] + hs[b.1 * M + b.0]) * 0.5
+            })
+            .collect();
+        // The higher of the two at face coordinates: the chunk's grid, its diagonal.
+        let ground = |d: V3| {
+            let (a, b) = sphere_to_face_ab(face, d);
+            let u = ((a - a0) / step + 1.0).clamp(0.0, (M - 1) as f64);
+            let v = ((b - b0) / step + 1.0).clamp(0.0, (M - 1) as f64);
+            let (i, j) = ((u as usize).min(M - 2), (v as usize).min(M - 2));
+            let (fu, fv) = (u - i as f64, v - j as f64);
+            let on = |hs: &[f64]| {
+                let h = |i: usize, j: usize| hs[j * M + i];
+                if fu + fv <= 1.0 {
+                    h(i, j) + (h(i + 1, j) - h(i, j)) * fu + (h(i, j + 1) - h(i, j)) * fv
+                } else {
+                    h(i + 1, j + 1) + (h(i, j + 1) - h(i + 1, j + 1)) * (1.0 - fu) + (h(i + 1, j) - h(i + 1, j + 1)) * (1.0 - fv)
+                }
+            };
+            on(hs).max(on(&parent))
+        };
+        for code in self.river_idx.pieces_in(face, a0, b0, size) {
+            let [(a, ta, wa), (b, tb, wb)] = self.river_idx.piece(self.rivers(), r, code);
+            if wa <= 0.0 && wb <= 0.0 {
+                continue;
+            }
+            let length = (b - a).length();
+            // Draped strips follow the ground: cut to the mesh's cells.
+            let draped = spacing > wa.max(wb);
+            let parts = if draped { (length / spacing).ceil().clamp(1.0, 4.0) as usize } else { 1 };
+            // Across at each cut: (left, middle, right), or nothing under the sea or a lake.
+            let rows: Vec<Option<[V3; 3]>> = (0..=parts)
+                .map(|n| {
+                    let t = n as f64 / parts as f64;
+                    let p = (a + (b - a) * t).normalized();
+                    let along = ta + (tb - ta) * t;
+                    let side = p.cross(along).normalized();
+                    let half = wa + (wb - wa) * t;
+                    let (fa, fb) = sphere_to_face_ab(face, p);
+                    // Just inside the ends, so a joint takes this piece's level.
+                    let level = self.water_level_ab(face, fa.clamp(-1.0, 1.0), fb.clamp(-1.0, 1.0))?;
+                    let lake = self.lake_level_ab(face, fa.clamp(-1.0, 1.0), fb.clamp(-1.0, 1.0));
+                    if level <= self.sea + 0.01 || lake.is_some_and(|l| l >= level - 0.05) {
+                        return None;
+                    }
+                    let far = (spacing / half.max(1.0) - 0.5).clamp(0.0, 1.0);
+                    let drawn = half.max((spacing * 0.12).min(2.5 * half));
+                    Some([-1.0, 0.0, 1.0].map(|s| {
+                        let d = walk(p, side * s, drawn, r);
+                        let lifted = far * (ground(d) + 0.3 - level).max(0.0);
+                        d * (r + level + lifted) - centre
+                    }))
+                })
+                .collect();
+            for pair in rows.windows(2) {
+                let [Some(x), Some(y)] = pair else { continue };
+                let base = verts.len() as u32;
+                if base as usize + 6 > u16::MAX as usize {
+                    return;
+                }
+                verts.extend(x.iter().chain(y).map(|p| [p.x as f32, p.y as f32, p.z as f32]));
+                for q in [0, 1] {
+                    let (k00, k10, k01, k11) = (base + q, base + q + 1, base + 3 + q, base + 4 + q);
+                    tris.extend([k00, k10, k01, k10, k11, k01]);
+                }
+            }
+        }
     }
 }
 

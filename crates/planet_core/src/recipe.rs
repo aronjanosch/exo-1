@@ -226,6 +226,8 @@ pub struct Pieces {
     pub plates: bool,
     /// Needs `plates`.
     pub rain: bool,
+    /// Valleys cut into the chains. Needs `plates`.
+    pub valleys: bool,
     /// Far relief maps. Needs no other piece. View only, so it is not part of `bits`.
     pub farmap: bool,
 }
@@ -239,8 +241,9 @@ impl Pieces {
                 "relief" => p.relief = true,
                 "plates" => p.plates = true,
                 "rain" => p.rain = true,
+                "valleys" => p.valleys = true,
                 "farmap" => p.farmap = true,
-                _ => return Err(format!("unknown terrain piece '{name}' (known: relief, plates, rain, farmap)")),
+                _ => return Err(format!("unknown terrain piece '{name}' (known: relief, plates, rain, valleys, farmap)")),
             }
         }
         if p.plates && !p.relief {
@@ -249,11 +252,14 @@ impl Pieces {
         if p.rain && !p.plates {
             return Err("terrain piece 'rain' needs 'plates'".into());
         }
+        if p.valleys && !p.plates {
+            return Err("terrain piece 'valleys' needs 'plates'".into());
+        }
         Ok(p)
     }
 
     pub fn bits(&self) -> u8 {
-        self.relief as u8 | (self.plates as u8) << 1 | (self.rain as u8) << 2
+        self.relief as u8 | (self.plates as u8) << 1 | (self.rain as u8) << 2 | (self.valleys as u8) << 3
     }
 }
 
@@ -281,6 +287,8 @@ pub struct PieceData {
     /// How piece 2's chains are told apart from other high ground.
     #[serde(default)]
     pub plates_look: Option<PlatesLook>,
+    #[serde(default)]
+    pub valleys: Option<ValleySpec>,
 }
 
 /// The far relief maps (`farmap.rs`).
@@ -367,6 +375,27 @@ pub struct PlatesLook {
     pub cap_steep_cut: f32,
     /// Share of the sky that is cloud.
     pub cloud_coverage: f32,
+}
+
+/// Piece `valleys`: lengths in metres at the relief's radius, scaled like the plates'.
+#[derive(Deserialize, Clone, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct ValleySpec {
+    /// In place of the plates' `core_m` and `ridge_m`.
+    pub core_m: f64,
+    pub ridge_m: f64,
+    /// Ground up to this far above the sea is the chains' foot: not lifted, not cut.
+    pub foot_m: f64,
+    /// Cutting steps, each with its own routing.
+    pub rounds: u32,
+    /// The catchment from which water cuts (km²).
+    pub channel_km2: f64,
+    /// The steepest wall left above a cut (metres up per metre).
+    pub wall_slope: f64,
+    /// Stream power per step, as `drainage.erosion.strength` (catchment exponent 0.5).
+    pub strength: f64,
+    /// The most a node sinks in one step.
+    pub max_step_m: f64,
 }
 
 /// Piece 2: plates that raise chains and open rifts. Metres are as written at the relief's
@@ -1077,6 +1106,18 @@ impl Recipe {
             let p = r.piece_data.plates.as_ref().ok_or("pieces.plates: this recipe has no data for the piece")?;
             if let Some(d) = &mut r.drainage {
                 d.lake_min_depth_m = p.lake_min_depth_m;
+            }
+        }
+        if pieces.valleys {
+            let v = r.piece_data.valleys.clone().ok_or("pieces.valleys: this recipe has no data for the piece")?;
+            if v.rounds == 0 {
+                return Err("pieces.valleys.rounds: at least 1".into());
+            }
+            // The chains stand lower before the ceiling bends them: crests that the ceiling
+            // squashes are flat whatever is cut below them.
+            if let Some(p) = &mut r.piece_data.plates {
+                p.core_m = v.core_m;
+                p.ridge_m = v.ridge_m;
             }
         }
         if pieces.rain && r.piece_data.rain.is_none() {

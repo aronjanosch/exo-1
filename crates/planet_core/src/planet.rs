@@ -1152,14 +1152,20 @@ impl Planet {
             (h, rain)
         };
         st.drainage_phases_ms.insert("1 ground".into(), t0.elapsed().as_secs_f64() * 1e3);
-        let d = drainage::drain(&grid, &h0, &rain, self.sea as f32, spec);
+        // With valleys the drainage starts from the ground they are cut into.
+        let cut = self.valley_ground(&grid, &h0);
+        if cut.is_some() {
+            st.drainage_phases_ms.insert("1 valleys".into(), t0.elapsed().as_secs_f64() * 1e3 - st.drainage_phases_ms["1 ground"]);
+        }
+        let d = drainage::drain(&grid, cut.as_deref().unwrap_or(&h0), &rain, self.sea as f32, spec);
         for (i, (name, ms)) in d.phases_ms.iter().enumerate() {
             st.drainage_phases_ms.insert(format!("{} {name}", i + 2), *ms);
         }
         for k in 0..6 * w * w {
             let c = grid.canon(k);
             // The grid keeps the erosion and the lakes; the rivers' cross-sections are polylines.
-            self.coarse.carve[k] = coarse::quantize_carve(d.erosion[c]);
+            let valley = cut.as_ref().map_or(0.0, |h| h[c] - h0[c]);
+            self.coarse.carve[k] = coarse::quantize_carve(d.erosion[c] + valley);
             self.coarse.water[k] = coarse::quantize_water(d.lake_water[c]);
         }
         self.coarse.lakes = d
@@ -1215,6 +1221,26 @@ impl Planet {
         st.erosion_max_m = d.erosion_max_m;
         st.erosion_mean_m = d.erosion_mean_m;
         st.carve_max_m = -d.carve.iter().copied().fold(0.0f32, f32::min) as f64;
+    }
+
+    /// The drainage's starting ground with the chains' valleys cut into it, when the piece is on.
+    fn valley_ground(&self, grid: &crate::drainage::MacroGrid, h0: &[f32]) -> Option<Vec<f32>> {
+        use crate::drainage::Mesh;
+        let (spec, relief) = (self.recipe.piece_data.valleys.as_ref()?, self.recipe.relief.as_ref()?);
+        if !self.recipe.pieces.valleys {
+            return None;
+        }
+        let n = self.recipe.macro_.resolution;
+        let w = n + 1;
+        let chain: Vec<f32> = (0..grid.len())
+            .map(|k| {
+                let (row, i) = (k / w, k % w);
+                self.plates_ab(row / w, -1.0 + i as f64 * 2.0 / n as f64, -1.0 + (row % w) as f64 * 2.0 / n as f64).0 as f32
+            })
+            .collect();
+        let k = relief.scale_at(self.radius);
+        let spec = crate::recipe::ValleySpec { foot_m: spec.foot_m * k, max_step_m: spec.max_step_m * k, ..spec.clone() };
+        Some(crate::valleys::grow(grid, h0, &chain, self.sea as f32, &spec))
     }
 
     /// Area element of the cube-sphere mapping at (a, b), relative units.

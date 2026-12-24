@@ -4,9 +4,10 @@ use std::path::{Path, PathBuf};
 const HEARTH: &str = include_str!("../../../content/planet/hearth.json");
 const RADIUS_M: f64 = 30_000.0;
 const CEILING_M: f64 = 1000.0;
-const RELIEF: Pieces = Pieces { relief: true, plates: false, rain: false, farmap: false };
-const PLATES: Pieces = Pieces { relief: true, plates: true, rain: false, farmap: false };
-const RAIN: Pieces = Pieces { relief: true, plates: true, rain: true, farmap: false };
+const RELIEF: Pieces = Pieces { relief: true, plates: false, rain: false, valleys: false, farmap: false };
+const PLATES: Pieces = Pieces { relief: true, plates: true, rain: false, valleys: false, farmap: false };
+const RAIN: Pieces = Pieces { relief: true, plates: true, rain: true, valleys: false, farmap: false };
+const VALLEYS: Pieces = Pieces { relief: true, plates: true, rain: true, valleys: true, farmap: false };
 
 fn baked(text: &str, pieces: Pieces, ceiling: f64, threads: usize, cache: Option<&Path>) -> (Planet, BakeStats) {
     let text = text.replace("\"resolution\": 512", "\"resolution\": 128");
@@ -37,7 +38,7 @@ fn a_switched_off_piece_leaves_the_planet_alone() {
 
 #[test]
 fn switched_on_pieces_are_deterministic_and_their_heights_finite() {
-    for (name, pieces) in [("relief", RELIEF), ("plates", PLATES), ("rain", RAIN)] {
+    for (name, pieces) in [("relief", RELIEF), ("plates", PLATES), ("rain", RAIN), ("valleys", VALLEYS)] {
         let d = dir(name);
         let (a, _) = baked(HEARTH, pieces, CEILING_M, 1, None);
         let (b, st) = baked(HEARTH, pieces, CEILING_M, 0, Some(&d));
@@ -148,4 +149,37 @@ fn an_unknown_piece_is_refused() {
     assert!(Pieces::parse("relief,rain").is_err(), "the rain shadow needs the chains");
     assert_eq!(Pieces::parse(""), Ok(Pieces::default()));
     assert!(Pieces::parse("relief,plate").is_err());
+}
+
+#[test]
+fn with_valleys_the_rivers_still_run_downhill() {
+    let (p, _) = baked(HEARTH, VALLEYS, CEILING_M, 0, None);
+    assert!(!p.coarse.rivers.is_empty());
+    for r in &p.coarse.rivers {
+        if let drainage::Mouth::River(j) = r.next {
+            let j = &p.coarse.rivers[j as usize];
+            assert!(j.bed_m <= r.bed_m && j.level_m <= r.level_m, "a river rises from {r:?} to {j:?}");
+        }
+    }
+}
+
+#[test]
+fn valleys_only_lower_chain_ground_and_stop_at_the_foot() {
+    use drainage::Mesh;
+    let grid = drainage::MacroGrid::new(64, RADIUS_M, 0);
+    // A ridge along the equator, rough, with the chain mask on it.
+    let chain: Vec<f32> = (0..grid.len()).map(|v| (1.0 - (grid.dir(v).y.abs() / 0.2).min(1.0)) as f32).collect();
+    let h0: Vec<f32> = (0..grid.len()).map(|v| chain[v] * 900.0 + 40.0 * (grid.dir(v).x * 37.0).sin() as f32 + 20.0 * grid.dir(v).z as f32).collect();
+    let spec = Recipe::from_json(HEARTH).unwrap().piece_data.valleys.unwrap();
+    let h = valleys::grow(&grid, &h0, &chain, 0.0, &spec);
+    let mut cut = 0.0f32;
+    for v in (0..grid.len()).filter(|&v| grid.is_node(v)) {
+        assert!(h[v].is_finite() && h[v] <= h0[v], "raised or broken at {v}");
+        assert!(h[v] >= h0[v].min(spec.foot_m as f32) - 1e-3, "below the foot at {v}");
+        if chain[v] == 0.0 {
+            assert_eq!(h[v], h0[v], "cut outside the chain at {v}");
+        }
+        cut = cut.max(h0[v] - h[v]);
+    }
+    assert!(cut > 20.0, "no valley: {cut}");
 }

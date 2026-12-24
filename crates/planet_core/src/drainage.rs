@@ -94,7 +94,7 @@ pub struct Drained {
 
 /// Orders f32 like `total_cmp` as an unsigned key.
 #[inline(always)]
-fn key(x: f32) -> u32 {
+pub(crate) fn key(x: f32) -> u32 {
     let b = x.to_bits();
     if b & 0x8000_0000 != 0 { !b } else { b | 0x8000_0000 }
 }

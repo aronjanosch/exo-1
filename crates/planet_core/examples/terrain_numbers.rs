@@ -27,8 +27,9 @@ impl Rng {
 }
 
 /// The chains as connected regions of the mask (above `THRESHOLD`): for each its length (the
-/// longest shortest way through it, km) and mean width (area over length, km), longest first.
-fn chains(p: &Planet) -> Vec<(f64, f64)> {
+/// longest shortest way through it, km), mean width (area over length, km) and that way, longest
+/// first.
+fn chains(p: &Planet) -> Vec<(f64, f64, Vec<V3>)> {
     const THRESHOLD: f64 = 0.25;
     let g = &p.coarse.plates;
     if g.is_empty() {
@@ -77,6 +78,7 @@ fn chains(p: &Planet) -> Vec<(f64, f64)> {
         let mut dist = std::collections::HashMap::from([(from, 0.0f64)]);
         let mut queue = std::collections::BinaryHeap::from([(std::cmp::Reverse(0u64), from)]);
         let mut best = (0.0, from);
+        let mut back = std::collections::HashMap::new();
         while let Some((std::cmp::Reverse(k), v)) = queue.pop() {
             let dv = dist[&v];
             if (dv * 100.0) as u64 != k {
@@ -89,11 +91,12 @@ fn chains(p: &Planet) -> Vec<(f64, f64)> {
                 let du = dv + RADIUS_M * dirs[v].dot(dirs[u]).clamp(-1.0, 1.0).acos();
                 if dist.get(&u).is_none_or(|&old| du < old) {
                     dist.insert(u, du);
+                    back.insert(u, v);
                     queue.push((std::cmp::Reverse((du * 100.0) as u64), u));
                 }
             }
         }
-        (best, dist.into_keys().collect::<Vec<_>>())
+        (best, dist.into_keys().collect::<Vec<_>>(), back)
     };
     let mut seen = vec![false; dirs.len()];
     let mut out = Vec::new();
@@ -101,19 +104,119 @@ fn chains(p: &Planet) -> Vec<(f64, f64)> {
         if seen[v] {
             continue;
         }
-        let ((_, end), members) = far(v);
+        let ((_, end), members, _) = far(v);
         let mut area = 0.0;
         for m in members {
             seen[m] = true;
             area += areas[m];
         }
-        let len = far(end).0.0;
+        let ((len, other), _, back) = far(end);
         if len > 0.0 {
-            out.push((len / 1000.0, area / len / 1000.0));
+            let mut path = vec![dirs[other]];
+            let mut at = other;
+            while let Some(&before) = back.get(&at) {
+                at = before;
+                path.push(dirs[at]);
+            }
+            out.push((len / 1000.0, area / len / 1000.0, path));
         }
     }
     out.sort_by(|a, b| b.0.total_cmp(&a.0));
     out
+}
+
+/// The dips of a height profile: low points between two tops that both stand at least `rise`
+/// above them; their depths below the lower top.
+fn dips(profile: &[f64], rise: f64) -> Vec<f64> {
+    let mut out = Vec::new();
+    let Some(&first) = profile.first() else { return out };
+    // `end` follows the way the profile is going; it turns when the profile comes back by `rise`.
+    let (mut end, mut up, mut top, mut low) = (first, true, f64::NAN, f64::NAN);
+    for &h in profile {
+        if up {
+            end = end.max(h);
+            if h <= end - rise {
+                if !low.is_nan() && !top.is_nan() {
+                    out.push(top.min(end) - low);
+                }
+                (top, up, end) = (end, false, h);
+            }
+        } else {
+            end = end.min(h);
+            if h >= end + rise {
+                (low, up, end) = (end, true, h);
+            }
+        }
+    }
+    if up && !low.is_nan() && end - low >= rise {
+        out.push(top.min(end) - low);
+    }
+    out
+}
+
+/// The chains' ways, smoothed over about a kilometre and sampled every `step` metres.
+fn spines(p: &Planet, step: f64) -> Vec<Vec<V3>> {
+    chains(p)
+        .into_iter()
+        .map(|(_, _, path)| {
+            let mut fine = Vec::new();
+            for s in path.windows(2) {
+                let n = (RADIUS_M * s[0].dot(s[1]).clamp(-1.0, 1.0).acos() / step).ceil().max(1.0) as usize;
+                fine.extend((0..n).map(|k| (s[0] + (s[1] - s[0]) * (k as f64 / n as f64)).normalized()));
+            }
+            let half = (500.0 / step) as usize;
+            (0..fine.len())
+                .map(|k| {
+                    let w = &fine[k.saturating_sub(half)..(k + half + 1).min(fine.len())];
+                    w.iter().fold(v3(0.0, 0.0, 0.0), |a, &b| a + b).normalized()
+                })
+                .collect()
+        })
+        .collect()
+}
+
+/// Profiles along each large chain: the highest ground across it (its crest line; dips there are
+/// passes) and the ground 1.5 km to each side (dips there are the valleys running down).
+fn chain_profiles(p: &Planet) {
+    const STEP: f64 = 60.0;
+    const RISE: f64 = 60.0;
+    let spines = spines(p, STEP);
+    let (mut passes, mut depths, mut side_km) = (Vec::new(), Vec::new(), 0.0);
+    for spine in spines.iter().take(4) {
+        let mut crest = Vec::new();
+        let mut sides = [Vec::new(), Vec::new()];
+        for k in 0..spine.len() {
+            let d = spine[k];
+            let along = spine[(k + 8).min(spine.len() - 1)] - spine[k.saturating_sub(8)];
+            let across = d.cross(along).normalized();
+            if !across.x.is_finite() || along.length() == 0.0 {
+                continue;
+            }
+            let at = |m: f64| p.height_at((d + across * (m / RADIUS_M)).normalized()) - p.sea;
+            // The spine runs through the mask, not on the crest: the highest ground across.
+            let (mut best, mut off) = (f64::MIN, 0.0);
+            for i in -50..=50 {
+                let h = at(i as f64 * STEP);
+                if h > best {
+                    (best, off) = (h, i as f64 * STEP);
+                }
+            }
+            crest.push(best);
+            sides[0].push(at(off - 1500.0));
+            sides[1].push(at(off + 1500.0));
+        }
+        passes.push((dips(&crest, RISE).len(), crest.len() as f64 * STEP / 1000.0));
+        for s in &sides {
+            depths.extend(dips(s, RISE));
+            side_km += s.len() as f64 * STEP / 1000.0;
+        }
+    }
+    if depths.is_empty() {
+        depths.push(0.0);
+    }
+    let count = depths.len();
+    println!("passes on the crest line of the 4 longest chains (count, km): {:?}", passes.iter().map(|(n, km)| (*n, km.round())).collect::<Vec<_>>());
+    println!("valleys 1.5 km beside the crest: {:.2} per km, depth median {:.0} m, p90 {:.0} m", count as f64 / side_km, percentile(&mut depths, 0.5), percentile(&mut depths, 0.9));
 }
 
 /// An equirectangular map (binary PPM): ground height with a hillshade, sea blue, the plate
@@ -345,6 +448,9 @@ fn main() {
     println!("biome share of land: {:?}", sh.biome_share_land.iter().map(|(k, v)| (*k, (v * 1000.0).round() / 10.0)).collect::<Vec<_>>());
     println!("quota misses: {:?}", st.quota_misses);
     println!("longest chains (length x mean width, km): {}", chains(&p).iter().take(3).map(|c| format!("{:.0} x {:.1}", c.0, c.1)).collect::<Vec<_>>().join(", "));
+    if pieces.plates {
+        chain_profiles(&p);
+    }
     let (border, median) = confetti(&p);
     println!("biome borders on land {border:.2} km per km², median point of land lies in a region of {median:.1} km²");
     if args.get(2).is_some_and(|a| a == "climate") {

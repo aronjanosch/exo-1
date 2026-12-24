@@ -58,8 +58,8 @@ struct Rock {
     faults: array<vec4<f32>, 2>,
     // x the planet's radius (m)
     shape: vec4<f32>,
-    // per region: xyz middle, w cos radius; rgb rock, w kind; rgb dark, w cos inner radius
-    discs: array<vec4<f32>, 9>,
+    // per painted rock (granite, basalt, slate): rgb light, w 1 to paint; rgb dark
+    paint: array<vec4<f32>, 6>,
 }
 
 // How far the layers are lifted here (badlands.rs `lift`).
@@ -128,7 +128,7 @@ struct Far {
 @group(constants::MATERIAL_BIND_GROUP) @binding(105) var far_normal: texture_cube<f32>;
 
 // Equal-angle cube map, as planet_core::farmap::cube_dir bakes it.
-// A region's rock at `rel` (height `h`), `kind` as `regions.rs` numbers them.
+// A rock face at `rel` (height `h`): 1 granite, 2 basalt, 3 slate.
 fn region_rock(rel: vec3<f32>, h: f32, kind: f32, light: vec3<f32>, dark: vec3<f32>) -> vec3<f32> {
     // `across` hardly changes with height: what is drawn from it runs upright.
     let across = rel - normalize(rel) * h;
@@ -228,7 +228,7 @@ fn noise_slope(p: vec3<f32>) -> vec3<f32> {
 }
 
 @fragment
-fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> FragmentOutput {
+fn fragment(in: VertexOutput, @if(!PREPASS_PIPELINE) @location(8) rocks: vec4<f32>, @builtin(front_facing) is_front: bool) -> FragmentOutput {
     var pbr_input = pbr_input_from_standard_material(in, is_front);
 
     let rel = in.world_position.xyz - look.centre.xyz;
@@ -310,20 +310,22 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         pbr_input.N = normalize(pbr_input.N + rough - pbr_input.N * dot(rough, pbr_input.N));
     }
 
-    // The `regions` piece: each disc has its own rock on steep faces.
-    for (var i = 0; i < 3; i++) {
-        let a = badlands.discs[i * 3];
-        let b = badlands.discs[i * 3 + 1];
-        let c = badlands.discs[i * 3 + 2];
-        let toward = dot(up, a.xyz);
-        if b.w > 0.0 && toward > a.w {
-            let inside = smoothstep(a.w, c.w, toward);
-            let steep = smoothstep(27.0, 40.0, slope + wobble);
-            col = mix(col, region_rock(rel, h, b.w, b.rgb, c.rgb), steep * inside);
-            let dist = length(in.world_position.xyz - view.world_position);
-            let rough = steep * inside * (noise_slope(rel * 0.13) * 0.45 * (1.0 - smoothstep(250.0, 900.0, dist)) + noise_slope(rel * 0.47) * 0.3 * (1.0 - smoothstep(60.0, 220.0, dist)));
-            pbr_input.N = normalize(pbr_input.N + rough - pbr_input.N * dot(rough, pbr_input.N));
+    // The `regions` piece: every rock type but sediment has its own face on steep ground, by
+    // the surface data's weights.
+    @if(!PREPASS_PIPELINE)
+    if badlands.paint[0].w > 0.0 {
+        let steep = smoothstep(27.0, 40.0, slope + wobble);
+        var painted = 0.0;
+        for (var i = 0; i < 3; i++) {
+            let w = smoothstep(0.25, 0.75, rocks[i + 1]);
+            if w > 0.0 {
+                col = mix(col, region_rock(rel, h, f32(i + 1), badlands.paint[i * 2].rgb, badlands.paint[i * 2 + 1].rgb), steep * w);
+                painted += w;
+            }
         }
+        let dist = length(in.world_position.xyz - view.world_position);
+        let rough = steep * min(painted, 1.0) * (noise_slope(rel * 0.13) * 0.45 * (1.0 - smoothstep(250.0, 900.0, dist)) + noise_slope(rel * 0.47) * 0.3 * (1.0 - smoothstep(60.0, 220.0, dist)));
+        pbr_input.N = normalize(pbr_input.N + rough - pbr_input.N * dot(rough, pbr_input.N));
     }
 
     // Cap high up, kept off the steepest faces.

@@ -10,8 +10,8 @@ use bevy::shader::ShaderRef;
 /// Geomorphing: the delta to the vertex's position in the parent chunk's mesh, and the
 /// parent's normal (see `terrain_vertex.wesl`).
 pub const ATTRIBUTE_MORPH_DELTA: MeshVertexAttribute = MeshVertexAttribute::new("MorphDelta", 0x4c34_0a01, VertexFormat::Float32x3);
-/// The surface data beside the colours (`planet_core::surface`), 16 bytes. The look does not
-/// read it.
+/// The surface data beside the colours (`planet_core::surface`), 16 bytes. The terrain look
+/// reads its rock weights.
 pub const ATTRIBUTE_SURFACE: MeshVertexAttribute = MeshVertexAttribute::new("Surface", 0x4c34_0a03, VertexFormat::Uint32x4);
 /// Flow, depth and bank of the river and lake water (`docs/surface-data.md`), 8 bytes.
 pub const ATTRIBUTE_RIVER: MeshVertexAttribute = MeshVertexAttribute::new("River", 0x4c34_0a04, VertexFormat::Uint32x2);
@@ -85,24 +85,17 @@ pub struct RockUniform {
     pub north: Vec4,
     pub faults: [Vec4; 2],
     pub shape: Vec4,
-    /// Per region of the `regions` piece: its middle and the cosine of its radius; the rock's
-    /// colour and kind; the rock's dark colour and the cosine inside which it is all rock.
-    pub discs: [Vec4; 9],
+    /// With the `regions` piece, the faces of granite, basalt and slate: light colour (w 1),
+    /// dark colour.
+    pub paint: [Vec4; 6],
 }
 
 fn rock_uniform(planet: &PlanetRes) -> RockUniform {
     let mut out = RockUniform::default();
-    if let Some(g) = planet.pgen.recipe.piece_data.regions.as_ref() {
-        for (i, r) in planet.pgen.regions.list.iter().take(3).enumerate() {
-            let spec = match r.kind {
-                planet_core::regions::Kind::Needles => &g.needles.rock,
-                planet_core::regions::Kind::Basalt => &g.basalt.rock,
-                planet_core::regions::Kind::Mountains => &g.mountains.rock,
-            };
-            let cos = |m: f64| (m / planet.radius).cos() as f32;
-            out.discs[i * 3] = crate::env::from_v3(r.centre).as_vec3().extend(cos(r.radius_m));
-            out.discs[i * 3 + 1] = lin(spec.color).truncate().extend(r.kind as u8 as f32);
-            out.discs[i * 3 + 2] = lin(spec.dark).truncate().extend(cos(r.radius_m - 900.0));
+    if let Some(g) = planet.pgen.recipe.piece_data.regions.as_ref().filter(|_| planet.pgen.recipe.pieces.regions) {
+        for (i, rock) in [&g.needles.rock, &g.basalt.rock, &g.mountains.rock].into_iter().enumerate() {
+            out.paint[i * 2] = lin(rock.color);
+            out.paint[i * 2 + 1] = lin(rock.dark);
         }
     }
     let region = &planet.pgen.badlands;
@@ -144,6 +137,8 @@ impl MaterialExtension for TerrainExt {
         // The morph attributes join the layout the base material built (one interleaved buffer).
         let extra = layout.0.get_layout(&[ATTRIBUTE_MORPH_DELTA.at_shader_location(10), ATTRIBUTE_MORPH_NORMAL.at_shader_location(11)])?;
         descriptor.vertex.buffers[0].attributes.extend(extra.attributes);
+        let rocks = layout.0.get_layout(&[ATTRIBUTE_SURFACE.at_shader_location(12)])?;
+        descriptor.vertex.buffers[0].attributes.extend(rocks.attributes);
         Ok(())
     }
 }

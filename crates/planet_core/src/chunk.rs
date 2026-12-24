@@ -192,7 +192,8 @@ impl Planet {
                         let w = place.weight as f32;
                         let floor = (1.0 - smoothstep(0.0, 25.0, place.from_floor)) as f32;
                         for c in 0..3 {
-                            let own = b.ground_color[c] + (b.gravel_color[c] - b.ground_color[c]) * floor;
+                            let gravel = b.gravel_color[c] * (1.0 - 0.3 * place.bed as f32);
+                            let own = b.ground_color[c] + (gravel - b.ground_color[c]) * floor;
                             ga[c] += (own - ga[c]) * w;
                             gb[c] += (own - gb[c]) * w;
                             rock[c] += (b.talus_color[c] - rock[c]) * w;

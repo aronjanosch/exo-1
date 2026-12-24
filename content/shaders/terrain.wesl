@@ -51,6 +51,24 @@ struct Rock {
     talus: vec4<f32>,
     // per layer: rgb colour, w its top above the base radius (m); from the bottom up
     layers: array<vec4<f32>, 32>,
+    // xyz the region's east, w the layers' rise per metre that way; then north the same
+    east: vec4<f32>,
+    north: vec4<f32>,
+    // two faults: normal (east, north), distance along it, step (m)
+    faults: array<vec4<f32>, 2>,
+    // x the planet's radius (m)
+    shape: vec4<f32>,
+}
+
+// How far the layers are lifted here (badlands.rs `lift`).
+fn badlands_lift(up: vec3<f32>) -> f32 {
+    let p = vec2(dot(up, badlands.east.xyz), dot(up, badlands.north.xyz)) * badlands.shape.x;
+    var lift = p.x * badlands.east.w + p.y * badlands.north.w;
+    for (var i = 0; i < 2; i++) {
+        let f = badlands.faults[i];
+        lift += f.w * smoothstep(-25.0, 25.0, dot(p, f.xy) - f.z);
+    }
+    return lift;
 }
 @group(constants::MATERIAL_BIND_GROUP) @binding(107) var<uniform> badlands: Rock;
 
@@ -58,7 +76,7 @@ struct Rock {
 // cliffs and lighter scree on the slopes under them. Far away the layers fade to their mean.
 fn badlands_rock(rel: vec3<f32>, h: f32, slope: f32) -> vec3<f32> {
     let n = i32(badlands.talus.w);
-    let z = h + (value_noise(rel * 0.006) - 0.5) * 9.0 + (value_noise(rel * 0.04) - 0.5) * 3.0;
+    let z = h - badlands_lift(normalize(rel)) + (value_noise(rel * 0.006) - 0.5) * 7.0 + (value_noise(rel * 0.04) - 0.5) * 1.6;
     var k = 0;
     var below = badlands.layers[0].w - 60.0;
     while k < n - 1 && z >= badlands.layers[k].w {
@@ -67,11 +85,12 @@ fn badlands_rock(rel: vec3<f32>, h: f32, slope: f32) -> vec3<f32> {
     }
     var c = badlands.layers[k].rgb;
     // Seams a few metres thick inside a layer.
-    let seam = value_noise(vec3(z * 0.22, 5.3, 1.7));
-    c *= 0.86 + 0.28 * seam;
-    // Soften the border to the layer below.
+    // Stepped, so their edges are sharp at any distance they can be told apart.
+    let seam = value_noise(vec3(floor(z / 2.6) * 0.7 + 0.5, 5.3, 1.7));
+    c *= mix(1.0, 0.82 + 0.36 * seam, 1.0 - smoothstep(0.8, 3.0, fwidth(h)));
+    // A border a pixel wide to the layer below.
     if k > 0 {
-        c = mix(badlands.layers[k - 1].rgb, c, smoothstep(0.0, 3.0, z - below));
+        c = mix(badlands.layers[k - 1].rgb, c, smoothstep(0.0, max(fwidth(h), 0.15), z - below));
     }
     var mean = vec3(0.0);
     for (var i = 0; i < n; i++) {
@@ -88,6 +107,9 @@ fn badlands_rock(rel: vec3<f32>, h: f32, slope: f32) -> vec3<f32> {
     let streak = smoothstep(0.45, 0.75, value_noise(across * 0.11 + vec3(h * 0.004)) * 0.6 + value_noise(across * 0.031 + 7.0 + vec3(h * 0.006)) * 0.4);
     c *= 1.0 - 0.42 * cliff * streak;
     let scree = smoothstep(20.0, 30.0, slope) * (1.0 - cliff);
+    // Close by, upright cracks in the rock faces.
+    let crack = smoothstep(0.03, 0.0, abs(value_noise(across * 0.3 + vec3(h * 0.012)) - 0.5));
+    c *= 1.0 - 0.25 * crack * cliff * (1.0 - smoothstep(0.1, 0.6, fwidth(h)));
     return mix(c, badlands.talus.rgb, scree * 0.6);
 }
 
@@ -291,15 +313,18 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         // Fill light: cool from the sky, weak and warm off the ground, a little more from the
         // sun's side of the sky so two faces in shade still differ.
         let facing = clamp(dot(pbr_input.N, up) * 0.5 + 0.5, 0.0, 1.0);
-        var tone = mix(vec3(0.76, 0.58, 0.46), vec3(0.93, 0.97, 1.14), sqrt(facing));
+        var tone = mix(vec3(0.5, 0.39, 0.32), vec3(0.92, 0.99, 1.22), facing * facing * (3.0 - 2.0 * facing));
         let towards = normalize(sky.xyz - up * dot(sky.xyz, up));
         let flank = pbr_input.N - up * dot(pbr_input.N, up);
-        tone *= 1.0 + 0.3 * dot(flank, towards) + 0.22 * dot(flank, cross(up, towards));
+        tone *= max(1.0 + 0.6 * dot(flank, towards) + 0.45 * dot(flank, cross(up, towards)), 0.3);
         // Deep between the badlands' walls less of the sky is to be seen.
         if strata_share > 1.5 {
             let rim = badlands.layers[max(i32(badlands.talus.w) - 2, 0)].w - 6.0;
             tone *= 1.0 - 0.22 * smoothstep(15.0, 550.0, rim - h) * clamp(strata_share - 2.0, 0.0, 1.0);
         }
+        // In shade the rock's own colour fades towards the sky's: blue-grey, not brown.
+        let grey = vec3(dot(col, vec3(0.3, 0.55, 0.15))) / max(col, vec3(0.03));
+        tone *= mix(vec3(1.0), min(grey, vec3(2.5)), 0.2);
         pbr_input.diffuse_occlusion *= mix(vec3(1.0), tone, sky.w);
     }
     pbr_input.material.base_color = vec4(col, 1.0);

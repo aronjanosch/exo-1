@@ -158,12 +158,13 @@ impl Planet {
         // at its shaded foot.
         let place = self.badlands.place(g.dir);
         if place.weight > 0.5 {
-            let rock = ["boulder", "slab"].contains(&spec.mesh.as_str());
-            // Boulders on the floor and the scree, a few on the plateau.
-            if rock && place.from_floor > 250.0 && !damp(g.dir, self.radius * 0.4) {
+            let rock = is_rock(spec);
+            // Boulders lie in heaps under the cliffs, few in the open or on the plateau.
+            let under = place.from_floor > -35.0 && place.from_floor < 90.0;
+            if rock && !damp(g.dir, self.radius * if under { 0.8 } else { 0.25 }) {
                 return false;
             }
-            if !rock && !(place.from_floor < 30.0 && damp(g.dir, self.radius)) {
+            if !rock && !((place.bed > 0.3 || place.from_floor > -18.0) && place.from_floor < 30.0 && damp(g.dir, self.radius)) {
                 return false;
             }
         }
@@ -233,6 +234,19 @@ impl Planet {
                     w[k] = e.weight * m.get(i).copied().unwrap_or(1.0) * self.mask_weight(e.mask, p);
                     total += w[k];
                 }
+                // Heaps of boulders under the badlands' cliffs.
+                if !self.badlands.is_empty() {
+                    let place = self.badlands.place(dir);
+                    if place.weight > 0.5 && place.from_floor > -35.0 && place.from_floor < 90.0 {
+                        total = 0.0;
+                        for (k, &i) in mine.iter().enumerate() {
+                            if is_rock(specs[i]) {
+                                w[k] = (w[k] * 6.0).max(0.05);
+                            }
+                            total += w[k];
+                        }
+                    }
+                }
                 if total <= 0.0 {
                     continue;
                 }
@@ -291,7 +305,19 @@ impl Planet {
                     if let Some(rr) = rare {
                         sc *= rr.scale;
                     }
-                    let base = tints.map(|b| b.tints.get(&spec.tint).copied().unwrap_or(b.color)).unwrap_or([1.0; 3]);
+                    let mut base = tints.map(|b| b.tints.get(&spec.tint).copied().unwrap_or(b.color)).unwrap_or([1.0; 3]);
+                    // In the badlands rock has its layer's colour, mixed with the talus it
+                    // lies on, and under the cliffs one in forty is a fallen block.
+                    if is_rock(spec) && !self.badlands.is_empty() {
+                        let place = self.badlands.place(g.dir);
+                        if let (Some(b), true) = (&self.recipe.piece_data.badlands, place.weight > 0.5) {
+                            let layer = self.badlands.layer_at(g.h + 25.0).map_or(b.talus_color, |l| l.color);
+                            base = crate::look::lerp3(b.talus_color, layer, 0.6);
+                            if place.from_floor > -20.0 && place.from_floor < 60.0 && hm(4) < 0.05 {
+                                sc *= 4.0 + 5.0 * hm(5);
+                            }
+                        }
+                    }
                     let tint = rare.and_then(|rr| rr.tint).unwrap_or(base);
                     let v = 0.88 + 0.24 * hm(3);
                     let o = g.dir * (r + g.h - spec.sink_m * sc as f64) - centre;
@@ -309,6 +335,10 @@ impl Planet {
         }
         out
     }
+}
+
+fn is_rock(spec: &ScatterEntry) -> bool {
+    ["boulder", "slab"].contains(&spec.mesh.as_str())
 }
 
 /// Damp patches on the badlands' floors: some 60 m across, a third of the ground.

@@ -66,6 +66,8 @@ pub struct Place {
     pub weight: f64,
     /// Distance outside the nearest floor (m); 0 or less on it.
     pub from_floor: f64,
+    /// How much it is a dry channel of the floor (0..1).
+    pub bed: f64,
 }
 
 #[derive(Default)]
@@ -81,6 +83,12 @@ pub struct Badlands {
     courses: Vec<(usize, usize)>,
     points: Vec<Point>,
     buttes: Vec<Butte>,
+    /// The large side canyons: (main point they leave at, first point, end).
+    bays: Vec<(usize, usize, usize)>,
+    /// The layers lie tilted (rise per metre east and north) and two faults step them
+    /// (normal east, normal north, distance along it, step), all in flat metres.
+    pub tilt: [f64; 2],
+    pub faults: [[f64; 4]; 2],
     /// Segments (by their first point) per cell.
     cells: HashMap<(i32, i32), Vec<u32>>,
     e: V3,
@@ -141,15 +149,23 @@ impl Badlands {
 
     /// The rock's profile: elevation `z` as the layers shape it. A hard layer holds back as a
     /// bench at its foot and stands as a cliff at its top; a soft one lies as a slope.
-    fn strata(&self, z: f64) -> f64 {
+    /// `ledges` fades each hard layer's bench in and out, its own way: two noise values at
+    /// the place, turned by the layer's number.
+    fn strata(&self, z: f64, ledges: [f64; 2]) -> f64 {
         let mut below = f64::NAN;
-        for l in &self.layers {
+        for (i, l) in self.layers.iter().enumerate() {
             if z < l.top {
                 if below.is_nan() {
                     return z;
                 }
                 let f = (z - below) / (l.top - below);
-                let g = if l.hard { smoothstep(0.55, 0.85, f) } else { f };
+                let g = if l.hard {
+                    let turn = i as f64 * 2.4;
+                    let k = smoothstep(-0.3, 0.2, ledges[0] * turn.cos() + ledges[1] * turn.sin());
+                    f + (smoothstep(0.55, 0.85, f) - f) * k
+                } else {
+                    f
+                };
                 return below + (l.top - below) * g;
             }
             below = l.top;
@@ -157,22 +173,47 @@ impl Badlands {
         z
     }
 
+    /// The region's east and north at its middle.
+    pub fn axes(&self) -> (V3, V3) {
+        (self.e, self.n)
+    }
+
     pub fn layer_at(&self, z: f64) -> Option<&Layer> {
         self.layers.iter().find(|l| z < l.top).or(self.layers.last())
     }
 
-    /// The canyons' cut at flat place `at`: the ground they allow there, and the distance
-    /// outside the nearest floor.
-    fn canyon(&self, at: [f64; 2]) -> (f64, f64) {
+    /// How far the layers are lifted at flat place `at` (tilt and faults), in the same plane
+    /// projection the terrain shader has.
+    fn lift(&self, at: [f64; 2]) -> f64 {
+        let a = (at[0] * at[0] + at[1] * at[1]).sqrt() / self.planet_radius;
+        let k = 1.0 - a * a / 6.0;
+        let (x, y) = (at[0] * k, at[1] * k);
+        self.faults.iter().fold(x * self.tilt[0] + y * self.tilt[1], |h, f| h + f[3] * smoothstep(-25.0, 25.0, x * f[0] + y * f[1] - f[2]))
+    }
+
+    /// The canyons' cut at flat place `at`: the ground they allow there, the distance outside
+    /// the nearest floor, and how much it is a dry channel.
+    fn canyon(&self, at: [f64; 2]) -> (f64, f64, f64) {
         let Some(list) = self.cells.get(&((at[0] / CELL_M).floor() as i32, (at[1] / CELL_M).floor() as i32)) else {
-            return (f64::MAX, f64::MAX);
+            return (f64::MAX, f64::MAX, 0.0);
         };
         // Spurs and alcoves: the walls' distance wanders on three scales.
         // Flutes and gullies are creased (the absolute value), so cliffs break into ribs.
         let wander = noise(at, 620.0, self.seed) * 210.0 + noise(at, 210.0, self.seed + 3.0) * 85.0 + (noise(at, 75.0, self.seed + 7.0).abs() - 0.3) * 40.0 + (noise(at, 24.0, self.seed + 9.0).abs() - 0.3) * 11.0;
-        let (mut low, mut floor_at, mut nearest) = (f64::MAX, 0.0, f64::MAX);
+        let (mut low, mut floor_at, mut nearest, mut wide) = (f64::MAX, 0.0, f64::MAX, 0.0);
         let crags = (noise(at, 17.0, self.seed + 5.0).abs() - 0.3) * 13.0 + (noise(at, 6.0, self.seed + 6.0).abs() - 0.3) * 4.0;
         let ledge = noise(at, 260.0, self.seed + 91.0) * 16.0 + noise(at, 40.0, self.seed + 93.0) * 4.0;
+        let lift = self.lift(at);
+        let ledges = [noise(at, 520.0, self.seed + 103.0), noise(at, 360.0, self.seed + 107.0)];
+        // Stretches where the wall is one cliff through several layers, others where it is
+        // gentle; ledges that widen and close; talus that buries them.
+        let cliff = smoothstep(0.2, 0.55, noise(at, 640.0, self.seed + 109.0));
+        let gentle = noise(at, 1100.0, self.seed + 113.0);
+        let widen = (1.0 + 1.3 * noise(at, 330.0, self.seed + 127.0)).max(0.0);
+        let talus = smoothstep(0.3, 0.5, noise(at, 300.0, self.seed + 131.0));
+        // Rubble: lumps, and rills running down it.
+        let rubble = (noise(at, 13.0, self.seed + 139.0).abs() - 0.3) * 6.0 + (noise(at, 38.0, self.seed + 149.0).abs() - 0.3) * 11.0;
+        let talus_top = 150.0 + 110.0 * noise(at, 500.0, self.seed + 137.0);
         for &i in list {
             let (p, q) = (self.points[i as usize], self.points[i as usize + 1]);
             let ab = [q.at[0] - p.at[0], q.at[1] - p.at[1]];
@@ -187,7 +228,9 @@ impl Badlands {
             if u > WALL_REACH_M {
                 continue;
             }
-            nearest = nearest.min(u);
+            if u < nearest {
+                (nearest, wide) = (u, half);
+            }
             u += wander * smoothstep(-10.0, 70.0, u);
             let floor = mix(p.floor, q.floor);
             let mut rise = 0.0;
@@ -195,8 +238,8 @@ impl Badlands {
                 // Which side of the course, smoothly (the sine of the angle to it).
                 let side = (ab[0] * off[1] - ab[1] * off[0]) / (len2.sqrt() * d.max(1.0));
                 let lean = 1.0 + 0.45 * mix(p.lean, q.lean) * side.clamp(-1.0, 1.0);
-                let (inner, bench) = (mix(p.inner, q.inner), mix(p.bench, q.bench));
-                let (k1, k2) = (2.7 * lean, 1.05 * lean);
+                let (inner, bench) = (mix(p.inner, q.inner), mix(p.bench, q.bench) * widen);
+                let (k1, k2) = (2.7 * lean, 1.05 * lean * (1.0 + 0.45 * gentle) * (1.0 + 2.2 * cliff));
                 let u1 = inner / k1;
                 rise = if u < u1 {
                     k1 * u
@@ -209,10 +252,11 @@ impl Badlands {
             let smooth = floor + rise;
             // The floor keeps its own shape; the layers take over up the wall.
             // Thin beds inside the layers: small ledges all the way up.
-            let beds = self.strata(smooth);
+            let bedded = smooth - lift;
+            let beds = self.strata(bedded, ledges);
             let thin = beds / 13.0;
             let z = beds + (13.0 * (thin.floor() + smoothstep(0.35, 0.9, thin - thin.floor())) - beds) * 0.6;
-            let mut z = smooth + (z - smooth) * smoothstep(3.0, 30.0, rise);
+            let mut z = smooth + (z - bedded) * smoothstep(3.0, 30.0, rise) * (1.0 - 0.8 * cliff);
             // Crags on the inner gorge: blocks and cracks some metres across.
             let inner = mix(p.inner, q.inner);
             let craggy = smoothstep(4.0, 18.0, rise) * (1.0 - smoothstep(inner, inner + 60.0, rise));
@@ -222,21 +266,40 @@ impl Badlands {
             // Ledges in the inner gorge: benches at uneven heights, a few metres deep. After
             // the layers, which would flatten them again.
             let up = z - floor;
-            let ledged = smoothstep(8.0, 24.0, up) * (1.0 - smoothstep(inner - 10.0, inner + 40.0, up));
+            let ledged = smoothstep(8.0, 24.0, up) * (1.0 - smoothstep(inner - 10.0, inner + 40.0, up)) * (1.0 - 0.7 * cliff);
             if ledged > 0.0 {
                 let v = (up + ledge) / 23.0;
                 let stepped = up + 23.0 * (v.floor() + smoothstep(0.52, 0.94, v - v.floor()) - v);
                 z += (floor + stepped - z) * ledged * 0.9;
+            }
+            // The hard rock reaches the floor as a step.
+            if u > 0.0 {
+                z = z.max(floor + 9.0 * smoothstep(0.0, 3.0, u));
+            }
+            // Talus: a slope of rubble from the floor's edge up over the ledges.
+            // (Not in the narrows: there the walls are bare rock.)
+            let cone = talus * smoothstep(45.0, 100.0, half);
+            if cone > 0.0 && u > -30.0 {
+                let slope = floor + (u + 30.0) * 0.62 + rubble * smoothstep(-25.0, 0.0, u);
+                let here = slope.max(z) - floor;
+                z += (slope - z) * cone * (1.0 - smoothstep(talus_top * 0.7, talus_top, here));
             }
             let z = z.max(floor);
             if z < low {
                 (low, floor_at) = (z, floor);
             }
         }
+        let mut bed = 0.0;
         if low < f64::MAX && nearest <= 0.0 {
-            // Gravel bars and a dry channel winding over the floor.
-            let channel = (noise(at, 160.0, self.seed + 11.0) * 3.0).sin().abs();
-            low += noise(at, 90.0, self.seed + 13.0) * 3.0 + noise(at, 24.0, self.seed + 17.0) * 1.1 + noise(at, 7.0, self.seed + 18.0) * 0.5 - 2.5 * (1.0 - smoothstep(0.05, 0.4, channel));
+            // Dry channels that part and join, gravel bars between them, and terraces left
+            // along the walls where the floor is wide.
+            // Cut banks: a metre or two over a few metres.
+            let braid = |wave: f64, salt: f64| 1.0 - smoothstep(0.07, 0.12, noise(at, wave, self.seed + salt).abs());
+            bed = braid(95.0, 11.0).max(0.8 * braid(48.0, 12.0));
+            let inside = -nearest + noise(at, 45.0, self.seed + 14.0) * 9.0;
+            let terraces = 3.0 * (1.0 - smoothstep(13.0, 17.0, inside)) + 2.5 * (1.0 - smoothstep(30.0, 34.0, inside));
+            low += noise(at, 90.0, self.seed + 13.0) * 2.5 + 2.2 * smoothstep(0.05, 0.3, noise(at, 22.0, self.seed + 17.0)) * (1.0 - bed) + noise(at, 7.0, self.seed + 18.0) * 0.5 - 2.6 * bed
+                + terraces * smoothstep(0.0, 6.0, -nearest) * smoothstep(-0.2, 0.3, noise(at, 190.0, self.seed + 19.0)) * smoothstep(45.0, 90.0, wide);
         }
         // Buttes and mesas stand on the floor of the wide parts.
         for b in &self.buttes {
@@ -262,11 +325,11 @@ impl Badlands {
                     72.4 + cliff + (out - step - 34.0) * 5.0
                 };
                 let smooth = (floor_at + rise).min(b.top);
-                let z = smooth + (self.strata(smooth) - smooth) * smoothstep(5.0, 45.0, rise);
+                let z = smooth + (self.strata(smooth - lift, ledges) - (smooth - lift)) * smoothstep(5.0, 45.0, rise);
                 low = low.max(z.min(b.top));
             }
         }
-        (low, nearest)
+        (low, nearest, bed)
     }
 
     /// How much of the plateau there is at flat place `at` (1 on it, 0 beyond its edge).
@@ -287,15 +350,16 @@ impl Badlands {
             let top = self.top_m + noise(at, 700.0, self.seed + 29.0) * 9.0 + noise(at, 160.0, self.seed + 31.0) * 2.0;
             h = g + (top - g) * w;
             // The escarpment at the plateau's edge shows the layers too.
-            h += (self.strata(h) - h) * (4.0 * w * (1.0 - w)).min(1.0);
+            let lift = self.lift(at);
+            h += (self.strata(h - lift, [0.5, 0.5]) - (h - lift)) * (4.0 * w * (1.0 - w)).min(1.0);
         }
-        let (cut, from_floor) = self.canyon(at);
-        (h.min(cut), Self::placed(w, cut, from_floor))
+        let (cut, from_floor, bed) = self.canyon(at);
+        (h.min(cut), Self::placed(w, cut, from_floor, bed))
     }
 
-    fn placed(plateau: f64, cut: f64, from_floor: f64) -> Place {
+    fn placed(plateau: f64, cut: f64, from_floor: f64, bed: f64) -> Place {
         let near = if cut < f64::MAX { 1.0 - smoothstep(150.0, 400.0, from_floor) } else { 0.0 };
-        Place { weight: plateau.max(near), from_floor }
+        Place { weight: plateau.max(near), from_floor, bed }
     }
 
     /// The region at `dir`: weight 0 away from it.
@@ -304,8 +368,8 @@ impl Badlands {
             return Place::default();
         }
         let Some(at) = self.local(dir) else { return Place::default() };
-        let (z, from_floor) = self.canyon(at);
-        Self::placed(self.plateau_weight(at), z, from_floor)
+        let (z, from_floor, bed) = self.canyon(at);
+        Self::placed(self.plateau_weight(at), z, from_floor, bed)
     }
 
     /// Whether rivers and lakes are kept out of `dir`: on the plateau or in the canyon. Not on
@@ -324,7 +388,8 @@ impl Badlands {
         let (first, end) = *self.courses.first()?;
         let inside = first + (end - first) / 6..first + (end - first) * 2 / 3;
         let narrow = inside.clone().min_by(|&a, &b| self.points[a].half.total_cmp(&self.points[b].half))?;
-        let bowl = inside.clone().max_by(|&a, &b| self.points[a].half.total_cmp(&self.points[b].half))?;
+        let clear = |i: usize| self.buttes.iter().all(|b| (self.points[i].at[0] - b.at[0]).hypot(self.points[i].at[1] - b.at[1]) > b.radius + 260.0);
+        let bowl = inside.clone().max_by(|&a, &b| (self.points[a].half + if clear(a) { 1000.0 } else { 0.0 }).total_cmp(&(self.points[b].half + if clear(b) { 1000.0 } else { 0.0 })))?;
         let along = |i: usize| {
             let (a, b) = (self.points[i].at, self.points[(i + 3).min(end - 1)].at);
             let l = ((b[0] - a[0]).powi(2) + (b[1] - a[1]).powi(2)).sqrt().max(1e-9);
@@ -342,14 +407,30 @@ impl Badlands {
                 let i = bowl.saturating_sub(14).max(first);
                 Some(spot(self.points[i].at, along(i)))
             }
-            // On the plateau at the brink: from the courses around the bowl, the place where the
-            // ground drops most right in front, looking in and down the course.
+            // Up a large side canyon, from near its mouth.
+            "side" => {
+                let &(_, a, b) = self.bays.first()?;
+                let i = a + (b - a) / 3;
+                let (from, to) = (self.points[i].at, self.points[(i + 4).min(b - 1)].at);
+                let l = ((to[0] - from[0]).powi(2) + (to[1] - from[1]).powi(2)).sqrt().max(1e-9);
+                Some(spot(from, [(to[0] - from[0]) / l, (to[1] - from[1]) / l]))
+            }
+            // On the plateau at the brink, looking in: across the great canyon into a large
+            // side canyon, or where the ground drops most.
             "rim" => {
                 let mut best: Option<(f64, [f64; 2], [f64; 2])> = None;
-                for i in inside.step_by(2) {
+                let across = self.bays.iter().filter_map(|&(i, first, _)| {
+                    let (p, q) = (self.points[first].at, self.points[first + 6].at);
+                    let l = ((q[0] - p[0]).powi(2) + (q[1] - p[1]).powi(2)).sqrt().max(1e-9);
+                    inside.contains(&i).then_some((i, Some([(p[0] - q[0]) / l, (p[1] - q[1]) / l])))
+                });
+                for (i, towards_bay) in across.chain(inside.clone().step_by(2).map(|i| (i, None))) {
                     let a = along(i);
-                    for s in [-1.0, 1.0] {
-                        let side = [-a[1] * s, a[0] * s];
+                    let sides: Vec<[f64; 2]> = match towards_bay {
+                        Some(v) => vec![v],
+                        None => vec![[-a[1], a[0]], [a[1], -a[0]]],
+                    };
+                    for side in sides {
                         let p = self.points[i];
                         let out = |m: f64| [p.at[0] + side[0] * m, p.at[1] + side[1] * m];
                         let Some(m) = (1..300).map(|k| p.half + k as f64 * 8.0).find(|&m| ground(self.dir_at(out(m))) > self.top_m - 14.0) else { continue };
@@ -360,9 +441,14 @@ impl Badlands {
                         if blocked {
                             continue;
                         }
-                        let drop = here - ground(self.dir_at(out(m - 90.0))) + 0.4 * (here - ground(self.dir_at(out(m - 260.0))));
+                        let mut drop = here - ground(self.dir_at(out(m - 90.0))) + 0.4 * (here - ground(self.dir_at(out(m - 260.0))));
+                        // A side canyon across counts for more than any drop.
+                        if towards_bay.is_some() {
+                            drop += 2000.0;
+                        }
                         if best.is_none_or(|b| drop > b.0) {
-                            let f = [a[0] * 0.3 - side[0], a[1] * 0.3 - side[1]];
+                            let t = if towards_bay.is_some() { 0.0 } else { 0.3 };
+                            let f = [a[0] * t - side[0], a[1] * t - side[1]];
                             let l = (f[0] * f[0] + f[1] * f[1]).sqrt();
                             best = Some((drop, edge, [f[0] / l, f[1] / l]));
                         }
@@ -450,6 +536,12 @@ impl Badlands {
         let [deep_lo, deep_hi] = spec.depth_m;
         let [narrow, bowl] = spec.floor_half_m;
 
+        out.tilt = [rng.within(-0.012, 0.012), rng.within(-0.012, 0.012)];
+        for f in &mut out.faults {
+            let a = rng.within(0.0, std::f64::consts::TAU);
+            *f = [a.cos(), a.sin(), rng.within(-0.3, 0.3) * radius, rng.within(30.0, 65.0) * if rng.next() < 0.5 { -1.0 } else { 1.0 }];
+        }
+
         // The great canyon: from a head inside the plateau to past its edge.
         let (from, to) = (-0.68 * radius, 1.3 * radius);
         let count = ((to - from) / STEP_M).ceil() as usize + 1;
@@ -479,6 +571,7 @@ impl Badlands {
         let main: Vec<Point> = out.points.clone();
         let mut i = 8;
         let mut side = 1.0;
+        let mut nth = 0;
         while i + 8 < main.len() * 4 / 5 {
             let p = main[i];
             let (a, b) = (main[i - 2].at, main[i + 2].at);
@@ -486,9 +579,12 @@ impl Badlands {
             let turn = rng.within(-0.6, 0.6);
             let base = [-(b[1] - a[1]) / l * side, (b[0] - a[0]) / l * side];
             let dir = [base[0] * turn.cos() - base[1] * turn.sin(), base[0] * turn.sin() + base[1] * turn.cos()];
-            let length = p.half + rng.within(800.0, 2300.0);
+            // Every third side canyon is a large one.
+            let big = nth % 3 == 1;
+            nth += 1;
+            let length = p.half + if big { rng.within(2400.0, 3300.0) } else { rng.within(800.0, 2000.0) };
             let steps = (length / STEP_M).ceil() as usize;
-            let climb = (top - p.floor) * rng.within(0.3, 0.55);
+            let climb = (top - p.floor) * if big { rng.within(0.2, 0.35) } else { rng.within(0.3, 0.55) };
             let salt = out.seed + 100.0 + i as f64;
             let first = out.points.len();
             for k in 0..=steps {
@@ -499,13 +595,16 @@ impl Badlands {
                 out.points.push(Point {
                     at: [p.at[0] + dir[0] * s - dir[1] * bend, p.at[1] + dir[1] * s + dir[0] * bend],
                     floor: p.floor + climb * t.powf(1.7),
-                    half: narrow * 0.7 + 30.0 * (noise([s, 0.0], 300.0, salt + 1.0) + 1.0) * 0.5 + 110.0 * cirque,
+                    half: narrow * 0.7 + 30.0 * (noise([s, 0.0], 300.0, salt + 1.0) + 1.0) * 0.5 + 110.0 * cirque + if big { 55.0 + 170.0 * cirque } else { 0.0 },
                     inner: 70.0,
                     bench: 40.0,
                     lean: noise([s, 0.0], 700.0, salt + 2.0),
                 });
             }
             out.courses.push((first, out.points.len()));
+            if big {
+                out.bays.push((i, first, out.points.len()));
+            }
             side = -side;
             i += 8 + (rng.next() * 9.0) as usize;
         }

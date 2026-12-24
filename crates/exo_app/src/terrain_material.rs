@@ -76,6 +76,10 @@ pub struct TerrainExt {
 pub struct RockUniform {
     pub talus: Vec4,
     pub layers: [Vec4; 32],
+    pub east: Vec4,
+    pub north: Vec4,
+    pub faults: [Vec4; 2],
+    pub shape: Vec4,
 }
 
 fn rock_uniform(planet: &PlanetRes) -> RockUniform {
@@ -86,6 +90,11 @@ fn rock_uniform(planet: &PlanetRes) -> RockUniform {
         *to = lin(l.color).truncate().extend(l.top as f32);
     }
     out.talus = lin(spec.talus_color).truncate().extend(region.layers.len().min(32) as f32);
+    let (east, north) = region.axes();
+    out.east = crate::env::from_v3(east).as_vec3().extend(region.tilt[0] as f32);
+    out.north = crate::env::from_v3(north).as_vec3().extend(region.tilt[1] as f32);
+    out.faults = region.faults.map(|f| Vec4::new(f[0] as f32, f[1] as f32, f[2] as f32, f[3] as f32));
+    out.shape = Vec4::new(planet.radius as f32, 0.0, 0.0, 0.0);
     out
 }
 

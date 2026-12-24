@@ -208,10 +208,14 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         var far_n = up;
         var wet = 0.0;
         let far_col = far_surface(textureSampleGrad(far_color, far_sampler, far_lookup(up), ddx, ddy), textureSampleGrad(far_normal, far_sampler, far_lookup(up), ddx, ddy), up, &far_n, &wet);
-        col = mix(col, far_col, far_t);
-        pbr_input.N = normalize(mix(pbr_input.N, far_n, far_t));
-        pbr_input.world_normal = normalize(mix(pbr_input.world_normal, far_n, far_t));
-        pbr_input.material.perceptual_roughness = mix(pbr_input.material.perceptual_roughness, mix(0.95, FAR_WATER_ROUGHNESS, wet), far_t);
+        // Water, by the mesh or by the map, changes over in a narrow ring (as the water sheet
+        // fades): the two edges differ, and blending them over the whole fade showed both.
+        let mesh_wet = select(0.0, 1.0, inland > 0.0 || above_sea < 0.0);
+        let t = mix(far_t, smoothstep(0.45, 0.55, far_t), max(wet, mesh_wet));
+        col = mix(col, far_col, t);
+        pbr_input.N = normalize(mix(pbr_input.N, far_n, t));
+        pbr_input.world_normal = normalize(mix(pbr_input.world_normal, far_n, t));
+        pbr_input.material.perceptual_roughness = mix(pbr_input.material.perceptual_roughness, mix(0.95, FAR_WATER_ROUGHNESS, wet), t);
     }
 
     pbr_input.material.base_color = vec4(col, 1.0);

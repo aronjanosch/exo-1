@@ -80,7 +80,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     let facing = clamp(dot(n, pbr_input.V), 0.0, 1.0);
     var alpha = mix(water.surface.a, 1.0, pow(1.0 - facing, 4.0));
     if far.fade.y > 0.0 {
-        alpha *= 1.0 - smoothstep(far.fade.x, far.fade.y, length(in.world_position.xyz - view.world_position));
+        alpha *= 1.0 - smoothstep(0.45, 0.55, smoothstep(far.fade.x, far.fade.y, length(in.world_position.xyz - view.world_position)));
     }
     pbr_input.material.base_color = vec4(water.surface.rgb, alpha);
     var out: FragmentOutput;

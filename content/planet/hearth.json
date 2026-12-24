@@ -34,7 +34,7 @@
       "radius_m": 100000.0, "scale_exponent": 0.5,
       "lake_scale_exponent": 0.8
     },
-    "relief_look": { "strata_strength": 0.35, "strata_irregular": 1.0, "cloud_altitude": 0.2 },
+    "relief_look": { "strata_strength": 0.35, "strata_irregular": 1.0, "cloud_altitude": 0.2, "air_height": 0.5 },
     "rain": {
       "seed_offset": 60,
       "heading": [[0, 180], [24, 180], [36, 20], [55, 20], [66, 160], [90, 160]],

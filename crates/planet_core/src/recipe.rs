@@ -435,6 +435,11 @@ pub struct ReliefLook {
     pub strata_irregular: f32,
     /// Cloud shell height as a share of the atmosphere.
     pub cloud_altitude: f32,
+    /// How high the air's density reaches, as a share of the recipe's scale heights: below 1
+    /// the blue rim from orbit is thinner. The densities rise to match, so the sky straight up
+    /// holds as much air.
+    #[serde(default = "one")]
+    pub air_height: f32,
 }
 
 /// A value drawn per placement from [min, max] (or a fixed number).
@@ -1133,6 +1138,12 @@ impl Recipe {
             if let Some(l) = r.piece_data.relief_look {
                 r.material.strata_strength = l.strata_strength;
                 r.material.strata_irregular = l.strata_irregular;
+                let k = l.air_height.max(0.05);
+                r.sky.rayleigh_scale *= k;
+                r.sky.mie_scale *= k;
+                r.sky.rayleigh_per_km = r.sky.rayleigh_per_km.map(|v| v / k);
+                r.sky.mie_per_km /= k;
+                r.sky.mie_absorption_per_km /= k;
                 if let Some(c) = &mut r.sky.clouds {
                     c.altitude = l.cloud_altitude;
                 }

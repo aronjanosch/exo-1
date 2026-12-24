@@ -288,11 +288,19 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     }
 
     if sky.w > 0.0 {
-        let facing = dot(pbr_input.N, up) * 0.5 + 0.5;
-        let tone = mix(vec3(1.45, 0.86, 0.58), vec3(1.0, 1.0, 1.08), facing);
-        // Between the badlands' walls the fill is light thrown back by warm rock.
-        let bounce = mix(vec3(1.0), vec3(1.4, 1.02, 0.74), select(0.0, clamp(strata_share - 2.0, 0.0, 1.0), strata_share > 1.5));
-        pbr_input.diffuse_occlusion *= mix(vec3(1.0), tone * bounce, sky.w);
+        // Fill light: cool from the sky, weak and warm off the ground, a little more from the
+        // sun's side of the sky so two faces in shade still differ.
+        let facing = clamp(dot(pbr_input.N, up) * 0.5 + 0.5, 0.0, 1.0);
+        var tone = mix(vec3(0.76, 0.58, 0.46), vec3(0.93, 0.97, 1.14), sqrt(facing));
+        let towards = normalize(sky.xyz - up * dot(sky.xyz, up));
+        let flank = pbr_input.N - up * dot(pbr_input.N, up);
+        tone *= 1.0 + 0.3 * dot(flank, towards) + 0.22 * dot(flank, cross(up, towards));
+        // Deep between the badlands' walls less of the sky is to be seen.
+        if strata_share > 1.5 {
+            let rim = badlands.layers[max(i32(badlands.talus.w) - 2, 0)].w - 6.0;
+            tone *= 1.0 - 0.22 * smoothstep(15.0, 550.0, rim - h) * clamp(strata_share - 2.0, 0.0, 1.0);
+        }
+        pbr_input.diffuse_occlusion *= mix(vec3(1.0), tone, sky.w);
     }
     pbr_input.material.base_color = vec4(col, 1.0);
     pbr_input.material.base_color = alpha_discard(pbr_input.material.flags, pbr_input.material.alpha_cutoff, pbr_input.material.base_color);

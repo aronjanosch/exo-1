@@ -91,7 +91,8 @@ pub fn haze_density(planet: &PlanetRes) -> f32 {
     planet.pgen.recipe.sky.haze_density * atmo_scale(planet)
 }
 
-fn medium(planet: &PlanetRes) -> ScatteringMedium {
+/// `mie` scales the low haze (spike 15 `--look-light`).
+pub(crate) fn medium(planet: &PlanetRes, mie: f32) -> ScatteringMedium {
     let s = &planet.pgen.recipe.sky;
     let km = 1e-3 * atmo_scale(planet);
     let v = |c: [f32; 3]| Vec3::new(c[0], c[1], c[2]) * km;
@@ -102,7 +103,7 @@ fn medium(planet: &PlanetRes) -> ScatteringMedium {
             ScatteringTerm { absorption: Vec3::ZERO, scattering: v(s.rayleigh_per_km), falloff: Falloff::Exponential { scale: s.rayleigh_scale }, phase: PhaseFunction::Rayleigh },
             ScatteringTerm {
                 absorption: Vec3::splat(s.mie_absorption_per_km * km),
-                scattering: Vec3::splat(s.mie_per_km * km),
+                scattering: Vec3::splat(s.mie_per_km * km * mie),
                 falloff: Falloff::Exponential { scale: s.mie_scale },
                 phase: PhaseFunction::Mie { asymmetry: s.mie_asymmetry },
             },
@@ -136,7 +137,7 @@ pub fn update_sky(
             inner_radius: (planet.radius + planet.sea) as f32,
             outer_radius: (planet.radius + planet.field.atmosphere_height) as f32,
             ground_albedo: Vec3::splat(s.ground_albedo),
-            medium: media.add(medium(&planet)),
+            medium: media.add(medium(&planet, 1.0)),
         };
         let e = commands
             .spawn((atmo, Transform::from_translation((planet.centre - origin.origin).as_vec3()), WorldPos(planet.centre), PlanetScene(planet.id)))
@@ -156,7 +157,7 @@ pub fn update_sky(
 
 /// The aerial view reaches 20 km at the reference atmosphere and grows with the atmosphere
 /// height (the horizon is at about the square root of radius times height).
-fn aerial_distance(planet: &PlanetRes) -> f32 {
+pub(crate) fn aerial_distance(planet: &PlanetRes) -> f32 {
     if legacy() {
         return 20_000.0;
     }

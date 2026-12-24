@@ -4,17 +4,22 @@
 //!
 //! - `shadows`: cascaded sun shadows out to `SHADOW_M`, far enough for a wall to shade the floor
 //!   of a canyon several km long (no horizon term needed).
-//! - `sky`: stronger fill, and on the terrain a sky tone from above and a ground tone from below
-//!   instead of one colour.
+//! - `sky`: a cool fill from the sky and a weak warm one off the ground, that differs by which
+//!   way a face looks, less of it deep down in the badlands; the exposure follows the sun.
 //! - `bloom`: mild bloom (the camera is HDR already, for the atmosphere).
-//! - `haze`: the distance haze scatters blue and takes the sun's glow, so ridges step apart.
+//! - `haze`: one haze, the atmosphere's: the game's distance fog is off, the aerial view is fine
+//!   enough near the ground to tell ridges apart, and there is more low haze to warm the horizon.
 //! - `--look-ssao` (not part of `--look-light`): screen-space occlusion; turns MSAA off.
 
 use crate::env::PlanetRes;
 use flight_core::PlanetEnv;
 use crate::origin::RenderOrigin;
 use crate::view::MainCamera;
+use bevy::camera::Exposure;
 use bevy::core_pipeline::tonemapping::Tonemapping;
+use bevy::light::atmosphere::ScatteringMedium;
+use bevy::light::Atmosphere;
+use bevy::pbr::AtmosphereSettings;
 use bevy::light::{CascadeShadowConfigBuilder, GlobalAmbientLight};
 use bevy::pbr::{DistanceFog, FogFalloff, ScreenSpaceAmbientOcclusion};
 use bevy::post_process::bloom::Bloom;
@@ -30,7 +35,15 @@ pub const ALL: u8 = SHADOWS | SKY | BLOOM | HAZE;
 const SHADOW_M: f32 = 6000.0;
 const FIRST_CASCADE_M: f32 = 30.0;
 /// How much the ambient grows with the sky part on, outdoors.
-const SKY_GAIN: f32 = 3.8;
+const SKY_GAIN: f32 = 3.0;
+/// How far the aerial view reaches near the ground (m), up to what height over it, and the low
+/// haze's factor.
+const AERIAL_NEAR_M: f32 = 32_000.0;
+const AERIAL_NEAR_BELOW_M: f64 = 3_000.0;
+const HAZE_MIE: f32 = 3.0;
+/// Exposure (EV100) with a low sun and at noon: sunlit rock keeps its colour.
+const EV_LOW: f32 = 9.5;
+const EV_NOON: f32 = 10.7;
 
 #[derive(Resource, Clone, Copy, Debug, Default, PartialEq)]
 pub struct LookLight {
@@ -83,7 +96,7 @@ pub fn plugin(app: &mut App) {
     app.init_resource::<LookLight>();
     app.add_systems(Update, apply.in_set(crate::phases::Frame::Sync));
     // After the camera wrote fog and ambient, before the ship's rooms blend their lamps in.
-    app.add_systems(Update, (sky_and_haze, shadow_eye).after(crate::view::update_camera).before(crate::interior::update_interior).in_set(crate::phases::Frame::Camera));
+    app.add_systems(Update, (sky_and_haze, haze_air, exposure, shadow_eye).after(crate::view::update_camera).before(crate::interior::update_interior).in_set(crate::phases::Frame::Camera));
 }
 
 /// The parts that are set once: added or removed when the switch changes.
@@ -131,6 +144,7 @@ fn sky_and_haze(
     planet: Res<PlanetRes>,
     origin: Res<RenderOrigin>,
     interior: Res<crate::interior::Interior>,
+    sun: Res<crate::daynight::Sun>,
     mut cams: Query<&mut DistanceFog, With<MainCamera>>,
     mut ambient: ResMut<GlobalAmbientLight>,
     terrain: Option<Res<crate::terrain::Terrain>>,
@@ -138,25 +152,19 @@ fn sky_and_haze(
 ) {
     let Ok(mut fog) = cams.single_mut() else { return };
     if look.has(HAZE) {
-        if let FogFalloff::Exponential { density } = fog.falloff {
-            // Blue is scattered in sooner than it is lost: near ridges stay warm, far ones turn
-            // blue, so the layers separate.
-            fog.falloff = FogFalloff::Atmospheric { extinction: Vec3::new(0.7, 0.95, 1.2) * density, inscattering: Vec3::new(0.7, 1.15, 2.0) * density };
-            let air = planet.density_at(origin.view) as f32;
-            fog.directional_light_color = Color::srgba(1.0, 0.85, 0.6, 0.5 * air);
-            fog.directional_light_exponent = 20.0;
-        }
+        // The atmosphere's aerial view does the haze; two of them added up to mud.
+        fog.falloff = FogFalloff::Exponential { density: 0.0 };
     }
     if look.has(SKY) {
-        // More fill for everything; the terrain shader tints it by which way a face looks.
-        // (An environment map did this properly and doubled the frame time on a small GPU.)
+        // The terrain shader tints it by which way a face looks. (An environment map did this
+        // properly and doubled the frame time on a small GPU.)
         ambient.brightness *= SKY_GAIN + (1.0 - SKY_GAIN) * interior.amount;
-        // Much of the fill in open country is light off the ground, not only the blue above.
-        ambient.color = ambient.color.mix(&Color::srgb(0.78, 0.72, 0.66), 0.55);
+        ambient.color = ambient.color.mix(&Color::srgb(0.78, 0.82, 0.92), 0.5 * (1.0 - interior.amount));
     }
     let Some(t) = terrain else { return };
-    let want = Vec4::new(0.0, 0.0, 0.0, if look.has(SKY) { 1.0 - interior.amount } else { 0.0 });
-    if mats.get(&t.material).is_some_and(|m| (m.extension.sky.w - want.w).abs() > 0.01)
+    // Towards the sun, and how much of the fill's tint applies.
+    let want = sun.dir.as_vec3().extend(if look.has(SKY) { 1.0 - interior.amount } else { 0.0 });
+    if mats.get(&t.material).is_some_and(|m| (m.extension.sky - want).abs().max_element() > 0.01)
         && let Some(mut m) = mats.get_mut(&t.material)
     {
         m.extension.sky = want;
@@ -179,5 +187,53 @@ fn shadow_eye(
     });
     if stale && let Some(mut m) = mats.get_mut(&t.material) {
         m.extension.morph.eye = want;
+    }
+}
+
+/// The `haze` part's atmosphere: more low haze, and near the ground an aerial view whose slices
+/// are a kilometre apart, not five.
+fn haze_air(
+    look: Res<LookLight>,
+    planet: Res<PlanetRes>,
+    origin: Res<RenderOrigin>,
+    mut airs: Query<&mut Atmosphere>,
+    mut cams: Query<&mut AtmosphereSettings, With<MainCamera>>,
+    mut media: ResMut<Assets<ScatteringMedium>>,
+    mut made: Local<Option<(warp_core::PlanetId, bool, Handle<ScatteringMedium>)>>,
+) {
+    let on = look.has(HAZE);
+    if !on && made.is_none() {
+        return;
+    }
+    if made.as_ref().is_none_or(|(id, was, _)| *id != planet.id || *was != on) {
+        *made = Some((planet.id, on, media.add(crate::sky::medium(&planet, if on { HAZE_MIE } else { 1.0 }))));
+    }
+    let Some((_, _, medium)) = made.as_ref() else { return };
+    for mut a in &mut airs {
+        if a.medium != *medium {
+            a.medium = medium.clone();
+        }
+    }
+    let over = (origin.view - planet.centre).length() - planet.radius - planet.sea;
+    let reach = if on && over < AERIAL_NEAR_BELOW_M { AERIAL_NEAR_M } else { crate::sky::aerial_distance(&planet) };
+    for mut c in &mut cams {
+        if c.aerial_view_lut_max_distance != reach {
+            c.aerial_view_lut_max_distance = reach;
+        }
+    }
+}
+
+/// With the `sky` part the exposure follows the sun's height.
+fn exposure(look: Res<LookLight>, sun: Res<crate::daynight::Sun>, mut cams: Query<&mut Exposure, With<MainCamera>>) {
+    let ev = if look.has(SKY) {
+        let high = ((sun.elevation_deg as f32 - 15.0) / 40.0).clamp(0.0, 1.0);
+        EV_LOW + (EV_NOON - EV_LOW) * high
+    } else {
+        Exposure::default().ev100
+    };
+    for mut e in &mut cams {
+        if e.ev100 != ev {
+            e.ev100 = ev;
+        }
     }
 }

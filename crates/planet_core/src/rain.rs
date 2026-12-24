@@ -179,6 +179,10 @@ impl Grid {
 fn bilinear<T>(g: &[T], n: usize, d: V3, f: impl Fn(&T) -> f64) -> f64 {
     let face = face_of(d);
     let (a, b) = sphere_to_face_ab(face, d);
+    bilinear_ab(g, n, face, a, b, f)
+}
+
+fn bilinear_ab<T>(g: &[T], n: usize, face: usize, a: f64, b: f64, f: impl Fn(&T) -> f64) -> f64 {
     let u = ((a + 1.0) * 0.5 * n as f64).clamp(0.0, n as f64);
     let v = ((b + 1.0) * 0.5 * n as f64).clamp(0.0, n as f64);
     let (i, j) = ((u as usize).min(n - 1), (v as usize).min(n - 1));
@@ -207,5 +211,11 @@ impl RainGrid {
 
     pub fn at(&self, d: V3) -> f64 {
         bilinear(&self.moisture, self.n, d, |&x| x as f64 / UNIT)
+    }
+
+    /// `at` for a caller that knows the face coordinates: finding them from a direction is an
+    /// iteration, and the height function asks once per point.
+    pub fn at_ab(&self, face: usize, a: f64, b: f64) -> f64 {
+        bilinear_ab(&self.moisture, self.n, face, a, b, |&x| x as f64 / UNIT)
     }
 }

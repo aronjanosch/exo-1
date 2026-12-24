@@ -375,12 +375,17 @@ impl Planet {
 
     /// Macro fields straight from the noise (before or without the baked image).
     pub fn fields_at(&self, dir: V3) -> Fields {
+        self.fields_on(dir, None)
+    }
+
+    /// `fields_at` where the face coordinates of `dir` are known.
+    fn fields_on(&self, dir: V3, at: Option<(usize, f64, f64)>) -> Fields {
         let p = self.p32(dir);
         let tm = &self.recipe.macro_.temperature;
         Fields {
             elev: nz(&self.n_elev, p) as f64,
             temp: tm.base - tm.latitude_gain * dir.y.abs() + tm.noise_gain * nz(&self.n_temp, p) as f64,
-            moist: self.moisture_at(dir, p),
+            moist: self.moisture_at(dir, p, at),
             land: nz(&self.n_land, p) as f64,
             weird: nz(&self.n_weird, p) as f64,
             erosion: self.n_erosion.as_ref().map_or(0.0, |n| nz(n, p) as f64),
@@ -389,11 +394,11 @@ impl Planet {
 
     /// The macro moisture: the noise, or with the rain shadow baked its grid plus a little of
     /// the noise at a finer scale.
-    fn moisture_at(&self, dir: V3, p: [f32; 3]) -> f64 {
+    fn moisture_at(&self, dir: V3, p: [f32; 3], at: Option<(usize, f64, f64)>) -> f64 {
         match &self.rain_model {
             Some(m) if !self.coarse.rain.is_empty() => {
                 let (share, scale) = m.fine();
-                self.coarse.rain.at(dir) + share * nz(&self.n_moist, p.map(|v| v * scale)) as f64
+                at.map_or_else(|| self.coarse.rain.at(dir), |(face, a, b)| self.coarse.rain.at_ab(face, a, b)) + share * nz(&self.n_moist, p.map(|v| v * scale)) as f64
             }
             _ => nz(&self.n_moist, p) as f64,
         }
@@ -679,7 +684,7 @@ impl Planet {
     }
 
     fn base_height_with(&self, face: usize, a: f64, b: f64, dir: V3, stamp_m: f64) -> (f64, Fields) {
-        let f = self.fields_at(dir);
+        let f = self.fields_on(dir, Some((face, a, b)));
         let plates = self.plates_ab(face, a, b);
         let (lo, hi) = self.bands_split(self.p32(dir), &f, plates.0);
         let (ridge_lo, ridge_hi) = self.relief_ridge(self.p32(dir), &f, plates);
@@ -695,7 +700,7 @@ impl Planet {
     /// The noise ground alone (shape, stamps, bands): what the drainage starts from.
     fn noise_height_ab(&self, face: usize, a: f64, b: f64) -> (f64, Fields) {
         let dir = cube_to_sphere(face, a, b);
-        let f = self.fields_at(dir);
+        let f = self.fields_on(dir, Some((face, a, b)));
         let plates = self.plates_ab(face, a, b);
         (self.shape_offset(&f) + self.relief_ridge(self.p32(dir), &f, plates).0 + self.stamp_height(dir).0 + self.bands_split(self.p32(dir), &f, plates.0).0, f)
     }

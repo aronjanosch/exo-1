@@ -30,6 +30,8 @@ pub struct ChunkOut {
     pub uvs: Vec<[f32; 2]>,
     /// Height above the base radius per vertex (M*M, skirt ring included), metres.
     pub heights: Vec<f32>,
+    /// How many nodes of the coarse grid (`lattice.rs`) were worked out for it; 0 without one.
+    pub lattice_nodes: u32,
     pub biomes: Vec<u8>,
     /// Sea surface over this chunk, when any vertex is below sea level: M*M positions
     /// relative to the centre on the sphere at sea level; the skirt ring sits on its edge
@@ -261,6 +263,7 @@ impl Planet {
             }
         }
         out.biomes = rows;
+        out.lattice_nodes = lattice.as_ref().map_or(0, |l| l.filled());
         morph_targets(&mut out, &parent, &dirs, centre, skirt_depth, smooth);
         if (out.min_h as f64) < self.sea {
             let mut w = Vec::with_capacity(M * M);

@@ -51,6 +51,10 @@ impl Lattice {
         Some(Self { face, origin: [first(a0), first(b0)], width, nodes: vec![None; width * width] })
     }
 
+    pub fn filled(&self) -> u32 {
+        self.nodes.iter().flatten().count() as u32
+    }
+
     fn node(&mut self, planet: &Planet, i: i64, j: i64) -> Node {
         let k = (j - self.origin[1]) as usize * self.width + (i - self.origin[0]) as usize;
         let face = self.face;

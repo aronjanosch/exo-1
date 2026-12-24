@@ -170,6 +170,9 @@ pub struct Terrain {
     /// This frame the chunk under the camera wanted to split but its children were still
     /// building (the shown ground is coarser than wanted).
     pub lod_debt: bool,
+    /// Every chunk built on the pool since it was last drained: build time (ms) and lattice
+    /// nodes. Only `planet-flight` reads it.
+    pub builds: Arc<std::sync::Mutex<Vec<(f32, u32)>>>,
     /// Root chunks built on the main thread when this terrain was built (6 without prebuilt roots).
     pub roots_built_here: usize,
 }
@@ -310,8 +313,20 @@ impl Terrain {
             let (face, a0, b0, size) = (n.face, n.a0, n.b0, n.size);
             let pgen = planet.pgen.clone();
             let indices = self.indices.clone();
+            let builds = self.builds.clone();
             self.started += 1;
-            self.nodes[i].job = Job::Running(pool.spawn(async move { build_meshes(&pgen.build_chunk(face, a0, b0, size), &indices) }));
+            self.nodes[i].job = Job::Running(pool.spawn(async move {
+                let start = std::time::Instant::now();
+                let out = pgen.build_chunk(face, a0, b0, size);
+                let built = build_meshes(&out, &indices);
+                // (Bounded: a game nobody reads it in must not grow.)
+                if let Ok(mut list) = builds.lock() {
+                    if list.len() < 100_000 {
+                        list.push((start.elapsed().as_secs_f32() * 1e3, out.lattice_nodes));
+                    }
+                }
+                built
+            }));
         }
     }
 
@@ -486,7 +501,7 @@ pub fn build_terrain(
         max_depth: ((face_edge / 37.0).log2().round() as u32).max(1),
         material, water, indices: Arc::new(chunk_indices()), cache: HashMap::new(), cache_stamp: 0,
         cam: DVec3::ZERO, pred: DVec3::ZERO,
-        visible: 0, pending: 0, morph_on: crate::terrain_material::morph_default(), dt: 0.0, started: 0, nadir: None, lod_debt: false, roots_built_here: 0,
+        visible: 0, pending: 0, morph_on: crate::terrain_material::morph_default(), dt: 0.0, started: 0, nadir: None, lod_debt: false, builds: default(), roots_built_here: 0,
     };
     // Roots synchronously (or prebuilt on the pool), so there is always a planet.
     let roots = prebuilt.filter(|r| r.len() == 6).unwrap_or_else(|| {

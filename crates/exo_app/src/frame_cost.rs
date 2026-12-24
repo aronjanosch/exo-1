@@ -16,6 +16,9 @@ use bevy::prelude::*;
 use std::collections::VecDeque;
 use std::time::Instant;
 
+/// When the app was built: what "first playable frame" is counted from.
+pub static LAUNCH: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+
 pub const WINDOW_S: f64 = 5.0;
 pub const DEFAULT_THRESHOLD_MS: f64 = 25.0;
 const WORST_KEPT: usize = 16;

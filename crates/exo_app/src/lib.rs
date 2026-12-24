@@ -100,6 +100,8 @@ pub const TICK: Duration = Duration::from_nanos(16_666_667);
 
 #[derive(Clone, Debug)]
 pub struct Options {
+    /// `planet-flight` also flies through the badlands, the needles and a massif.
+    pub flight_regions: bool,
     pub scenario: Option<String>,
     pub headless: bool,
     pub hidden: bool,
@@ -166,6 +168,7 @@ pub struct Options {
 impl Default for Options {
     fn default() -> Self {
         Options {
+            flight_regions: false,
             scenario: None,
             headless: false,
             hidden: false,
@@ -230,6 +233,7 @@ impl Options {
                     })
                 }
                 "--headless" => o.headless = true,
+                "--flight-regions" => o.flight_regions = true,
                 "--hidden" => o.hidden = true,
                 "--no-vsync" => o.no_vsync = true,
                 "--mute" => o.mute = true,
@@ -475,6 +479,7 @@ pub fn save_dir(o: &Options, player_run: bool) -> std::path::PathBuf {
 }
 
 pub fn build_app(o: &Options) -> App {
+    let _ = frame_cost::LAUNCH.set(std::time::Instant::now());
     let mut app = App::new();
     if o.headless {
         app.add_plugins((
@@ -739,6 +744,9 @@ pub fn build_app(o: &Options) -> App {
         app.init_asset::<StandardMaterial>().init_asset::<terrain_material::TerrainMaterial>().init_asset::<sky::WaterMaterial>();
         app.init_asset::<bevy::world_serialization::WorldAsset>();
         app.add_plugins((terrain::plugin, scatter::plugin, sites::plugin));
+    }
+    if o.flight_regions {
+        app.insert_resource(scenario::FlightRegions);
     }
     app
 }

@@ -58,6 +58,8 @@ struct Rock {
     faults: array<vec4<f32>, 2>,
     // x the planet's radius (m)
     shape: vec4<f32>,
+    // per region: xyz middle, w cos radius; rgb rock, w kind; rgb dark, w cos inner radius
+    discs: array<vec4<f32>, 9>,
 }
 
 // How far the layers are lifted here (badlands.rs `lift`).
@@ -126,6 +128,51 @@ struct Far {
 @group(constants::MATERIAL_BIND_GROUP) @binding(105) var far_normal: texture_cube<f32>;
 
 // Equal-angle cube map, as planet_core::farmap::cube_dir bakes it.
+// A region's rock at `rel` (height `h`), `kind` as `regions.rs` numbers them.
+fn region_rock(rel: vec3<f32>, h: f32, kind: f32, light: vec3<f32>, dark: vec3<f32>) -> vec3<f32> {
+    // `across` hardly changes with height: what is drawn from it runs upright.
+    let across = rel - normalize(rel) * h;
+    let px = fwidth(h);
+    let near = 1.0 - smoothstep(0.4, 2.0, px);
+    var c = light;
+    if kind < 1.5 {
+        // Massive granite: broad sheets of its own shades, upright cracks, water stains. No bands.
+        c *= 0.82 + 0.36 * value_noise(across * 0.028 + vec3(h * 0.004));
+        // Water stains run down the face; cracks stand upright (no height in their noise).
+        let stain = smoothstep(0.55, 0.8, value_noise(across * 0.11 + vec3(value_noise(rel * 0.02))));
+        c = mix(c, dark, 0.55 * stain);
+        let cell = floor(across * 0.13 + vec3(value_noise(rel * 0.012) * 1.5));
+        let upright = value_noise(cell * 3.7 + 0.5);
+        c *= mix(1.0, 0.86 + 0.28 * upright, 1.0 - smoothstep(1.0, 5.0, px));
+        c *= mix(1.0, 0.86 + 0.28 * value_noise(rel * 0.33), 1.0 - smoothstep(0.6, 2.5, px));
+        let crack = smoothstep(0.035, 0.0, abs(value_noise(across * 0.12) - 0.5)) + 0.6 * smoothstep(0.05, 0.0, abs(value_noise(across * 0.37 + 5.0) - 0.5)) * near;
+        c *= 1.0 - 0.4 * crack * (1.0 - smoothstep(1.0, 4.0, px));
+        // Sheet joints: a few level seams where slabs broke off.
+        c *= 1.0 - 0.22 * smoothstep(0.78, 0.86, value_noise(vec3(h * 0.11, 2.0, 7.0))) * value_noise(across * 0.03) * near;
+        c *= mix(1.0, 0.9 + 0.2 * value_noise(rel * 1.1), near);
+    } else if kind < 2.5 {
+        // Basalt: upright columns a few metres wide, each its own shade.
+        let cell = across * 0.42;
+        let column = value_noise(floor(cell) * 7.31 + 0.5);
+        c = mix(dark, light, mix(0.5, column, 1.0 - smoothstep(0.8, 3.0, px)));
+        let f = abs(fract(cell) - 0.5);
+        c *= 1.0 - 0.35 * smoothstep(0.4, 0.5, max(f.x, max(f.y, f.z))) * near;
+    } else {
+        // Slate and gneiss: a tilted, folded grain.
+        let z = h * 0.55 + rel.x * 0.6 + rel.z * 0.3 + value_noise(rel * 0.004) * 30.0 + value_noise(rel * 0.03) * 7.0;
+        let grain = value_noise(vec3(z * 0.11, 3.7, 9.1));
+        let fine = value_noise(vec3(z * 0.45, 8.2, 1.3));
+        let mid = mix(dark, light, 0.6);
+        c = mix(mid, mix(dark, light, smoothstep(0.3, 0.7, grain)), 0.45 * (1.0 - smoothstep(2.0, 9.0, px)));
+        c = mix(c, light * 1.35, 0.3 * smoothstep(0.74, 0.82, fine) * near);
+        // Broad faces of their own shade, and dark gullies running down.
+        c *= 0.8 + 0.4 * value_noise(across * 0.022 + vec3(h * 0.003));
+        c = mix(c, dark, 0.5 * smoothstep(0.58, 0.8, value_noise(across * 0.07 + vec3(value_noise(rel * 0.015)))));
+        c *= mix(1.0, 0.86 + 0.28 * value_noise(rel * 0.5), near);
+    }
+    return c;
+}
+
 fn far_lookup(d: vec3<f32>) -> vec3<f32> {
     let a = abs(d);
     return atan(d / max(a.x, max(a.y, a.z))) * 1.2732395;
@@ -261,6 +308,22 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         let dist = length(in.world_position.xyz - view.world_position);
         let rough = steep * (noise_slope(rel * 0.11) * 0.45 * (1.0 - smoothstep(250.0, 900.0, dist)) + noise_slope(rel * 0.43) * 0.3 * (1.0 - smoothstep(60.0, 220.0, dist)));
         pbr_input.N = normalize(pbr_input.N + rough - pbr_input.N * dot(rough, pbr_input.N));
+    }
+
+    // The `regions` piece: each disc has its own rock on steep faces.
+    for (var i = 0; i < 3; i++) {
+        let a = badlands.discs[i * 3];
+        let b = badlands.discs[i * 3 + 1];
+        let c = badlands.discs[i * 3 + 2];
+        let toward = dot(up, a.xyz);
+        if b.w > 0.0 && toward > a.w {
+            let inside = smoothstep(a.w, c.w, toward);
+            let steep = smoothstep(27.0, 40.0, slope + wobble);
+            col = mix(col, region_rock(rel, h, b.w, b.rgb, c.rgb), steep * inside);
+            let dist = length(in.world_position.xyz - view.world_position);
+            let rough = steep * inside * (noise_slope(rel * 0.13) * 0.45 * (1.0 - smoothstep(250.0, 900.0, dist)) + noise_slope(rel * 0.47) * 0.3 * (1.0 - smoothstep(60.0, 220.0, dist)));
+            pbr_input.N = normalize(pbr_input.N + rough - pbr_input.N * dot(rough, pbr_input.N));
+        }
     }
 
     // Cap high up, kept off the steepest faces.

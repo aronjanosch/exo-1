@@ -318,6 +318,18 @@ impl Planet {
                             }
                         }
                     }
+                    // In a region loose rock is the region's rock.
+                    if is_rock(spec)
+                        && let Some(spec) = &self.recipe.piece_data.regions
+                        && let (_, Some(p)) = self.regions.apply(g.dir, g.h)
+                    {
+                        let rock = match p.kind {
+                            crate::regions::Kind::Needles => &spec.needles.rock,
+                            crate::regions::Kind::Basalt => &spec.basalt.rock,
+                            crate::regions::Kind::Mountains => &spec.mountains.rock,
+                        };
+                        base = crate::look::lerp3(base, rock.color, p.weight as f32);
+                    }
                     let tint = rare.and_then(|rr| rr.tint).unwrap_or(base);
                     let v = 0.88 + 0.24 * hm(3);
                     let o = g.dir * (r + g.h - spec.sink_m * sc as f64) - centre;

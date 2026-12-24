@@ -234,6 +234,8 @@ pub struct Pieces {
     pub canyons: bool,
     /// One hand-made region with a great canyon (`badlands.rs`). Needs `rain`.
     pub badlands: bool,
+    /// Regions with their own shape and rock (`regions.rs`). Needs `plates` and `rain`.
+    pub regions: bool,
     /// Far relief maps. Needs no other piece. View only, so it is not part of `bits`.
     pub farmap: bool,
 }
@@ -251,8 +253,9 @@ impl Pieces {
                 "alpine" => p.alpine = true,
                 "canyons" => p.canyons = true,
                 "badlands" => p.badlands = true,
+                "regions" => p.regions = true,
                 "farmap" => p.farmap = true,
-                _ => return Err(format!("unknown terrain piece '{name}' (known: relief, plates, rain, valleys, alpine, canyons, badlands, farmap)")),
+                _ => return Err(format!("unknown terrain piece '{name}' (known: relief, plates, rain, valleys, alpine, canyons, badlands, regions, farmap)")),
             }
         }
         if p.plates && !p.relief {
@@ -267,6 +270,9 @@ impl Pieces {
         if p.alpine && !p.valleys {
             return Err("terrain piece 'alpine' needs 'valleys'".into());
         }
+        if p.regions && !(p.plates && p.rain) {
+            return Err("terrain piece 'regions' needs 'plates' and 'rain'".into());
+        }
         if p.badlands && !p.rain {
             return Err("terrain piece 'badlands' needs 'rain'".into());
         }
@@ -277,7 +283,7 @@ impl Pieces {
     }
 
     pub fn bits(&self) -> u8 {
-        self.relief as u8 | (self.plates as u8) << 1 | (self.rain as u8) << 2 | (self.valleys as u8) << 3 | (self.alpine as u8) << 4 | (self.canyons as u8) << 5 | (self.badlands as u8) << 6
+        self.relief as u8 | (self.plates as u8) << 1 | (self.rain as u8) << 2 | (self.valleys as u8) << 3 | (self.alpine as u8) << 4 | (self.canyons as u8) << 5 | (self.badlands as u8) << 6 | (self.regions as u8) << 7
     }
 }
 
@@ -287,6 +293,9 @@ impl Pieces {
 pub struct PieceData {
     #[serde(rename = "_comment", default)]
     pub comment: String,
+    /// Piece `regions`.
+    #[serde(default)]
+    pub regions: Option<RegionsSpec>,
     /// Piece 1: takes the place of `relief`, to the same rules.
     #[serde(default)]
     pub relief: Option<Relief>,
@@ -466,6 +475,57 @@ pub struct BadlandsSpec {
     pub gravel_color: [f32; 3],
     pub talus_color: [f32; 3],
     pub strata_colors: Vec<[f32; 3]>,
+}
+
+/// Piece `regions`: metres as they are on the planet, colours sRGB.
+#[derive(Deserialize, Clone, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct RegionsSpec {
+    /// In a region's plate the general strata stay only on dry hills, this strong.
+    pub desert_strata: f32,
+    pub needles: NeedlesSpec,
+    pub mountains: MountainsSpec,
+    pub basalt: BasaltSpec,
+}
+
+/// A rock type and the ground that goes with it.
+#[derive(Deserialize, Clone, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct RockSpec {
+    pub color: [f32; 3],
+    pub dark: [f32; 3],
+    /// The ground on the rock's ledges and slopes, and on the region's floors.
+    pub ground: [f32; 3],
+    pub floor: [f32; 3],
+}
+
+#[derive(Deserialize, Clone, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct NeedlesSpec {
+    pub radius_m: f64,
+    /// One tower at most per square of this side.
+    pub spacing_m: f64,
+    pub height_m: [f64; 2],
+    pub rock: RockSpec,
+}
+
+#[derive(Deserialize, Clone, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct MountainsSpec {
+    pub radius_m: f64,
+    pub peaks: usize,
+    /// The peaks over the massif's foot.
+    pub rise_m: [f64; 2],
+    pub rock: RockSpec,
+}
+
+#[derive(Deserialize, Clone, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct BasaltSpec {
+    pub radius_m: f64,
+    /// The height of one step of the flows.
+    pub step_m: f64,
+    pub rock: RockSpec,
 }
 
 /// Piece `canyons` (#154). Metres as they are on the planet: a ship flies these, at any radius.
@@ -1274,6 +1334,12 @@ impl Recipe {
             let c = r.piece_data.canyons.as_ref().ok_or("pieces.canyons: this recipe has no data for the piece")?;
             if !(c.count > 0 && c.wall_slope > 0.0 && c.step_m > 0.0 && c.length_m[0] <= c.length_m[1] && c.depth_m[0] <= c.depth_m[1]) {
                 return Err("pieces.canyons: count, wall_slope and step_m above 0, ranges from low to high".into());
+            }
+        }
+        if pieces.regions {
+            let g = r.piece_data.regions.as_ref().ok_or("pieces.regions: this recipe has no data for the piece")?;
+            if !(g.needles.radius_m > 0.0 && g.needles.spacing_m > 0.0 && g.needles.height_m[0] <= g.needles.height_m[1] && g.mountains.radius_m > 2000.0 && g.mountains.peaks > 0 && g.mountains.rise_m[0] <= g.mountains.rise_m[1] && g.basalt.radius_m > 0.0 && g.basalt.step_m > 0.0) {
+                return Err("pieces.regions: sizes above 0, ranges from low to high, mountains.radius_m above 2000".into());
             }
         }
         if pieces.badlands {

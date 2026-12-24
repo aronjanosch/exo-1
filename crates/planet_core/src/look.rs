@@ -72,7 +72,7 @@ pub struct TimeShot {
 impl Viewpoints {
     pub fn from_json(s: &str) -> Result<Viewpoints, String> {
         let v: Viewpoints = serde_json::from_str(s).map_err(|e| e.to_string())?;
-        let known = ["orbit", "basin", "rim", "plateau", "crater", "canyon", "mesa", "spire", "caldera", "signature", "site", "forest_edge", "coast", "river", "lake", "plain", "valley", "gorge", "gorge_rim", "gorge_bank", "drygorge", "drygorge_rim", "drygorge_bank", "badlands_rim", "badlands_narrow", "badlands_bowl", "badlands_fly", "badlands_side"];
+        let known = ["orbit", "basin", "rim", "plateau", "crater", "canyon", "mesa", "spire", "caldera", "signature", "site", "forest_edge", "coast", "river", "lake", "plain", "valley", "gorge", "gorge_rim", "gorge_bank", "drygorge", "drygorge_rim", "drygorge_bank", "badlands_rim", "badlands_narrow", "badlands_bowl", "badlands_fly", "badlands_side", "needles_floor", "needles_high", "needles_fly", "needles_far", "mountains_floor", "mountains_high", "mountains_fly", "mountains_far", "mountains_tarn", "basalt_floor", "basalt_high", "basalt_fly", "basalt_far"];
         for p in &v.viewpoints {
             if !known.contains(&p.spot.as_str()) && !p.spot.starts_with("site:") && p.spot != "landmark" {
                 return Err(format!("viewpoint {}: unknown spot {}", p.id, p.spot));
@@ -604,6 +604,10 @@ impl Planet {
             // across it.
             // The `badlands` piece: on the brink looking in, on the floor in a narrow and in a
             // bowl, and the start of the low flight through. Without the piece, the gorge.
+            "needles_floor" | "needles_high" | "needles_fly" | "needles_far" | "mountains_floor" | "mountains_high" | "mountains_fly" | "mountains_far" | "mountains_tarn" | "basalt_floor" | "basalt_high" | "basalt_fly" | "basalt_far" => match self.regions.view(kind, |d| self.height_at(d)) {
+                Some((dir, facing)) => Some(Spot { dir, facing }),
+                None => return self.spot("river"),
+            },
             "badlands_rim" | "badlands_narrow" | "badlands_bowl" | "badlands_fly" | "badlands_side" => match self.badlands.view(&kind["badlands_".len()..], |d| self.height_at(d)) {
                 Some((dir, facing)) => Some(Spot { dir, facing }),
                 None => return self.spot("river"),

@@ -53,6 +53,15 @@
     "valleys": { "core_m": 1050, "ridge_m": 1950, "foot_m": 60, "rounds": 20, "channel_km2": 0.5, "wall_slope": 0.45, "strength": 3.0, "max_step_m": 200 },
     "alpine": { "terrain_share": 0.16, "ceiling_knee": 0.85, "core_m": 1600, "ridge_m": 3100, "sharpness": 1.5, "summit_wavelength_m": 9000, "summit_factor": [0.65, 1.35], "wall_slope": 0.9, "strength": 4.0, "max_step_m": 300, "cap_height_m": 390, "cap_steep_cut": 0.6 },
     "canyons": { "count": 5, "length_m": [3000, 15000], "depth_m": [150, 350], "floor_m": [120, 220], "deep_share": 0.6, "grade": 0.004, "wall_slope": 1.7, "step_m": 48, "side_floor_m": 70, "side_length_m": 2000, "side_grade": 0.12, "dry_moisture": 0.05, "bed_m": 3.2, "dry_below": -0.12, "dry_to": -0.22, "bed_color": [0.56, 0.5, 0.4] },
+    "regions": {
+      "desert_strata": 0.35,
+      "needles": { "radius_m": 4200, "spacing_m": 135, "height_m": [80, 400],
+        "rock": { "color": [0.72, 0.68, 0.62], "dark": [0.43, 0.41, 0.39], "ground": [0.40, 0.52, 0.26], "floor": [0.38, 0.50, 0.24] } },
+      "mountains": { "radius_m": 5200, "peaks": 17, "rise_m": [480, 1150],
+        "rock": { "color": [0.34, 0.36, 0.40], "dark": [0.19, 0.21, 0.25], "ground": [0.44, 0.43, 0.42], "floor": [0.33, 0.36, 0.27] } },
+      "basalt": { "radius_m": 1700, "step_m": 26,
+        "rock": { "color": [0.23, 0.22, 0.23], "dark": [0.12, 0.12, 0.13], "ground": [0.27, 0.26, 0.23], "floor": [0.27, 0.26, 0.23] } }
+    },
     "badlands": { "radius_m": 6000, "top_over_sea_m": 900, "depth_m": [520, 820], "floor_half_m": [24, 520], "dry_below": -0.12,
       "ground_color": [0.72, 0.52, 0.36], "gravel_color": [0.78, 0.6, 0.42], "talus_color": [0.82, 0.63, 0.43],
       "strata_colors": [[0.56, 0.24, 0.16], [0.78, 0.42, 0.22], [0.82, 0.62, 0.34], [0.86, 0.74, 0.56], [0.42, 0.2, 0.19], [0.68, 0.45, 0.3], [0.74, 0.33, 0.2]] },

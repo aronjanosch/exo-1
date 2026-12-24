@@ -236,6 +236,8 @@ pub struct Planet {
     /// The canyons of the `canyons` piece; empty without it.
     pub canyons: crate::canyons::Canyons,
     /// The region of the `badlands` piece; empty without it.
+    /// Piece `regions`.
+    pub regions: crate::regions::Regions,
     pub badlands: crate::badlands::Badlands,
     /// The wind of piece 3, when it is on.
     pub rain_model: Option<RainModel>,
@@ -361,6 +363,7 @@ impl Planet {
             plate_model,
             canyons: Default::default(),
             badlands: Default::default(),
+            regions: Default::default(),
             rain_model,
             biome_scale,
             bands,
@@ -637,6 +640,9 @@ impl Planet {
     pub fn water_level_ab(&self, face: usize, a: f64, b: f64) -> Option<f64> {
         let dir = cube_to_sphere(face, a, b);
         // The region is dry ground: no river crosses it.
+        if let Some(level) = self.regions.water(dir) {
+            return level;
+        }
         if self.coarse.water.is_empty() || self.badlands.covers(dir) {
             return None;
         }
@@ -652,6 +658,11 @@ impl Planet {
 
     /// The lakes' share of `water_level_ab`: the coarse water grid.
     pub(crate) fn lake_level_ab(&self, face: usize, a: f64, b: f64) -> Option<f64> {
+        if !self.regions.is_empty()
+            && let Some(level) = self.regions.water(cube_to_sphere(face, a, b))
+        {
+            return level;
+        }
         if self.coarse.water.is_empty() || self.badlands.covers(cube_to_sphere(face, a, b)) {
             return None;
         }
@@ -739,11 +750,14 @@ impl Planet {
             None => self.ground_ab(face, a, b, dir),
         };
         if self.badlands.is_empty() {
-            return (g, f, lf, Default::default());
+            let mut place = crate::badlands::Place::default();
+            let (g, lf) = self.in_region(dir, g, &mut f, lf, &mut place);
+            return (g, f, lf, place);
         }
-        let (g, place) = self.badlands.apply(dir, g);
+        let (g, mut place) = self.badlands.apply(dir, g);
         let w = place.weight;
         if w <= 0.0 {
+            let (g, lf) = self.in_region(dir, g, &mut f, lf, &mut place);
             return (g, f, lf, place);
         }
         // Desert from rim to floor, whatever the grid and the height say: the plateau would
@@ -753,6 +767,36 @@ impl Planet {
         f.land = mix(f.land, -0.3);
         f.temp = mix(f.temp, 0.9 + self.recipe.macro_.temperature.lapse_per_m / self.biome_scale * (g - self.sea).max(0.0));
         (g, f, if w > 0.5 { None } else { lf }, place)
+    }
+
+    /// The regions' share of `height_lf_ab`: their ground, climate and no landform stamp.
+    fn in_region(&self, dir: V3, g: f64, f: &mut Fields, lf: Option<f64>, place: &mut crate::badlands::Place) -> (f64, Option<f64>) {
+        if self.regions.is_empty() {
+            return (g, lf);
+        }
+        let (g, region) = self.regions.apply(dir, g);
+        place.region = region;
+        let Some(p) = region else { return (g, lf) };
+        let mix = |a: f64, b: f64| a + (b - a) * p.weight;
+        let lapse = self.recipe.macro_.temperature.lapse_per_m / self.biome_scale;
+        match p.kind {
+            // Forest from the floor to the towers' tops.
+            crate::regions::Kind::Needles => {
+                f.moist = mix(f.moist, 0.5);
+                f.temp = mix(f.temp, 0.55 + lapse * (g - self.sea).max(0.0));
+                f.weird = mix(f.weird, 0.0);
+            }
+            // Bare high up: the climate follows the new ground, and nothing but rock and snow
+            // over the valleys.
+            crate::regions::Kind::Mountains => {
+                let high = ((g - self.sea - 420.0) / 200.0).clamp(0.0, 1.0);
+                f.temp = mix(f.temp, 0.5 + lapse * (g - self.sea).max(0.0) - 0.4 * high);
+                f.moist = mix(f.moist, 0.1 - 0.7 * high);
+                f.weird = mix(f.weird, 0.0);
+            }
+            crate::regions::Kind::Basalt => {}
+        }
+        (g, if p.weight > 0.5 { None } else { lf })
     }
 
     /// The ground without any region: the noise, the edits and the canyons.
@@ -1088,6 +1132,9 @@ impl Planet {
             st.min_height_above_sea = tot.min;
             st.max_height_above_sea = tot.max;
             hr = (tot.min + self.sea, tot.max + self.sea);
+            if !self.regions.is_empty() {
+                hr.1 = hr.1.max(self.regions.top_m());
+            }
             for row in &self.recipe.biomes {
                 let share = tot.biomes.get(&row.id).copied().unwrap_or(0.0) / tot.w;
                 st.biome_area_share.insert(row.id.to_string(), share);
@@ -1137,6 +1184,7 @@ impl Planet {
         self.river_idx.banks = self.recipe.pieces.bits() != 0;
         self.canyons = Default::default();
         self.badlands = Default::default();
+        self.regions = Default::default();
         let mut avoid: Vec<(V3, f64)> = self.places.iter().map(|p| (p.dir(), p.site(0.0, self.radius).reach_m)).collect();
         if let Some(spec) = self.recipe.piece_data.badlands.clone().filter(|_| self.recipe.pieces.badlands) {
             let nodes: Vec<V3> = self.coarse.rivers.iter().map(|r| r.dir).collect();
@@ -1145,6 +1193,10 @@ impl Planet {
             if !self.badlands.is_empty() {
                 avoid.push((self.badlands.centre, self.badlands.radius_m * 1.3));
             }
+        }
+        if let Some(spec) = self.recipe.piece_data.regions.clone().filter(|_| self.recipe.pieces.regions) {
+            self.regions = crate::regions::Regions::build(&spec, self.recipe.seed as u64, self.radius, self.sea, self.ceiling_m, &Planetside(self), &avoid);
+            avoid.extend(self.regions.list.iter().map(|r| (r.centre, r.radius_m * 1.2)));
         }
         let Some(spec) = self.recipe.piece_data.canyons.clone().filter(|_| self.recipe.pieces.canyons) else { return };
         self.canyons = crate::canyons::Canyons::build(&spec, &self.coarse.rivers, &self.river_idx, self.radius, self.sea, &Planetside(self), &avoid);

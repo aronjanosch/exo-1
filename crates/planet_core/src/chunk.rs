@@ -185,10 +185,39 @@ impl Planet {
                         rock[c] += (wl.deep[c] - rock[c]) * w;
                     }
                 }
+                let place = places[k];
                 let mut strata = mix(pa.strata, pb.strata);
+                // With regions, rock decides: bands only on dry hills, and a region has its own
+                // ground, no bands.
+                if let Some(g) = self.recipe.piece_data.regions.as_ref().filter(|_| !self.regions.is_empty()) {
+                    strata *= if self.fields_at(dirs[k]).moist < 0.0 { g.desert_strata } else { 0.0 };
+                    if let Some(p) = place.region {
+                        let spec = match p.kind {
+                            crate::regions::Kind::Needles => &g.needles.rock,
+                            crate::regions::Kind::Basalt => &g.basalt.rock,
+                            crate::regions::Kind::Mountains => &g.mountains.rock,
+                        };
+                        let (w, floor) = (p.weight as f32, p.floor as f32);
+                        for c in 0..3 {
+                            let own = spec.ground[c] + (spec.floor[c] - spec.ground[c]) * floor;
+                            ga[c] += (own - ga[c]) * w;
+                            gb[c] += (own - gb[c]) * w;
+                            rock[c] += (spec.color[c] - rock[c]) * w;
+                        }
+                        strata *= 1.0 - w;
+                        // Snow lies from well under the summits, in the gullies and on the
+                        // ledges (the shader keeps it off the steep faces).
+                        if let Some(r) = self.regions.list.iter().find(|r| r.kind == p.kind && r.kind == crate::regions::Kind::Mountains) {
+                            let line = r.base + 420.0;
+                            let snow = ((hs[k] - line) / 160.0).clamp(0.0, 1.0) as f32 * w;
+                            if alpha >= 0.0 {
+                                alpha = alpha.max(snow);
+                            }
+                        }
+                    }
+                }
                 // The badlands paint their own ground: no snow, their dust and gravel, and the
                 // mark (2 + weight) that makes the shader draw their rock layers.
-                let place = places[k];
                 if place.weight > 0.0 {
                     if let Some(b) = &self.recipe.piece_data.badlands {
                         let w = place.weight as f32;

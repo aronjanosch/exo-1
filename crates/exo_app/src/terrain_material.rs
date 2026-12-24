@@ -80,10 +80,26 @@ pub struct RockUniform {
     pub north: Vec4,
     pub faults: [Vec4; 2],
     pub shape: Vec4,
+    /// Per region of the `regions` piece: its middle and the cosine of its radius; the rock's
+    /// colour and kind; the rock's dark colour and the cosine inside which it is all rock.
+    pub discs: [Vec4; 9],
 }
 
 fn rock_uniform(planet: &PlanetRes) -> RockUniform {
     let mut out = RockUniform::default();
+    if let Some(g) = planet.pgen.recipe.piece_data.regions.as_ref() {
+        for (i, r) in planet.pgen.regions.list.iter().take(3).enumerate() {
+            let spec = match r.kind {
+                planet_core::regions::Kind::Needles => &g.needles.rock,
+                planet_core::regions::Kind::Basalt => &g.basalt.rock,
+                planet_core::regions::Kind::Mountains => &g.mountains.rock,
+            };
+            let cos = |m: f64| (m / planet.radius).cos() as f32;
+            out.discs[i * 3] = crate::env::from_v3(r.centre).as_vec3().extend(cos(r.radius_m));
+            out.discs[i * 3 + 1] = lin(spec.color).truncate().extend(r.kind as u8 as f32);
+            out.discs[i * 3 + 2] = lin(spec.dark).truncate().extend(cos(r.radius_m - 900.0));
+        }
+    }
     let region = &planet.pgen.badlands;
     let Some(spec) = planet.pgen.recipe.piece_data.badlands.as_ref().filter(|_| !region.is_empty()) else { return out };
     for (to, l) in out.layers.iter_mut().zip(&region.layers) {

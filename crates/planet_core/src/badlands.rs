@@ -68,6 +68,8 @@ pub struct Place {
     pub from_floor: f64,
     /// How much it is a dry channel of the floor (0..1).
     pub bed: f64,
+    /// The place in a region of the `regions` piece.
+    pub region: Option<crate::regions::RegionPlace>,
 }
 
 #[derive(Default)]
@@ -387,7 +389,7 @@ impl Badlands {
 
     fn placed(plateau: f64, cut: f64, from_floor: f64, bed: f64) -> Place {
         let near = if cut < f64::MAX { 1.0 - smoothstep(150.0, 400.0, from_floor) } else { 0.0 };
-        Place { weight: plateau.max(near), from_floor, bed }
+        Place { weight: plateau.max(near), from_floor, bed, region: None }
     }
 
     /// Whether the plateau has replaced the ground at `dir` entirely: whatever `apply` is

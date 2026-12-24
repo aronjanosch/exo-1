@@ -15,6 +15,7 @@ pub mod planet;
 pub mod plates;
 pub mod rain;
 pub mod recipe;
+pub mod regions;
 pub mod rivers;
 pub mod scatter;
 pub mod shape_stats;

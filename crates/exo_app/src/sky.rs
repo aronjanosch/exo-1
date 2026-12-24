@@ -281,7 +281,7 @@ pub struct CloudLookUniform {
     /// xyz towards the sun, w noise cells per radian.
     pub sun: Vec4,
     /// x drift (cells per second), y and z: the distance where the cloud starts to show and
-    /// where it is full (m).
+    /// where it is full (m), w selects cinematic cloud shading.
     pub misc: Vec4,
 }
 
@@ -325,7 +325,7 @@ pub fn impostor_from(radius: f64, atmosphere_height: f64) -> f64 {
     crate::view::IMPOSTOR_FROM.max(radius + 2.0 * atmosphere_height)
 }
 
-fn cloud_uniform(planet: &PlanetRes, sun: DVec3) -> Option<(CloudLookUniform, f64)> {
+fn cloud_uniform(planet: &PlanetRes, sun: DVec3, cinematic: bool) -> Option<(CloudLookUniform, f64)> {
     let c = planet.pgen.recipe.sky.clouds.as_ref().filter(|c| !legacy() && planet.radius >= c.min_radius_m)?;
     let h = planet.field.atmosphere_height;
     let radius = planet.radius + c.altitude as f64 * h;
@@ -336,7 +336,7 @@ fn cloud_uniform(planet: &PlanetRes, sun: DVec3) -> Option<(CloudLookUniform, f6
         CloudLookUniform {
             color: Vec4::new(col.x, col.y, col.z, c.coverage),
             sun: s.extend(cells),
-            misc: Vec4::new(c.drift_m_s / c.scale_m.max(1.0), (0.03 * h) as f32, (0.2 * h) as f32, 0.0),
+            misc: Vec4::new(c.drift_m_s / c.scale_m.max(1.0), (0.03 * h) as f32, (0.2 * h) as f32, f32::from(cinematic)),
         },
         radius,
     ))
@@ -354,6 +354,7 @@ pub fn update_clouds(
     planet: Res<PlanetRes>,
     origin: Res<RenderOrigin>,
     sun: Res<crate::daynight::Sun>,
+    light: Res<crate::look_light::LookLight>,
     mut state: ResMut<CloudState>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut mats: ResMut<Assets<CloudMaterial>>,
@@ -364,7 +365,7 @@ pub fn update_clouds(
             commands.entity(e).try_despawn();
         }
         state.for_planet = Some(planet.id);
-        if let Some((look, radius)) = cloud_uniform(&planet, sun.dir) {
+        if let Some((look, radius)) = cloud_uniform(&planet, sun.dir, light.cinematic()) {
             let material = mats.add(CloudMaterial { look });
             let e = commands
                 .spawn((
@@ -395,11 +396,11 @@ pub fn update_clouds(
     };
     pose.pos = at;
     t.scale = Vec3::splat(scale as f32);
-    if let Some((look, _)) = cloud_uniform(&planet, sun.dir)
-        && mats.get(&shell.material).is_some_and(|m| m.look.sun != look.sun)
+    if let Some((look, _)) = cloud_uniform(&planet, sun.dir, light.cinematic())
+        && mats.get(&shell.material).is_some_and(|m| m.look.sun != look.sun || m.look.misc.w != look.misc.w)
         && let Some(mut m) = mats.get_mut(&shell.material)
     {
-        m.look.sun = look.sun;
+        m.look = look;
     }
 }
 

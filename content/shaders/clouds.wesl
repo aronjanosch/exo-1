@@ -8,7 +8,7 @@ struct CloudLook {
     color: vec4<f32>,
     // xyz towards the sun, w noise cells over a radian (shell radius / feature size)
     sun: vec4<f32>,
-    // x drift in cells per second, y fade-out distance near the camera (m), z fade-in range (m)
+    // x drift in cells per second, y fade-out distance near the camera (m), z fade-in range (m), w cinematic
     misc: vec4<f32>,
 }
 
@@ -58,5 +58,14 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     // Near the camera (inside or next to the layer) the cloud thins out, no wall of white.
     let dist = distance(in.world_position.xyz, view.world_position);
     let near = smoothstep(look.misc.y, look.misc.y + look.misc.z, dist);
-    return vec4(col, d * 0.9 * near);
+    var alpha = d * 0.9 * near;
+    if look.misc.w > 0.5 {
+        // At grazing angles the shell compresses whole cloud banks into one bright stripe.
+        let ray = (in.world_position.xyz - view.world_position) / max(dist, 0.001);
+        let facing = smoothstep(0.15, 0.72, abs(dot(ray, dir)));
+        alpha *= mix(0.24, 0.92, facing) * smoothstep(0.0, 0.85, d);
+        let rim = lit * max(dot(ray, sun), 0.0);
+        col *= mix(vec3(0.42, 0.52, 0.68), vec3(1.0, 0.84, 0.65), rim * rim * day);
+    }
+    return vec4(col, alpha);
 }

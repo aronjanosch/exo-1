@@ -98,6 +98,7 @@ pub fn setup_lights(mut commands: Commands) {
 
 pub fn apply_lights(
     sun: Res<Sun>,
+    look: Res<crate::look_light::LookLight>,
     interior: Option<Res<crate::interior::Interior>>,
     mut suns: Query<(&mut DirectionalLight, &mut Transform), (With<SunLight>, Without<NightLight>)>,
     mut nights: Query<(&mut DirectionalLight, &mut Transform), (With<NightLight>, Without<SunLight>)>,
@@ -107,7 +108,14 @@ pub fn apply_lights(
     let outside = interior.map_or(1.0, |i| 1.0 - i.amount);
     for (mut d, mut t) in &mut suns {
         d.illuminance = l.sun_lux as f32 * outside;
-        d.color = rgb(l.sun_color);
+        let mut color = l.sun_color;
+        if look.cinematic() {
+            // Filter the existing sunlight so sunset and the night light retain their colours.
+            let day = (sun.elevation_deg / 12.0).clamp(0.0, 1.0);
+            color[1] *= 1.0 - 0.06 * day;
+            color[2] *= 1.0 - 0.15 * day;
+        }
+        d.color = rgb(color);
         aim(&mut t, sun.dir);
     }
     for (mut d, mut t) in &mut nights {

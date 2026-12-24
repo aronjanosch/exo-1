@@ -9,6 +9,7 @@
 //! - `bloom`: mild bloom (the camera is HDR already, for the atmosphere).
 //! - `haze`: one haze, the atmosphere's: the game's distance fog is off, the aerial view is fine
 //!   enough near the ground to tell ridges apart, and there is more low haze to warm the horizon.
+//! - `cinematic` (explicit only): warmer sunlight, cooler fill and a thinner cloud horizon.
 //! - `--look-ssao` (not part of `--look-light`): screen-space occlusion; turns MSAA off.
 
 use crate::env::PlanetRes;
@@ -29,6 +30,8 @@ pub const SHADOWS: u8 = 1;
 pub const SKY: u8 = 2;
 pub const BLOOM: u8 = 4;
 pub const HAZE: u8 = 8;
+const CINEMATIC: u8 = 16;
+// Keep the no-list baseline identical for matched captures.
 pub const ALL: u8 = SHADOWS | SKY | BLOOM | HAZE;
 
 /// How far the sun's shadows reach from the camera (m), and the far bound of the finest cascade.
@@ -61,7 +64,7 @@ pub enum Tonemap {
 }
 
 impl LookLight {
-    /// `--look-light[=shadows,sky,bloom,haze]`: all parts without a list.
+    /// Bare `--look-light` enables shadows, sky, bloom and haze.
     pub fn parts(list: &str) -> Result<u8, String> {
         if list.is_empty() {
             return Ok(ALL);
@@ -73,7 +76,8 @@ impl LookLight {
                     "sky" => SKY,
                     "bloom" => BLOOM,
                     "haze" => HAZE,
-                    _ => return Err(format!("--look-light: unknown part '{name}' (shadows, sky, bloom, haze)")),
+                    "cinematic" => CINEMATIC,
+                    _ => return Err(format!("--look-light: unknown part '{name}' (shadows, sky, bloom, haze, cinematic)")),
                 })
         })
     }
@@ -85,6 +89,10 @@ impl LookLight {
             "aces" => Ok(Tonemap::Aces),
             _ => Err(format!("--look-tonemap: tony, agx or aces, not '{name}'")),
         }
+    }
+
+    pub(crate) fn cinematic(&self) -> bool {
+        self.has(CINEMATIC)
     }
 
     fn has(&self, part: u8) -> bool {
@@ -160,6 +168,12 @@ fn sky_and_haze(
         // properly and doubled the frame time on a small GPU.)
         ambient.brightness *= SKY_GAIN + (1.0 - SKY_GAIN) * interior.amount;
         ambient.color = ambient.color.mix(&Color::srgb(0.78, 0.82, 0.92), 0.5 * (1.0 - interior.amount));
+    }
+    if look.cinematic() {
+        // Leave the night palette and the interior lamp blend alone.
+        let day = (sun.elevation_deg as f32 / 12.0).clamp(0.0, 1.0) * (1.0 - interior.amount);
+        ambient.brightness *= 1.0 - 0.27 * day;
+        ambient.color = ambient.color.mix(&Color::srgb(0.58, 0.74, 0.98), 0.55 * day);
     }
     let Some(t) = terrain else { return };
     // Towards the sun, and how much of the fill's tint applies.

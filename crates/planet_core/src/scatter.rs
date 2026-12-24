@@ -251,6 +251,19 @@ impl Planet {
                         }
                     }
                 }
+                // With the `regions` piece loose rock lies in clumps, and most under cliffs.
+                let mut below = 0.0;
+                if self.recipe.pieces.regions && mine.iter().any(|&i| is_rock(specs[i])) {
+                    below = self.below_cliffs(dir);
+                    let clump = 0.12 + 2.4 * smoothstep(-0.05, 0.35, crate::rivers::vnoise(dir * (self.radius / 42.0)));
+                    total = 0.0;
+                    for (k, &i) in mine.iter().enumerate() {
+                        if is_rock(specs[i]) {
+                            w[k] *= (clump * (1.0 + 4.0 * below)) as f32;
+                        }
+                        total += w[k];
+                    }
+                }
                 if total <= 0.0 {
                     continue;
                 }
@@ -299,7 +312,9 @@ impl Planet {
                 let tints = self.recipe.biomes.iter().find(|b| b.id == spots[0].0.biome);
                 for (g, m) in spots {
                     let hm = |salt: u32| hash01(key, 100 + m, ci, cj, salt);
-                    let up = (g.dir * (1.0 - spec.align) + g.nrm * spec.align).normalized();
+                    // (Boulders lie as the slope turns them.)
+                    let align = if is_rock(spec) && self.recipe.pieces.regions { spec.align.max(0.9) } else { spec.align };
+                    let up = (g.dir * (1.0 - align) + g.nrm * align).normalized();
                     let (tg, bt) = crate::look::tangent_frame(up);
                     let yaw = hm(0) as f64 * std::f64::consts::TAU;
                     let x = tg * yaw.cos() + bt * yaw.sin();
@@ -334,6 +349,14 @@ impl Planet {
                         };
                         sc = ((range[0] + (range[1] - range[0]) * hm(2) as f64) / model) as f32;
                     }
+                    // Boulders from 0.5 to 12 m, most of them small, bigger under cliffs, and
+                    // sunk by a part of their size.
+                    let mut bury = 0.0;
+                    if is_rock(spec) && self.recipe.pieces.regions {
+                        let size = 0.5 * 24.0f64.powf((hm(2) as f64).powf(3.2 - 1.6 * below));
+                        sc = (size / if spec.mesh == "slab" { 1.7 } else { 2.4 }) as f32;
+                        bury = 0.14 * size;
+                    }
                     let mut base = tints.map(|b| b.tints.get(&spec.tint).copied().unwrap_or(b.color)).unwrap_or([1.0; 3]);
                     // In the badlands rock has its layer's colour, mixed with the talus it
                     // lies on, and under the cliffs one in forty is a fallen block.
@@ -360,7 +383,7 @@ impl Planet {
                     }
                     let tint = rare.and_then(|rr| rr.tint).unwrap_or(base);
                     let v = 0.88 + 0.24 * hm(3);
-                    let o = g.dir * (r + g.h - spec.sink_m * sc as f64) - centre;
+                    let o = g.dir * (r + g.h - if bury > 0.0 { bury } else { spec.sink_m * sc as f64 }) - centre;
                     let f = |v: V3| [v.x as f32, v.y as f32, v.z as f32];
                     out.instances.push(Instance {
                         entry: i as u16,
@@ -374,6 +397,25 @@ impl Planet {
             }
         }
         out
+    }
+}
+
+impl Planet {
+    /// How much `dir` lies at the foot of a cliff (0..1): steep coarse ground a little way up
+    /// from it, gentler here.
+    pub(crate) fn below_cliffs(&self, dir: V3) -> f64 {
+        let slope = |d: V3| {
+            let face = face_of(d);
+            let (a, b) = sphere_to_face_ab(face, d);
+            self.slope_ab(face, a, b)
+        };
+        let here = slope(dir);
+        let steep = here.length();
+        if steep < 0.08 {
+            return 0.0;
+        }
+        let above = slope((dir + here * (80.0 / steep / self.radius)).normalized()).length();
+        smoothstep(0.55, 1.0, above) * smoothstep(0.05, 0.4, above - steep)
     }
 }
 

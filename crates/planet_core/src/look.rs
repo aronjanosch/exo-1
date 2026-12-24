@@ -707,7 +707,13 @@ impl Planet {
                 Some(s) => Some(s),
                 None => return self.spot("river"),
             },
-            k if ["needles", "mountains", "basalt", "plateau"].iter().any(|r| k.starts_with(r)) && k.contains('_') => match self.regions.view(kind, |d| self.height_at(d)) {
+            k if ["needles", "mountains", "basalt", "plateau"].iter().any(|r| k.starts_with(r)) && k.contains('_') => // (River and lake water counts as sea, so no walk starts in it.)
+            match self.regions.view(kind, |d| {
+                let h = self.height_at(d);
+                let face = crate::math::face_of(d);
+                let (a, b) = crate::math::sphere_to_face_ab(face, d);
+                if self.water_level_ab(face, a, b).is_some_and(|w| w > h) { self.sea } else { h }
+            }) {
                 Some((dir, facing)) => Some(Spot { dir, facing }),
                 None => return self.spot("river"),
             },

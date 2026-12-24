@@ -692,7 +692,7 @@ impl Planet {
     }
 
     /// The coarse ground's uphill slope (rise per metre), tangent to the sphere.
-    fn slope_ab(&self, face: usize, a: f64, b: f64) -> V3 {
+    pub(crate) fn slope_ab(&self, face: usize, a: f64, b: f64) -> V3 {
         if self.coarse.slope.is_empty() {
             return v3(0.0, 0.0, 0.0);
         }
@@ -721,7 +721,11 @@ impl Planet {
             crate::surface::towards(&mut rocks, kind, self.regions.weight_of(loc, code));
         }
         let ground = crate::detail::Ground { p: dir * self.radius, up: dir, slope, h, rock: &rocks };
-        crate::detail::detail(&ground, spacing).map(|m| m * keep)
+        // Under the cliffs the fallen rock lies in smooth fans that cover the breaking.
+        let below = self.below_cliffs(dir);
+        let tongue = if below > 0.0 { below * smoothstep(-0.35, 0.45, crate::rivers::vnoise(dir * (self.radius / 55.0))) } else { 0.0 };
+        let [own, up] = crate::detail::detail(&ground, spacing);
+        [own, up].map(|m| (m * (1.0 - 0.75 * tongue) + 7.0 * tongue) * keep)
     }
 
     /// The drainage's change of the ground at face coordinates (m); 0 before the bake.

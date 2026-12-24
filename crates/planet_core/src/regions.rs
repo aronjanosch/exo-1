@@ -448,7 +448,13 @@ impl Regions {
                 } else {
                     0.0
                 };
-                ((step * strength + block + crack + columns) * l.weight, 0.0)
+                // At a walker's scale: pressure ridges that split along their crests, and clinker.
+                let crest = noise(at, 46.0, f.seed + 106.0);
+                let ridge = (1.0 - crest.abs() * 4.0).max(0.0).powi(2) * 3.6 - 2.2 * (1.0 - smoothstep(0.0, 0.035, crest.abs()));
+                let ((i, j), _, c1, c2) = cells(at, 7.0, salt ^ 0x31);
+                let clinker = (cell_hash(i, j, salt ^ 5) - 0.5) * 2.0 * smoothstep(0.0, 1.0, c2 - c1) - 0.6 * (1.0 - smoothstep(0.0, 0.8, c2 - c1));
+                let rough = (ridge * smoothstep(-0.1, 0.3, noise(at, 190.0, f.seed + 107.0)) + clinker * smoothstep(-0.25, 0.25, noise(at, 90.0, f.seed + 108.0))) * (1.0 - front);
+                ((step * strength + block + crack + columns + rough) * l.weight, 0.0)
             }
             Code::Badlands => (self.plateau_top(f, at) * smoothstep(0.55, 0.95, l.weight), 0.0),
         }
@@ -472,6 +478,12 @@ impl Regions {
             ((x - x.floor() - 0.5).abs() * 2.0).powi(2)
         };
         let first = cell_hash(0, 0, salt) * std::f64::consts::PI;
+        // Granite breaks along upright joints into prisms some metres across: the faces step in
+        // and out, slots run down them, and each prism breaks off at its own heights.
+        let bent = [at[0] + noise(at, 33.0, f.seed + 24.0) * 7.0, at[1] + noise(at, 33.0, f.seed + 25.0) * 7.0];
+        let ((pi, pj), _, near, next) = cells(bent, 13.0, salt ^ 0x6a);
+        let prism = cell_hash(pi, pj, salt ^ 0x6b) - 0.5;
+        let wobble = wobble + prism * 5.0 + 4.0 * (1.0 - smoothstep(0.2, 1.8, next - near));
         let mut top = 0.0f64;
         for i in ci - 1..=ci + 1 {
             for j in cj - 1..=cj + 1 {
@@ -507,7 +519,7 @@ impl Regions {
                 // Stumps at the thin end.
                 let height = (lo + (hi - lo) * tall) * (0.22 + 0.78 * smoothstep(0.0, 1300.0, sd + (h(9) - 0.5) * 900.0));
                 // From the top down: a wall, a ledge, a wall, a ledge, the foot, talus.
-                let (a, b) = (0.55 + 0.2 * h(7), 0.22 + 0.14 * h(8));
+                let (a, b) = (0.55 + 0.2 * h(7) + 0.22 * prism, 0.22 + 0.14 * h(8) - 0.16 * prism);
                 let share = if d <= 0.0 {
                     1.0 - 0.05 * smoothstep(-9.0, 0.0, d)
                 } else if d < 6.0 {
@@ -689,7 +701,8 @@ impl Regions {
                 let a = i as f64 * std::f64::consts::FRAC_PI_8 + std::f64::consts::PI;
                 let out = [a.cos(), a.sin()];
                 let reach = (1..200).map(|m| m as f64 * 60.0).find(|&m| self.locate(dir_of([out[0] * m, out[1] * m])).is_none_or(|l| l.weight < 0.5))?;
-                if ![900.0, 0.0, -900.0].iter().all(|&o| ground(dir_of([out[0] * (reach + o), out[1] * (reach + o)])) > self.sea + 4.0) {
+                // Dry where the three cameras stand, and ahead of the one inside (no lake there).
+                if ![900.0, 0.0, -900.0, -1000.0, -1100.0, -1250.0, -1400.0].iter().all(|&o| ground(dir_of([out[0] * (reach + o), out[1] * (reach + o)])) > self.sea + 4.0) {
                     return None;
                 }
                 // How steeply the ground rises before the three cameras.

@@ -155,8 +155,6 @@ fn region_rock(rel: vec3<f32>, h: f32, kind: f32, light: vec3<f32>, dark: vec3<f
         let cell = across * 0.42;
         let column = value_noise(floor(cell) * 7.31 + 0.5);
         c = mix(dark, light, mix(0.5, column, 1.0 - smoothstep(0.8, 3.0, px)));
-        let f = abs(fract(cell) - 0.5);
-        c *= 1.0 - 0.35 * smoothstep(0.4, 0.5, max(f.x, max(f.y, f.z))) * near;
     } else {
         // Slate and gneiss: a tilted, folded grain.
         let z = h * 0.55 + rel.x * 0.6 + rel.z * 0.3 + value_noise(rel * 0.004) * 30.0 + value_noise(rel * 0.03) * 7.0;

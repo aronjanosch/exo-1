@@ -177,11 +177,21 @@ pub fn ocean(mesh: &impl Mesh, h: &[f32], sea_level: f32, min_area_m2: f64) -> V
 /// 2014), so the water takes the shortest way to the spill. Where nothing pools the water then
 /// takes the steepest way down. Without a sea or outlet the lowest node is the outlet.
 pub fn route(mesh: &impl Mesh, h: &[f32], ocean: &[bool], outlets: &[(u32, f32)]) -> Routing {
+    const SEA: u8 = 1;
+    /// Reached by the flood: its receiver is set.
+    const CLOSED: u8 = 2;
+    const POPPED: u8 = 4;
+    // What the flood reads of a node, side by side: it walks the mesh in height order, and every
+    // array apart is another cache miss per neighbour.
+    #[derive(Clone, Copy)]
+    struct Node {
+        h: f32,
+        level: f32,
+        rcv: u32,
+        flags: u8,
+    }
     let n = mesh.len();
-    let mut rcv = vec![NONE; n];
-    let mut level = h.to_vec();
-    let mut sea = vec![false; n];
-    let mut closed = vec![false; n];
+    let mut nodes: Vec<Node> = h.iter().zip(ocean).map(|(&h, &sea)| Node { h, level: h, rcv: NONE, flags: if sea { SEA | CLOSED } else { 0 } }).collect();
     let mut order = Vec::with_capacity(n);
     // Heap keys: the level's ordered bits above a push counter (ties first come first served).
     let mut heap = RadixHeap::new();
@@ -192,32 +202,25 @@ pub fn route(mesh: &impl Mesh, h: &[f32], ocean: &[bool], outlets: &[(u32, f32)]
         heap.push(((key(l) as u64) << 32) | *pushed, v as u32);
         *pushed += 1;
     };
-    for v in 0..n {
-        if ocean[v] {
-            sea[v] = true;
-            closed[v] = true;
-        }
-    }
     for &(v, l) in outlets {
-        sea[v as usize] = true;
-        closed[v as usize] = true;
-        level[v as usize] = l;
+        let node = &mut nodes[v as usize];
+        node.flags |= SEA | CLOSED;
+        node.level = l;
     }
     for v in 0..n {
-        if sea[v] {
+        if nodes[v].flags & SEA != 0 {
             mesh.neighbours(v, &mut nb);
-            if nb.iter().any(|&u| !sea[u]) {
-                push(&mut heap, &mut pushed, v, level[v]);
+            if nb.iter().any(|&u| nodes[u].flags & SEA == 0) {
+                push(&mut heap, &mut pushed, v, nodes[v].level);
             }
         }
     }
     if pushed == 0
         && let Some(v) = (0..n).filter(|&v| mesh.is_node(v)).min_by(|&a, &b| h[a].total_cmp(&h[b]))
     {
-        closed[v] = true;
+        nodes[v].flags |= CLOSED;
         push(&mut heap, &mut pushed, v, h[v]);
     }
-    let mut popped = vec![false; n];
     loop {
         let v = match pit.pop_front() {
             Some(v) => v,
@@ -227,34 +230,37 @@ pub fn route(mesh: &impl Mesh, h: &[f32], ocean: &[bool], outlets: &[(u32, f32)]
             },
         };
         order.push(v as u32);
-        popped[v] = true;
+        nodes[v].flags |= POPPED;
+        let here = nodes[v];
         mesh.neighbours(v, &mut nb);
         // Where nothing pools, the steepest way down to a node already reached (every lower
         // neighbour is), so `order` stays downstream first.
-        let dry = !sea[v] && level[v] <= h[v];
+        let dry = here.flags & SEA == 0 && here.level <= here.h;
         let mut best = (0.0, NONE);
         for &u in &nb {
-            if !closed[u] {
-                closed[u] = true;
-                rcv[u] = v as u32;
-                if h[u] <= level[v] {
-                    level[u] = level[v];
+            let node = &mut nodes[u];
+            if node.flags & CLOSED == 0 {
+                node.flags |= CLOSED;
+                node.rcv = v as u32;
+                if node.h <= here.level {
+                    node.level = here.level;
                     pit.push_back(u);
                 } else {
-                    push(&mut heap, &mut pushed, u, h[u]);
+                    let l = node.h;
+                    push(&mut heap, &mut pushed, u, l);
                 }
-            } else if dry && popped[u] && level[u] < level[v] {
-                let s = (level[v] - level[u]) as f64 / mesh.dist_m(v, u);
+            } else if dry && node.flags & POPPED != 0 && node.level < here.level {
+                let s = (here.level - node.level) as f64 / mesh.dist_m(v, u);
                 if s > best.0 {
                     best = (s, u as u32);
                 }
             }
         }
         if best.1 != NONE {
-            rcv[v] = best.1;
+            nodes[v].rcv = best.1;
         }
     }
-    Routing { rcv, order, level, sink: sea }
+    Routing { rcv: nodes.iter().map(|x| x.rcv).collect(), order, level: nodes.iter().map(|x| x.level).collect(), sink: nodes.iter().map(|x| x.flags & SEA != 0).collect() }
 }
 
 pub fn accumulate(r: &Routing, rain: &[f32]) -> Vec<f32> {

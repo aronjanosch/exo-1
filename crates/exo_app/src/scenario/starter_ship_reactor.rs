@@ -150,7 +150,12 @@ pub(super) fn fall_steps(s: &mut Vec<Step>) {
         let f = ship_frame_of(w);
         let up = planet(w).up(f.origin);
         let agl = ship_agl(w);
-        w.insert_resource(Falls { ground: Some((f.origin - up * agl, f.rot)), ..default() });
+        // The heading with the lowest ground ahead: on the big planet a hill stands right before the start,
+        // and the falls with speed ended in it.
+        let pl = planet(w);
+        let highest = |rot: DQuat| (1..=80).map(|n| pl.surface((f.origin - pl.centre + rot * DVec3::NEG_Z * (n as f64 * 50.0)).normalize())).fold(0.0, f64::max);
+        let rot = (0..24).map(|n| DQuat::from_axis_angle(up, (n as f64 * 15.0).to_radians()) * f.rot).min_by(|a, b| highest(*a).total_cmp(&highest(*b))).unwrap();
+        w.insert_resource(Falls { ground: Some((f.origin - up * agl, rot)), ..default() });
         let full = w.resource::<crate::crew_trial::TrialPower>().fraction;
         check(c, mains(w) == Mains::On && full == 1.0, format!("the reactor runs and the flight gets all of its thrust ({full})"));
         true

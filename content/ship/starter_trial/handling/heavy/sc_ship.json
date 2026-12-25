@@ -15,9 +15,9 @@
     "down": 882900
   },
   "torque": {
-    "pitch": 5400000,
-    "yaw": 4850000,
-    "roll": 1605000
+    "pitch": 6200000,
+    "yaw": 5700000,
+    "roll": 2100000
   },
   "weak_lift_gain": 1.61,
   "cargo_point": [

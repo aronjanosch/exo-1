@@ -90,6 +90,30 @@ fn curve(t: &ScTuning, v: f64, bank: f64, hold: f64, e: &impl PlanetEnv) -> Stri
     format!("nose {nose:.0} path {path:.0} deg at release, slip up to {slip_max:.0}, path on the nose {settle:.1} s later, slowest {slow:.0} m/s")
 }
 
+/// Stick and W held until the nose, then the path, has come round by `deg`.
+fn round(t: &ScTuning, v: f64, deg: f64, axis: usize, e: &impl PlanetEnv) -> String {
+    let mut s = ScShip::new(t.clone());
+    let mut b = at_speed(v);
+    // In the air a pull goes sideways, not into the ground.
+    b.rot = DQuat::from_rotation_z(if axis == 0 { 80f64.to_radians() } else { 0.0 });
+    let (mut nose, mut path, mut slow, mut fast) = (f64::NAN, f64::NAN, v, v);
+    let (mut turned, mut n0, mut secs) = (0.0, b.rot * DVec3::NEG_Z, 0.0);
+    while path.is_nan() && secs < 40.0 {
+        // The stick is let go in time, as a pilot does.
+        let x = if nose.is_nan() { 1.0 } else { 0.0 };
+        fly(&mut s, &mut b, &stick(axis, x, thrust(DVec3::NEG_Z)), &ModeCmds::default(), e, DT);
+        secs += DT;
+        let n = b.rot * DVec3::NEG_Z;
+        turned += n.angle_between(n0).to_degrees();
+        n0 = n;
+        slow = slow.min(b.lin_vel.length());
+        fast = fast.max(b.lin_vel.length());
+        if nose.is_nan() && turned >= deg - 4.0 { nose = secs; }
+        if b.lin_vel.angle_between(n).to_degrees() < 10.0 && !nose.is_nan() { path = secs; }
+    }
+    format!("nose {nose:.1} s, path {path:.1} s, {slow:.0} to {fast:.0} m/s, {:+.0} m", b.pos.y - 900.0)
+}
+
 fn battery(t: &ScTuning, v: f64, w: bool) -> String {
     let mut s = ScShip::new(t.clone());
     s.set_lift_first(true);
@@ -118,6 +142,11 @@ fn main() {
             for (v, e) in [(0.0, "space"), (145.0, "space"), (85.0, "air")] {
                 let f = |deg, axis| if e == "air" { aim(&t, v, deg, axis, gain, &air) } else { aim(&t, v, deg, axis, gain, &space) };
                 println!("aim, gain {gain}, {v} m/s {e}: 5 deg yaw {}, 30 deg yaw {}, 30 deg pitch {}", f(5.0, 1), f(30.0, 1), f(30.0, 0));
+            }
+        }
+        for deg in [90.0, 180.0] {
+            for (axis, what) in [(0, "pull"), (1, "yaw")] {
+                println!("{what} {deg} deg: space 145: {} | air 85: {}", round(&t, 145.0, deg, axis, &space), round(&t, 85.0, deg, axis, &air));
             }
         }
         for hold in [1.0, 3.0] {

@@ -333,7 +333,7 @@ impl ScShip {
             angular_modes.g_safe = false;
         }
         let shared = self.modes.coupled && !braking;
-        let ang = angular::step(&mut self.angular, &f, input, &angular_modes, &angular::Env { accel_box: torque_box, boost, cap: lin.cap, thrust_box: self.tuning.angular.led(turn_box, f.lv, &lift_room), per_axis: self.tuning.linear.per_axis, linear_hold: lin.hold,
+        let ang = angular::step(&mut self.angular, &f, input, &angular_modes, &angular::Env { accel_box: torque_box, boost, cap: lin.cap, thrust_box: self.tuning.angular.led(turn_box, f.lv, &lift_room, f.density), per_axis: self.tuning.linear.per_axis, linear_hold: lin.hold,
             priority: shared.then_some(lin.priority), air_hold: air.angular_hold, level }, &self.tuning.angular);
         let shaped_angular = drive::shape_angular(&mut self.drive, ang.accel, &self.tuning.drive, dt);
         if shared {

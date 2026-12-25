@@ -24,6 +24,8 @@ pub struct PitchYaw {
 pub struct Lead {
     /// deg between nose and path at which the turn waits for the path.
     pub max_slip_deg: f64,
+    /// The same without air: nothing stalls there, the nose may swing round while the ship drifts on.
+    pub space_slip_deg: f64,
     /// Turn budget beyond the thrust that bends the path, as a share of that thrust.
     pub share: f64,
 }
@@ -116,7 +118,7 @@ impl AngularTuning {
             return Err(format!("down_level_gain {} out of range", self.down_level_gain));
         }
         if let Some(l) = &self.lead
-            && !(l.max_slip_deg > 0.0 && l.max_slip_deg < 90.0 && l.share >= 0.0 && l.share.is_finite())
+            && !(l.max_slip_deg > 0.0 && l.max_slip_deg < 90.0 && l.space_slip_deg >= l.max_slip_deg && l.space_slip_deg <= 180.0 && l.share >= 0.0 && l.share.is_finite())
         {
             return Err(format!("lead {l:?} out of range"));
         }
@@ -125,10 +127,10 @@ impl AngularTuning {
 
     /// The turn's thrust box with the lead: more budget towards a side while the nose is not yet far
     /// ahead of the path on it. `lift` is what the air could give there (m/s²).
-    pub(super) fn led(&self, b: Dirs, lv: DVec3, lift: &Dirs) -> Dirs {
+    pub(super) fn led(&self, b: Dirs, lv: DVec3, lift: &Dirs, density: f64) -> Dirs {
         let Some(l) = &self.lead else { return b };
-        let forward = (-lv.z).max(0.0);
-        let room = |across: f64| 1.0 - smoothstep(0.5 * l.max_slip_deg, l.max_slip_deg, across.max(0.0).atan2(forward.max(1e-6)).to_degrees());
+        let max = lerp(l.space_slip_deg, l.max_slip_deg, density.clamp(0.0, 1.0).sqrt());
+        let room = |across: f64| 1.0 - smoothstep(0.5 * max, max, across.max(0.0).atan2(-lv.z).to_degrees());
         // The base is below zero where the air pushes harder than the thrusters: no share of that.
         let more = |base: f64, lift: f64, across: f64| base + (base.max(0.0) * l.share + lift) * room(across);
         // Turning up needs the push up; the nose is ahead of the path when the path lies below it.
@@ -286,8 +288,11 @@ pub fn step(s: &mut AngularState, f: &StepState, input: &FlightInput, m: &Modes,
     // curve's share in the feasible correction budget; do not add it a second time.
     let mut rate_capped = false;
     if m.coupling > 0.0 {
-        let g = if m.g_safe { e.thrust_box.min(&t.g_limit.scaled(G0)) } else { e.thrust_box };
-        let budget = Budget { axes: g, g_safe: m.g_safe, per_axis: e.per_axis };
+        // With a lead the box has the G limits in it already, and what it holds beyond them only swings
+        // the nose: the thrust that bends the path is limited where it is given.
+        let g_safe = m.g_safe && t.lead.is_none();
+        let g = if g_safe { e.thrust_box.min(&t.g_limit.scaled(G0)) } else { e.thrust_box };
+        let budget = Budget { axes: g, g_safe, per_axis: e.per_axis };
         let hold = budget.limit(e.linear_hold);
         let wanted = DVec3::new(req.x, req.y, 0.0);
         let mut allowed = wanted * budget.share(hold, wanted.cross(f.lv));

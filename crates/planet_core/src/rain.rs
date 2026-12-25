@@ -58,8 +58,12 @@ impl RainModel {
         let mut path = Vec::with_capacity(steps + 1);
         let mut p = d;
         for _ in 0..=steps {
-            path.push(high.at(p));
-            p = (p - v3(wind[0].at(p), wind[1].at(p), wind[2].at(p)).normalized() * ds).normalized();
+            // Every grid is read at the same place: its face coordinates are found once.
+            let face = face_of(p);
+            let (a, b) = sphere_to_face_ab(face, p);
+            path.push(high.at_ab(face, a, b));
+            let [x, y, z] = wind.each_ref().map(|g| g.at_ab(face, a, b));
+            p = (p - v3(x, y, z).normalized() * ds).normalized();
         }
         let (gain, loss, fade) = (1.0 - (-s.sea_gain * ds).exp(), (-s.land_loss * ds).exp(), (-ds / s.lift_fade_radii).exp());
         let far = path[steps];
@@ -160,6 +164,10 @@ impl Grid {
 
     fn at(&self, d: V3) -> f64 {
         bilinear(&self.v, self.n, d, |x| *x)
+    }
+
+    fn at_ab(&self, face: usize, a: f64, b: f64) -> f64 {
+        bilinear_ab(&self.v, self.n, face, a, b, |x| *x)
     }
 
     /// Each value averaged with its surroundings, by direction, so it crosses the cube's edges.

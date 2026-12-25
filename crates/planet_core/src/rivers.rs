@@ -34,6 +34,9 @@ pub struct RiverIndex {
     /// between them (spike 15, with any terrain piece). Without it a river crossing a slope
     /// hangs in the air; the planet without pieces stays as it was.
     pub banks: bool,
+    /// The `coasts` piece: banks without the 8 m jag, which a mesh turns into saw teeth, and
+    /// mouths that widen.
+    coasts: bool,
     /// Rivers from source to sea (the `regions` piece): meanders, uneven banks and widths,
     /// gravel bars and falls.
     shaped: bool,
@@ -85,6 +88,8 @@ struct Seg {
     vb: [f64; 5],
 }
 
+/// With the `coasts` piece a river widens over this last stretch to the sea (m).
+const MOUTH_M: f64 = 700.0;
 /// A channel with less water than this (m) is dry.
 const DRY_M: f64 = 0.05;
 
@@ -119,7 +124,7 @@ fn catmull(p0: V3, p1: V3, p2: V3, p3: V3, t: f64) -> V3 {
 }
 
 impl RiverIndex {
-    pub fn build(rivers: &[River], radius: f64, spacing_m: f64, fill: f64, shaped: bool) -> RiverIndex {
+    pub fn build(rivers: &[River], radius: f64, spacing_m: f64, fill: f64, shaped: bool, coasts: bool) -> RiverIndex {
         let n = rivers.len();
         let mut up: Vec<Option<u32>> = vec![None; n];
         for (j, r) in rivers.iter().enumerate() {
@@ -163,7 +168,7 @@ impl RiverIndex {
                 pts[i] = (smooth[i] + across * (shift + long)).normalized() * radius;
             }
         }
-        let course = if shaped {
+        let mut course: Vec<(f64, f64, bool)> = if shaped {
             rivers
                 .iter()
                 .enumerate()
@@ -181,7 +186,30 @@ impl RiverIndex {
         } else {
             Vec::new()
         };
-        let mut idx = RiverIndex { shaped, course, banks: false, cell: 0.0, fill, map: CellMap::default(), list: Vec::new(), ends: Vec::new(), pts, up, bins: Vec::new() };
+        if coasts && shaped {
+            // The last stretch to the sea spreads like a braid: it widens, and on a large river
+            // bars and flats stand in it.
+            for i in 0..n {
+                let (mut at, mut way) = (i, 0.0);
+                while way < MOUTH_M {
+                    match rivers[at].next {
+                        Mouth::River(j) => {
+                            way += (pts[j as usize] - pts[at]).length();
+                            at = j as usize;
+                        }
+                        Mouth::Sea => {
+                            way += (rivers[at].to * radius - pts[at]).length();
+                            break;
+                        }
+                        _ => way = MOUTH_M,
+                    }
+                }
+                let near = 1.0 - smoothstep(0.0, MOUTH_M, way);
+                let large = smoothstep(3.0, 20.0, rivers[i].catchment_km2);
+                course[i].1 = course[i].1.max(near * (0.3 + 0.7 * large));
+            }
+        }
+        let mut idx = RiverIndex { shaped, course, banks: false, coasts, cell: 0.0, fill, map: CellMap::default(), list: Vec::new(), ends: Vec::new(), pts, up, bins: Vec::new() };
         idx.ends = crate::planet::par_map(n * CURVE_STEPS, |code| {
             let (i, k) = (code / CURVE_STEPS, code % CURVE_STEPS);
             [k, k + 1].map(|k| idx.curve_point(rivers, radius, i, k as f64 / CURVE_STEPS as f64))
@@ -229,7 +257,15 @@ impl RiverIndex {
                 };
                 let [a, b] = idx.ends[code];
                 // The widest the piece gets: `width_at` at its most.
-                let widen = if shaped { 1.35 * (1.0 + 1.6 * idx.course[i].1) } else { 1.0 };
+                let widen = if shaped {
+                    let braid = match rivers[i].next {
+                        Mouth::River(j) if idx.coasts => idx.course[i].1.max(idx.course[j as usize].1),
+                        _ => idx.course[i].1,
+                    };
+                    1.35 * (1.0 + 1.6 * braid)
+                } else {
+                    1.0
+                };
                 let reach = (b - a).length() * 0.5 + REACH_HALF_WIDTHS * rivers[i].half_width_m.max(next.half_width_m).max(1e-3) * widen + 0.01;
                 Near { mid: (a + b) * 0.5, reach2: reach * reach, code: code as u32 }
             })
@@ -411,19 +447,24 @@ impl RiverIndex {
             let mut bars = 0.0;
             if self.shaped {
                 let i = code as usize / CURVE_STEPS;
-                hw *= Self::widened(*wide.get_or_insert_with(|| Self::width_noise(p)), self.course[i].1);
+                let mut braid = self.course[i].1;
+                if let (true, Mouth::River(j)) = (self.coasts, rivers[i].next) {
+                    // (A mouth's widening grows along the way, not in steps.)
+                    braid += (self.course[j as usize].1 - braid) * ((code as usize % CURVE_STEPS) as f64 + t) / CURVE_STEPS as f64;
+                }
+                hw *= Self::widened(*wide.get_or_insert_with(|| Self::width_noise(p)), braid);
                 if d > REACH_HALF_WIDTHS * hw {
                     continue;
                 }
                 // Ragged banks: coves and spits of some metres.
-                d *= *ragged.get_or_insert_with(|| 1.0 + 0.32 * vnoise(p * (1.0 / 27.0)) + 0.16 * vnoise(p * (1.0 / 8.0)));
+                d *= *ragged.get_or_insert_with(|| 1.0 + 0.32 * vnoise(p * (1.0 / 27.0)) + if self.coasts { 0.0 } else { 0.16 * vnoise(p * (1.0 / 8.0)) });
                 // Gravel bars between the braids, out of the water: none in one thread that winds
                 // from side to side, or they dam the river into ponds.
-                if self.course[i].1 > 0.0 && d < hw {
+                if braid > 0.0 && d < hw {
                     let at = s.a + ab * t;
                     let across = (p - at).dot(at.cross(ab).normalized()) / hw;
                     let thread = smoothstep(0.16, 0.34, (across - 0.55 * vnoise(at * (1.0 / 90.0))).abs());
-                    bars = depth * 1.3 * self.course[i].1 * smoothstep(0.05, 0.35, *gravel_bars.get_or_insert_with(|| vnoise(p * (1.0 / 24.0)))) * (1.0 - d / hw) * thread;
+                    bars = depth * 1.3 * braid * smoothstep(0.05, 0.35, *gravel_bars.get_or_insert_with(|| vnoise(p * (1.0 / 24.0)))) * (1.0 - d / hw) * thread;
                 }
             }
             if d > REACH_HALF_WIDTHS * hw {

@@ -161,7 +161,7 @@ impl Lattice {
                     let (off, width) = if frame == k as u32 + 1 { (s[6], s[7]) } else { planet.regions.warp(k, dir) };
                     planet.regions.loc_from(k, dir, sd + off, width)
                 });
-                Broad { f: Fields { elev: s[0], temp: s[1], moist: s[2], land: s[3], weird: s[4], erosion: s[5] }, loc, band_warp: [s[8] as f32, s[9] as f32, s[10] as f32], calm: s[11] }
+                Broad { f: Fields { elev: s[0], temp: s[1], moist: s[2], land: s[3], weird: s[4], erosion: s[5], coast: None }, loc, band_warp: [s[8] as f32, s[9] as f32, s[10] as f32], calm: s[11] }
             }
             Grids::Far(grid) => {
                 // Unclamped: the exact ground takes its noise at the vertex itself.

@@ -49,6 +49,21 @@ fn flows(p: &Planet, segments: &[usize]) -> bool {
     true
 }
 
+/// Water (the sea, a lake, a river) within 100 m of `at`.
+fn water_near(p: &Planet, at: V3) -> bool {
+    let (e, n) = look::tangent_frame(at);
+    (0..16).any(|k| {
+        let a = f64::from(k) * std::f64::consts::TAU / 16.0;
+        [0.0, 25.0, 50.0, 100.0].iter().any(|&m| {
+            let d = look::walk(at, e * a.cos() + n * a.sin(), m, 30_000.0);
+            let face = face_of(d);
+            let (u, v) = sphere_to_face_ab(face, d);
+            let h = p.height_at(d);
+            h < p.sea_m() || p.water_level_ab(face, u, v).is_some_and(|w| w > h)
+        })
+    })
+}
+
 /// Big rivers and a sample of the rest are never cut into ponds, and each lake's outflow starts
 /// in its water.
 fn unbroken(p: &Planet, seed: i32) {
@@ -91,9 +106,11 @@ fn unbroken(p: &Planet, seed: i32) {
     assert!(cut.is_empty(), "seed {seed}: {} of {checked} lake outflows are cut (lake, channel starts in it): {:?}", cut.len(), &cut[..cut.len().min(8)]);
 }
 
-fn check(seed: i32) {
+const PIECES: &str = "relief,plates,rain,valleys,alpine,canyons,badlands,regions";
+
+fn check(seed: i32, pieces: &str) {
     let text = include_str!("../../../content/planet/hearth.json");
-    let pieces = Pieces::parse("relief,plates,rain,valleys,alpine,canyons,badlands,regions").unwrap();
+    let pieces = Pieces::parse(pieces).unwrap();
     let mut p = Planet::new(Recipe::for_planet_with(text, seed, 30_000.0, pieces).unwrap());
     p.ceiling_m = p.recipe.terrain_ceiling(Ceilings::with_atmosphere(30_000.0, 10_000.0).terrain_max);
     p.bake_with(4, None, false);
@@ -108,7 +125,8 @@ fn check(seed: i32) {
                 assert!(r.wet == 0.0 && n.wet == 0.0 || n.bed_m <= r.bed_m + 0.01, "seed {seed}: river {i}'s bed runs uphill, {} to {}", r.bed_m, n.bed_m);
                 assert!(r.wet < 1.0 || n.wet < 1.0 || n.level_m <= r.level_m + 0.01, "seed {seed}: river {i} runs uphill, {} to {}", r.level_m, n.level_m);
             }
-            Mouth::Lake(_) | Mouth::Sea | Mouth::Sink(_) => {}
+            Mouth::Sea => assert!(r.wet < 1.0 || water_near(&p, p.river_point(i, 1.0)), "seed {seed}: river {i} reaches no water"),
+            Mouth::Lake(_) | Mouth::Sink(_) => {}
         }
         // Following it down ends somewhere.
         let mut at = i;
@@ -156,19 +174,30 @@ fn check(seed: i32) {
     assert!(seen > 200, "seed {seed}: {seen} banks seen");
     assert!(over.len() * 100 <= seen, "seed {seed}: water stands above its bank at {} of {seen}: {:?}", over.len(), &over[..over.len().min(8)]);
     unbroken(&p, seed);
+    // One sea: no standing water lies under its level as a second one.
+    if p.recipe.pieces.coasts {
+        for lake in &p.coarse.lakes {
+            assert!(lake.level_m >= p.sea_m() - 0.01, "seed {seed}: a lake {} m under the sea", p.sea_m() - lake.level_m);
+        }
+    }
 }
 
 #[test]
 fn rivers_end_and_stay_in_their_beds_1337() {
-    check(1337);
+    check(1337, PIECES);
 }
 
 #[test]
 fn rivers_end_and_stay_in_their_beds_7() {
-    check(7);
+    check(7, PIECES);
 }
 
 #[test]
 fn rivers_end_and_stay_in_their_beds_1338() {
-    check(1338);
+    check(1338, PIECES);
+}
+
+#[test]
+fn rivers_reach_the_water_with_coasts() {
+    check(1337, &format!("{PIECES},coasts"));
 }

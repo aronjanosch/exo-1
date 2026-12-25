@@ -75,6 +75,9 @@ pub struct Fields {
     pub weird: f64,
     /// Erosion: -1..1, 0 without a `macro.erosion` noise.
     pub erosion: f64,
+    /// With the `coasts` piece: how much the point lies on a beach, and at a cliff's foot
+    /// (0..1 each). `None`: the biomes and the sand go by height alone.
+    pub coast: Option<(f64, f64)>,
 }
 
 impl Fields {
@@ -582,7 +585,7 @@ impl Planet {
             Some(m) if !self.coarse.rain.is_empty() => at.map_or_else(|| self.coarse.rain.at(dir), |(face, a, b)| self.coarse.rain.at_ab(face, a, b)) + m.fine().0 * moist,
             _ => moist,
         };
-        Fields { elev, temp: self.temperature_noise(dir, temp), moist, land, weird, erosion }
+        Fields { elev, temp: self.temperature_noise(dir, temp), moist, land, weird, erosion, coast: None }
     }
 
     fn temperature_noise(&self, dir: V3, noise: f64) -> f64 {
@@ -1030,6 +1033,7 @@ impl Planet {
                 }
             }
         }
+        f.coast = self.coast_cover(face, a, b, dir);
         let h = self.on_pad(loc, dir, g);
         let own = if own != 0.0 && h != g { h - self.on_pad(loc, dir, g - own) } else { own };
         // (A landing spot is level at every spacing.)
@@ -1147,14 +1151,67 @@ impl Planet {
         let hi = hi * (1.0 - 0.75 * calm);
         let base = self.shape_offset(&f);
         let g = self.calmed(base + ridge_lo + stamp_m + lo, base + ridge_lo * (1.0 - 0.92 * calm) + stamp_m + lo * (1.0 - 0.85 * calm));
-        let g = self.regional(loc, g) + self.carve_ab(face, a, b, 0.5 * massif);
+        let (g, keep, side) = self.shore_ground(face, a, b, dir, loc, self.regional(loc, g));
+        let hi = hi * keep;
+        let g = g + self.carve_ab(face, a, b, 0.5 * massif);
         let (fine, floor) = self.regions.fine(loc, dir, g);
+        // Fine relief and erosion must not make ponds and crumbs again: each side of the shore
+        // stays on its side (lakes keep their floors).
+        let (g, hi) = match side {
+            Some((dist, share)) => {
+                let at = g + hi + fine;
+                let held = crate::coast::hold(at, self.sea, dist);
+                // (The lake is asked only where the hold would move something.)
+                if held == at || (dist >= 0.0 && self.lake_level_ab(face, a, b).is_some()) { (g, hi) } else { (g, hi + (held - at) * share) }
+            }
+            None => (g, hi),
+        };
         if self.river_idx.is_empty() {
             return (g + hi + fine, f, floor, 1.0);
         }
         let c = self.river_idx.carve(self.rivers(), dir * self.radius, g);
         *river = Some(c);
         (c.ground + (hi + fine) * c.relief, f, floor, c.relief)
+    }
+
+    /// The coasts' part of the ground: `g` bent to the shore, how much of the fine relief stays,
+    /// and the distance to the shore with the coasts' share here. Regions keep their own shape to
+    /// the water (the basalt wall at the sea).
+    fn shore_ground(&self, face: usize, a: f64, b: f64, dir: V3, loc: Option<crate::regions::Loc>, g: f64) -> (f64, f64, Option<(f64, f64)>) {
+        if self.coarse.shore.is_empty() {
+            return (g, 1.0, None);
+        }
+        use crate::layout::Code;
+        let own: f64 = if loc.is_some() { [Code::Mountains, Code::Needles, Code::Basalt, Code::Badlands].map(|c| self.regions.weight_of(loc, c)).iter().sum() } else { 0.0 };
+        let share = 1.0 - own.min(1.0);
+        if share <= 0.0 {
+            return (g, 1.0, None);
+        }
+        let dist = self.coarse.shore.dist_at(face, a, b);
+        let dist = crate::coast::ragged(dist, dir * self.radius);
+        // (The types matter near the shore only.)
+        let near = 1.0 - smoothstep(400.0, 600.0, dist.abs());
+        let cliff = if near > 0.0 { near * self.coarse.shore.at(face, a, b).cliff } else { 0.0 };
+        let bent = crate::coast::bend(g, self.sea, dist, cliff);
+        let keep = crate::coast::keep(dist, cliff);
+        (g + (bent - g) * share, 1.0 + (keep - 1.0) * share, Some((dist, share)))
+    }
+
+    /// `Fields::coast` at a point.
+    fn coast_cover(&self, face: usize, a: f64, b: f64, dir: V3) -> Option<(f64, f64)> {
+        if self.coarse.shore.is_empty() {
+            return None;
+        }
+        // (Most points are far from any shore and pay the one lookup.)
+        let far = self.coarse.shore.dist_at(face, a, b);
+        if far.abs() > 160.0 {
+            return Some((0.0, 0.0));
+        }
+        let s = self.coarse.shore.at(face, a, b);
+        let dist = crate::coast::ragged(s.dist_m, dir * self.radius);
+        let beach = s.beach * (1.0 - smoothstep(crate::coast::BEACH_WIDTH_M - 30.0, crate::coast::BEACH_WIDTH_M + 10.0, dist));
+        let foot = s.cliff * (1.0 - smoothstep(20.0, 70.0, dist.abs()));
+        Some((beach, foot))
     }
 
     /// The noise ground alone (shape, stamps, bands) and the regions' broad shapes: what the
@@ -1251,7 +1308,19 @@ impl Planet {
         for row in &self.recipe.biomes {
             let c = &row.climate;
             let mut d = row.offset;
-            for (r, v) in [(c.elevation, f.elev), (c.temperature, temp), (c.moisture, f.moist), (c.landform, land), (c.weirdness, f.weird), (c.erosion, f.erosion), (c.height_above_sea, h_above_sea / hs)] {
+            let mut height = c.height_above_sea;
+            // With coasts the shore row goes by the shore field, and the seabed stays below.
+            if let Some((beach, _)) = f.coast {
+                if row.id == crate::coast::SEABED_BIOME && h_above_sea > 0.3 {
+                    continue;
+                }
+                if row.id == crate::coast::BEACH_BIOME {
+                    let x = 2.0 * (1.0 - beach) + (-h_above_sea).max(0.0) / 4.0 + (h_above_sea - crate::coast::BEACH_HEIGHT_M).max(0.0) / 4.0;
+                    d += x * x;
+                    height = None;
+                }
+            }
+            for (r, v) in [(c.elevation, f.elev), (c.temperature, temp), (c.moisture, f.moist), (c.landform, land), (c.weirdness, f.weird), (c.erosion, f.erosion), (height, h_above_sea / hs)] {
                 if let Some(r) = r {
                     let x = r.distance(v);
                     d += x * x;
@@ -1393,10 +1462,12 @@ impl Planet {
     pub fn cache_key(&self, places_hash: u64) -> u64 {
         let r = &self.recipe;
         let key = coarse::cache_key(r.source_hash, r.seed, self.radius, r.macro_.resolution, places_hash);
-        match r.pieces.bits() {
+        let key = match r.pieces.bits() {
             0 => key,
             bits => coarse::fnv(&self.ceiling_m.to_bits().to_le_bytes(), coarse::fnv(&[bits], key)),
-        }
+        };
+        // (Not one of `bits`: its eight are taken, and the other planets keep their keys.)
+        if r.pieces.coasts { coarse::fnv(b"coasts", key) } else { key }
     }
 
     /// `bake` with the coarse layer cached in `cache` (loaded when one fits, else baked and
@@ -1412,7 +1483,7 @@ impl Planet {
         let t0 = Instant::now();
         let places_hash = coarse::fnv(format!("{:?}", self.places).as_bytes(), coarse::FNV_START);
         let key = self.cache_key(places_hash);
-        let cached = cache.and_then(|d| Coarse::load(d, key)).filter(|c| c.n == n && c.plates.is_empty() == self.plate_model.is_none() && c.rain.is_empty() == self.rain_model.is_none() && c.carve.len() == 6 * w * w && c.water.len() == 6 * w * w);
+        let cached = cache.and_then(|d| Coarse::load(d, key)).filter(|c| c.n == n && c.plates.is_empty() == self.plate_model.is_none() && c.rain.is_empty() == self.rain_model.is_none() && c.shore.is_empty() != self.recipe.pieces.coasts && c.carve.len() == 6 * w * w && c.water.len() == 6 * w * w);
         if let Some(c) = cached {
             self.sea = c.sea;
             self.coarse = c;
@@ -1586,7 +1657,7 @@ impl Planet {
     fn index_rivers(&mut self) {
         let spacing = std::f64::consts::FRAC_PI_2 * self.radius / self.recipe.macro_.resolution as f64;
         let fill = self.recipe.drainage.as_ref().map_or(0.0, |d| d.river_fill);
-        self.river_idx = crate::rivers::RiverIndex::build(&self.coarse.rivers, self.radius, spacing, fill, self.recipe.pieces.regions);
+        self.river_idx = crate::rivers::RiverIndex::build(&self.coarse.rivers, self.radius, spacing, fill, self.recipe.pieces.regions, self.recipe.pieces.coasts);
         self.river_idx.banks = self.recipe.pieces.bits() != 0;
         self.canyons = Default::default();
         self.badlands = Default::default();
@@ -1709,7 +1780,7 @@ impl Planet {
     fn height_at_noise(&self, dir: V3) -> f64 {
         let face = face_of(dir);
         let (a, b) = sphere_to_face_ab(face, dir);
-        self.noise_height_ab(face, a, b).0
+        self.shore_ground(face, a, b, dir, self.regions.locate(dir), self.noise_height_ab(face, a, b).0).0
     }
 
     /// A river starts at the first grid node past its lake, so nothing would cut what rises
@@ -1843,7 +1914,7 @@ impl Planet {
                         let a = -1.0 + i as f64 * 2.0 / n as f64;
                         let dir = cube_to_sphere(face, a, b);
                         let bare = this.bare_ab(face, a, b, dir);
-                        let shape = this.shape_offset(&Fields { elev: bare.elev as f64, temp: this.temperature_noise(dir, f64::from(bare.temp)), moist: bare.moist as f64, land: bare.land as f64, weird: bare.weird as f64, erosion: bare.erosion as f64 });
+                        let shape = this.shape_offset(&Fields { elev: bare.elev as f64, temp: this.temperature_noise(dir, f64::from(bare.temp)), moist: bare.moist as f64, land: bare.land as f64, weird: bare.weird as f64, erosion: bare.erosion as f64, coast: None });
                         out.push((bare, (shape + bare.ridge + bare.stamp) as f32, this.area_weight(face, a, b) as f32));
                     }
                 }
@@ -2007,6 +2078,7 @@ impl Planet {
             (h, rain)
         };
         st.drainage_phases_ms.insert("1 ground".into(), t0.elapsed().as_secs_f64() * 1e3);
+        let h0 = if self.recipe.pieces.coasts { self.lay_coasts(&grid, h0, st) } else { h0 };
         // With valleys the drainage starts from the ground they are cut into.
         let cut = self.valley_ground(&grid, &h0);
         if cut.is_some() {
@@ -2086,6 +2158,28 @@ impl Planet {
         st.erosion_max_m = d.erosion_max_m;
         st.erosion_mean_m = d.erosion_mean_m;
         st.carve_max_m = -d.carve.iter().copied().fold(0.0f32, f32::min) as f64;
+    }
+
+    /// The shore field from the ground without it, and that ground bent to it: the drainage
+    /// runs on the cleaned map.
+    fn lay_coasts(&mut self, grid: &crate::drainage::MacroGrid, h0: Vec<f32>, st: &mut BakeStats) -> Vec<f32> {
+        use crate::drainage::Mesh;
+        let t0 = Instant::now();
+        let n = self.recipe.macro_.resolution;
+        let w = n + 1;
+        let shore = crate::coast::lay(grid, &h0, self.sea, self.radius, self.recipe.seed, &Planetside(self));
+        self.coarse.shore = shore;
+        let bent = par_map(h0.len(), |k| {
+            if !grid.is_node(k) {
+                return h0[k];
+            }
+            let (face, j, i) = (k / (w * w), (k / w) % w, k % w);
+            let (a, b) = (-1.0 + i as f64 * 2.0 / n as f64, -1.0 + j as f64 * 2.0 / n as f64);
+            let dir = cube_to_sphere(face, a, b);
+            self.shore_ground(face, a, b, dir, self.regions.locate(dir), f64::from(h0[k])).0 as f32
+        });
+        st.drainage_phases_ms.insert("1 coasts".into(), t0.elapsed().as_secs_f64() * 1e3);
+        bent
     }
 
     /// The drainage's starting ground with the chains' valleys cut into it, when the piece is on.
@@ -2327,6 +2421,25 @@ impl Planet {
 
 /// What the choice of canyon courses reads: the planet before its canyons.
 struct Planetside<'a>(&'a Planet);
+
+impl crate::coast::Land for Planetside<'_> {
+    fn wind(&self, d: V3) -> V3 {
+        self.0.rain_model.as_ref().map_or(v3(0.0, 0.0, 0.0), |m| m.wind(d))
+    }
+    fn chain_hard_fjord(&self, d: V3, behind_m: f64) -> (f64, f64, f64) {
+        let face = face_of(d);
+        let (a, b) = sphere_to_face_ab(face, d);
+        let plates = self.0.plates_ab(face, a, b);
+        let f = self.0.fields_on(d, Some((face, a, b)));
+        let rock = self.0.rock_of(d, &f, plates);
+        let hard = 1.0 - f64::from(rock[crate::surface::rock::SEDIMENT]);
+        // Cold and wet enough for ice to have dug the valleys.
+        // (The land behind is higher and colder than the shore.)
+        let temp = self.0.temperature_at(&f, behind_m);
+        let cold_wet = (1.0 - smoothstep(0.45, 0.85, temp)) * smoothstep(-0.35, 0.1, f.moist);
+        (plates.0, hard, cold_wet)
+    }
+}
 
 impl crate::canyons::Land for Planetside<'_> {
     fn ground(&self, dir: V3) -> f64 {

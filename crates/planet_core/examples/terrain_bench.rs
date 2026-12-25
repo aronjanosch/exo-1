@@ -52,7 +52,8 @@ fn main() {
     let text = include_str!("../../../content/planet/hearth.json");
     let seed = num("--seed=", 1337) as i32;
     let make = || {
-        let pieces = if has("--today") { Pieces::default() } else { Pieces::parse(ALL).unwrap() };
+        let mut pieces = if has("--today") { Pieces::default() } else { Pieces::parse(ALL).unwrap() };
+        pieces.coasts = has("--coasts");
         let mut p = Planet::new(Recipe::for_planet_with(text, seed, R, pieces).unwrap());
         p.ceiling_m = p.recipe.terrain_ceiling(Ceilings::with_atmosphere(R, 10_000.0).terrain_max);
         p

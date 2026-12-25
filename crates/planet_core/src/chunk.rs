@@ -374,6 +374,8 @@ pub fn river_words(flow: V3, speed: f64, depth: f64, width: f64, bank: f64, flag
 /// which chunks draw rivers at all (beyond, a river is far under a pixel).
 const TINT_SPACING_M: f64 = 12.0;
 const RIBBON_SPACING_M: f64 = 250.0;
+/// Vertex spacing (m) above which the `coasts` piece lifts river water over the mesh.
+const CLEAR_SPACING_M: f64 = 4.0;
 
 impl Planet {
     /// The rivers' water of one chunk: a strip along each curve piece whose middle lies in it,
@@ -420,7 +422,17 @@ impl Planet {
             let gradient = (bed_a - bed_b) / length.max(1e-3);
             // Draped strips follow the ground: cut to the mesh's cells.
             let draped = spacing > wa.max(wb);
-            let parts = if draped { (length / spacing).ceil().clamp(1.0, 4.0) as usize } else { 1 };
+            // With coasts, on far chunks: cut at half the spacing and lifted, the further apart
+            // the vertices the higher. The ground covers flat water in stretches there, and a far
+            // river looks like a ladder.
+            let clear = self.recipe.pieces.coasts && spacing > CLEAR_SPACING_M;
+            let parts = if clear {
+                (2.0 * length / spacing).ceil().clamp(1.0, 12.0) as usize
+            } else if draped {
+                (length / spacing).ceil().clamp(1.0, 4.0) as usize
+            } else {
+                1
+            };
             // Across at each cut: (left, middle, right), or nothing under the sea or a lake.
             let rows: Vec<Option<([V3; 3], [[u32; 2]; 3])>> = (0..=parts)
                 .map(|n| {
@@ -438,9 +450,11 @@ impl Planet {
                     }
                     let far = (spacing / half.max(1.0) - 0.5).clamp(0.0, 1.0);
                     let drawn = half.max((spacing * 0.12).min(2.5 * half));
+                    // (Flat across; capped, or a strip in a narrow valley climbs its walls.)
+                    let over = clear.then(|| [-0.5, 0.0, 0.5].iter().map(|&s| ground(walk(p, side * s, drawn, r)) + 0.5 - level).fold(0.15 * spacing, f64::max).min(6.0));
                     let points = [-1.0, 0.0, 1.0].map(|s| {
                         let d = walk(p, side * s, drawn, r);
-                        let lifted = far * (ground(d) + 0.3 - level).max(0.0);
+                        let lifted = over.unwrap_or_else(|| far * (ground(d) + 0.3 - level).max(0.0));
                         d * (r + level + lifted) - centre
                     });
                     let depth = level - (bed_a + (bed_b - bed_a) * t);

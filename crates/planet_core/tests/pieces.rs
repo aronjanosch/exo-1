@@ -4,11 +4,12 @@ use std::path::{Path, PathBuf};
 const HEARTH: &str = include_str!("../../../content/planet/hearth.json");
 const RADIUS_M: f64 = 30_000.0;
 const CEILING_M: f64 = 1000.0;
-const RELIEF: Pieces = Pieces { relief: true, plates: false, rain: false, valleys: false, alpine: false, canyons: false, badlands: false, regions: false, farmap: false };
-const PLATES: Pieces = Pieces { relief: true, plates: true, rain: false, valleys: false, alpine: false, canyons: false, badlands: false, regions: false, farmap: false };
-const RAIN: Pieces = Pieces { relief: true, plates: true, rain: true, valleys: false, alpine: false, canyons: false, badlands: false, regions: false, farmap: false };
-const VALLEYS: Pieces = Pieces { relief: true, plates: true, rain: true, valleys: true, alpine: false, canyons: false, badlands: false, regions: false, farmap: false };
-const CANYONS: Pieces = Pieces { relief: true, plates: true, rain: true, valleys: true, alpine: true, canyons: true, badlands: false, regions: false, farmap: false };
+const RELIEF: Pieces = Pieces { relief: true, plates: false, rain: false, valleys: false, alpine: false, canyons: false, badlands: false, regions: false, farmap: false, coasts: false };
+const PLATES: Pieces = Pieces { relief: true, plates: true, rain: false, valleys: false, alpine: false, canyons: false, badlands: false, regions: false, farmap: false, coasts: false };
+const RAIN: Pieces = Pieces { relief: true, plates: true, rain: true, valleys: false, alpine: false, canyons: false, badlands: false, regions: false, farmap: false, coasts: false };
+const VALLEYS: Pieces = Pieces { relief: true, plates: true, rain: true, valleys: true, alpine: false, canyons: false, badlands: false, regions: false, farmap: false, coasts: false };
+const COASTS: Pieces = Pieces { relief: true, plates: true, rain: true, valleys: false, alpine: false, canyons: false, badlands: false, regions: false, farmap: false, coasts: true };
+const CANYONS: Pieces = Pieces { relief: true, plates: true, rain: true, valleys: true, alpine: true, canyons: true, badlands: false, regions: false, farmap: false, coasts: false };
 
 fn baked(text: &str, pieces: Pieces, ceiling: f64, threads: usize, cache: Option<&Path>) -> (Planet, BakeStats) {
     let text = text.replace("\"resolution\": 512", "\"resolution\": 128");
@@ -39,7 +40,7 @@ fn a_switched_off_piece_leaves_the_planet_alone() {
 
 #[test]
 fn switched_on_pieces_are_deterministic_and_their_heights_finite() {
-    for (name, pieces) in [("relief", RELIEF), ("plates", PLATES), ("rain", RAIN), ("valleys", VALLEYS), ("canyons", CANYONS)] {
+    for (name, pieces) in [("relief", RELIEF), ("plates", PLATES), ("rain", RAIN), ("valleys", VALLEYS), ("canyons", CANYONS), ("coasts", COASTS)] {
         let d = dir(name);
         let (a, _) = baked(HEARTH, pieces, CEILING_M, 1, None);
         let (b, st) = baked(HEARTH, pieces, CEILING_M, 0, Some(&d));
@@ -135,6 +136,8 @@ fn a_changed_switch_never_reads_the_old_bake() {
     assert!(!run(RELIEF, CEILING_M), "off, then relief");
     assert!(!run(PLATES, CEILING_M), "relief, then plates");
     assert!(!run(RAIN, CEILING_M), "plates, then rain");
+    assert!(!run(COASTS, CEILING_M), "rain, then coasts");
+    assert!(run(COASTS, CEILING_M));
     assert!(!run(RELIEF, 900.0), "another ceiling: the cached sites hold ground heights");
     assert!(run(RELIEF, CEILING_M));
     assert!(run(PLATES, CEILING_M));
@@ -151,6 +154,7 @@ fn an_unknown_piece_is_refused() {
     assert!(Pieces::parse("relief,rain").is_err(), "the rain shadow needs the chains");
     assert_eq!(Pieces::parse(""), Ok(Pieces::default()));
     assert!(Pieces::parse("relief,plate").is_err());
+    assert!(Pieces::parse("relief,plates,coasts").is_err(), "the coasts ask the wind");
 }
 
 #[test]

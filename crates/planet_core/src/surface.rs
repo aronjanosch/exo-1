@@ -228,9 +228,14 @@ impl Planet {
         // Physical slopes, not the look's `rock_slope_deg` (which paints rock colour early).
         let rock = smooth(ROCK_SLOPE_DEG[0], ROCK_SLOPE_DEG[1], slope);
         let gravel = self.dry_bed(at.dir).0 as f64;
-        let scree = smooth(SCREE_SLOPE_DEG[0], SCREE_SLOPE_DEG[1], slope).max(gravel) * (1.0 - rock);
+        // Fallen rock lies at a cliff's foot whatever the slope there.
+        let foot = at.fields.coast.map_or(0.0, |c| c.1);
+        let scree = smooth(SCREE_SLOPE_DEG[0], SCREE_SLOPE_DEG[1], slope).max(gravel).max(0.8 * foot) * (1.0 - rock);
         let rest = (1.0 - rock - scree).max(0.0);
-        let shore = 1.0 - smooth(1.0, 3.0, above_sea);
+        let shore = match at.fields.coast {
+            Some((beach, _)) => beach * (1.0 - smooth(crate::coast::BEACH_HEIGHT_M - 2.0, crate::coast::BEACH_HEIGHT_M, above_sea)),
+            None => 1.0 - smooth(1.0, 3.0, above_sea),
+        };
         let sand = rest * shore.max(smooth(-0.1, -0.45, at.fields.moist));
         // Snow: the biomes' cap over the snow height, and a mountain region's own line; none
         // on faces too steep to hold it, none in the badlands.

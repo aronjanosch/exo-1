@@ -25,10 +25,22 @@ fn chunk_of(d: V3, depth: u32) -> (usize, f64, f64, f64) {
     (face, corner(a), corner(b), size)
 }
 
+const PIECES: &str = "relief,plates,rain,valleys,alpine,canyons,farmap,badlands,regions";
+
 #[test]
 fn chunks_meet_each_other_their_parents_and_the_ground() {
+    agree(PIECES);
+}
+
+/// No step between levels on a coast either.
+#[test]
+fn chunks_agree_with_coasts() {
+    agree(&format!("{PIECES},coasts"));
+}
+
+fn agree(pieces: &str) {
     let text = include_str!("../../../content/planet/hearth.json");
-    let pieces = Pieces::parse("relief,plates,rain,valleys,alpine,canyons,farmap,badlands,regions").unwrap();
+    let pieces = Pieces::parse(pieces).unwrap();
     let mut p = Planet::new(Recipe::for_planet_with(text, 1337, R, pieces).unwrap());
     p.ceiling_m = p.recipe.terrain_ceiling(Ceilings::with_atmosphere(R, 10_000.0).terrain_max);
     p.bake_with(4, None, false);
@@ -37,6 +49,11 @@ fn chunks_meet_each_other_their_parents_and_the_ground() {
     for code in [Code::Needles, Code::Mountains, Code::Basalt, Code::Badlands] {
         let spot = p.regions.spots(code).max_by(|a, b| a.2.total_cmp(&b.2)).expect("a region of each kind");
         places.push((format!("{code:?}"), spot.1));
+    }
+    if p.recipe.pieces.coasts {
+        // The first waterline found walking round the planet.
+        let shore = (0..40_000).map(|k| v3((k as f64 * 0.0005).cos(), 0.21, (k as f64 * 0.0005).sin()).normalized()).find(|&d| (p.height_at(d) - p.sea).abs() < 0.5).expect("a shore");
+        places.push(("shore".into(), shore));
     }
     places.push(("outside".into(), v3(0.3, 0.5, 0.8).normalized()));
     places.push(("cube edge".into(), v3(1.0, 0.2, 0.999).normalized()));

@@ -859,15 +859,17 @@ pub fn update_speed_dust(
 pub fn add_ship_visuals(
     mut commands: Commands,
     q: Query<(Entity, &ShipPart), Added<ShipPart>>,
-    ships: Query<Entity, Added<Ship>>,
+    ships: Query<(Entity, &avian3d::prelude::Position, &avian3d::prelude::Rotation), Added<Ship>>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
 ) {
     for (e, part) in &q {
         commands.entity(e).insert((Mesh3d(meshes.add(Cuboid::from_size(part.size))), MeshMaterial3d(materials.add(part.color))));
     }
-    for e in &ships {
-        commands.entity(e).insert(BodyInterp::default());
+    for (e, p, r) in &ships {
+        // Where it stands, not the default: the frames before the first tick are drawn from it.
+        let at = (p.0, r.0.wide());
+        commands.entity(e).insert(BodyInterp { prev: at, curr: at });
     }
 }
 
@@ -1111,7 +1113,9 @@ pub fn update_camera(
             let (pl_, rl) = (sr.inverse() * (pos - sp), sr.inverse() * rot);
             view.helm_blend = Some((lr * rl.inverse(), lp - pl_, 0.0));
             view.horizon = None;
-        } else if key != view.cabin {
+        } else if key != view.cabin && view.last_pos != DVec3::ZERO {
+            // (Zero: the first frame, for a player who starts aboard. There is nothing to blend from,
+            // and zero is the planet's centre, where the ground has no height.)
             // Keep the frame/up transition smooth, but include fresh mouse movement immediately.
             view.horizon = Some((view.mouse_rotation * view.last_rot * rot.inverse(), view.last_pos - pos, 0.0));
             view.helm_blend = None;

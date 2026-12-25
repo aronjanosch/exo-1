@@ -113,7 +113,8 @@ pub struct RockExt {
 pub struct RockLookUniform {
     pub centre: Vec4,
     pub sky: Vec4,
-    /// x switch, y 1 = the whole mesh is rock (else vertex alpha 0 marks it), z sea height (m).
+    /// x switch, y 1 = the whole mesh is rock (else vertex alpha tells: 0 rock, 0.3 to 0.8 leaf,
+    /// 1 wood and the rest), z sea height (m).
     pub params: Vec4,
 }
 
@@ -126,7 +127,9 @@ impl MaterialExtension for RockExt {
 /// `whole`: every vertex is rock. The rest of the uniform follows the terrain's (`follow_rocks`).
 pub fn new_rock(color: Color, roughness: f32, whole: bool) -> RockMaterial {
     ExtendedMaterial {
-        base: StandardMaterial { base_color: color, perceptual_roughness: roughness, ..default() },
+        // Leaves are single sheets, seen from both sides with one normal. The tiny transmission
+        // compiles the lobe in; the shader sets it per leaf and to zero elsewhere.
+        base: StandardMaterial { base_color: color, perceptual_roughness: roughness, cull_mode: None, diffuse_transmission: 0.01, ..default() },
         extension: RockExt { look: RockLookUniform { params: Vec4::new(0.0, f32::from(whole), 0.0, 0.0), ..default() }, map: None },
     }
 }

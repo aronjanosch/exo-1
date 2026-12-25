@@ -42,7 +42,7 @@ cargo run -p exo_app -- --scenario=full               # same in a window, with s
 cargo run -p exo_app -- --hidden --scenario=full      # invisible window, screenshots still work
 ```
 
-A feature is done when its own tests pass (`cargo test -p <crate>`, and its scenario if it has one: `cargo ts scenario_<name>`); the full gate runs at the end of a big round (`AGENTS.md`, three test sizes). It needs cargo-nextest: `mise install` in the repo root (pinned in `mise.toml`); `.config/nextest.toml` leaves `perf.rs` out of the default run. Other scenarios with dynamic linking: `cargo dev --headless --scenario=<name>`.
+A change needs one proof: the test or scenario that covers it, run once; the full gate runs at the end of a big round (`AGENTS.md`, "Agent loop"). It needs cargo-nextest: `mise install` in the repo root (pinned in `mise.toml`); `.config/nextest.toml` leaves `perf.rs` out of the default run. Other scenarios with dynamic linking: `cargo dev --headless --scenario=<name>`.
 
 Use `cargo dev` and `cargo t` for daily work to share Bevy between executables. Dev and
 test builds keep line tables for our own crates only; backtraces show our source locations

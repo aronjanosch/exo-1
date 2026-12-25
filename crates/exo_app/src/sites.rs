@@ -1,6 +1,7 @@
 use crate::env::{from_v3, PlanetRes};
 use crate::origin::{RenderOrigin, WorldPos};
 use crate::terrain::PlanetScene;
+use crate::terrain_material::{is_rock, new_rock, RockMaterial};
 use bevy::math::DVec3;
 use bevy::prelude::*;
 use planet_core::recipe::SiteCategory;
@@ -18,7 +19,7 @@ const RECHECK_M: f64 = 250.0;
 pub struct SiteView {
     for_planet: Option<warp_core::PlanetId>,
     meshes: HashMap<String, Handle<Mesh>>,
-    materials: HashMap<[u8; 3], Handle<StandardMaterial>>,
+    materials: HashMap<([u8; 3], bool), Handle<RockMaterial>>,
     /// Entities of the sites on screen, by site index.
     shown: HashMap<usize, Vec<Entity>>,
     checked_at: Option<DVec3>,
@@ -31,7 +32,7 @@ fn range_of(c: SiteCategory) -> f64 {
     if c == SiteCategory::Landmark { LANDMARK_RANGE_M } else { SITE_RANGE_M }
 }
 
-pub fn update_sites(mut commands: Commands, planet: Res<PlanetRes>, origin: Res<RenderOrigin>, assets: Res<AssetServer>, mut view: ResMut<SiteView>, mut mats: ResMut<Assets<StandardMaterial>>) {
+pub fn update_sites(mut commands: Commands, planet: Res<PlanetRes>, origin: Res<RenderOrigin>, assets: Res<AssetServer>, mut view: ResMut<SiteView>, mut mats: ResMut<Assets<RockMaterial>>) {
     if view.for_planet != Some(planet.id) {
         // The terrain despawns the old planet's scene, these entities with it.
         view.for_planet = Some(planet.id);
@@ -89,12 +90,13 @@ pub fn update_sites(mut commands: Commands, planet: Res<PlanetRes>, origin: Res<
                 .or_insert_with(|| assets.load(GltfAssetLabel::Primitive { mesh: 0, primitive: 0 }.from_asset(format!("props/{}.glb", p.prop))))
                 .clone();
             let q = p.tint.map(|c| (c.clamp(0.0, 1.0) * 31.0).round() as u8);
+            let rock = is_rock(&p.prop);
             let mat = view
                 .materials
-                .entry(q)
+                .entry((q, rock))
                 .or_insert_with(|| {
                     let c = q.map(|v| lin(v as f32 / 31.0));
-                    mats.add(StandardMaterial { base_color: Color::linear_rgb(c[0], c[1], c[2]), perceptual_roughness: 0.85, ..default() })
+                    mats.add(new_rock(Color::linear_rgb(c[0], c[1], c[2]), 0.85, rock))
                 })
                 .clone();
             entities.push(commands.spawn((Mesh3d(mesh), MeshMaterial3d(mat), transform, at, PlanetScene(planet.id))).id());

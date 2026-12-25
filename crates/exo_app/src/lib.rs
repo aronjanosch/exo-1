@@ -742,7 +742,7 @@ pub fn build_app(o: &Options) -> App {
         app.add_plugins(terrain::plugin);
     } else if matches!(o.scenario.as_deref(), Some("planet-flight" | "home_run_flight")) {
         app.init_asset::<StandardMaterial>().init_asset::<terrain_material::TerrainMaterial>().init_asset::<sky::WaterMaterial>();
-        app.init_asset::<bevy::world_serialization::WorldAsset>();
+        app.init_asset::<bevy::world_serialization::WorldAsset>().init_asset::<terrain_material::RockMaterial>();
         app.add_plugins((terrain::plugin, scatter::plugin, sites::plugin));
     }
     if o.flight_regions {

@@ -5,6 +5,7 @@
 use crate::env::PlanetRes;
 use crate::origin::{RenderOrigin, WorldPos};
 use crate::terrain::PlanetScene;
+use crate::terrain_material::{is_rock, new_rock, RockMaterial};
 use bevy::asset::RenderAssetUsages;
 use bevy::camera::primitives::Aabb;
 use bevy::camera::visibility::VisibilityRange;
@@ -39,6 +40,8 @@ pub struct PropGeom {
     normals: Vec<[f32; 3]>,
     colors: Vec<[f32; 4]>,
     indices: Vec<u32>,
+    /// Rock takes the cliffs' relief: marked by vertex alpha 0 (`rock.wesl`).
+    rock: bool,
 }
 
 impl PropGeom {
@@ -56,7 +59,7 @@ impl PropGeom {
             Indices::U16(i) => i.iter().map(|&v| v as u32).collect(),
             Indices::U32(i) => i.clone(),
         };
-        Some(PropGeom { positions: pos.clone(), normals, colors, indices })
+        Some(PropGeom { positions: pos.clone(), normals, colors, indices, rock: false })
     }
 
     /// Stand-in where no glTF loader runs (headless scenarios): about the size of a tree prop.
@@ -93,7 +96,7 @@ pub struct ScatterView {
     range_now: Vec<f64>,
     sources: HashMap<String, Handle<Mesh>>,
     geoms: Option<Arc<HashMap<String, PropGeom>>>,
-    material: Option<Handle<StandardMaterial>>,
+    material: Option<Handle<RockMaterial>>,
     /// Entry index -> (plain, rare) prop.
     props: Arc<Vec<(String, Option<String>)>>,
     placeholder: bool,
@@ -175,7 +178,8 @@ impl ScatterView {
                     }
                     return;
                 };
-                let Some(g) = PropGeom::from_mesh(mesh) else { return };
+                let Some(mut g) = PropGeom::from_mesh(mesh) else { return };
+                g.rock = is_rock(id);
                 out.insert(id.clone(), g);
             }
         }
@@ -213,7 +217,7 @@ fn build_cell(geoms: &HashMap<String, PropGeom>, props: &[(String, Option<String
             pos.push(w.to_array());
             let n = Vec3::from_array(*nm);
             nrm.push((x * n.x + u * n.y + z * n.z).to_array());
-            col.push([c[0] * tint[0], c[1] * tint[1], c[2] * tint[2], c[3]]);
+            col.push([c[0] * tint[0], c[1] * tint[1], c[2] * tint[2], if g.rock { 0.0 } else { 1.0 }]);
         }
         idx.extend(g.indices.iter().map(|i| i + base));
     }
@@ -274,7 +278,7 @@ pub fn update_scatter(
     assets: Res<AssetServer>,
     mut view: ResMut<ScatterView>,
     mut meshes: ResMut<Assets<Mesh>>,
-    mut mats: ResMut<Assets<StandardMaterial>>,
+    mut mats: ResMut<Assets<RockMaterial>>,
     mut cost: ResMut<crate::frame_cost::FrameCost>,
 ) {
     let t_sys = std::time::Instant::now();
@@ -322,7 +326,7 @@ pub fn update_scatter(
         let out = block_on(future::poll_once(task)).unwrap();
         let mat = view
             .material
-            .get_or_insert_with(|| mats.add(StandardMaterial { base_color: Color::WHITE, perceptual_roughness: 0.92, ..default() }))
+            .get_or_insert_with(|| mats.add(new_rock(Color::WHITE, 0.92, false)))
             .clone();
         // The range it was asked for, measured to the mesh's origin (the middle of its bounds).
         let range = view.range_now.get(key.0 as usize).copied().unwrap_or(f64::MAX) as f32;

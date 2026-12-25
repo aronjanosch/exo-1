@@ -49,7 +49,7 @@ fn water_uniform(planet: &PlanetRes, centre_render: Vec3) -> WaterLookUniform {
     WaterLookUniform {
         centre: centre_render.extend(0.0),
         surface: lin_pub(w.surface).truncate().extend(w.alpha),
-        ripple: Vec4::new(w.ripple_m, w.ripple_speed, 0.0, 0.0),
+        ripple: Vec4::new(w.ripple_m, w.ripple_speed, f32::from(crate::terrain_material::basalt_enabled()), 0.0),
     }
 }
 

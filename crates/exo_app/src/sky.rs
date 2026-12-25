@@ -24,6 +24,7 @@ pub struct WaterLookUniform {
     pub centre: Vec4,
     pub surface: Vec4,
     pub ripple: Vec4,
+    pub clouds: Vec4,
 }
 
 #[derive(Asset, AsBindGroup, Reflect, Debug, Clone, Default)]
@@ -48,6 +49,7 @@ fn water_uniform(planet: &PlanetRes, centre_render: Vec3) -> WaterLookUniform {
     let w = &planet.pgen.recipe.water;
     WaterLookUniform {
         centre: centre_render.extend(0.0),
+        clouds: Vec4::ZERO,
         surface: lin_pub(w.surface).truncate().extend(w.alpha),
         ripple: Vec4::new(w.ripple_m, w.ripple_speed, f32::from(crate::terrain_material::basalt_enabled()), 0.0),
     }
@@ -152,8 +154,10 @@ pub fn update_sky(
         {
             // `look_light` owns the astra switch in the last component.
             let astra = m.extension.look.ripple.w;
+            let clouds = m.extension.look.clouds;
             m.extension.look = water_uniform(&planet, c);
             m.extension.look.ripple.w = astra;
+            m.extension.look.clouds = clouds;
         }
     }
 }
@@ -333,8 +337,17 @@ fn cloud_mode(light: &crate::look_light::LookLight) -> f32 {
     f32::from(u8::from(light.cinematic()) + u8::from(light.astra()))
 }
 
+/// Shell radius, frequency, wind and coverage shared with surface receivers.
+pub(crate) fn cloud_shadow(planet: &PlanetRes, light: &crate::look_light::LookLight) -> Vec4 {
+    let mode = cloud_mode(light);
+    if mode != 1.0 || !light.cinematic() {
+        return Vec4::ZERO;
+    }
+    cloud_uniform(planet, DVec3::ZERO, mode).map_or(Vec4::ZERO, |(c, radius)| Vec4::new(radius as f32, c.sun.w, c.misc.x, c.color.w))
+}
+
 fn cloud_uniform(planet: &PlanetRes, sun: DVec3, mode: f32) -> Option<(CloudLookUniform, f64)> {
-    let c = planet.pgen.recipe.sky.clouds.as_ref().filter(|c| !legacy() && planet.radius >= c.min_radius_m)?;
+    let c = planet.pgen.recipe.sky.clouds.as_ref().filter(|c| !legacy() && planet.field.atmosphere_height > 0.0 && (planet.radius >= c.min_radius_m || (mode == 1.0 && planet.radius >= 5000.0)))?;
     let h = planet.field.atmosphere_height;
     let radius = planet.radius + c.altitude as f64 * h;
     let cells = (radius / c.scale_m.max(1.0) as f64).max(2.5) as f32;

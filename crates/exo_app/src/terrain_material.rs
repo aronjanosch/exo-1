@@ -94,6 +94,7 @@ pub struct RockUniform {
     /// With the `regions` piece, the faces of granite, basalt and slate: light colour (w 1),
     /// dark colour.
     pub paint: [Vec4; 6],
+    pub clouds: Vec4,
 }
 
 /// Loose rocks and formations (`rock.wesl`): the cliffs' relief on props. One material per tint
@@ -116,6 +117,7 @@ pub struct RockLookUniform {
     /// x switch, y 1 = the whole mesh is rock (else vertex alpha tells: 0 rock, 0.3 to 0.8 leaf,
     /// 1 wood and the rest), z sea height (m), w atmosphere height (m).
     pub params: Vec4,
+    pub clouds: Vec4,
 }
 
 impl MaterialExtension for RockExt {
@@ -305,7 +307,7 @@ fn follow_rocks(terrain: Option<Res<crate::terrain::Terrain>>, grounds: Res<Asse
     let Some(ground) = terrain.and_then(|t| grounds.get(&t.material)) else { return };
     let g = &ground.extension;
     let on = f32::from(g.badlands.shape.y > 0.5 && g.basalt.is_some());
-    let want = |old: &RockLookUniform| RockLookUniform { centre: g.look.centre, sky: g.sky, params: Vec4::new(on, old.params.y, g.look.shape.x, g.badlands.shape.w) };
+    let want = |old: &RockLookUniform| RockLookUniform { centre: g.look.centre, sky: g.sky, clouds: g.badlands.clouds, params: Vec4::new(on, old.params.y, g.look.shape.x, g.badlands.shape.w) };
     let stale: Vec<_> = rocks.iter().filter(|(_, m)| m.extension.look != want(&m.extension.look) || m.extension.map != g.basalt).map(|(id, _)| id).collect();
     for id in stale {
         if let Some(mut m) = rocks.get_mut(id) {

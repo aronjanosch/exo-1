@@ -1,3 +1,4 @@
+import package::shaders::weather::cloud_light;
 import package::shaders::relief::cliff_surface;
 import package::shaders::landscape::{sky_fill, low_air};
 // Loose rocks and formations beside the terrain (#404): the same baked relief as the cliffs
@@ -29,6 +30,7 @@ struct RockLook {
     // x switch, y 1 = the whole mesh is rock (else vertex alpha tells: 0 rock, 0.3 to 0.8 leaf
     // by how far out in the crown, 1 wood and the rest), z sea height (m), w atmosphere height (m)
     params: vec4<f32>,
+    clouds: vec4<f32>,
 }
 @group(constants::MATERIAL_BIND_GROUP) @binding(100) var<uniform> look: RockLook;
 @group(constants::MATERIAL_BIND_GROUP) @binding(101) var rock_map: texture_2d<f32>;
@@ -93,6 +95,9 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     out = deferred_output(in, pbr_input);
 } @else {
     out.color = apply_pbr_lighting(pbr_input);
+    if lights.n_directional_lights > 0u {
+        out.color = vec4(out.color.rgb * cloud_light(rel, look.sky.xyz, look.clouds), out.color.a);
+    }
     let eye = view.world_position - look.centre.xyz;
     let sea = look.centre.w + look.params.z;
     out.color = vec4(low_air(out.color.rgb, eye, rel, sea, look.params.w, look.sky), out.color.a);

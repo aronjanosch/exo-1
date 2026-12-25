@@ -1,3 +1,4 @@
+import package::shaders::weather::cloud_light;
 import package::shaders::relief::cliff_surface;
 import package::shaders::landscape::{sky_fill, low_air};
 // Terrain material (#66): StandardMaterial lighting with our own base colour.
@@ -61,6 +62,7 @@ struct Rock {
     shape: vec4<f32>,
     // per painted rock (granite, basalt, slate): rgb light, w 1 to paint; rgb dark
     paint: array<vec4<f32>, 6>,
+    clouds: vec4<f32>,
 }
 
 // How far the layers are lifted here (badlands.rs `lift`).
@@ -508,6 +510,9 @@ fn fragment(in: VertexOutput, @if(!PREPASS_PIPELINE) @location(8) rocks: vec4<f3
     out = deferred_output(in, pbr_input);
 } @else {
     out.color = apply_pbr_lighting(pbr_input);
+    if lights.n_directional_lights > 0u {
+        out.color = vec4(out.color.rgb * cloud_light(rel, sky.xyz, badlands.clouds), out.color.a);
+    }
     // Already exposed, as the disc is: red crust, yellow where it lies open. The rim takes its glow.
     out.color = vec4(out.color.rgb + mix(vec3(0.55, 0.035, 0.003), vec3(5.5, 1.35, 0.14), molten.y * molten.y) * molten.x
         + vec3(0.10, 0.014, 0.002) * molten.z, out.color.a);

@@ -1,3 +1,4 @@
+import package::shaders::weather::cloud_light;
 // Water surface (#67): the planet's surface colour, more opaque at grazing angles, and a
 // gentle moving ripple in the normal (two layers of solid noise in planet space). No
 // fluid simulation. The basalt comparison adds a directional sky and shorter waves.
@@ -23,6 +24,7 @@ struct WaterLook {
     surface: vec4<f32>,
     // x ripple size (m), y speed (m/s), z directional reflection, w the astra look
     ripple: vec4<f32>,
+    clouds: vec4<f32>,
 }
 
 @group(constants::MATERIAL_BIND_GROUP) @binding(100) var<uniform> water: WaterLook;
@@ -159,6 +161,9 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     out = deferred_output(in, pbr_input);
 } @else {
     out.color = apply_pbr_lighting(pbr_input);
+    if lights.n_directional_lights > 0u {
+        out.color = vec4(out.color.rgb * cloud_light(rel, lights.directional_lights[0].direction_to_light, water.clouds), out.color.a);
+    }
     if directional && dot(rel, up) > 0.0 {
         let ray = reflect(-pbr_input.V, n);
         let fresnel = 0.021 + 0.979 * pow(1.0 - facing, 5.0);

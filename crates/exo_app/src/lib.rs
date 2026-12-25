@@ -333,6 +333,8 @@ impl Options {
             }
             o.warm_reactor = true;
         }
+        // The planet run measures streaming: unpaced headless frames would outrun the chunk jobs.
+        o.realtime |= o.scenario.as_deref() == Some("planet-flight");
         if let Some(p) = &mut o.perf {
             // Under vsync a frame takes the display's period, not the game's time.
             o.no_vsync = true;
@@ -478,12 +480,17 @@ pub fn save_dir(o: &Options, player_run: bool) -> std::path::PathBuf {
     }
 }
 
+/// The planet runs measure the streaming with the game's pools.
+fn task_pools_for(o: &Options) -> bevy::app::TaskPoolOptions {
+    if o.scenario.as_deref() == Some("planet-flight") { terrain::task_pools() } else { default() }
+}
+
 pub fn build_app(o: &Options) -> App {
     let _ = frame_cost::LAUNCH.set(std::time::Instant::now());
     let mut app = App::new();
     if o.headless {
         app.add_plugins((
-            MinimalPlugins.set(ScheduleRunnerPlugin::run_loop(if o.realtime { TICK } else { Duration::ZERO })),
+            MinimalPlugins.set(ScheduleRunnerPlugin::run_loop(if o.realtime { TICK } else { Duration::ZERO })).set(bevy::app::TaskPoolPlugin { task_pool_options: task_pools_for(o) }),
             TransformPlugin,
             bevy::asset::AssetPlugin::default(),
             bevy::mesh::MeshPlugin,

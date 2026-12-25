@@ -152,6 +152,7 @@ fn leg_of(leg: Leg) -> LegOf {
 fn fly(s: &mut Vec<Step>, of: LegOf, table: Arc<Mutex<Vec<String>>>) {
     let chosen: Arc<Mutex<Option<Option<Arc<Leg>>>>> = Arc::default();
     let pick = chosen.clone();
+    let caught_up: Mutex<Option<f64>> = Mutex::new(None);
     s.push(Box::new(move |w, c| {
         let l = pick.lock().unwrap().get_or_insert_with(|| of(w).map(Arc::new)).clone();
         let Some(l) = l else { return true };
@@ -164,10 +165,18 @@ fn fly(s: &mut Vec<Step>, of: LegOf, table: Arc<Mutex<Vec<String>>>) {
         // (engine effects, their pipelines) warms up here, not in the measured frames.
         let (p, v) = leg_pose(&pl, &l, atm, 0.0);
         pose_ship(w, p, v);
+        // The jump to the start is the worst case of catching up: every chunk there is missing.
+        let mut caught_up = caught_up.lock().unwrap();
+        if caught_up.is_none() && c.t > 0.1 && w.get_resource::<crate::terrain::Terrain>().is_some_and(|t| t.pending == 0) {
+            *caught_up = Some(c.t);
+        }
         if c.t >= l.hold {
             c.phase.clear();
             spikes(w).reset();
-            builds(w);
+            let after = caught_up.map_or_else(|| "not".to_string(), |t| format!("{t:.2} s"));
+            let line = format!("catch-up: {}: full detail after {after}, {} chunks built", l.name, builds(w).len());
+            println!("{line}");
+            c.report.push(line);
             return true;
         }
         false
@@ -237,7 +246,8 @@ pub(super) fn planet_flight_steps(s: &mut Vec<Step>, out_dir: &std::path::Path) 
             return false;
         }
         if let Some(launch) = crate::frame_cost::LAUNCH.get() {
-            let line = format!("first playable frame: {:.1} s after launch", launch.elapsed().as_secs_f64());
+            let chunks = w.get_resource::<crate::terrain::Terrain>().and_then(|t| t.builds.lock().ok().map(|l| l.len())).unwrap_or(0);
+            let line = format!("first playable frame: {:.1} s after launch, {chunks} chunks built", launch.elapsed().as_secs_f64());
             println!("{line}");
             c.report.push(line);
         }

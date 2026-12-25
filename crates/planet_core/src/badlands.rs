@@ -510,9 +510,12 @@ impl Badlands {
                 h = g + (top - g) * w;
             }
             // The escarpment at the plateau's edge shows the layers too.
-            let lift = self.lift(at);
-            // (Not in a river's way: the layers would move its bed.)
-            h += (self.strata(h - lift, [0.5, 0.5]) - (h - lift)) * (4.0 * w * (1.0 - w)).min(1.0) * dry;
+            let edge = (4.0 * w * (1.0 - w)).min(1.0);
+            if edge != 0.0 {
+                let lift = self.lift(at);
+                // (Not in a river's way: the layers would move its bed.)
+                h += (self.strata(h - lift, [0.5, 0.5]) - (h - lift)) * edge * dry;
+            }
         }
         let (cut, from_floor, bed) = self.canyon(at, h);
         (h.min(cut), Self::placed(w, cut, from_floor, bed))

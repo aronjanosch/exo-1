@@ -38,6 +38,10 @@ pub struct DriveTuning {
     pub spool_delay: Groups,
     /// m/s³ per group: how fast the group's thrust may change.
     pub jerk: Groups,
+    /// m/s³ per group: how fast a thrust may die down. Without it an engine is off at once, a kick of up
+    /// to 4 g in one tick for the crew.
+    #[serde(default)]
+    pub cut: Option<Groups>,
     /// rad/s³ per rotation axis: how fast the angular acceleration may change.
     pub angular_jerk: Rot,
     /// s from the press until the boost starts.
@@ -60,6 +64,9 @@ impl DriveTuning {
         self.boost_thrust.validate("boost_thrust")?;
         self.spool_delay.check("spool_delay", false)?;
         self.jerk.check("jerk", true)?;
+        if let Some(c) = &self.cut {
+            c.check("cut", true)?;
+        }
         self.angular_jerk.validate("angular_jerk")?;
         for (n, v) in [("boost_pre_delay", self.boost_pre_delay), ("boost_ramp_up", self.boost_ramp_up), ("boost_ramp_down", self.boost_ramp_down), ("idle_cost", self.idle_cost)] {
             if !(v >= 0.0 && v.is_finite()) {
@@ -80,6 +87,7 @@ impl Default for DriveTuning {
             boost_thrust: Dirs { forward: 2.0, backward: 1.5, left: 1.25, right: 1.25, up: 1.25, down: 1.25 },
             spool_delay: Groups { main: 0.3, retro: 0.3, vertical: 0.2, lateral: 0.0 },
             jerk: Groups { main: 120.0, retro: 90.0, vertical: 400.0, lateral: 150.0 },
+            cut: None,
             angular_jerk: Rot { pitch: 600.0, yaw: 600.0, roll: 600.0 },
             boost_pre_delay: 0.15,
             boost_ramp_up: 0.5,
@@ -234,6 +242,16 @@ pub(super) fn shape_linear(s: &mut DriveState, a: &Asked, t: &DriveTuning, dt: f
     // Jerk: a group cuts its thrust at once (a thruster stops when told) and builds it up at most
     // at its jerk; the groups that build up share one factor, so the thrust keeps its direction
     // while it grows (time to full thrust).
+    if let Some(c) = &t.cut {
+        // Never below what is asked; a push the other way starts once this one is gone.
+        for (g, cut) in [c.main, c.retro, c.vertical, c.lateral].into_iter().enumerate() {
+            let cur = s.groups[g].value;
+            let left = (cur.abs() - cut * dt).max(0.0);
+            if left > 0.0 && goals[g] * cur.signum() < left {
+                goals[g] = cur.signum() * left;
+            }
+        }
+    }
     let mut k: f64 = 1.0;
     for g in 0..4 {
         let (cur, goal) = (s.groups[g].value, goals[g]);

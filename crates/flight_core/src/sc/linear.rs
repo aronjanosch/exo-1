@@ -68,6 +68,13 @@ pub struct LinearTuning {
     pub boost_disables_g_safe: bool,
     /// m/s: below this the brake's rate is proportional to the speed.
     pub brake_ease_speed: f64,
+    /// m/s²: with the stick held on, a speed above the cap (after a boost or a dive) goes this gently.
+    /// Without it the computer brakes with all it has.
+    #[serde(default)]
+    pub overspeed_brake: Option<f64>,
+    /// Share the forward cap grows by in a dive straight down through the thickest air.
+    #[serde(default)]
+    pub dive_gain: f64,
     /// s: time constant with which the goal follows the nose with comstab off.
     pub comstab_off_lag: f64,
     /// Share of the upward thrust the descent limit counts on.
@@ -93,6 +100,12 @@ impl LinearTuning {
         self.g_limit.validate("g_limit")?;
         if !(self.brake_ease_speed > 0.0 && self.brake_ease_speed.is_finite()) {
             return Err(format!("brake_ease_speed {} out of range", self.brake_ease_speed));
+        }
+        if let Some(b) = self.overspeed_brake.filter(|b| !(*b > 0.0 && b.is_finite())) {
+            return Err(format!("overspeed_brake {b} out of range"));
+        }
+        if !(self.dive_gain >= 0.0 && self.dive_gain.is_finite()) {
+            return Err(format!("dive_gain {} out of range", self.dive_gain));
         }
         if !(self.comstab_off_lag >= 0.0 && self.comstab_off_lag.is_finite()) {
             return Err(format!("comstab_off_lag {} out of range", self.comstab_off_lag));
@@ -139,6 +152,8 @@ impl Default for LinearTuning {
             g_limit: Dirs::splat(G_SAFE_MAX_G),
             boost_disables_g_safe: false,
             brake_ease_speed: 3.0,
+            overspeed_brake: None,
+            dive_gain: 0.0,
             comstab_off_lag: 3.0,
             descent_reserve: 0.6,
             proximity_time: 3.0,
@@ -194,6 +209,8 @@ pub struct LinearOut {
     pub accel: DVec3,
     /// m/s: the forward speed cap in force (master mode, boost, limiter, air, landing band).
     pub cap: f64,
+    /// m/s per ship axis: the caps the thrust refusal works with.
+    pub caps: Option<Dirs>,
     pub saturated: bool,
     /// Feasible ship-space compensation thrust, not an unmet correction request.
     pub hold: DVec3,
@@ -272,12 +289,36 @@ fn limit_g_load(thrust: DVec3, hold: DVec3) -> DVec3 {
     base + delta * scale
 }
 
+/// Above the cap only the thrust along the velocity is refused (steering across it works).
+/// The limit is the larger of the cap in that direction and the speed before the step, so a
+/// speed above the cap bleeds by the goal instead of being cut. The hold is not refused.
+/// The step's speed after the push is the limit at most: the outward push allowed is what
+/// reaches it, given the part of the push across the velocity (that part adds speed too).
+/// `bleed` (m/s²): how fast a speed above the cap has to go at least.
+pub(super) fn refuse_past(caps: &Dirs, bleed: f64, thrust: DVec3, hold: DVec3, f: &StepState, t: &LinearTuning) -> DVec3 {
+    let speed = f.lv.length();
+    if !t.refuse_thrust || speed <= 1e-9 {
+        return thrust;
+    }
+    let d = f.lv / speed;
+    let cz = if d.z < 0.0 { caps.forward } else { caps.backward };
+    let r = 1.0 / ((d.x / caps.right).powi(2) + (d.y / caps.up).powi(2) + (d.z / cz).powi(2)).sqrt();
+    let limit = r.max(speed - bleed * f.dt);
+    let push = thrust - hold;
+    let out = push.dot(d);
+    let across2 = (push.length_squared() - out * out).max(0.0) * f.dt * f.dt;
+    let reach = (limit * limit - across2).max(0.0).sqrt();
+    let allowed = (reach - speed) / f.dt;
+    if out > allowed { thrust - d * (out - allowed) } else { thrust }
+}
+
 pub fn step(s: &mut LinearState, f: &StepState, input: &FlightInput, m: &Modes, e: &Env, t: &LinearTuning) -> LinearOut {
     let stick = if e.braking { DVec3::ZERO } else { limit_length(input.thrust, 1.0) };
     let c = t.caps(m.master);
     let scale = e.cap_scale * m.limiter;
     let cruise = c.cruise * scale;
-    let forward = lerp(c.cruise, c.boost_forward, e.boost) * scale;
+    let dive = (-f.v.dot(f.up) / f.v.length().max(1.0)).max(0.0) * f.density;
+    let forward = lerp(c.cruise, c.boost_forward, e.boost) * scale * (1.0 + t.dive_gain * dive);
     let backward = lerp(c.cruise, c.boost_backward, e.boost) * scale;
     let axis_caps = Dirs { forward, backward, ..Dirs::splat(cruise) };
 
@@ -326,7 +367,7 @@ pub fn step(s: &mut LinearState, f: &StepState, input: &FlightInput, m: &Modes, 
         };
         let accel = b.clamp(thrust);
         let accel = if m.g_safe { limit_g_load(accel, hold_l) } else { accel };
-        return LinearOut { accel, cap: forward, saturated: (thrust - accel).length() > 1e-6, hold: hold_l, priority: accel, secondary: DVec3::ZERO };
+        return LinearOut { accel, cap: forward, caps: None, saturated: (thrust - accel).length() > 1e-6, hold: hold_l, priority: accel, secondary: DVec3::ZERO };
     }
 
     if !m.coupled {
@@ -334,10 +375,11 @@ pub fn step(s: &mut LinearState, f: &StepState, input: &FlightInput, m: &Modes, 
         let asked = decoupled_push(&b, stick, f, m, t, axis_caps) + hold_l;
         let accel = b.clamp(asked);
         let accel = if m.g_safe && !(t.boost_disables_g_safe && e.boost > 0.0) { limit_g_load(accel, b.clamp(hold_l)) } else { accel };
-        return LinearOut { accel, cap: forward, saturated: (asked - accel).length() > 1e-6, hold: hold_l, priority: accel, secondary: DVec3::ZERO };
+        return LinearOut { accel, cap: forward, caps: None, saturated: (asked - accel).length() > 1e-6, hold: hold_l, priority: accel, secondary: DVec3::ZERO };
     }
 
-    let mut goal = goal_stick + fall + e.drift;
+    let flown = goal_stick + fall + e.drift;
+    let mut goal = flown;
     let mut forward_cap = forward;
     let mut descent = DVec3::ZERO;
     if m.landing {
@@ -370,7 +412,22 @@ pub fn step(s: &mut LinearState, f: &StepState, input: &FlightInput, m: &Modes, 
         }
     }
 
-    let motion_l = f.inv * ((goal - f.v) * t.decay + descent);
+    let mut motion = (goal - f.v) * t.decay + descent;
+    if let Some(gentle) = t.overspeed_brake {
+        let (speed, d) = (f.v.length(), f.v.normalize_or_zero());
+        let along = motion.dot(d);
+        // Whole while the pilot pushes on along the path, below the boost's cap (coming out of NAV is
+        // above it). Faded, so the brake never jumps in.
+        let pushes = if goal_loc.z < 0.0 { smoothstep(0.3, 0.7, goal.normalize_or_zero().dot(d)) } else { 0.0 };
+        let near = smoothstep(1.2, 1.0, speed / (c.boost_forward * scale * (1.0 + t.dive_gain * dive)));
+        // What the ground asks for keeps the whole brake: the landing band, the proximity assist, and a
+        // sink that needs more than half of the room below.
+        let free = smoothstep(0.2, 0.0, (goal - flown).length() / flown.length().max(1.0));
+        let needs = sink * sink / (2.0 * t.descent_reserve * brake_up) + sink * t.proximity_time;
+        let room = if sink > 0.0 { smoothstep(1.0, 0.5, needs / f.clearance.max(1e-3)) } else { 1.0 };
+        motion += d * (along.max(-gentle) - along) * (pushes * near * free * room);
+    }
+    let motion_l = f.inv * motion;
     let hold_l = f.inv * hold;
     let budget = Budget { axes: b, g_safe: m.g_safe && !(t.boost_disables_g_safe && e.boost > 0.0), per_axis: t.per_axis };
     let hold_l = budget.limit(hold_l);
@@ -408,28 +465,7 @@ pub fn step(s: &mut LinearState, f: &StepState, input: &FlightInput, m: &Modes, 
     let before_cap = asked;
     let saturated = (motion_l + hold_l + current_turn - asked).length() > 1e-6;
 
-    // A3: above the cap only the thrust along the velocity is refused (steering across it works).
-    // The limit is the larger of the cap in that direction and the speed before the step, so a
-    // speed above the cap bleeds by the goal instead of being cut. The hold is not refused.
-    // The step's speed after the push is the limit at most: the outward push allowed is what
-    // reaches it, given the part of the push across the velocity (that part adds speed too).
-    if t.refuse_thrust {
-        let speed = f.lv.length();
-        if speed > 1e-9 {
-            let d = f.lv / speed;
-            let cz = if d.z < 0.0 { forward } else { backward };
-            let r = 1.0 / ((d.x / cruise).powi(2) + (d.y / cruise).powi(2) + (d.z / cz).powi(2)).sqrt();
-            let limit = r.max(speed);
-            let push = asked - hold_l;
-            let out = push.dot(d);
-            let across2 = (push.length_squared() - out * out).max(0.0) * f.dt * f.dt;
-            let reach = (limit * limit - across2).max(0.0).sqrt();
-            let allowed = (reach - speed) / f.dt;
-            if out > allowed {
-                asked -= d * (out - allowed);
-            }
-        }
-    }
+    asked = refuse_past(&axis_caps, 0.0, asked, hold_l, f, t);
 
     // Speed refusal is a real braking request, not an unbounded drift reservation.
     let priority = budget.limit(priority + asked - before_cap);
@@ -443,6 +479,6 @@ pub fn step(s: &mut LinearState, f: &StepState, input: &FlightInput, m: &Modes, 
     let asked = b.clamp(asked) * m.coupling + decoupled * (1.0 - m.coupling);
     let accel = full_box.clamp(asked);
     let accel = if m.g_safe && !(t.boost_disables_g_safe && e.boost > 0.0) { limit_g_load(accel, b.clamp(hold_l)) } else { accel };
-    LinearOut { accel, cap: forward_cap, saturated: saturated || (requested - b.clamp(requested)).length() > 1e-6 || (asked - accel).length() > 1e-6,
+    LinearOut { accel, cap: forward_cap, caps: Some(axis_caps), saturated: saturated || (requested - b.clamp(requested)).length() > 1e-6 || (asked - accel).length() > 1e-6,
         hold: hold_l, priority: priority * m.coupling + decoupled * (1.0 - m.coupling), secondary: secondary * m.coupling }
 }

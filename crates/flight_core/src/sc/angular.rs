@@ -43,6 +43,10 @@ pub struct AngularTuning {
     pub damping_ratio: PitchYaw,
     /// Share of the box for a reversal (the spin brought to zero at a constant rate).
     pub reversal_share: f64,
+    /// The spring is this many times as quick while the spin is taken out: a heavy ship builds a turn up
+    /// slowly, but stops where the pilot let go.
+    #[serde(default = "one")]
+    pub stop_quickness: f64,
     /// 1/s: roll asks for this times its rate error.
     pub roll_decay: f64,
     /// Share of the box for a roll release (target 0): a constant deceleration to zero.
@@ -67,6 +71,10 @@ pub struct AngularTuning {
     pub lead: Option<Lead>,
 }
 
+fn one() -> f64 {
+    1.0
+}
+
 impl AngularTuning {
     pub fn validate(&self) -> Result<(), String> {
         self.rate.validate("rate")?;
@@ -80,6 +88,7 @@ impl AngularTuning {
             ("natural_frequency.yaw", self.natural_frequency.yaw),
             ("damping_ratio.pitch", self.damping_ratio.pitch),
             ("damping_ratio.yaw", self.damping_ratio.yaw),
+            ("stop_quickness", self.stop_quickness),
             ("roll_decay", self.roll_decay),
         ] {
             if !(v > 0.0 && v.is_finite()) {
@@ -136,6 +145,7 @@ impl Default for AngularTuning {
             natural_frequency: PitchYaw { pitch: 4.0, yaw: 4.0 },
             damping_ratio: PitchYaw { pitch: 0.5, yaw: 0.5 },
             reversal_share: 0.6,
+            stop_quickness: 1.0,
             roll_decay: 6.0,
             roll_release_share: 0.5,
             landing_rate_share: 0.5,
@@ -300,9 +310,10 @@ pub fn step(s: &mut AngularState, f: &StepState, input: &FlightInput, m: &Modes,
     }
 
     let b = &e.accel_box;
+    let quick = |wn: f64, spin: f64, target: f64| if target * spin >= 0.0 && target.abs() < spin.abs() { wn * t.stop_quickness } else { wn };
     let (mut rev, mut acc) = (s.reversing, s.accel);
-    let mut pitch = pitch_yaw_axis(&mut rev.x, &mut acc.x, w.x, req.x, dt, (t.natural_frequency.pitch, t.damping_ratio.pitch, b.pitch, t.reversal_share));
-    let mut yaw = pitch_yaw_axis(&mut rev.y, &mut acc.y, w.y, req.y, dt, (t.natural_frequency.yaw, t.damping_ratio.yaw, b.yaw, t.reversal_share));
+    let mut pitch = pitch_yaw_axis(&mut rev.x, &mut acc.x, w.x, req.x, dt, (quick(t.natural_frequency.pitch, w.x, req.x), t.damping_ratio.pitch, b.pitch, t.reversal_share));
+    let mut yaw = pitch_yaw_axis(&mut rev.y, &mut acc.y, w.y, req.y, dt, (quick(t.natural_frequency.yaw, w.y, req.y), t.damping_ratio.yaw, b.yaw, t.reversal_share));
     if rate_capped {
         // Ordinary stick targets may overshoot; sustainable turn limits must not.
         // Brake through torque, without snapping the body's angular velocity.

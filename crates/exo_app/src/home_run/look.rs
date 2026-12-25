@@ -213,11 +213,12 @@ pub(crate) fn shoot(out: PathBuf, view: View, n: usize, windowed: bool) -> Step 
             c.v.insert("hr_stage", 1.0);
             c.v.insert("hr_t", c.t);
         } else if stage == 1.0 && c.t - c.v["hr_t"] >= view.hold_s.unwrap_or(HOLD_SECS) {
-            use bevy::render::view::screenshot::{save_to_disk, Screenshot};
+            use bevy::render::view::screenshot::save_to_disk;
             let _ = std::fs::create_dir_all(&out);
             let path = out.join(format!("shot-{n:02}-{}.png", view.id));
             println!("home_run_look {}: {}", view.id, path.display());
-            w.spawn(Screenshot::primary_window()).observe(save_to_disk(path));
+            let shot = crate::offscreen::screenshot(w);
+            w.spawn(shot).observe(save_to_disk(path));
             c.v.insert("hr_stage", 2.0);
             c.v.insert("hr_t", c.t);
             c.v.insert("hr_shots", c.v.get("hr_shots").copied().unwrap_or(0.0) + 1.0);

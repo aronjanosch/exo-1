@@ -1,8 +1,7 @@
 //! Drainage: rivers and lakes on the macro grid, the mapgen4 approach on a sphere. Runs
 use crate::math::*;
 use crate::recipe::{DrainageSpec, Erosion, SinkCrossing};
-use std::cmp::Reverse;
-use std::collections::{BinaryHeap, HashMap};
+use std::collections::HashMap;
 
 /// No neighbour: the sea, the outlet.
 pub const NONE: u32 = u32::MAX;
@@ -103,6 +102,41 @@ pub(crate) fn key(x: f32) -> u32 {
     if b & 0x8000_0000 != 0 { !b } else { b | 0x8000_0000 }
 }
 
+/// A priority queue, lowest key first, for floods: no key pushed is lower than the last one
+/// popped. Keys differ in their highest bit from the last one by bucket, so a push is O(1) and a
+/// key moves down at most 64 times. Equal keys come out in no particular order.
+pub(crate) struct RadixHeap {
+    last: u64,
+    buckets: [Vec<(u64, u32)>; 65],
+}
+
+impl RadixHeap {
+    pub(crate) fn new() -> RadixHeap {
+        RadixHeap { last: 0, buckets: std::array::from_fn(|_| Vec::new()) }
+    }
+
+    #[inline]
+    pub(crate) fn push(&mut self, key: u64, v: u32) {
+        debug_assert!(key >= self.last);
+        self.buckets[(64 - (key ^ self.last).leading_zeros()) as usize].push((key, v));
+    }
+
+    #[inline]
+    pub(crate) fn pop(&mut self) -> Option<(u64, u32)> {
+        if self.buckets[0].is_empty() {
+            let i = (1..65).find(|&i| !self.buckets[i].is_empty())?;
+            let mut list = std::mem::take(&mut self.buckets[i]);
+            self.last = list.iter().map(|x| x.0).min().unwrap();
+            for &(key, v) in &list {
+                self.buckets[(64 - (key ^ self.last).leading_zeros()) as usize].push((key, v));
+            }
+            list.clear();
+            self.buckets[i] = list;
+        }
+        self.buckets[0].pop()
+    }
+}
+
 /// The sea for the water: the connected areas below `sea_level` at least `min_area_m2` large (the
 /// largest one if none is). Smaller pockets below the sea level are sinks like any other: they
 /// fill to a lake, or a river cuts through them.
@@ -149,15 +183,14 @@ pub fn route(mesh: &impl Mesh, h: &[f32], ocean: &[bool], outlets: &[(u32, f32)]
     let mut sea = vec![false; n];
     let mut closed = vec![false; n];
     let mut order = Vec::with_capacity(n);
-    // Heap keys: the level's ordered bits above a push counter (ties first come first served);
-    // the counter indexes the node.
-    let mut heap: BinaryHeap<Reverse<u64>> = BinaryHeap::new();
-    let mut pushed: Vec<u32> = Vec::with_capacity(n);
+    // Heap keys: the level's ordered bits above a push counter (ties first come first served).
+    let mut heap = RadixHeap::new();
+    let mut pushed = 0u64;
     let mut pit = std::collections::VecDeque::new();
     let mut nb = Vec::with_capacity(16);
-    let push = |heap: &mut BinaryHeap<Reverse<u64>>, pushed: &mut Vec<u32>, v: usize, l: f32| {
-        heap.push(Reverse(((key(l) as u64) << 32) | pushed.len() as u64));
-        pushed.push(v as u32);
+    let push = |heap: &mut RadixHeap, pushed: &mut u64, v: usize, l: f32| {
+        heap.push(((key(l) as u64) << 32) | *pushed, v as u32);
+        *pushed += 1;
     };
     for v in 0..n {
         if ocean[v] {
@@ -178,7 +211,7 @@ pub fn route(mesh: &impl Mesh, h: &[f32], ocean: &[bool], outlets: &[(u32, f32)]
             }
         }
     }
-    if heap.is_empty()
+    if pushed == 0
         && let Some(v) = (0..n).filter(|&v| mesh.is_node(v)).min_by(|&a, &b| h[a].total_cmp(&h[b]))
     {
         closed[v] = true;
@@ -189,7 +222,7 @@ pub fn route(mesh: &impl Mesh, h: &[f32], ocean: &[bool], outlets: &[(u32, f32)]
         let v = match pit.pop_front() {
             Some(v) => v,
             None => match heap.pop() {
-                Some(Reverse(k)) => pushed[(k & 0xFFFF_FFFF) as usize] as usize,
+                Some((_, v)) => v as usize,
                 None => break,
             },
         };

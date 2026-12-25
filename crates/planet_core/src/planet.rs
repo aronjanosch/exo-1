@@ -1591,16 +1591,25 @@ impl Planet {
         let mut nb = Vec::with_capacity(16);
         // Canonical node: (depth below the lake's level, level).
         let mut wet = std::collections::HashMap::<usize, (f32, f64)>::new();
+        // A river's vertex is its node's direction to the bit: the first stream that starts at each.
+        let bits = |d: V3| [d.x.to_bits(), d.y.to_bits(), d.z.to_bits()];
+        let mut heads = std::collections::HashMap::<[u64; 3], usize>::new();
+        for (i, r) in self.coarse.rivers.iter().enumerate() {
+            if !fed[i] {
+                heads.entry(bits(r.dir)).or_insert(i);
+            }
+        }
         for k in 0..6 * w * w {
             if !grid.is_node(k) {
                 continue;
             }
             let dir = grid.dir(k);
+            // A stream's first vertex, with no other water at it.
+            // (The dot product also drops the nodes whose stored direction is short of unit length.)
+            let Some(&at) = heads.get(&bits(dir)).filter(|_| dir.dot(dir) > 1.0 - 1e-12) else { continue };
             if self.regions.weight_of(self.regions.locate(dir), crate::layout::Code::Mountains) < 0.9 || taken.iter().any(|&t| self.radius * dir.dot(t).clamp(-1.0, 1.0).acos() < 900.0) {
                 continue;
             }
-            // A stream's first vertex, with no other water at it.
-            let Some(at) = self.coarse.rivers.iter().enumerate().position(|(i, r)| !fed[i] && r.dir.dot(dir) > 1.0 - 1e-12) else { continue };
             let level = self.coarse.rivers[at].level_m;
             taken.push(dir);
             grid.neighbours(k, &mut nb);

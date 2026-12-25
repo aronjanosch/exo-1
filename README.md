@@ -48,10 +48,11 @@ Use `cargo dev` and `cargo t` for daily work to share Bevy between executables. 
 test builds keep line tables for our own crates only; backtraces show our source locations
 and other crates' function names, and inspecting local variables needs an explicit
 debug-info override.
-Keep the build cache between runs: cleaning it repeatedly forces dependencies to be
-compiled and written again. After large profile or toolchain changes, a one-time
-`cargo clean` in the intended `CARGO_TARGET_DIR` removes obsolete variants; do it only
-when no build is using that directory. Release builds strip symbols for distribution.
+Build output lives in one store per machine (`mr-boxington`, set up by `mise install`): a new
+worktree takes Bevy and the other crates from there, and everything together stays under 40 GB.
+`command -v cargo` must point into mise (`mise activate` in the shell), else write
+`mise exec -- cargo dev`; `mbx cache stats` shows the use. Leave `CARGO_TARGET_DIR` unset.
+Release builds strip symbols for distribution.
 
 Scenarios (`--scenario=<name>`), reports and screenshots go to `--out=<dir>` (default `target/scenario`). Only the names the dispatch in `crates/exo_app/src/scenario/mod.rs` knows:
 

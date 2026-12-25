@@ -34,3 +34,6 @@ night-shots/
 
 # Foreign models for local side-by-side comparison, never pushed (AGENTS.md)
 content/local
+
+# Personal mise overrides (e.g. mbx off)
+mise.local.toml

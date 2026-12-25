@@ -8,7 +8,7 @@ Fill the angle brackets; leave out lines that do not apply. The prompt is the ta
 Lane <name> for issue #<n>: <one-paragraph task, the outcome in game terms>.
 Read first: <concept repo docs, research notes, records under research/local/>.
 Follow the lane rules of the skill exo-orchestrate (worktree ../exo-1-<name>,
-branch <branch> from origin/main, CARGO_TARGET_DIR=~/.cache/exo-1-target-<name>).
+branch <branch> from origin/main).
 Logic test-first in <crate> if it can break something; a scenario <scenario-name>
 only if it crosses crates, driven through Controls. Feel gets no test.
 Values and names as TODO(initiator) in <content file>. <Toggle key if the

@@ -36,6 +36,7 @@ A co-op crew game in Rust with Bevy: friends run one walkable ship together, eac
   - **Merging a few features** (into a round branch or `main`) reruns the tests of those features on the merged branch, no full run.
   - **A big round** (a whole milestone or most of it) runs the full gate before it reaches `main`: `scripts/gate` (Linux and macOS; on Windows `cargo t` directly) runs `cargo t` (cargo-nextest, `mise install`, every workspace test and every scenario that has a test wrapper, the whole CPU), one at a time on the machine. Seven 100 km planet tests are `#[ignore]` in that run; before `main`, run `scripts/gate --run-ignored all`. With it go the timing test `cargo t -P perf` on a quiet machine and `cargo check --workspace --all-targets` for the static build (GitHub CI is off, runner budget).
   Commands and scenario names: `README.md`, section "Run".
+- Run cargo as `mise exec -- cargo …` and leave `CARGO_TARGET_DIR` unset: `mise.toml` then puts the build store `mbx` under it, which hands every worktree the compiled Bevy and deletes old build output. With `CARGO_TARGET_DIR` set, or a `cargo` that bypasses mise, the worktree compiles everything again.
 - The app's integration tests are one binary (`crates/exo_app/tests/app/`): a new scenario test is a module there. Each extra file in `tests/` links Bevy again.
 - Several sessions at once (a lane each) or a playtest round across them: skill `exo-orchestrate`.
 - A room of the ship, from idea or dictation to a player journal and a walkthrough station: skill `exo-room-journey`.
@@ -66,7 +67,7 @@ Issues and specs live in GitHub Issues; use `gh` (`docs/agents/issue-tracker.md`
 
 ## Local environment
 
-If a `WORKSPACE.md` exists in the repo root, read it before running anything. Each person writes their own to describe their machine, for example a shared `CARGO_TARGET_DIR`. It is gitignored. Follow it over the defaults here.
+If a `WORKSPACE.md` exists in the repo root, read it before running anything. Each person writes their own to describe their machine. It is gitignored. Follow it over the defaults here.
 
 ## When unsure
 

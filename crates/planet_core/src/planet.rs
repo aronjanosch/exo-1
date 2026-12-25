@@ -682,14 +682,17 @@ impl Planet {
             }
             _ => (rt.scale * r.ridge.eval(f.get(r.ridge.field)) * gate * self.flatness(f), 0.0),
         };
-        let full = k * unit(nz(&rt.ridge, q));
-        let lo = match &rt.ridge_split {
-            // Only a river's valley treats the two parts differently; away from the rivers the
-            // coarse octaves need not be summed a second time.
-            _ if !split => full,
-            RidgeSplit::AllCoarse => full,
-            RidgeSplit::AllFine => 0.0,
-            RidgeSplit::Coarse(n) => k * unit(nz(n, q)),
+        // Only a river's valley treats the two parts differently; away from the rivers the coarse
+        // octaves need not be combined a second time.
+        let (full, lo) = match &rt.ridge_split {
+            RidgeSplit::Coarse(n) if split => {
+                let (all, coarse) = rt.ridge.with_fewer(n, q[0], q[1], q[2]);
+                (k * unit(all), k * unit(coarse))
+            }
+            other => {
+                let full = k * unit(nz(&rt.ridge, q));
+                (full, if split && matches!(other, RidgeSplit::AllFine) { 0.0 } else { full })
+            }
         };
         (base + lo, full - lo)
     }

@@ -77,30 +77,53 @@ impl Noise {
         }
     }
 
-    /// Three or four octaves go through the four-lane kernel at once; fewer are cheaper singly.
-    #[inline]
-    pub fn get_noise_3d(&self, x: f32, y: f32, z: f32) -> f32 {
+    /// Each octave's value, first to last. Three or four go through the four-lane kernel at once;
+    /// fewer are cheaper singly.
+    #[inline(always)]
+    fn each_octave(&self, x: f32, y: f32, z: f32, mut take: impl FnMut(i32, f32)) {
         let [mut x, mut y, mut z] = self.rotate(x, y, z);
-        let (mut sum, mut amp, mut seed) = (0.0, self.bounding, self.seed);
-        let mut left = self.octaves;
-        while left >= 3 {
-            let seeds = std::array::from_fn(|l| seed.wrapping_add(l as i32));
+        let mut o = 0;
+        while self.octaves - o >= 3 {
+            let seeds = std::array::from_fn(|l| self.seed.wrapping_add(o + l as i32));
             let v = lanes::<4>(seeds, [x, x * 2.0, x * 4.0, x * 8.0], [y, y * 2.0, y * 4.0, y * 8.0], [z, z * 2.0, z * 4.0, z * 8.0]);
-            for &v in &v[..left.min(4) as usize] {
-                sum = self.add(sum, v, amp);
-                amp *= 0.5;
+            for (l, &v) in v[..(self.octaves - o).min(4) as usize].iter().enumerate() {
+                take(o + l as i32, v);
             }
-            seed = seed.wrapping_add(4);
             (x, y, z) = (x * 16.0, y * 16.0, z * 16.0);
-            left -= 4;
+            o += 4;
         }
-        for _ in 0..left {
-            sum = self.add(sum, single(seed, x, y, z), amp);
-            seed = seed.wrapping_add(1);
-            amp *= 0.5;
+        for o in o..self.octaves {
+            take(o, single(self.seed.wrapping_add(o), x, y, z));
             (x, y, z) = (x * 2.0, y * 2.0, z * 2.0);
         }
+    }
+
+    #[inline]
+    pub fn get_noise_3d(&self, x: f32, y: f32, z: f32) -> f32 {
+        let (mut sum, mut amp) = (0.0, self.bounding);
+        self.each_octave(x, y, z, |_, v| {
+            sum = self.add(sum, v, amp);
+            amp *= 0.5;
+        });
         sum
+    }
+
+    /// `(self, fewer).get_noise_3d` at one point for the price of the first: `fewer` is this noise
+    /// with no more than its octaves.
+    #[inline]
+    pub fn with_fewer(&self, fewer: &Noise, x: f32, y: f32, z: f32) -> (f32, f32) {
+        debug_assert!((self.seed, self.frequency.to_bits()) == (fewer.seed, fewer.frequency.to_bits()) && fewer.octaves <= self.octaves);
+        let (mut sum, mut amp) = (0.0, self.bounding);
+        let (mut low, mut low_amp) = (0.0, fewer.bounding);
+        self.each_octave(x, y, z, |o, v| {
+            sum = self.add(sum, v, amp);
+            amp *= 0.5;
+            if o < fewer.octaves {
+                low = fewer.add(low, v, low_amp);
+                low_amp *= 0.5;
+            }
+        });
+        (sum, low)
     }
 
     /// `get_noise_3d` at `N` points, given as one array per axis. Cheapest where `N` is a multiple

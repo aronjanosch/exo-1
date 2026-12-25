@@ -49,6 +49,10 @@ fn bits_match_fastnoise_lite() {
         assert_eq!(p.map(|p| new.get_noise_3d(p[0], p[1], p[2]).to_bits()), want, "scalar {seed} {octaves} {fractal:?} {p:?}");
         let many = new.many(&p.map(|p| p[0]), &p.map(|p| p[1]), &p.map(|p| p[2]));
         assert_eq!(many.map(f32::to_bits), want, "many {seed} {octaves} {fractal:?} {p:?}");
+        let fewer = 1 + (octaves - 1) / 2;
+        let both = new.with_fewer(&Noise::new(seed, frequency, fractal, fewer), p[0][0], p[0][1], p[0][2]);
+        let low = reference(seed, frequency, fractal, fewer).get_noise_3d(p[0][0], p[0][1], p[0][2]);
+        assert_eq!((both.0.to_bits(), both.1.to_bits()), (want[0], low.to_bits()), "with_fewer {seed} {octaves} {fractal:?} {p:?}");
         let each = Noise::each([&new, &other, &new], [p[0], p[1], p[2]]);
         let expected = [want[0], other_old.get_noise_3d(p[1][0], p[1][1], p[1][2]).to_bits(), want[2]];
         assert_eq!(each.map(f32::to_bits), expected, "each {seed} {octaves} {fractal:?} {p:?}");

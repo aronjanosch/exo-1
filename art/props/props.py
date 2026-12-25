@@ -130,36 +130,216 @@ def add_lathe(bm, segments, profile):
     return per_segment
 
 
-# ------------------------------------------------------------------ props
+# ------------------------------------------------------------- plants (#404)
+
+BARK = (0.40, 0.34, 0.30)
+GOLDEN = math.pi * (3 - math.sqrt(5))
+UP = Vector((0, 0, 1))
+
+
+class Plant:
+    """A plant of tapered wood and thin leaf blades.
+
+    Vertex alpha tells the game what a vertex is: 1 wood, 0.3 to 0.8 leaf (more = further
+    out in the crown, so more light); 0 is the game's mark for rock. Leaves are single
+    sided sheets (the game draws both sides) with normals that point out of the crown, so a
+    crown is lit as one volume instead of as confetti.
+
+    `thin` > 1 builds the far version: the same plant with every n-th blade, made larger.
+    """
+
+    def __init__(self, seed, crown, reach, thin=1):
+        self.rng = random.Random(seed)
+        self.bm = bmesh.new()
+        self.col = self.bm.loops.layers.color.new("Col")
+        self.nrm = self.bm.verts.layers.float_vector.new("leaf_normal")
+        self.crown, self.reach, self.thin = Vector(crown), reach, thin
+        self.count = 0
+
+    def grow(self, at, direction, length, steps, pull=(0, 0, 0), wobble=0.12):
+        """Points of a stem that starts along `direction` and is bent by `pull` on its way."""
+        p, d, pull = Vector(at), Vector(direction).normalized(), Vector(pull)
+        pts = [p.copy()]
+        for _ in range(steps):
+            r = Vector([self.rng.uniform(-1, 1) for _ in range(3)])
+            d = (d + pull / steps + r * wobble).normalized()
+            p = p + d * length / steps
+            pts.append(p.copy())
+        return pts
+
+    def stem(self, pts, r1, r2, sides=5, rgb=BARK, taper=0.8):
+        if self.thin > 1:
+            if r1 < 0.09 or len(pts) < 4:
+                return
+            pts, sides = pts[::2] + ([pts[-1]] if len(pts) % 2 == 0 else []), 3
+        rings = []
+        n = len(pts) - 1
+        for i, p in enumerate(pts):
+            t = (pts[min(i + 1, n)] - pts[max(i - 1, 0)]).normalized()
+            q = UP.rotation_difference(t)
+            r = r1 + (r2 - r1) * (i / n) ** taper
+            rings.append([self.bm.verts.new(p + q @ Vector((math.cos(a) * r, math.sin(a) * r, 0)))
+                          for a in (k / sides * math.tau for k in range(sides))])
+        for i in range(n):
+            shade = 0.62 + 0.38 * min(1.0, pts[i + 1].z / 1.5)
+            for k in range(sides):
+                f = self.bm.faces.new((rings[i][k], rings[i][(k + 1) % sides], rings[i + 1][(k + 1) % sides], rings[i + 1][k]))
+                for loop in f.loops:
+                    loop[self.col] = (*(c * shade for c in rgb), 1.0)
+
+    def blade(self, at, direction, length, width, droop=0.15, tone=1.0, rgb=None, mid=0.42, alpha=None):
+        """One leaf: a kite of two triangles, its tip hanging by `droop` of its length."""
+        self.count += 1
+        jitter = self.rng.uniform(0.78, 1.08)
+        warm = self.rng.uniform(-0.07, 0.07)
+        roll = self.rng.uniform(-0.6, 0.6)
+        if self.count % self.thin:
+            return
+        grow = self.thin ** 0.5
+        length, width = length * min(grow, 1.7), width * grow * 1.15 if self.thin > 1 else width
+        d = Vector(direction).normalized()
+        side = d.cross(UP)
+        side = side.normalized() if side.length > 0.05 else Vector((1, 0, 0))
+        side = Matrix.Rotation(roll, 3, d) @ side
+        at = Vector(at)
+        middle = at + d * length * mid
+        tip = at + d * length - UP * droop * length
+        pts = [at, middle + side * width / 2, tip, middle - side * width / 2]
+        vs = [self.bm.verts.new(p) for p in pts]
+        base = rgb or tuple(min(1.0, tone * jitter * (0.92 + w)) for w in (warm, 0.0, -warm))
+        f = self.bm.faces.new(vs)
+        for v, loop, tint in zip(vs, f.loops, (0.62, 0.9, 1.0, 0.9)):
+            out = v.co - self.crown
+            open_ = max(0.0, min(1.0, out.length / self.reach + 0.25 * out.z / self.reach))
+            v[self.nrm] = (out.normalized() + UP * 0.35 + d * 0.25).normalized()
+            loop[self.col] = (*(c * tint for c in base), 0.3 + 0.5 * open_ if alpha is None else alpha)
+
+    def spray(self, at, direction, n, length, width, spread=0.9, lift=0.0, droop=0.15, tone=1.0, trail=0.0):
+        """A bunch of blades that fan out around `direction`, the outer ones up to `trail` (m)
+        further back on the twig."""
+        d = Vector(direction).normalized()
+        q = UP.rotation_difference(d)
+        for i in range(n):
+            a = i * GOLDEN + self.rng.uniform(-0.4, 0.4)
+            open_ = spread * math.sqrt((i + 0.5) / n)
+            v = q @ Vector((math.cos(a) * math.sin(open_), math.sin(a) * math.sin(open_), math.cos(open_)))
+            self.blade(Vector(at) - d * trail * (i / n), v + UP * lift, length * self.rng.uniform(0.7, 1.15), width, droop, tone)
+
+    def frond(self, at, direction, length, pairs, leaf, width, droop, tone=1.0):
+        """An arching rib with leaflets on both sides, shorter towards its tip."""
+        pts = [Vector(at)]
+        d = Vector(direction).normalized()
+        for _ in range(pairs + 1):
+            d = (d - UP * droop / (pairs + 1)).normalized()
+            pts.append(pts[-1] + d * length / (pairs + 1))
+        for i in range(1, pairs + 1):
+            along = (pts[i + 1] - pts[i - 1]).normalized()
+            side = along.cross(UP).normalized()
+            size = leaf * (1.0 - 0.6 * (i / (pairs + 1)) ** 1.5) * (0.65 if i == 1 and pairs > 3 else 1.0)
+            for s in (-1, 1):
+                self.blade(pts[i], side * s + along * 0.75, size, width, droop=0.22, tone=tone, mid=0.35)
+        self.blade(pts[-2], pts[-1] - pts[-2], leaf * 0.9, width, droop=0.15, tone=tone)
+
+    def finish(self, name):
+        bm = self.bm
+        bm.normal_update()
+        leaf = self.nrm
+        normals = [Vector(v[leaf]) if Vector(v[leaf]).length > 0.5 else v.normal.copy() for v in bm.verts]
+        bm.verts.layers.float_vector.remove(leaf)
+        mesh = bpy.data.meshes.new(name)
+        bm.to_mesh(mesh)
+        bm.free()
+        for p in mesh.polygons:
+            p.use_smooth = True
+        mesh.normals_split_custom_set_from_vertices(normals)
+        obj = bpy.data.objects.new(name, mesh)
+        bpy.context.scene.collection.objects.link(obj)
+        return obj
+
+
+def around(a, out, up):
+    return Vector((math.cos(a) * out, math.sin(a) * out, up))
+
+
+def umbrella(name, thin):
+    """The common tree: a leaning trunk that opens into flat, wind-combed layers of leaf."""
+    p = Plant("umbrella-7", (0.5, 0.0, 3.6), 2.9, thin)
+    rng = p.rng
+    trunk = p.grow((0, 0, -0.2), (0.28, 0.05, 1), 4.3, 6, pull=(-0.25, 0.1, 0.3), wobble=0.16)
+    p.stem(trunk, 0.27, 0.09, 5)
+    for i in range(3):  # roots
+        p.stem([trunk[1] + Vector((0, 0, -0.25)), around(i * 2.1 + 0.4, 0.42, 0.0), around(i * 2.1 + 0.5, 0.75, -0.2)], 0.12, 0.03, 3)
+    for i in range(8):
+        a = i * GOLDEN + 0.6
+        k = 3 + i % 4 if i < 7 else 6
+        lee = 0.5 + 0.5 * math.cos(a)  # 1 = downwind (+X)
+        limb = p.grow(trunk[k], around(a, 1.0, 0.75), 1.25 + 1.25 * lee + rng.uniform(-0.2, 0.3), 3, pull=(0.55, 0, -0.15), wobble=0.14)
+        p.stem(limb, 0.085, 0.025, 3)
+        ends = [limb[3], limb[2]]
+        for s in (-1, 1):
+            d = (limb[2] - limb[1]).normalized()
+            twig = p.grow(limb[2] if s > 0 else limb[1], d + d.cross(UP) * 0.95 * s + UP * 0.15, 0.95, 2, wobble=0.1)
+            p.stem([twig[0], twig[-1]], 0.035, 0.015, 3)
+            ends.append(twig[-1])
+        for e in ends:
+            p.spray(e, UP * 0.35 + Vector((0.5, 0, 0)) + (e - trunk[-1]) * 0.35, 10, 0.55, 0.19, spread=1.5, droop=0.2, trail=0.75)
+    return p.finish(name)
+
 
 def tree_lolly(rng):
-    """A lollipop tree: a bent stick with a squashed lumpy ball on top."""
-    bm = bmesh.new()
-    add_cone(bm, 6, 0.28, 0.16, 2.2, (0, 0, 0), (0.42, 0.33, 0.26))
-    add_cone(bm, 6, 0.16, 0.12, 1.6, (0, 0, 2.1), (0.42, 0.33, 0.26), tilt=(0.25, 0.1))
-    add_blob(bm, 2, 1.9, (0.0, -0.4, 4.6), (1.0, 1.0, 0.8), WHITE, 0.12, rng)
-    add_blob(bm, 2, 0.9, (0.9, 0.2, 5.4), (1.0, 1.0, 0.9), WHITE, 0.1, rng)
-    return finish(bm, "tree_lolly")
+    return umbrella("tree_lolly", 1)
+
+
+def tree_lolly_far(rng):
+    return umbrella("tree_lolly_far", 4)
+
+
+def spire(name, thin):
+    """The conifer: a thin mast with tiers of hanging fronds, torn open by the wind."""
+    p = Plant("spire-3", (0.0, 0.0, 2.2), 2.3, thin)
+    rng = p.rng
+    mast = p.grow((0, 0, -0.2), (0.05, 0, 1), 5.6, 8, pull=(0.12, 0.0, 0.1), wobble=0.05)
+    p.stem(mast, 0.17, 0.02, 5)
+    tiers = 12
+    for t in range(tiers):
+        h = 0.2 + 0.78 * (t / (tiers - 1)) ** 0.92
+        x = h * 8
+        i = min(int(x), 7)
+        at = mast[i].lerp(mast[i + 1], x - i)
+        size = 1.95 * (1 - h) ** 0.8 + 0.22
+        for k in range(5 if t < 9 else 4):
+            a = k * math.tau / 5 + t * 1.1 + rng.uniform(-0.3, 0.3)
+            torn = rng.uniform(0.55, 1.2) * (0.78 + 0.3 * math.cos(a))
+            p.frond(at, around(a, 1.0, 0.35 + 0.5 * h), size * torn, 3, 0.34 + 0.24 * size, 0.17, 0.6 + 0.4 * h, tone=0.72 + 0.24 * h)
+    p.spray(mast[-1], UP, 3, 0.4, 0.07, spread=0.3, droop=0.0, tone=0.95)
+    return p.finish(name)
 
 
 def tree_stack(rng):
-    """Three cones stacked crooked, like a pine that lost an argument."""
-    bm = bmesh.new()
-    add_cone(bm, 5, 0.22, 0.18, 1.2, (0, 0, 0), (0.40, 0.31, 0.25))
-    z = 1.0
-    for i, (r, h) in enumerate([(1.7, 2.4), (1.25, 2.0), (0.8, 1.7)]):
-        t = 0.12 if i % 2 == 0 else -0.14
-        add_cone(bm, 7, r, 0.05, h, (0.0, 0.0, z), WHITE, tilt=(t, -t * 0.6))
-        z += h * 0.62
-    return finish(bm, "tree_stack")
+    return spire("tree_stack", 1)
+
+
+def tree_stack_far(rng):
+    return spire("tree_stack_far", 5)
+
+
+def shrub(name, thin):
+    """A low bush: stems from one root, blades at their ends, the wood showing between."""
+    p = Plant("shrub-2", (0.0, 0.0, 0.1), 0.85, thin)
+    for i in range(9):
+        a = i * GOLDEN
+        s = p.grow((0, 0, -0.05), around(a, 0.35 + 0.09 * i, 1.0), 0.55 + 0.05 * (i % 4), 2, pull=(0.25, 0, 0), wobble=0.15)
+        p.stem(s, 0.028, 0.01, 3)
+        p.spray(s[-1], (s[-1] - s[0]) + UP * 0.2, 6, 0.3, 0.11, spread=1.3, droop=0.15, trail=0.3)
+    return p.finish(name)
 
 
 def shrub_blob(rng):
-    """Three lumps pushed together."""
-    bm = bmesh.new()
-    for at, r in [((0, 0, 0.45), 0.6), ((0.5, 0.2, 0.35), 0.45), ((-0.35, 0.4, 0.3), 0.4)]:
-        add_blob(bm, 2, r, at, (1.0, 1.0, 0.85), WHITE, 0.15, rng)
-    return finish(bm, "shrub_blob")
+    return shrub("shrub_blob", 1)
+
+
+def shrub_blob_far(rng):
+    return shrub("shrub_blob_far", 4)
 
 
 def rock_round(rng):
@@ -183,38 +363,68 @@ def rock_slab(rng):
     return finish(bm, "rock_slab")
 
 
+def bent_blade(p, at, direction, length, width, bend, tone):
+    """A long grass blade in two pieces: up, then over."""
+    d = Vector(direction).normalized()
+    side = d.cross(UP)
+    side = side.normalized() if side.length > 0.05 else Vector((1, 0, 0))
+    mid = Vector(at) + d * length * 0.55
+    tip = mid + (d + Vector((d.x, d.y, 0)).normalized() * bend - UP * bend * 0.6).normalized() * length * 0.45
+    vs = [p.bm.verts.new(v) for v in (Vector(at) - side * width * 0.2, Vector(at) + side * width * 0.2,
+                                      mid + side * width / 2, mid - side * width / 2, tip)]
+    for ids in ((0, 1, 2, 3), (3, 2, 4)):
+        f = p.bm.faces.new([vs[i] for i in ids])
+        for loop, i in zip(f.loops, ids):
+            up = 0.0 if i < 2 else 0.6 if i < 4 else 1.0
+            loop[p.col] = (*(tone * (0.45 + 0.5 * up) * c for c in (1.0, 0.98, 0.9)), 0.3 + 0.5 * up)
+    for v in vs:
+        v[p.nrm] = (UP + d * 0.4).normalized()
+
+
 def tuft(rng):
-    """Ground cover: five fat blades fanned out."""
-    bm = bmesh.new()
-    layer = colour_layer(bm)
-    for i in range(5):
-        a = i / 5 * math.tau + rng.uniform(-0.3, 0.3)
-        lean = rng.uniform(0.15, 0.4)
-        h = rng.uniform(0.3, 0.5)
-        d = Vector((math.cos(a), math.sin(a), 0))
-        side = Vector((-d.y, d.x, 0)) * 0.05
-        tip = d * lean + Vector((0, 0, h))
-        v0 = bm.verts.new(-side)
-        v1 = bm.verts.new(side)
-        v2 = bm.verts.new(tip)
-        f = bm.faces.new((v0, v1, v2))
-        for loop, c in zip(f.loops, [(0.8, 0.8, 0.8), (0.8, 0.8, 0.8), WHITE]):
-            loop[layer] = (*c, 1.0)
-        # back face, so the blade shows from both sides without double-sided materials
-        b = bm.faces.new((bm.verts.new(tip), bm.verts.new(side), bm.verts.new(-side)))
-        for loop, c in zip(b.loops, [WHITE, (0.8, 0.8, 0.8), (0.8, 0.8, 0.8)]):
-            loop[layer] = (*c, 1.0)
-    return finish(bm, "tuft")
+    """Ground cover: a tussock of arching blades, all combed a little one way."""
+    p = Plant("tuft-4", (0, 0, 0), 0.5)
+    for i in range(12):
+        a = i * GOLDEN
+        lean = 0.25 + 0.75 * (i / 12)
+        at = around(a, 0.07 * lean, -0.03)
+        bent_blade(p, at, around(a, lean, 1.0) + Vector((0.3, 0, 0)), p.rng.uniform(0.38, 0.62), 0.045, p.rng.uniform(0.5, 1.3), p.rng.uniform(0.75, 1.0))
+    return p.finish("tuft")
 
 
 def mushroom_giant(rng):
-    """Rare: a mushroom taller than a house, cap slightly askew."""
-    bm = bmesh.new()
-    add_cone(bm, 8, 0.7, 0.5, 5.0, (0, 0, 0), (0.92, 0.88, 0.80))
-    cap = add_blob(bm, 3, 3.0, (0.3, 0.0, 5.6), (1.0, 1.0, 0.45), WHITE, 0.05, rng)
-    for v in cap:
-        v.co.z = max(v.co.z, 5.0)
-    return finish(bm, "mushroom_giant")
+    """Rare: a mushroom taller than a house. A bent stem, a tattered bell of a cap that lets
+    the sun through, and strips of veil hanging from its rim."""
+    p = Plant("giant-3", (0.5, 0.0, 5.4), 3.3)
+    stem = p.grow((0, 0, -0.3), (0.12, 0.04, 1), 6.2, 8, pull=(0.05, 0.1, 0.2), wobble=0.07)
+    p.stem(stem, 0.62, 0.24, 8, rgb=(0.78, 0.72, 0.64), taper=0.55)
+    top, sides = stem[-1], 18
+    # (radius, height under the top) of the cap, crown to rim; the inside follows it closer in.
+    outside = [(0.0, 0.55), (0.8, 0.42), (1.75, -0.1), (2.55, -0.95), (3.0, -1.9)]
+    inside = [(0.24, -0.15), (1.6, -0.35), (2.5, -1.05), (3.0, -1.9)]
+    tear = [p.rng.uniform(-0.45, 0.35) - (0.5 if k % 5 == 0 else 0.0) for k in range(sides)]
+    wave = [p.rng.uniform(0.92, 1.08) for _ in range(sides)]
+
+    def ring(r, z, share):
+        return [p.bm.verts.new(top + around(k / sides * math.tau, r * (1 + (wave[k] - 1) * share), z - tear[k] * share ** 3)) for k in range(sides)]
+
+    for profile, face, tones in ((outside, 1, (1.0, 0.96, 0.86, 0.72, 0.9)), (inside, -1, (0.5, 0.55, 0.62, 0.8))):
+        rings = [ring(r, z, i / (len(profile) - 1)) for i, (r, z) in enumerate(profile)]
+        for i, (r, _) in enumerate(profile):
+            for k, v in enumerate(rings[i]):
+                v[p.nrm] = (around(k / sides * math.tau, r / 3.0, 0.9 - 0.25 * r) * face).normalized()
+        for i in range(len(rings) - 1):
+            for k in range(sides):
+                k2 = (k + 1) % sides
+                f = p.bm.faces.new((rings[i][k], rings[i][k2], rings[i + 1][k2], rings[i + 1][k])[::-face])
+                ray = 0.86 if k % 2 else 1.0  # ribs outside, gills inside
+                for loop, at in zip(f.loops, ((i, 0), (i, 0), (i + 1, 0), (i + 1, 0))[::-face]):
+                    tone = tones[at[0]] * ray
+                    loop[p.col] = (tone, tone, tone, 0.75 if face > 0 else 0.42)
+    for k in range(0, sides, 2):
+        rim = top + around(k / sides * math.tau, 2.9 * wave[k], -1.8 - tear[k])
+        p.blade(rim, around(k * 1.7, 0.12, -1.0), p.rng.uniform(0.7, 1.9), 0.2, droop=0.0, tone=0.8)
+    return p.finish("mushroom_giant")
 
 
 def crystal(rng):
@@ -326,105 +536,111 @@ def arch_giant(rng):
 
 # ------------------------------------------------------- field and town kit (#219)
 
-BARK = (0.40, 0.31, 0.25)
-
-
 def grass_stalk(rng):
-    """Ground cover: a bundle of three to five thin bent blades, darker at the root."""
-    bm = bmesh.new()
-    layer = colour_layer(bm)
-    for _ in range(rng.randint(3, 5)):
-        a = rng.uniform(0, math.tau)
-        lean = rng.uniform(0.08, 0.2)
-        h = rng.uniform(0.4, 0.7)
-        w = rng.uniform(0.025, 0.04)
-        d = Vector((math.cos(a), math.sin(a), 0))
-        side = Vector((-d.y, d.x, 0)) * w
-        mid = d * lean * 0.4 + Vector((0, 0, h * 0.55))
-        tip = d * lean + Vector((0, 0, h))
-        pts = [-side, side, mid - side * 0.6, mid + side * 0.6, tip]
-        add_blade(bm, layer, pts, [(0.7, 0.7, 0.7), (0.7, 0.7, 0.7), WHITE, WHITE, WHITE])
-    return finish(bm, "grass_stalk")
+    """Ground cover: tall thin blades with two feathery seed heads."""
+    p = Plant("grass-1", (0, 0, 0), 0.8)
+    for i in range(7):
+        a = i * GOLDEN
+        bent_blade(p, around(a, 0.04, -0.03), around(a, 0.12 + 0.05 * i, 1.0) + Vector((0.15, 0, 0)), p.rng.uniform(0.45, 0.8), 0.03, p.rng.uniform(0.3, 0.9), p.rng.uniform(0.75, 1.0))
+    for i in range(2):
+        s = p.grow((0, 0, 0), around(i * 2.4, 0.2, 1.0), 0.8, 2, pull=(0.4, 0, 0), wobble=0.05)
+        p.blade((0, 0, 0), s[-1], s[-1].length, 0.022, droop=0.0, tone=0.8, mid=0.85)
+        p.blade(s[-1] - s[-1].normalized() * 0.03, s[-1] - s[-2], 0.2, 0.035, droop=0.15, rgb=(0.95, 0.85, 0.66))
+    return p.finish("grass_stalk")
 
 
 def flower_bud(rng):
-    """A short stem, one leaf and a fat round goofy bud, coloured so it reads under the tint."""
-    bm = bmesh.new()
-    add_cone(bm, 5, 0.035, 0.03, 0.3, (0, 0, 0), WHITE)
-    add_cone_dir(bm, 3, 0.09, 0.0, 0.24, (0, 0, 0.12), (1.0, 0.2, 0.7), WHITE)
-    add_uvball(bm, 8, 4, 0.17, (0.03, 0.0, 0.38), (1.0, 1.0, 1.1), (1.0, 0.42, 0.72))
-    return finish(bm, "flower_bud")
+    """A bowed stem with a hanging bell of narrow petals and a few leaves at the foot."""
+    p = Plant("flower-5", (0, 0, 0), 0.5)
+    s = p.grow((0, 0, -0.03), (0.1, 0, 1), 0.62, 4, pull=(0.9, 0.1, -0.6), wobble=0.05)
+    p.stem(s, 0.012, 0.006, 3, rgb=(0.35, 0.42, 0.3))
+    for i in range(6):
+        p.blade(s[-1], around(i * math.tau / 6, 0.55, -1.0), 0.17, 0.06, droop=0.0, rgb=(1.0, 0.42, 0.5), alpha=1.0)
+    for i in range(6):
+        p.blade((0, 0, 0), around(i * GOLDEN, 1.0, 0.55), 0.26, 0.055, droop=0.2, tone=0.85)
+    return p.finish("flower_bud")
+
+
+def spikes(name, thin):
+    """Dry-ground rosette: stiff swords, the oldest ones dead and lying down."""
+    p = Plant("spiky-6", (0, 0, -0.1), 0.8, thin)
+    n = 30
+    for i in range(n):
+        k = i / (n - 1)  # 0 = heart, 1 = oldest
+        dead = (0.52, 0.42, 0.32) if k > 0.8 else None
+        p.blade(around(i * GOLDEN, 0.04 + 0.06 * k, 0.05), around(i * GOLDEN, 0.15 + 1.5 * k, 1.05 - 0.85 * k),
+                p.rng.uniform(0.6, 0.85) * (0.8 + 0.3 * k), 0.085, droop=0.05 + 0.2 * k, tone=1.0 - 0.3 * k, rgb=dead, mid=0.3)
+    return p.finish(name)
 
 
 def shrub_spiky(rng):
-    """Desert shrub: a low lump bristling with five leaning spikes."""
-    bm = bmesh.new()
-    add_blob(bm, 2, 0.42, (0, 0, 0.32), (1.0, 1.0, 0.75), WHITE, 0.1, rng)
-    for i in range(5):
-        th = i / 5 * math.tau + rng.uniform(-0.3, 0.3)
-        al = math.radians(rng.uniform(30, 50))
-        d = (math.sin(al) * math.cos(th), math.sin(al) * math.sin(th), math.cos(al))
-        at = (0.3 * math.cos(th), 0.3 * math.sin(th), 0.3)
-        add_cone_dir(bm, 4, 0.07, 0.0, rng.uniform(0.45, 0.6), at, d, (0.5, 0.45, 0.3))
-    return finish(bm, "shrub_spiky")
+    return spikes("shrub_spiky", 1)
+
+
+def shrub_spiky_far(rng):
+    return spikes("shrub_spiky_far", 4)
 
 
 def wrack_pile(rng):
-    """Beach pile: a flat heap of dried weed with five strands tangled over it."""
-    bm = bmesh.new()
-    add_blob(bm, 2, 0.75, (0, 0, 0.05), (1.0, 1.0, 0.25), (0.42, 0.38, 0.26), 0.1, rng)
-    for _ in range(5):
-        th = rng.uniform(0, math.tau)
-        length = rng.uniform(1.0, 1.4)
-        d = Vector((math.cos(th), math.sin(th), rng.uniform(0.0, 0.35)))
-        centre = Vector((rng.uniform(-0.3, 0.3), rng.uniform(-0.3, 0.3), rng.uniform(0.12, 0.2)))
-        at = centre - d.normalized() * length / 2
-        add_cone_dir(bm, 4, 0.03, 0.02, length, at, d, (0.28, 0.36, 0.2))
-    return finish(bm, "wrack_pile")
+    """Beach wrack: flat dried ribbons thrown over each other."""
+    p = Plant("wrack-8", (0, 0, -0.5), 1.2)
+    for i in range(46):
+        a, r = p.rng.uniform(0, math.tau), math.sqrt(p.rng.random()) * 0.6
+        turn = a + p.rng.uniform(-1.2, 1.2)
+        tone = p.rng.uniform(0.6, 1.0)
+        p.blade(around(a, r, 0.16 * (1 - r) + p.rng.uniform(0.0, 0.06)), around(turn, 1.0, p.rng.uniform(-0.05, 0.22)),
+                p.rng.uniform(0.4, 0.8), 0.09, droop=0.12, rgb=(0.42 * tone, 0.36 * tone, 0.25 * tone))
+    return p.finish("wrack_pile")
 
 
-def crooked_tree(rng, name, far):
-    """Cold-climate tree: a trunk bent in three, two or three lumpy crowns on top."""
-    bm = bmesh.new()
-    sides = 3 if far else 7
-    at = Vector((0, 0, 0))
-    dirs = [(0.25, 0.1, 1.0), (-0.35, -0.1, 1.0), (0.2, 0.3, 1.0)]
-    lengths = [3.0, 2.6, 2.4]
-    radii = [(0.42, 0.34), (0.34, 0.25), (0.25, 0.14)]
-    for d, length, (r1, r2) in zip(dirs, lengths, radii):
-        add_cone_dir(bm, sides, r1, r2, length, at, d, BARK, caps=not far)
-        at = at + Vector(d).normalized() * length
-    crowns = [((0, 0, -0.5), 1.9), ((1.5, 0.4, -1.6), 1.25), ((-1.2, -0.3, -2.2), 1.2)]
-    for off, r in (crowns[:2] if far else crowns):
-        add_blob(bm, 1 if far else 2, r, at + Vector(off), (1.0, 1.0, 0.8), WHITE, 0.12, rng)
-    return finish(bm, name)
+def crooked(name, thin):
+    """Cold-ground tree: wood first, forked and twisted, with sparse brushes at the ends."""
+    p = Plant("crooked-9", (0.3, 0.0, 5.2), 3.4, thin)
+    rng = p.rng
+    trunk = p.grow((0, 0, -0.3), (0.35, 0.1, 1), 4.4, 6, pull=(-0.7, 0.2, 0.5), wobble=0.22)
+    p.stem(trunk, 0.36, 0.17, 6)
+    starts = [(trunk[-1], 0.2, 0.15, 3.4), (trunk[-1], 2.4, 0.15, 3.0), (trunk[-2], 4.3, 0.13, 2.9), (trunk[3], 1.2, 0.1, 2.3), (trunk[4], 5.4, 0.1, 2.0)]
+    for at, a, r, length in starts:
+        limb = p.grow(at, around(a, 0.9, 0.95), length, 5, pull=(0.5, 0, 0.35), wobble=0.27)
+        p.stem(limb, r, 0.04, 4)
+        tips = [(limb[-1], limb[-1] - limb[-2])]
+        for j in (2, 3, 4):
+            d = (limb[j] - limb[j - 1]).normalized()
+            twig = p.grow(limb[j], d + d.cross(UP) * (1.0 if j % 2 else -1.0) + UP * 0.3, rng.uniform(0.7, 1.15), 2, pull=(0.3, 0, 0.3), wobble=0.2)
+            p.stem(twig, 0.05, 0.015, 3)
+            tips.append((twig[-1], twig[-1] - twig[-2]))
+        for t, d in tips:
+            p.spray(t, d.normalized() + UP * 0.5, 13, 0.66, 0.11 if thin == 1 else 0.17, spread=1.25, droop=0.05, tone=0.95)
+    return p.finish(name)
 
 
 def tree_crooked(rng):
-    return crooked_tree(rng, "tree_crooked", far=False)
+    return crooked("tree_crooked", 1)
 
 
 def tree_crooked_far(rng):
-    return crooked_tree(rng, "tree_crooked_far", far=True)
+    return crooked("tree_crooked_far", 6)
 
 
-def round_tree(rng, name, far):
-    """Crystal-biome lollipop: a stick, one big round crown, a few smaller balls."""
-    bm = bmesh.new()
-    add_cone(bm, 3 if far else 8, 0.22, 0.14, 5.2, (0, 0, 0), (0.60, 0.52, 0.66))
-    add_uvball(bm, 6 if far else 16, 4 if far else 8, 2.3, (0, 0, 5.8), (1.0, 1.0, 0.95), WHITE)
-    smalls = [((1.8, 0.5, 4.6), 0.9), ((-1.5, -0.9, 5.0), 0.75), ((0.3, -1.9, 4.2), 0.7)]
-    for off, r in (smalls[:1] if far else smalls):
-        add_uvball(bm, 4 if far else 8, 3 if far else 4, r, off, (1.0, 1.0, 1.0), WHITE)
-    return finish(bm, name)
+def fountain(name, thin):
+    """The violet wood's tree: a few bare stems of uneven height, each a fountain of fronds."""
+    p = Plant("fountain-4", (0.2, 0.0, 4.6), 3.4, thin)
+    rng = p.rng
+    for a, lean, h, size in [(0.3, 0.16, 7.0, 2.5), (2.6, 0.34, 5.3, 2.1), (4.5, 0.42, 3.7, 1.7)]:
+        s = p.grow(around(a, 0.18, -0.2), around(a, lean, 1.0), h, 6, pull=(0.12, 0, 0.35), wobble=0.07)
+        p.stem(s, 0.17 * h / 7.0 + 0.04, 0.07, 4, rgb=(0.46, 0.38, 0.42))
+        for i in range(12):
+            k = i / 11
+            p.frond(s[-1], around(i * GOLDEN + a, 1.0, 1.3 - 1.25 * k), size * rng.uniform(0.8, 1.1), 5, 0.24 * size, 0.15, 1.5 - 0.3 * k, tone=1.0 - 0.3 * k)
+    return p.finish(name)
 
 
 def tree_round(rng):
-    return round_tree(rng, "tree_round", far=False)
+    return fountain("tree_round", 1)
 
 
 def tree_round_far(rng):
-    return round_tree(rng, "tree_round_far", far=True)
+    return fountain("tree_round_far", 6)
 
 
 def landing_pad(rng):
@@ -450,15 +666,18 @@ def landing_pad(rng):
     return finish(bm, "landing_pad")
 
 
-PROPS = [tree_lolly, tree_stack, shrub_blob, rock_round, rock_slab, tuft, mushroom_giant, crystal,
-         hull_broken, debris_panel, debris_strut, wall_broken, pillar_stub, mast, arch_giant,
-         grass_stalk, flower_bud, shrub_spiky, wrack_pile, tree_crooked, tree_crooked_far,
+PROPS = [tree_lolly, tree_lolly_far, tree_stack, tree_stack_far, shrub_blob, shrub_blob_far, rock_round, rock_slab, tuft,
+         mushroom_giant, crystal, hull_broken, debris_panel, debris_strut, wall_broken, pillar_stub, mast, arch_giant,
+         grass_stalk, flower_bud, shrub_spiky, shrub_spiky_far, wrack_pile, tree_crooked, tree_crooked_far,
          tree_round, tree_round_far, landing_pad]
 
-# Triangle budgets (guide values, DECISIONS.md) for the #219 props; they also get review renders.
-BUDGETS = {"grass_stalk": 40, "flower_bud": 80, "shrub_spiky": 150, "wrack_pile": 150,
-           "tree_crooked": 500, "tree_crooked_far": 60, "tree_round": 450, "tree_round_far": 60,
-           "landing_pad": 1500}
+# Triangle budgets (guide values, DECISIONS.md); props with one also get review renders. The
+# trees went from 450-500 to 1,000 and their far versions from 60 to 220 with the leaf-blade
+# plants of #404: the game draws the full tree only near the camera. TODO(initiator): values.
+BUDGETS = {"grass_stalk": 40, "flower_bud": 80, "tuft": 40, "shrub_spiky": 150, "wrack_pile": 150, "shrub_blob": 220,
+           "tree_lolly": 1000, "tree_stack": 1000, "tree_crooked": 1000, "tree_round": 1000,
+           "tree_lolly_far": 220, "tree_stack_far": 220, "tree_crooked_far": 220, "tree_round_far": 220,
+           "mushroom_giant": 500, "shrub_blob_far": 50, "shrub_spiky_far": 50, "landing_pad": 1500}
 
 
 def problems_of(obj):
@@ -500,8 +719,12 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--out", default="content/props")
     ap.add_argument("--renders", help="directory for one review render per prop with a budget")
+    ap.add_argument("--only", help="comma-separated prop ids")
     args = ap.parse_args(argv)
+    only = args.only.split(",") if args.only else None
     for make in PROPS:
+        if only and make.__name__ not in only:
+            continue
         clear()
         rng = random.Random(make.__name__)
         obj = make(rng)

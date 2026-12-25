@@ -334,11 +334,12 @@ pub(crate) fn shot(w: &mut World, c: &mut Ctx, script_dir: &std::path::Path, win
     if !windowed {
         return;
     }
-    use bevy::render::view::screenshot::{save_to_disk, Screenshot};
+    use bevy::render::view::screenshot::save_to_disk;
     c.shot_n += 1;
     let _ = std::fs::create_dir_all(script_dir);
     let path = script_dir.join(format!("shot-{:02}-{tag}.png", c.shot_n));
-    w.spawn(Screenshot::primary_window()).observe(save_to_disk(path));
+    let shot = crate::offscreen::screenshot(w);
+            w.spawn(shot).observe(save_to_disk(path));
 }
 
 pub(crate) fn wait(sec: f64) -> Step {

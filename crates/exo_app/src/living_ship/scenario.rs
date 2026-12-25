@@ -996,11 +996,12 @@ fn build_motion_steps(s: &mut Vec<Step>, out_dir: &Path, windowed: bool) {
             pump_frame += 1;
             next_pt += 0.35;
             if windowed {
-                use bevy::render::view::screenshot::{save_to_disk, Screenshot};
+                use bevy::render::view::screenshot::save_to_disk;
                 let sub = dir_b.join("motion_pump");
                 let _ = std::fs::create_dir_all(&sub);
                 let p = sub.join(format!("frame-{pump_frame:03}.png"));
-                w.spawn(Screenshot::primary_window()).observe(save_to_disk(p));
+                let shot = crate::offscreen::screenshot(w);
+            w.spawn(shot).observe(save_to_disk(p));
             }
         }
         pump_frame >= 12 || c.t >= 5.2
@@ -1072,11 +1073,12 @@ fn build_motion_steps(s: &mut Vec<Step>, out_dir: &Path, windowed: bool) {
             crew_frame += 1;
             next_t += 0.5;
             if windowed {
-                use bevy::render::view::screenshot::{save_to_disk, Screenshot};
+                use bevy::render::view::screenshot::save_to_disk;
                 let sub = dir_a.join("motion_crew");
                 let _ = std::fs::create_dir_all(&sub);
                 let p = sub.join(format!("frame-{crew_frame:03}.png"));
-                w.spawn(Screenshot::primary_window()).observe(save_to_disk(p));
+                let shot = crate::offscreen::screenshot(w);
+            w.spawn(shot).observe(save_to_disk(p));
             }
         }
         crew_frame >= 16 || c.t >= 8.8

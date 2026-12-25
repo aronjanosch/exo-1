@@ -49,7 +49,7 @@ fn water_uniform(planet: &PlanetRes, centre_render: Vec3) -> WaterLookUniform {
     WaterLookUniform {
         centre: centre_render.extend(0.0),
         surface: lin_pub(w.surface).truncate().extend(w.alpha),
-        ripple: Vec4::new(w.ripple_m, w.ripple_speed, 0.0, 0.0),
+        ripple: Vec4::new(w.ripple_m, w.ripple_speed, f32::from(crate::terrain_material::basalt_enabled()), 0.0),
     }
 }
 
@@ -91,8 +91,8 @@ pub fn haze_density(planet: &PlanetRes) -> f32 {
     planet.pgen.recipe.sky.haze_density * atmo_scale(planet)
 }
 
-/// `mie` scales the low haze (spike 15 `--look-light`).
-pub(crate) fn medium(planet: &PlanetRes, mie: f32) -> ScatteringMedium {
+/// `mie` scales the low haze (spike 15 `--look-light`), `air` everything that makes the sky blue.
+pub(crate) fn medium(planet: &PlanetRes, mie: f32, air: f32) -> ScatteringMedium {
     let s = &planet.pgen.recipe.sky;
     let km = 1e-3 * atmo_scale(planet);
     let v = |c: [f32; 3]| Vec3::new(c[0], c[1], c[2]) * km;
@@ -100,14 +100,14 @@ pub(crate) fn medium(planet: &PlanetRes, mie: f32) -> ScatteringMedium {
         256,
         256,
         [
-            ScatteringTerm { absorption: Vec3::ZERO, scattering: v(s.rayleigh_per_km), falloff: Falloff::Exponential { scale: s.rayleigh_scale }, phase: PhaseFunction::Rayleigh },
+            ScatteringTerm { absorption: Vec3::ZERO, scattering: v(s.rayleigh_per_km) * air, falloff: Falloff::Exponential { scale: s.rayleigh_scale }, phase: PhaseFunction::Rayleigh },
             ScatteringTerm {
                 absorption: Vec3::splat(s.mie_absorption_per_km * km),
                 scattering: Vec3::splat(s.mie_per_km * km * mie),
                 falloff: Falloff::Exponential { scale: s.mie_scale },
                 phase: PhaseFunction::Mie { asymmetry: s.mie_asymmetry },
             },
-            ScatteringTerm { absorption: v(s.absorption_per_km), scattering: Vec3::ZERO, falloff: Falloff::Tent { center: 0.6, width: 0.4 }, phase: PhaseFunction::Isotropic },
+            ScatteringTerm { absorption: v(s.absorption_per_km) * air, scattering: Vec3::ZERO, falloff: Falloff::Tent { center: 0.6, width: 0.4 }, phase: PhaseFunction::Isotropic },
         ],
     )
 }
@@ -137,7 +137,7 @@ pub fn update_sky(
             inner_radius: (planet.radius + planet.sea) as f32,
             outer_radius: (planet.radius + planet.field.atmosphere_height) as f32,
             ground_albedo: Vec3::splat(s.ground_albedo),
-            medium: media.add(medium(&planet, 1.0)),
+            medium: media.add(medium(&planet, 1.0, 1.0)),
         };
         let e = commands
             .spawn((atmo, Transform::from_translation((planet.centre - origin.origin).as_vec3()), WorldPos(planet.centre), PlanetScene(planet.id)))
@@ -150,7 +150,10 @@ pub fn update_sky(
         if waters.get(&t.water).is_some_and(|m| m.extension.look.centre.truncate() != c)
             && let Some(mut m) = waters.get_mut(&t.water)
         {
+            // `look_light` owns the astra switch in the last component.
+            let astra = m.extension.look.ripple.w;
             m.extension.look = water_uniform(&planet, c);
+            m.extension.look.ripple.w = astra;
         }
     }
 }
@@ -281,7 +284,7 @@ pub struct CloudLookUniform {
     /// xyz towards the sun, w noise cells per radian.
     pub sun: Vec4,
     /// x drift (cells per second), y and z: the distance where the cloud starts to show and
-    /// where it is full (m).
+    /// where it is full (m), w selects cinematic cloud shading.
     pub misc: Vec4,
 }
 
@@ -325,7 +328,12 @@ pub fn impostor_from(radius: f64, atmosphere_height: f64) -> f64 {
     crate::view::IMPOSTOR_FROM.max(radius + 2.0 * atmosphere_height)
 }
 
-fn cloud_uniform(planet: &PlanetRes, sun: DVec3) -> Option<(CloudLookUniform, f64)> {
+/// The cloud shader's switch: 0 plain, 1 cinematic, 2 astra (dark dust instead of white cloud).
+fn cloud_mode(light: &crate::look_light::LookLight) -> f32 {
+    f32::from(u8::from(light.cinematic()) + u8::from(light.astra()))
+}
+
+fn cloud_uniform(planet: &PlanetRes, sun: DVec3, mode: f32) -> Option<(CloudLookUniform, f64)> {
     let c = planet.pgen.recipe.sky.clouds.as_ref().filter(|c| !legacy() && planet.radius >= c.min_radius_m)?;
     let h = planet.field.atmosphere_height;
     let radius = planet.radius + c.altitude as f64 * h;
@@ -336,7 +344,7 @@ fn cloud_uniform(planet: &PlanetRes, sun: DVec3) -> Option<(CloudLookUniform, f6
         CloudLookUniform {
             color: Vec4::new(col.x, col.y, col.z, c.coverage),
             sun: s.extend(cells),
-            misc: Vec4::new(c.drift_m_s / c.scale_m.max(1.0), (0.03 * h) as f32, (0.2 * h) as f32, 0.0),
+            misc: Vec4::new(c.drift_m_s / c.scale_m.max(1.0), (0.03 * h) as f32, (0.2 * h) as f32, mode),
         },
         radius,
     ))
@@ -354,6 +362,7 @@ pub fn update_clouds(
     planet: Res<PlanetRes>,
     origin: Res<RenderOrigin>,
     sun: Res<crate::daynight::Sun>,
+    light: Res<crate::look_light::LookLight>,
     mut state: ResMut<CloudState>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut mats: ResMut<Assets<CloudMaterial>>,
@@ -364,7 +373,7 @@ pub fn update_clouds(
             commands.entity(e).try_despawn();
         }
         state.for_planet = Some(planet.id);
-        if let Some((look, radius)) = cloud_uniform(&planet, sun.dir) {
+        if let Some((look, radius)) = cloud_uniform(&planet, sun.dir, cloud_mode(&light)) {
             let material = mats.add(CloudMaterial { look });
             let e = commands
                 .spawn((
@@ -395,11 +404,11 @@ pub fn update_clouds(
     };
     pose.pos = at;
     t.scale = Vec3::splat(scale as f32);
-    if let Some((look, _)) = cloud_uniform(&planet, sun.dir)
-        && mats.get(&shell.material).is_some_and(|m| m.look.sun != look.sun)
+    if let Some((look, _)) = cloud_uniform(&planet, sun.dir, cloud_mode(&light))
+        && mats.get(&shell.material).is_some_and(|m| m.look.sun != look.sun || m.look.misc.w != look.misc.w)
         && let Some(mut m) = mats.get_mut(&shell.material)
     {
-        m.look.sun = look.sun;
+        m.look = look;
     }
 }
 

@@ -5,6 +5,7 @@
 use crate::env::PlanetRes;
 use crate::origin::{RenderOrigin, WorldPos};
 use crate::terrain::PlanetScene;
+use crate::terrain_material::{is_rock, new_rock, RockMaterial};
 use bevy::asset::RenderAssetUsages;
 use bevy::camera::primitives::Aabb;
 use bevy::camera::visibility::VisibilityRange;
@@ -31,7 +32,13 @@ const KEEP_FACTOR: f64 = 1.15;
 const MIN_CELL_M: f64 = 25.0;
 const ELEVATED_AT_M: f64 = 200.0;
 
-type Key = (u8, u8, u32, u32); // storey, face, ix, iy
+type Key = (u8, u8, u32, u32, bool); // storey, face, ix, iy, far version
+/// Props with a `<id>_far` model, drawn beyond `near_m`.
+const FAR_MODELS: [&str; 6] = ["tree_lolly", "tree_stack", "tree_crooked", "tree_round", "shrub_blob", "shrub_spiky"];
+/// Full models are drawn up to this share of the storey's range on the ground. TODO(initiator): value.
+const NEAR_SHARE: f64 = 0.24;
+/// A cell goes back to the far models only this much further out (no flipping at the edge).
+const NEAR_KEEP: f64 = 1.2;
 type CellSpec = (usize, f64, f64, f64); // face, a0, b0, size
 
 pub struct PropGeom {
@@ -39,6 +46,10 @@ pub struct PropGeom {
     normals: Vec<[f32; 3]>,
     colors: Vec<[f32; 4]>,
     indices: Vec<u32>,
+    /// Rock takes the cliffs' relief: marked by vertex alpha 0 (`rock.wesl`).
+    rock: bool,
+    /// Has leaves (vertex alpha under 0.9), so the rest of it is wood.
+    leafy: bool,
 }
 
 impl PropGeom {
@@ -50,13 +61,16 @@ impl PropGeom {
         };
         let colors = match mesh.attribute(Mesh::ATTRIBUTE_COLOR) {
             Some(VertexAttributeValues::Float32x4(c)) => c.clone(),
+            // Blender writes byte colours (already linear) for the plants.
+            Some(VertexAttributeValues::Unorm8x4(c)) => c.iter().map(|c| c.map(|v| v as f32 / 255.0)).collect(),
+            Some(VertexAttributeValues::Unorm16x4(c)) => c.iter().map(|c| c.map(|v| v as f32 / 65535.0)).collect(),
             _ => vec![[1.0; 4]; pos.len()],
         };
         let indices = match mesh.indices()? {
             Indices::U16(i) => i.iter().map(|&v| v as u32).collect(),
             Indices::U32(i) => i.clone(),
         };
-        Some(PropGeom { positions: pos.clone(), normals, colors, indices })
+        Some(PropGeom { positions: pos.clone(), normals, leafy: colors.iter().any(|c| c[3] < 0.9), colors, indices, rock: false })
     }
 
     /// Stand-in where no glTF loader runs (headless scenarios): about the size of a tree prop.
@@ -93,7 +107,7 @@ pub struct ScatterView {
     range_now: Vec<f64>,
     sources: HashMap<String, Handle<Mesh>>,
     geoms: Option<Arc<HashMap<String, PropGeom>>>,
-    material: Option<Handle<StandardMaterial>>,
+    material: Option<Handle<RockMaterial>>,
     /// Entry index -> (plain, rare) prop.
     props: Arc<Vec<(String, Option<String>)>>,
     placeholder: bool,
@@ -147,7 +161,8 @@ impl ScatterView {
             .collect();
         let props: Vec<(String, Option<String>)> = planet.pgen.scatter_entries().into_iter().map(|e| (e.prop, e.rare_prop)).collect();
         if !self.placeholder {
-            for id in props.iter().flat_map(|(p, r)| std::iter::once(p).chain(r.iter())) {
+            let far = props.iter().filter(|(p, _)| FAR_MODELS.contains(&p.as_str())).map(|(p, _)| format!("{p}_far"));
+            for id in props.iter().flat_map(|(p, r)| std::iter::once(p).chain(r.iter())).cloned().chain(far) {
                 self.sources
                     .entry(id.clone())
                     .or_insert_with(|| assets.load(GltfAssetLabel::Primitive { mesh: 0, primitive: 0 }.from_asset(format!("props/{id}.glb"))));
@@ -175,7 +190,8 @@ impl ScatterView {
                     }
                     return;
                 };
-                let Some(g) = PropGeom::from_mesh(mesh) else { return };
+                let Some(mut g) = PropGeom::from_mesh(mesh) else { return };
+                g.rock = is_rock(id);
                 out.insert(id.clone(), g);
             }
         }
@@ -184,14 +200,22 @@ impl ScatterView {
     }
 }
 
+/// A plant's own shade of its biome's colour (linear): lighter or darker, drier or fresher.
+fn plant_tint(inst: &Instance) -> [f32; 3] {
+    let hash = |s: f32| (inst.pos[0] * 12.9898 + inst.pos[1] * 78.233 + inst.pos[2] * 37.719 + s).sin().mul_add(43_758.547, 0.0).rem_euclid(1.0);
+    let (light, dry) = (0.72 + 0.5 * hash(1.0), hash(2.0) - 0.5);
+    let t = inst.tint.map(srgb_to_linear);
+    [t[0] * light * (1.0 + 0.5 * dry), t[1] * light, t[2] * light * (1.0 - 0.3 * dry)]
+}
+
 /// Merges the instances of a cell into one mesh: every prop shares the white vertex-colour
 /// material, so one entity per cell is enough (every mesh entity is reprocessed by the
 /// renderer on an origin shift, so fewer entities mean shorter shift frames).
-fn build_cell(geoms: &HashMap<String, PropGeom>, props: &[(String, Option<String>)], center: [f64; 3], instances: &[Instance]) -> CellOut {
+fn build_cell(geoms: &HashMap<String, PropGeom>, props: &[(String, Option<String>)], center: [f64; 3], instances: &[Instance], far: bool) -> CellOut {
     let geom = |inst: &Instance| {
         let (plain, rare) = &props[inst.entry as usize];
         let prop = if inst.rare { rare.as_ref().unwrap_or(plain) } else { plain };
-        geoms.get(prop.as_str())
+        far.then(|| geoms.get(&format!("{prop}_far"))).flatten().or_else(|| geoms.get(prop.as_str()))
     };
     let (nv, ni) = instances.iter().filter_map(|i| geom(i)).fold((0, 0), |(v, i), g| (v + g.positions.len(), i + g.indices.len()));
     let mut pos: Vec<[f32; 3]> = Vec::with_capacity(nv);
@@ -204,7 +228,10 @@ fn build_cell(geoms: &HashMap<String, PropGeom>, props: &[(String, Option<String
         let base = pos.len() as u32;
         let [x, u, z] = inst.basis.map(Vec3::from_array);
         let at = Vec3::from_array(inst.pos);
-        let tint = inst.tint.map(srgb_to_linear);
+        let tint = plant_tint(inst);
+        // Wood takes only a little of the leaves' colour.
+        let grey = (tint[0] + tint[1] + tint[2]) / 3.0;
+        let wood = tint.map(|t| 0.3 * t + 0.35 * grey + 0.12);
         for ((p, nm), c) in g.positions.iter().zip(&g.normals).zip(&g.colors) {
             let p = Vec3::from_array(*p) * inst.scale;
             let w = at + x * p.x + u * p.y + z * p.z;
@@ -213,7 +240,8 @@ fn build_cell(geoms: &HashMap<String, PropGeom>, props: &[(String, Option<String
             pos.push(w.to_array());
             let n = Vec3::from_array(*nm);
             nrm.push((x * n.x + u * n.y + z * n.z).to_array());
-            col.push([c[0] * tint[0], c[1] * tint[1], c[2] * tint[2], c[3]]);
+            let t = if g.rock { inst.tint.map(srgb_to_linear) } else if g.leafy && c[3] > 0.9 { wood } else { tint };
+            col.push([c[0] * t[0], c[1] * t[1], c[2] * t[2], if g.rock { 0.0 } else { c[3] }]);
         }
         idx.extend(g.indices.iter().map(|i| i + base));
     }
@@ -274,7 +302,7 @@ pub fn update_scatter(
     assets: Res<AssetServer>,
     mut view: ResMut<ScatterView>,
     mut meshes: ResMut<Assets<Mesh>>,
-    mut mats: ResMut<Assets<StandardMaterial>>,
+    mut mats: ResMut<Assets<RockMaterial>>,
     mut cost: ResMut<crate::frame_cost::FrameCost>,
 ) {
     let t_sys = std::time::Instant::now();
@@ -299,10 +327,10 @@ pub fn update_scatter(
             let pgen = planet.pgen.clone();
             let props = view.props.clone();
             let geoms = geoms.clone();
-            let storey = key.0 as usize;
+            let (storey, far) = (key.0 as usize, key.4);
             let task = AsyncComputeTaskPool::get().spawn(async move {
                 let out = pgen.build_scatter(face, a0, b0, size, storey);
-                build_cell(&geoms, &props, out.center, &out.instances)
+                build_cell(&geoms, &props, out.center, &out.instances, far)
             });
             view.cells.insert(key, Cell::Building(task));
             building += 1;
@@ -322,7 +350,7 @@ pub fn update_scatter(
         let out = block_on(future::poll_once(task)).unwrap();
         let mat = view
             .material
-            .get_or_insert_with(|| mats.add(StandardMaterial { base_color: Color::WHITE, perceptual_roughness: 0.92, ..default() }))
+            .get_or_insert_with(|| mats.add(new_rock(Color::WHITE, 0.92, false)))
             .clone();
         // The range it was asked for, measured to the mesh's origin (the middle of its bounds).
         let range = view.range_now.get(key.0 as usize).copied().unwrap_or(f64::MAX) as f32;
@@ -345,12 +373,22 @@ pub fn update_scatter(
         }
         cost.scatter_inst += out.instances as u32;
         cost.scatter_ents += entities.len() as u32;
+        // The other version of this cell stays on screen until this one is here.
+        if let Some(Cell::Shown { entities, .. }) = view.cells.remove(&twin(key)) {
+            for e in entities {
+                commands.entity(e).try_despawn();
+            }
+        }
         view.cells.insert(key, Cell::Shown { entities, instances: out.instances });
         uploads += 1;
     }
     cost.scatter_up.add(uploads as u32, t_up);
     view.pending = building + view.todo.len();
     cost.scatter_sys.add(0, t_sys);
+}
+
+fn twin(k: Key) -> Key {
+    (k.0, k.1, k.2, k.3, !k.4)
 }
 
 fn walk_cells(commands: &mut Commands, view: &mut ScatterView, planet: &PlanetRes, cam: DVec3, agl: f64) {
@@ -374,13 +412,23 @@ fn walk_cells(commands: &mut Commands, view: &mut ScatterView, planet: &PlanetRe
         }
         for c in cells {
             let size = c.3;
-            let key = (si as u8, c.0 as u8, ((c.1 + 1.0) / size).round() as u32, ((c.2 + 1.0) / size).round() as u32);
+            let mut key = (si as u8, c.0 as u8, ((c.1 + 1.0) / size).round() as u32, ((c.2 + 1.0) / size).round() as u32, false);
+            // Ground cover is only ever near. A cell reaches about 0.7 of its edge from its centre.
+            let near_m = (NEAR_SHARE * near).max(0.7 * edge_at(planet.radius, depth) + 30.0) * if view.cells.contains_key(&key) { NEAR_KEEP } else { 1.0 };
+            key.4 = near > 100.0 && cam.distance(cell_centre(planet.radius, c.0, c.1, c.2, size)).hypot(agl) > near_m;
             wanted.insert(key, c);
         }
     }
     let mut drop = Vec::new();
     for key in view.cells.keys() {
         if wanted.contains_key(key) {
+            continue;
+        }
+        if wanted.contains_key(&twin(*key)) {
+            // Replaced when the wanted version is up; a build that came too late goes.
+            if matches!(view.cells.get(key), Some(Cell::Building(_))) || matches!(view.cells.get(&twin(*key)), Some(Cell::Shown { .. })) {
+                drop.push(*key);
+            }
             continue;
         }
         let (depth, ..) = view.storeys[key.0 as usize];

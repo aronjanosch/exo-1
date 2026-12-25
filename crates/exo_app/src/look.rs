@@ -93,7 +93,7 @@ fn sun_for(vps: &Viewpoints, vp: &Viewpoint, pos: DVec3, rot: DQuat, centre: DVe
     }
     let f = (fwd - up * fwd.dot(up)).normalize();
     let right = f.cross(up);
-    let (el, az) = (vp.sun_elevation_deg.unwrap_or(vps.sun_elevation_deg).to_radians(), vps.sun_azimuth_deg.to_radians());
+    let (el, az) = (vp.sun_elevation_deg.unwrap_or(vps.sun_elevation_deg).to_radians(), vp.sun_azimuth_deg.unwrap_or(vps.sun_azimuth_deg).to_radians());
     up * el.sin() + (f * az.cos() + right * az.sin()) * el.cos()
 }
 
@@ -276,7 +276,7 @@ fn shoot(out: PathBuf, vps: Viewpoints, k: usize, time: Option<TimeShot>) -> Ste
             c.v.insert("look_t", c.t);
             c.phase = format!("look {} {}", name.to_lowercase(), shot_id);
         } else if stage == 1.0 && c.t - c.v["look_t"] >= HOLD_SECS {
-            use bevy::render::view::screenshot::{save_to_disk, Screenshot};
+            use bevy::render::view::screenshot::save_to_disk;
             if let Some(sv) = w.get_resource::<crate::scatter::ScatterView>() {
                 let line = format!("look {name} {}: scatter {} instances in {} cells, {} entities", vp.id, sv.instances, sv.shown_cells, sv.entities);
                 println!("{line}");
@@ -300,7 +300,8 @@ fn shoot(out: PathBuf, vps: Viewpoints, k: usize, time: Option<TimeShot>) -> Ste
                 println!("{line}");
                 c.report.push(line);
             }
-            w.spawn(Screenshot::primary_window()).observe(save_to_disk(path));
+            let shot = crate::offscreen::screenshot(w);
+            w.spawn(shot).observe(save_to_disk(path));
             c.v.insert("look_stage", 2.0);
             c.v.insert("look_t", c.t);
             c.v.insert("look_shots", c.v.get("look_shots").copied().unwrap_or(0.0) + 1.0);

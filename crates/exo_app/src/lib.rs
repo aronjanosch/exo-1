@@ -9,6 +9,7 @@ pub mod controls_kit;
 pub mod crew_hud;
 pub mod crew_trial;
 pub mod daynight;
+pub mod deep_sky;
 pub mod dev;
 pub mod dev_area;
 pub mod effects;
@@ -44,6 +45,7 @@ pub mod crate_net;
 pub mod crate_rails;
 pub mod ore_tub;
 pub mod notices;
+pub mod offscreen;
 pub mod origin;
 pub mod perf;
 pub mod phases;
@@ -105,6 +107,8 @@ pub struct Options {
     pub scenario: Option<String>,
     pub headless: bool,
     pub hidden: bool,
+    /// Draw into an image, without any window (`offscreen`).
+    pub offscreen: bool,
     /// Present without vsync (frame time measurements; with vsync a frame takes the display's period).
     pub no_vsync: bool,
     /// Radius of the first planet in metres (default: `content/system/system.json`).
@@ -172,6 +176,7 @@ impl Default for Options {
             scenario: None,
             headless: false,
             hidden: false,
+            offscreen: false,
             no_vsync: false,
             radius: None,
             start: None,
@@ -235,6 +240,7 @@ impl Options {
                 "--headless" => o.headless = true,
                 "--flight-regions" => o.flight_regions = true,
                 "--hidden" => o.hidden = true,
+                "--offscreen" => o.offscreen = true,
                 "--no-vsync" => o.no_vsync = true,
                 "--mute" => o.mute = true,
                 "--spike-ms" => o.spike_ms = v.parse().expect("spike-ms: milliseconds"),
@@ -498,13 +504,18 @@ pub fn build_app(o: &Options) -> App {
         // Each update is exactly one physics tick, independent of wall time.
         app.insert_resource(TimeUpdateStrategy::ManualDuration(TICK));
     } else {
-        app.add_plugins(DefaultPlugins.set(bevy::log::LogPlugin { custom_layer: frame_cost::log_layer, ..default() }).set(bevy::asset::AssetPlugin { file_path: content_dir(), ..default() }).set(bevy::app::TaskPoolPlugin { task_pool_options: terrain::task_pools() }).set(WindowPlugin {
+        let plugins = DefaultPlugins.set(bevy::log::LogPlugin { custom_layer: frame_cost::log_layer, ..default() }).set(bevy::asset::AssetPlugin { file_path: content_dir(), ..default() }).set(bevy::app::TaskPoolPlugin { task_pool_options: terrain::task_pools() }).set(WindowPlugin {
             primary_window: Some(Window { title: "EXO-1".into(), resolution: window_size().into(), visible: !o.hidden,
                 present_mode: if o.no_vsync { bevy::window::PresentMode::AutoNoVsync } else { bevy::window::PresentMode::AutoVsync },
                 ..default()
             }),
             ..default()
-        }));
+        });
+        if o.offscreen {
+            app.add_plugins(plugins.disable::<bevy::winit::WinitPlugin>()).add_plugins(offscreen::plugin);
+        } else {
+            app.add_plugins(plugins);
+        }
     }
     app.insert_resource(Time::<Fixed>::from_duration(TICK));
     app.add_plugins(PhysicsPlugins::default())
@@ -716,7 +727,7 @@ pub fn build_app(o: &Options) -> App {
     }); }
     if !o.headless {
         app.add_plugins((view::plugin, controls::window_plugin, settings::window_plugin, terrain::plugin, daynight::window_plugin, interior::window_plugin, grab::window_plugin, cargo::window_plugin, ore_tub::window_plugin));
-        app.insert_resource(o.look_light).add_plugins(look_light::plugin);
+        app.insert_resource(o.look_light).add_plugins((look_light::plugin, deep_sky::plugin));
         if let Some(show) = o.show_surface {
             app.insert_resource(show).add_plugins(surface_show::plugin);
         }
@@ -749,7 +760,7 @@ pub fn build_app(o: &Options) -> App {
         app.add_plugins(terrain::plugin);
     } else if matches!(o.scenario.as_deref(), Some("planet-flight" | "home_run_flight")) {
         app.init_asset::<StandardMaterial>().init_asset::<terrain_material::TerrainMaterial>().init_asset::<sky::WaterMaterial>();
-        app.init_asset::<bevy::world_serialization::WorldAsset>();
+        app.init_asset::<bevy::world_serialization::WorldAsset>().init_asset::<terrain_material::RockMaterial>();
         app.add_plugins((terrain::plugin, scatter::plugin, sites::plugin));
     }
     if o.flight_regions {

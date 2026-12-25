@@ -10,6 +10,7 @@
 //! `diag_core::Report` (cold start apart from warm play, worst frames with their stage breakdown,
 //! coalesced spike lines) and prints a short summary at exit, with one small file beside it.
 mod meter;
+pub mod gpu;
 pub use meter::FrameMeterOn;
 
 use bevy::prelude::*;
@@ -62,8 +63,8 @@ pub struct FrameCost {
     pub update: Work,
     pub lod_debt: bool,
     pub terrain_pending: u32,
-    /// GPU time of the top-level render passes (ms) as last reported, with `EXO_GPU_DIAG` set
-    /// (Bevy's render diagnostics; arrives a few frames late).
+    /// GPU time of the last measured frame (ms) with `EXO_GPU_DIAG` set (`gpu.rs`), else 0;
+    /// arrives a few frames late.
     pub gpu_ms: f64,
 }
 
@@ -144,6 +145,9 @@ impl FrameRec {
         if !parts.is_empty() {
             s.push_str(": ");
             s.push_str(&parts.join(", "));
+        }
+        if c.gpu_ms > 0.0 {
+            s.push_str(&format!(" | gpu {:.1} ms", c.gpu_ms));
         }
         if self.assets > 0 {
             s.push_str(&format!(" | asset events {}", self.assets));
@@ -290,17 +294,8 @@ fn frame_begin(
     spikes.open = Some(FrameRec { frame, t: (now - start).as_secs_f64(), phase: script.map(|s| s.ctx.phase.clone()).unwrap_or_default(), ..default() });
 }
 
-/// With `EXO_GPU_DIAG`: the GPU time of the top-level render passes into the frame's cost.
-fn gpu_time(store: Option<Res<bevy::diagnostic::DiagnosticsStore>>, mut cost: ResMut<FrameCost>) {
-    let Some(store) = store else { return };
-    cost.gpu_ms = store
-        .iter()
-        .filter(|d| {
-            let p = d.path().as_str();
-            p.starts_with("render/") && p.ends_with("/elapsed_gpu") && p.matches('/').count() == 2
-        })
-        .filter_map(|d| d.value())
-        .sum();
+fn gpu_time(gpu: Res<gpu::GpuTimes>, mut cost: ResMut<FrameCost>) {
+    cost.gpu_ms = gpu.last_ms;
 }
 
 fn frame_end(mut spikes: ResMut<FrameSpikes>, cost: Res<FrameCost>) {
@@ -447,6 +442,7 @@ pub struct FrameReport {
     pub entities: u32,
     assets: u32,
     counted_at: f64,
+    gpu: Option<String>,
     done: bool,
 }
 
@@ -460,6 +456,7 @@ impl FrameReport {
             entities: 0,
             assets: 0,
             counted_at: f64::NEG_INFINITY,
+            gpu: None,
             done: false,
         }
     }
@@ -475,6 +472,7 @@ impl FrameReport {
         let mut out = self.report.summary(|d| d.clone());
         let kind = if self.windowed { "windowed" } else { "headless: frame times are tick pacing, not rendering" };
         out[0] = format!("{} [{kind}, {} build]", out[0], if cfg!(debug_assertions) { "debug" } else { "optimised" });
+        out.extend(self.gpu.clone());
         out.extend(LOG_TALLY.lock().map(|l| l.summary()).unwrap_or_default());
         out
     }
@@ -519,12 +517,13 @@ fn report_on_exit(mut exit: MessageReader<AppExit>, mut report: ResMut<FrameRepo
 }
 
 /// Entities once a second (`count_spawned` walks every slot), for the spike lines.
-fn count_entities(entities: &bevy::ecs::entity::Entities, mut report: ResMut<FrameReport>, spikes: Res<FrameSpikes>) {
+fn count_entities(entities: &bevy::ecs::entity::Entities, mut report: ResMut<FrameReport>, spikes: Res<FrameSpikes>, gpu: Res<gpu::GpuTimes>) {
     let Some(t0) = spikes.start else { return };
     let t = t0.elapsed().as_secs_f64();
     if t - report.counted_at >= 1.0 {
         report.counted_at = t;
         report.entities = entities.count_spawned();
+        report.gpu = gpu.line();
     }
 }
 
@@ -610,9 +609,7 @@ pub fn plugin(app: &mut App) {
     if app.get_sub_app(bevy::render::RenderApp).is_some() {
         meter::plugin(app);
     }
-    if std::env::var("EXO_GPU_DIAG").is_ok() && app.get_sub_app(bevy::render::RenderApp).is_some() {
-        app.add_plugins(bevy::render::diagnostic::RenderDiagnosticsPlugin);
-    }
+    gpu::plugin(app);
     app.add_systems(FixedFirst, fixed_begin);
     app.add_systems(FixedLast, fixed_end);
     app.add_systems(FixedUpdate, (fu_begin.before(crate::phases::Fx::Input), fu_end.after(crate::phases::Fx::Effects)));

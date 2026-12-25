@@ -41,6 +41,7 @@ fn show(
     mut commands: Commands,
     on: Res<FrameMeterOn>,
     report: Res<FrameReport>,
+    gpu: Res<super::gpu::GpuTimes>,
     time: Res<Time<Real>>,
     fonts: Option<Res<HudFonts>>,
     mut root: Query<&mut Visibility, With<MeterRoot>>,
@@ -66,7 +67,10 @@ fn show(
     *next = now + 1.0 / RATE_HZ;
     let m = report.meter.stats();
     let Ok((mut t, mut c)) = text.single_mut() else { return };
-    let s = diag_core::meter_text(m);
+    let mut s = diag_core::meter_text(m);
+    if gpu.last_ms > 0.0 {
+        s += &format!("  gpu {:.1}", gpu.last_ms);
+    }
     if t.0 != s {
         t.0 = s;
     }

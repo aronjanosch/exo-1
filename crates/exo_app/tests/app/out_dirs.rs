@@ -28,3 +28,20 @@ fn two_processes_get_different_out_dirs_under_the_target_tmpdir() {
         assert!(std::path::Path::new(d).starts_with(&tmp), "{d} is outside {}", tmp.display());
     }
 }
+
+#[test]
+fn old_runs_go_and_other_tests_folders_stay() {
+    let tmp = common::out_dir("old-runs");
+    for d in ["exo-hud-1", "exo-hud-22", "exo-hud-look-3", "exo-hud-", "coarse-cache"] {
+        std::fs::create_dir(tmp.join(d)).unwrap();
+    }
+    let left = || {
+        let mut v: Vec<_> = std::fs::read_dir(&tmp).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap()).collect();
+        v.sort();
+        v
+    };
+    common::drop_old_runs(&tmp, "exo-hud-", std::time::Duration::from_secs(3600));
+    assert_eq!(left().len(), 5, "a run younger than the age stays");
+    common::drop_old_runs(&tmp, "exo-hud-", std::time::Duration::ZERO);
+    assert_eq!(left(), ["coarse-cache", "exo-hud-", "exo-hud-look-3"]);
+}

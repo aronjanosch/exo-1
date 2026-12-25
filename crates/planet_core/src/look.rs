@@ -36,6 +36,9 @@ pub struct Viewpoint {
     /// This viewpoint's sun elevation instead of the file's.
     #[serde(default)]
     pub sun_elevation_deg: Option<f64>,
+    /// This viewpoint's sun azimuth instead of the file's.
+    #[serde(default)]
+    pub sun_azimuth_deg: Option<f64>,
     /// A ship for scale this far ahead of the spot, `ship_up_m` over the ground there.
     #[serde(default)]
     pub ship_m: Option<f64>,

@@ -115,6 +115,11 @@ pub fn apply_lights(
             color[1] *= 1.0 - 0.06 * day;
             color[2] *= 1.0 - 0.15 * day;
         }
+        if look.astra() {
+            // The air does its own reddening and dimming; the disc's light is gold to begin with.
+            d.illuminance = crate::look_light::astra_numbers().lux * outside;
+            color = [1.0, 0.80, 0.60];
+        }
         d.color = rgb(color);
         aim(&mut t, sun.dir);
     }

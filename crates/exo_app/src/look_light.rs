@@ -10,6 +10,8 @@
 //! - `haze`: one haze, the atmosphere's: the game's distance fog is off, the aerial view is fine
 //!   enough near the ground to tell ridges apart, and there is more low haze to warm the horizon.
 //! - `cinematic` (explicit only): warmer sunlight, cooler fill and a thinner cloud horizon.
+//! - `astra` (explicit only, with `cinematic`): thin air, a black hole for a sun (`deep_sky`), low
+//!   gold light on dark volcanic ground. `EXO_ASTRA` overrides its numbers while tuning.
 //! - `--look-ssao` (not part of `--look-light`): screen-space occlusion; turns MSAA off.
 
 use crate::env::PlanetRes;
@@ -31,6 +33,7 @@ pub const SKY: u8 = 2;
 pub const BLOOM: u8 = 4;
 pub const HAZE: u8 = 8;
 const CINEMATIC: u8 = 16;
+const ASTRA: u8 = 32;
 // Keep the no-list baseline identical for matched captures.
 pub const ALL: u8 = SHADOWS | SKY | BLOOM | HAZE;
 
@@ -55,6 +58,30 @@ pub struct LookLight {
     pub tonemap: Tonemap,
 }
 
+/// The `astra` part's numbers. TODO(initiator): every value is a starting point.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Astra {
+    pub ev: f32,
+    pub lux: f32,
+    /// Factor on the fill light.
+    pub fill: f32,
+    /// Factors on the blue air and on the low dust.
+    pub air: f32,
+    pub mie: f32,
+}
+
+/// `EXO_ASTRA=ev,lux,fill,air,mie` replaces the numbers from the front.
+pub(crate) fn astra_numbers() -> Astra {
+    static N: std::sync::OnceLock<Astra> = std::sync::OnceLock::new();
+    *N.get_or_init(|| {
+        let mut n = [9.3, 9000.0, 0.45, 0.10, 0.12];
+        for (slot, v) in n.iter_mut().zip(std::env::var("EXO_ASTRA").unwrap_or_default().split(',')) {
+            *slot = v.trim().parse().unwrap_or(*slot);
+        }
+        Astra { ev: n[0], lux: n[1], fill: n[2], air: n[3], mie: n[4] }
+    })
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub enum Tonemap {
     #[default]
@@ -77,7 +104,8 @@ impl LookLight {
                     "bloom" => BLOOM,
                     "haze" => HAZE,
                     "cinematic" => CINEMATIC,
-                    _ => return Err(format!("--look-light: unknown part '{name}' (shadows, sky, bloom, haze, cinematic)")),
+                    "astra" => CINEMATIC | ASTRA,
+                    _ => return Err(format!("--look-light: unknown part '{name}' (shadows, sky, bloom, haze, cinematic, astra)")),
                 })
         })
     }
@@ -93,6 +121,10 @@ impl LookLight {
 
     pub(crate) fn cinematic(&self) -> bool {
         self.has(CINEMATIC)
+    }
+
+    pub(crate) fn astra(&self) -> bool {
+        self.has(ASTRA)
     }
 
     fn has(&self, part: u8) -> bool {
@@ -123,13 +155,17 @@ fn apply(
     let (Ok((sun, mut light)), Ok(cam)) = (suns.single_mut(), cams.single()) else { return };
     light.shadow_maps_enabled = look.has(SHADOWS);
     if look.has(SHADOWS) {
+        if look.astra() {
+            // The black hole stands there (`deep_sky`).
+            commands.entity(sun).insert(bevy::light::SunDisk::OFF);
+        }
         commands.entity(sun).insert(
             CascadeShadowConfigBuilder { num_cascades: 4, minimum_distance: 0.1, maximum_distance: SHADOW_M, first_cascade_far_bound: FIRST_CASCADE_M, overlap_proportion: 0.2 }.build(),
         );
     }
     let mut cam = commands.entity(cam);
     if look.has(BLOOM) {
-        cam.insert(Bloom { intensity: 0.08, ..Bloom::NATURAL });
+        cam.insert(Bloom { intensity: if look.astra() { 0.16 } else { 0.08 }, ..Bloom::NATURAL });
     } else if before.has(BLOOM) {
         cam.remove::<Bloom>();
     }
@@ -157,6 +193,7 @@ fn sky_and_haze(
     mut ambient: ResMut<GlobalAmbientLight>,
     terrain: Option<Res<crate::terrain::Terrain>>,
     mut mats: ResMut<Assets<crate::terrain_material::TerrainMaterial>>,
+    mut waters: ResMut<Assets<crate::sky::WaterMaterial>>,
 ) {
     let Ok(mut fog) = cams.single_mut() else { return };
     if look.has(HAZE) {
@@ -175,7 +212,23 @@ fn sky_and_haze(
         ambient.brightness *= 1.0 - 0.27 * day;
         ambient.color = ambient.color.mix(&Color::srgb(0.58, 0.74, 0.98), 0.55 * day);
     }
+    if look.astra() {
+        let outside = 1.0 - interior.amount;
+        ambient.brightness *= 1.0 + (astra_numbers().fill - 1.0) * outside;
+        ambient.color = ambient.color.mix(&Color::srgb(0.62, 0.68, 0.86), 0.7 * outside);
+    }
     let Some(t) = terrain else { return };
+    let astra = f32::from(look.astra());
+    if waters.get(&t.water).is_some_and(|m| m.extension.look.ripple.w != astra)
+        && let Some(mut m) = waters.get_mut(&t.water)
+    {
+        m.extension.look.ripple.w = astra;
+    }
+    if mats.get(&t.material).is_some_and(|m| m.extension.badlands.shape.z != astra)
+        && let Some(mut m) = mats.get_mut(&t.material)
+    {
+        m.extension.badlands.shape.z = astra;
+    }
     // Towards the sun, and how much of the fill's tint applies.
     let want = sun.dir.as_vec3().extend(if look.has(SKY) { 1.0 - interior.amount } else { 0.0 });
     if mats.get(&t.material).is_some_and(|m| (m.extension.sky - want).abs().max_element() > 0.01)
@@ -220,7 +273,11 @@ fn haze_air(
         return;
     }
     if made.as_ref().is_none_or(|(id, was, _)| *id != planet.id || *was != on) {
-        *made = Some((planet.id, on, media.add(crate::sky::medium(&planet, if on { HAZE_MIE } else { 1.0 }))));
+        *made = Some((planet.id, on, media.add(if look.astra() {
+            crate::sky::medium(&planet, astra_numbers().mie, astra_numbers().air)
+        } else {
+            crate::sky::medium(&planet, if on { HAZE_MIE } else { 1.0 }, 1.0)
+        })));
     }
     let Some((_, _, medium)) = made.as_ref() else { return };
     for mut a in &mut airs {
@@ -239,7 +296,9 @@ fn haze_air(
 
 /// With the `sky` part the exposure follows the sun's height.
 fn exposure(look: Res<LookLight>, sun: Res<crate::daynight::Sun>, mut cams: Query<&mut Exposure, With<MainCamera>>) {
-    let ev = if look.has(SKY) {
+    let ev = if look.astra() {
+        astra_numbers().ev
+    } else if look.has(SKY) {
         let high = ((sun.elevation_deg as f32 - 15.0) / 40.0).clamp(0.0, 1.0);
         EV_LOW + (EV_NOON - EV_LOW) * high
     } else {

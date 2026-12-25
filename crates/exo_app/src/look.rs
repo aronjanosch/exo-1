@@ -93,7 +93,7 @@ fn sun_for(vps: &Viewpoints, vp: &Viewpoint, pos: DVec3, rot: DQuat, centre: DVe
     }
     let f = (fwd - up * fwd.dot(up)).normalize();
     let right = f.cross(up);
-    let (el, az) = (vp.sun_elevation_deg.unwrap_or(vps.sun_elevation_deg).to_radians(), vps.sun_azimuth_deg.to_radians());
+    let (el, az) = (vp.sun_elevation_deg.unwrap_or(vps.sun_elevation_deg).to_radians(), vp.sun_azimuth_deg.unwrap_or(vps.sun_azimuth_deg).to_radians());
     up * el.sin() + (f * az.cos() + right * az.sin()) * el.cos()
 }
 

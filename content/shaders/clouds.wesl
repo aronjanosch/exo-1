@@ -67,5 +67,12 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         let rim = lit * max(dot(ray, sun), 0.0);
         col *= mix(vec3(0.42, 0.52, 0.68), vec3(1.0, 0.84, 0.65), rim * rim * day);
     }
+    if look.misc.w > 1.5 {
+        // Dust high up: dark against the stars, its edge glowing where the light is behind it.
+        let ray = (in.world_position.xyz - view.world_position) / max(dist, 0.001);
+        let behind = pow(max(dot(ray, sun), 0.0), 6.0);
+        col = mix(vec3(0.010, 0.010, 0.014), vec3(1.1, 0.42, 0.13), behind * (1.0 - 0.75 * d)) * (0.35 + day);
+        alpha *= 0.75;
+    }
     return vec4(col, alpha);
 }

@@ -55,7 +55,7 @@ struct Rock {
     north: vec4<f32>,
     // two faults: normal (east, north), distance along it, step (m)
     faults: array<vec4<f32>, 2>,
-    // x the planet's radius (m), y enables the basalt experiment
+    // x the planet's radius (m), y enables the basalt experiment, z the astra look
     shape: vec4<f32>,
     // per painted rock (granite, basalt, slate): rgb light, w 1 to paint; rgb dark
     paint: array<vec4<f32>, 6>,
@@ -248,9 +248,15 @@ fn cliff_layer(p: vec3<f32>, dx: vec3<f32>, dy: vec3<f32>, w: vec3<f32>) -> Clif
 fn cliff_surface(rel: vec3<f32>, n: vec3<f32>, dx: vec3<f32>, dy: vec3<f32>, dist: f32) -> Cliff {
     let s = n * n;
     let w = s * s / dot(s, s);
+    // Seen from the air over kilometres: the same relief once more, as gullies and spurs.
+    let astra = badlands.shape.z;
+    let spurs = cliff_layer(rel.yzx / 1130.0 + 0.17, dx.yzx / 1130.0, dy.yzx / 1130.0, w.yzx);
     // Incommensurate periods break repetition on long cliffs. The largest scale
     // still has relief from the air. Nearer layers drop out before they alias.
     var cliff = cliff_layer(rel / 179.0, dx / 179.0, dy / 179.0, w);
+    cliff.gradient += spurs.gradient.zxy * 0.85 * astra;
+    cliff.cavity += (spurs.cavity - 0.53) * 0.6 * astra;
+    cliff.tone += (spurs.tone - 0.34) * 0.6 * astra;
     if dist < 1400.0 {
         let plates = cliff_layer(rel.zxy / 28.7 + 0.31, dx.zxy / 28.7, dy.zxy / 28.7, w.zxy);
         let k = 1.0 - smoothstep(480.0, 1400.0, dist);
@@ -341,6 +347,10 @@ fn fragment(in: VertexOutput, @if(!PREPASS_PIPELINE) @location(8) rocks: vec4<f3
     if badlands.shape.y > 0.5 {
         let cover = clamp(exposure.x + 0.84 * exposure.y, 0.0, 1.0);
         basalt = rocks.z * cover * smoothstep(0.0, 0.18, above_sea) * (1.0 - inland);
+        // A volcanic world: ash over all of it, the biome only a hint in the colour.
+        let ash = dot(col, vec3(0.30, 0.50, 0.20));
+        col = mix(col, mix(vec3(ash), col, 0.25) * vec3(0.42, 0.40, 0.39), badlands.shape.z);
+        basalt = max(basalt, 0.88 * badlands.shape.z * smoothstep(0.0, 0.18, above_sea) * (1.0 - inland));
     }
 
     if strata_share > 1.5 {
@@ -413,7 +423,7 @@ fn fragment(in: VertexOutput, @if(!PREPASS_PIPELINE) @location(8) rocks: vec4<f3
     if badlands.shape.y > 0.5 {
         let dx = dpdx(rel);
         let dy = dpdy(rel);
-        let share = basalt * (1.0 - cap_t) * (1.0 - smoothstep(1700.0, 3300.0, dist));
+        let share = basalt * (1.0 - cap_t) * (1.0 - smoothstep(1700.0, 3300.0, dist) * (1.0 - badlands.shape.z));
         if share > 0.001 {
             let slab = cliff_surface(rel, n, dx, dy, dist);
             let base = pbr_input.N;
@@ -425,7 +435,9 @@ fn fragment(in: VertexOutput, @if(!PREPASS_PIPELINE) @location(8) rocks: vec4<f3
             let coal = badlands.paint[3].rgb * vec3(0.53, 0.69, 0.82);
             let crystal = badlands.paint[2].rgb * vec3(1.30, 1.36, 1.39);
             let pigment = mix(coal, crystal, tone) * (0.56 + 0.64 * cavity) * (1.0 - wet * 0.38);
-            col = mix(col, pigment, share);
+            // Ash lies on the flats, bare rock shows where it is steep.
+            let warm = mix(vec3(1.0), vec3(1.02, 0.96, 0.90) * mix(1.35, 0.85, smoothstep(12.0, 38.0, slope)), badlands.shape.z);
+            col = mix(col, pigment * warm, share);
             let roughness = mix(0.95 - 0.25 * tone, 0.44, wet) + 0.04 * (1.0 - cavity);
             pbr_input.material.perceptual_roughness = mix(pbr_input.material.perceptual_roughness, roughness, share);
             // Restrict cavity occlusion to indirect light, retaining the sun's actual shadows.
@@ -497,7 +509,15 @@ fn fragment(in: VertexOutput, @if(!PREPASS_PIPELINE) @location(8) rocks: vec4<f3
         let sunset = 1.0 - smoothstep(0.12, 0.68, dot(up, sky.xyz));
         let haze = mix(vec3(0.43, 0.66, 0.92), vec3(1.5, 0.79, 0.36), forward * forward * sunset);
         let radiance = lights.ambient_color.rgb * view.exposure * 0.26;
-        out.color = vec4(mix(out.color.rgb, haze * radiance, path * 0.48), out.color.a);
+        out.color = vec4(mix(out.color.rgb, haze * radiance, path * 0.48 * (1.0 - badlands.shape.z)), out.color.a);
+        if badlands.shape.z > 0.5 {
+            // Dust in the valleys: dark away from the light, glowing gold towards it.
+            let low = 1.0 - smoothstep(20.0, 520.0, above_sea);
+            let thick = (1.0 - exp(-dist / mix(8000.0, 1700.0, low))) * (1.0 - smoothstep(400.0, 4000.0, eye_height));
+            let lit = 0.02 + 0.80 * pow(forward, 6.0) + 0.14 * forward * forward;
+            let gold = lights.directional_lights[0].color.rgb * view.exposure * 0.16 * lit + lights.ambient_color.rgb * view.exposure * 0.10;
+            out.color = vec4(mix(out.color.rgb, gold, thick * 0.8), out.color.a);
+        }
     }
     out.color = main_pass_post_lighting_processing(pbr_input, out.color);
 }

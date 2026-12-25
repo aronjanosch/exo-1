@@ -21,7 +21,7 @@ struct WaterLook {
     centre: vec4<f32>,
     // rgb surface colour, w opacity
     surface: vec4<f32>,
-    // x ripple size (m), y speed (m/s), z directional reflection
+    // x ripple size (m), y speed (m/s), z directional reflection, w the astra look
     ripple: vec4<f32>,
 }
 
@@ -69,7 +69,7 @@ fn wave_slope(p: vec3<f32>, t: f32, px: f32) -> vec3<f32> {
         let d = vec3(sqrt(1.0 - z * z) * vec2(cos(a), sin(a)), z);
         let phase = dot(d, p) * k + dot(bend, vec3(1.0, f32(i & 1) * 2.0 - 1.0, 1.0)) + t * 2.6 * sqrt(k);
         slope += d * sin(phase) * 0.036 * (1.0 - smoothstep(0.5, 2.6, px * k));
-        k *= 1.47;
+        k *= 1.39;
     }
     // Patches of calmer water, metres to tens of metres across.
     return slope * (0.45 + 1.1 * value_noise(p * 0.061 + 3.0));
@@ -89,6 +89,16 @@ fn reflected_sky(ray: vec3<f32>, up: vec3<f32>) -> vec3<f32> {
         let glow = pow(max(0.0, dot(ray, sun)), 7.0);
         let tint = mix(vec3(0.45, 0.70, 1.0), vec3(1.0, 0.62, 0.29), low * horizon);
         sky += lights.directional_lights[i].color.rgb * tint * day * (0.009 * horizon + 0.07 * glow);
+    }
+    if water.ripple.w > 0.5 {
+        // The disc's ring (deep_sky.wesl) by its angle from the hole, brighter to one side.
+        let hole = lights.directional_lights[0].direction_to_light;
+        let side = normalize(cross(up, hole));
+        let away = acos(clamp(dot(ray, hole), -1.0, 1.0));
+        let ring = smoothstep(0.12, 0.17, away) * exp(-max(away - 0.17, 0.0) * 5.5);
+        let glow = exp(-away * 2.3);
+        let gold = vec3(1.0, 0.50, 0.17) * (ring * (1.5 + 5.0 * dot(ray, side)) + 0.16 * glow);
+        return sky * view.exposure * 0.045 + max(gold, vec3(0.0));
     }
     return sky * view.exposure;
 }
@@ -118,7 +128,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     var n = normalize(up - swell * 0.12);
     if directional {
         let detail = wave_slope(rel, globals.time * water.ripple.y, px);
-        let slope = swell * (0.085 * (1.0 - smoothstep(0.1, 1.5, px / size))) + detail;
+        let slope = swell * (mix(0.085, 0.030, water.ripple.w) * (1.0 - smoothstep(0.1, 1.5, px / size))) + detail;
         n = normalize(up - slope + up * dot(up, slope));
     }
     pbr_input.N = n;
@@ -135,7 +145,8 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     }
     pbr_input.material.base_color = vec4(water.surface.rgb, alpha);
     if directional {
-        pbr_input.material.base_color = vec4(water.surface.rgb * vec3(0.29, 0.19, 0.15), alpha);
+        let deep = mix(vec3(0.29, 0.19, 0.15), vec3(0.10, 0.05, 0.04), water.ripple.w);
+        pbr_input.material.base_color = vec4(water.surface.rgb * deep, alpha);
         pbr_input.material.perceptual_roughness = mix(0.19, 0.39, smoothstep(0.015, 0.6, px));
         pbr_input.material.reflectance = vec3(0.36);
         pbr_input.world_normal = up;

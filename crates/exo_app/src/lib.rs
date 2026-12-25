@@ -9,6 +9,7 @@ pub mod controls_kit;
 pub mod crew_hud;
 pub mod crew_trial;
 pub mod daynight;
+pub mod deep_sky;
 pub mod dev;
 pub mod dev_area;
 pub mod effects;
@@ -709,7 +710,7 @@ pub fn build_app(o: &Options) -> App {
     }); }
     if !o.headless {
         app.add_plugins((view::plugin, controls::window_plugin, settings::window_plugin, terrain::plugin, daynight::window_plugin, interior::window_plugin, grab::window_plugin, cargo::window_plugin, ore_tub::window_plugin));
-        app.insert_resource(o.look_light).add_plugins(look_light::plugin);
+        app.insert_resource(o.look_light).add_plugins((look_light::plugin, deep_sky::plugin));
         if let Some(show) = o.show_surface {
             app.insert_resource(show).add_plugins(surface_show::plugin);
         }

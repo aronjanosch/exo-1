@@ -17,6 +17,9 @@ use bevy::prelude::*;
 use std::collections::VecDeque;
 use std::time::Instant;
 
+/// When the app was built: what "first playable frame" is counted from.
+pub static LAUNCH: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+
 pub const WINDOW_S: f64 = 5.0;
 pub const DEFAULT_THRESHOLD_MS: f64 = 25.0;
 const WORST_KEPT: usize = 16;
@@ -294,8 +297,10 @@ fn frame_begin(
     spikes.open = Some(FrameRec { frame, t: (now - start).as_secs_f64(), phase: script.map(|s| s.ctx.phase.clone()).unwrap_or_default(), ..default() });
 }
 
+/// With `EXO_GPU_DIAG` the measured GPU time, in an unpaced `--offscreen` run the time waited for it.
 fn gpu_time(gpu: Res<gpu::GpuTimes>, mut cost: ResMut<FrameCost>) {
-    cost.gpu_ms = gpu.last_ms;
+    let waited = crate::offscreen::gpu_ms();
+    cost.gpu_ms = if waited > 0.0 { waited } else { gpu.last_ms };
 }
 
 fn frame_end(mut spikes: ResMut<FrameSpikes>, cost: Res<FrameCost>) {

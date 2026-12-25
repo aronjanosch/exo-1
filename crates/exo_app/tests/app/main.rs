@@ -71,6 +71,7 @@ mod scenario_airlock;
 mod scenario_site;
 mod scenario_slope_landing;
 mod scenario_space;
+mod scenario_spike_starts;
 mod scenario_starter_ship;
 mod scenario_starter_ship_crew;
 mod scenario_starter_ship_loose_cargo;

@@ -75,7 +75,7 @@ Scenarios (`--scenario=<name>`), reports and screenshots go to `--out=<dir>` (de
 | `slope-landing` | A ship set down on a slope stays where it touched down and lies on the slope. |
 | `reload` | Edited tuning copies while running (dev builds): a changed value takes effect, a broken file is refused. |
 | `warp` | Quantum drive between the two planets: refused starts, unknown planet id, cancel, flight, landing, emergency exit. |
-| `planet-flight` | A repeatable flight on a big planet for frame spikes; reports p99 and worst frame and LOD debt. |
+| `planet-flight` | A repeatable flight on a big planet for frame spikes, headless in real time with the game's task pools; reports p99 and worst frame, LOD debt, the catch-up after each jump to a leg's start, and ends with a table per leg (frames, chunk build times, lattice share) and the first playable frame. `--flight-regions` adds legs through badlands, needles and a massif (needs those terrain pieces). The height over the ground is planned before each leg within 10 m/s² (`scenario/flight_path.rs`). `EXO_FLIGHT_PROBE=1` writes the motion of ship and chase camera to `motion-ticks.csv` and `motion-frames.csv`. |
 | `lod-morph` | A slow descent on a big planet with geomorphing, to check the LOD morph and its frame goal. |
 | `swap` | Three planet swaps by warp and an emergency drop; the departed planet leaves nothing behind and the swap frame builds its root chunks. |
 | `crate-ride` | A crate on the cabin floor through take-off, flight, warp and landing stays put; a pushed crate keeps the ship velocity. |
@@ -157,6 +157,8 @@ Scenarios (`--scenario=<name>`), reports and screenshots go to `--out=<dir>` (de
 Other options: `--radius=<m>` (first planet, overrides the file), `--start=<place>` (start beside a place's pad instead of the dev area, e.g. `drip_rock`; a run without a scenario starts on the dev area: a small level test ground with the devices, displays, a warm reactor and the ship models beside it), `--system-seed=<u64>` (debug: fly a generated star system instead of the file; `--system-kind=<harbour|normal|hostile>`, default normal, picks its template), `--record=<file>` (write the run's ship and walker path for the replay matrix), `--no-vsync` (frame-time measurements; with vsync every frame reads the display's period).
 
 ### Performance (`--perf`)
+
+`--offscreen` draws the whole picture without a window. With `--no-vsync` it measures: unpaced frames that each wait for the GPU, whose time lands in `gpu_ms` of the flight CSV, e.g. `cargo dev --offscreen --no-vsync --mute --scenario=planet-flight --radius=30000 --atmosphere=10000 --flight-regions --terrain-pieces=…`. `EXO_WINDOW=1470x920` sets the logical size, drawn at twice that.
 
 `cargo dev --headless --scenario=full --perf` writes `<out>/perf-full.json`: per scenario phase the simulation step time (p50, p95, max; FixedFirst to FixedLast, physics included), the terrain patch build times, the resident memory (Linux) and, in a window, the frame time (vsync off, screenshot frames left out). Headless runs give step times only; render times need a desktop run with a window.
 

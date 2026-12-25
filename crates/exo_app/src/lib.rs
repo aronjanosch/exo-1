@@ -9,11 +9,13 @@ pub mod controls_kit;
 pub mod crew_hud;
 pub mod crew_trial;
 pub mod daynight;
+pub mod deep_sky;
 pub mod dev;
 pub mod dev_area;
 pub mod effects;
 pub mod displays;
 pub mod env;
+pub mod farmap;
 pub mod flight_events;
 pub mod frame_cost;
 pub mod gameover;
@@ -30,6 +32,7 @@ pub mod container_window;
 pub mod items;
 pub mod living_ship;
 pub mod look;
+pub mod look_light;
 pub mod map;
 pub mod named_material;
 pub mod menu;
@@ -42,6 +45,7 @@ pub mod crate_net;
 pub mod crate_rails;
 pub mod ore_tub;
 pub mod notices;
+pub mod offscreen;
 pub mod origin;
 pub mod perf;
 pub mod phases;
@@ -59,6 +63,7 @@ pub mod scenario;
 pub mod settings;
 pub mod sites;
 pub mod sky;
+pub mod surface_show;
 pub mod ship;
 pub mod terrain;
 pub mod terrain_material;
@@ -97,9 +102,13 @@ pub const TICK: Duration = Duration::from_nanos(16_666_667);
 
 #[derive(Clone, Debug)]
 pub struct Options {
+    /// `planet-flight` also flies through the badlands, the needles and a massif.
+    pub flight_regions: bool,
     pub scenario: Option<String>,
     pub headless: bool,
     pub hidden: bool,
+    /// Draw into an image, without any window (`offscreen`).
+    pub offscreen: bool,
     /// Present without vsync (frame time measurements; with vsync a frame takes the display's period).
     pub no_vsync: bool,
     /// Radius of the first planet in metres (default: `content/system/system.json`).
@@ -108,6 +117,12 @@ pub struct Options {
     /// Atmosphere height of the first planet in metres (default: the ceilings rule for the radius
     /// with `--radius`, else the file's).
     pub atmosphere: Option<f64>,
+    /// Terrain pieces of the first planet, comma list (spike 15: `relief`).
+    pub terrain_pieces: Option<String>,
+    /// `--show-surface=<channel>` (spike 15 Q, `surface_show`).
+    pub show_surface: Option<surface_show::ShowSurface>,
+    /// `--look-light[=parts]`, `--look-ssao`, `--look-tonemap=` (spike 15, `look_light`).
+    pub look_light: look_light::LookLight,
     /// Render-origin shift threshold in metres, 0 = off.
     pub origin_shift: f64,
     pub out_dir: PathBuf,
@@ -157,13 +172,18 @@ pub struct Options {
 impl Default for Options {
     fn default() -> Self {
         Options {
+            flight_regions: false,
             scenario: None,
             headless: false,
             hidden: false,
+            offscreen: false,
             no_vsync: false,
             radius: None,
             start: None,
             atmosphere: None,
+            terrain_pieces: None,
+            show_surface: None,
+            look_light: Default::default(),
             // 4 km keeps f32 render positions within about 0.5 mm and shifts a quarter as
             // often as 1 km did (each shift touches every mesh instance on the render side).
             origin_shift: 4000.0,
@@ -218,7 +238,9 @@ impl Options {
                     })
                 }
                 "--headless" => o.headless = true,
+                "--flight-regions" => o.flight_regions = true,
                 "--hidden" => o.hidden = true,
+                "--offscreen" => o.offscreen = true,
                 "--no-vsync" => o.no_vsync = true,
                 "--mute" => o.mute = true,
                 "--spike-ms" => o.spike_ms = v.parse().expect("spike-ms: milliseconds"),
@@ -226,6 +248,11 @@ impl Options {
                 "--radius" => o.radius = Some(v.parse().expect("radius")),
                 "--start" => o.start = Some(v.to_string()),
                 "--atmosphere" => o.atmosphere = Some(v.parse().expect("atmosphere")),
+                "--terrain-pieces" => o.terrain_pieces = Some(v.to_string()),
+                "--look-light" => o.look_light.parts = look_light::LookLight::parts(v).unwrap_or_else(|e| panic!("{e}")),
+                "--show-surface" => o.show_surface = Some(surface_show::ShowSurface::parse(v).unwrap_or_else(|e| panic!("{e}"))),
+                "--look-ssao" => o.look_light.ssao = true,
+                "--look-tonemap" => o.look_light.tonemap = look_light::LookLight::tonemap(v).unwrap_or_else(|e| panic!("{e}")),
                 "--out" => o.out_dir = PathBuf::from(v),
                 "--record" => o.record = Some(PathBuf::from(v)),
                 "--tuning-dir" => o.tuning_dir = Some(PathBuf::from(v)),
@@ -312,6 +339,8 @@ impl Options {
             }
             o.warm_reactor = true;
         }
+        // The planet run measures streaming: unpaced headless frames would outrun the chunk jobs.
+        o.realtime |= o.scenario.as_deref() == Some("planet-flight");
         if let Some(p) = &mut o.perf {
             // Under vsync a frame takes the display's period, not the game's time.
             o.no_vsync = true;
@@ -396,6 +425,43 @@ pub fn content_files(sub: &str) -> Vec<content_core::File> {
     out
 }
 
+/// Spike 15: the planet's spot a `--start` of the spike stands for.
+fn spike_start(o: &Options) -> Option<&'static str> {
+    match o.start.as_deref()? {
+        "canyon" => Some("start_canyon"),
+        "canyon_rim" => Some("start_canyon_rim"),
+        "chain" => Some("start_chain"),
+        "needles" => Some("start_needles"),
+        "massif" => Some("start_massif"),
+        "basalt" => Some("start_basalt"),
+        _ => None,
+    }
+}
+
+/// Spike 15: the day clock at two hours before the start's highest sun, so the spot is lit.
+fn spike_morning(mut clock: ResMut<daynight::DayClock>, dn: Res<daynight::DayNightRes>, sys: Res<warp::SystemRes>, planet: Res<env::PlanetRes>, players: Query<&walker::Player>) {
+    let Ok(p) = players.single() else { return };
+    let Ok((ps, _)) = dn.0.planet(&sys.0.planet(planet.id).recipe) else { return };
+    let up = (p.w.pos - planet.centre).normalize();
+    let to_star = daynight_core::to_star(sys.0.star.position(), planet.centre);
+    let day = ps.day_length_s;
+    let noon = (0..240).map(|i| day * i as f64 / 240.0).max_by(|&a, &b| ps.elevation_deg(up, to_star, a).total_cmp(&ps.elevation_deg(up, to_star, b))).unwrap_or(0.0);
+    // Far from the equator that is still dark or dusk: then noon.
+    let morning = (noon - day / 12.0).rem_euclid(day);
+    clock.t = if ps.elevation_deg(up, to_star, morning) > 20.0 { morning } else { noon };
+    println!("--start: sun {:.0} deg up (noon {:.0})", ps.elevation_deg(up, to_star, clock.t), ps.elevation_deg(up, to_star, noon));
+}
+
+/// Spike 15: how high the first system's sun gets over `up` of planet `id`.
+fn noon_elevation_deg(id: warp_core::PlanetId, up: DVec3) -> f64 {
+    let dn = daynight_core::DayNight::from_json(daynight::DAYNIGHT).unwrap_or_else(|e| panic!("{e}"));
+    let sys = warp_core::System::from_json(warp::SYSTEM).expect("system.json");
+    let def = sys.planet(id);
+    let (ps, _) = dn.planet(&def.recipe).unwrap_or_else(|e| panic!("{e}"));
+    let latitude = up.dot(ps.axis()).clamp(-1.0, 1.0).asin().to_degrees();
+    90.0 - (latitude - ps.declination_deg(daynight_core::to_star(sys.star.position(), def.centre()))).abs()
+}
+
 /// Where this run keeps its save. Players keep `saves/`; scripted and headless runs keep theirs in
 /// the output. A trial gets a subfolder of its own: it raises content flags that must never be
 /// loaded into a normal game, nor a normal save into the trial.
@@ -405,17 +471,32 @@ pub fn save_dir(o: &Options, player_run: bool) -> std::path::PathBuf {
         Some(p) => p.join("saves"),
         None => savefile::SaveDir::default_dir(),
     };
+    // Spike 15: a planet with terrain pieces is another planet, and must not overwrite the
+    // player's save.
+    let base = match &o.terrain_pieces {
+        _ if !player_run => base,
+        Some(p) if p.is_empty() => base.join("spike15-off"),
+        Some(_) => base.join("spike15"),
+        None if spike_start(o).is_some() => base.join("spike15"),
+        None => base,
+    };
     match o.trial.as_deref() {
         Some(t) => base.join(format!("trial-{t}{}", if o.delivery { "-delivery" } else { "" })),
         None => base,
     }
 }
 
+/// The planet runs measure the streaming with the game's pools.
+fn task_pools_for(o: &Options) -> bevy::app::TaskPoolOptions {
+    if o.scenario.as_deref() == Some("planet-flight") { terrain::task_pools() } else { default() }
+}
+
 pub fn build_app(o: &Options) -> App {
+    let _ = frame_cost::LAUNCH.set(std::time::Instant::now());
     let mut app = App::new();
     if o.headless {
         app.add_plugins((
-            MinimalPlugins.set(ScheduleRunnerPlugin::run_loop(if o.realtime { TICK } else { Duration::ZERO })),
+            MinimalPlugins.set(ScheduleRunnerPlugin::run_loop(if o.realtime { TICK } else { Duration::ZERO })).set(bevy::app::TaskPoolPlugin { task_pool_options: task_pools_for(o) }),
             TransformPlugin,
             bevy::asset::AssetPlugin::default(),
             bevy::mesh::MeshPlugin,
@@ -423,13 +504,19 @@ pub fn build_app(o: &Options) -> App {
         // Each update is exactly one physics tick, independent of wall time.
         app.insert_resource(TimeUpdateStrategy::ManualDuration(TICK));
     } else {
-        app.add_plugins(DefaultPlugins.set(bevy::log::LogPlugin { custom_layer: frame_cost::log_layer, ..default() }).set(bevy::asset::AssetPlugin { file_path: content_dir(), ..default() }).set(bevy::app::TaskPoolPlugin { task_pool_options: terrain::task_pools() }).set(WindowPlugin {
+        let plugins = DefaultPlugins.set(bevy::log::LogPlugin { custom_layer: frame_cost::log_layer, ..default() }).set(bevy::asset::AssetPlugin { file_path: content_dir(), ..default() }).set(bevy::app::TaskPoolPlugin { task_pool_options: terrain::task_pools() }).set(WindowPlugin {
             primary_window: Some(Window { title: "EXO-1".into(), resolution: window_size().into(), visible: !o.hidden,
                 present_mode: if o.no_vsync { bevy::window::PresentMode::AutoNoVsync } else { bevy::window::PresentMode::AutoVsync },
                 ..default()
             }),
             ..default()
-        }));
+        });
+        if o.offscreen {
+            app.add_plugins(plugins.disable::<bevy::winit::WinitPlugin>());
+            offscreen::plugin(&mut app, o.no_vsync);
+        } else {
+            app.add_plugins(plugins);
+        }
     }
     app.insert_resource(Time::<Fixed>::from_duration(TICK));
     app.add_plugins(PhysicsPlugins::default())
@@ -465,11 +552,30 @@ pub fn build_app(o: &Options) -> App {
             panic!("--radius/--atmosphere refused: {e}");
         }
     }
+    if let Some(list) = &o.terrain_pieces {
+        if let Err(e) = planet_core::Pieces::parse(list) {
+            panic!("--terrain-pieces refused: {e}");
+        }
+        for p in sys.planets.iter_mut().take(n_planets) {
+            p.terrain_pieces = list.split(',').map(String::from).collect();
+            println!("terrain pieces: {} on {}", list, p.name);
+        }
+    }
     let home = warp_core::PlanetId(0);
-    let planet = env::PlanetRes::load(home, sys.planet(home));
-    println!("planet: radius {} m, sea {:.2} m, bake {:.0} ms", planet.radius, planet.sea, planet.bake_ms);
+    let (planet, st) = env::PlanetRes::load_with_stats(home, sys.planet(home));
+    println!("planet: radius {} m, sea {:.2} m, bake {:.0} ms (coarse layer {:.0}{}, sites {:.0}, height range {:.0})", planet.radius, planet.sea, planet.bake_ms, st.coarse_ms, if st.coarse_from_cache { " cached" } else { "" }, st.sites_ms, st.stats_ms);
+    // Spike 15: `--start=canyon|canyon_rim|chain` begins at a spot searched on the planet.
+    let spike = spike_start(o).map(|kind| {
+        let found = if kind == "start_chain" { planet.pgen.chain_foot_start(|d| noon_elevation_deg(planet.id, env::from_v3(d)) > 40.0) } else { planet.pgen.spot(kind) };
+        let s = found.unwrap_or_else(|| panic!("--start={}: no such spot on this planet (canyon needs the canyons piece, chain needs plates)", o.start.as_deref().unwrap_or("")));
+        let (up, ahead) = (env::from_v3(s.dir), env::from_v3(s.facing));
+        println!("--start={}: {:.0} m above sea", o.start.as_deref().unwrap_or(""), planet.surface(up) - planet.radius - planet.sea);
+        let lookout = planet.pgen.lookout(&s).filter(|_| kind != "start_chain").map(env::from_v3);
+        (up, (ahead - up * ahead.dot(up)).normalize(), lookout)
+    });
     // The start direction: the pole, or 15 m south of a place's main pad, so the ship (parked 15 m
     let start_up = match &o.start {
+        _ if spike.is_some() => spike.map_or(DVec3::Y, |s| s.0),
         None => DVec3::Y,
         Some(place) => {
             let pad = planet.pgen.pad(place, "main").unwrap_or_else(|| panic!("--start: no place '{place}' with a pad 'main' on this planet"));
@@ -570,7 +676,7 @@ pub fn build_app(o: &Options) -> App {
     // The dev area starts a fresh ship every run: an autosave would bring back the last run's state
     // (an empty coolant tank, a broken pump), not the ready ship the playtest starts from. A trial
     // keeps its own save folder (`save_dir`).
-    let load_save = player_run && o.start.as_deref() != Some(dev_area::PLACE);
+    let load_save = player_run && o.start.as_deref() != Some(dev_area::PLACE) && spike_start(o).is_none();
     savefile::plugin(&mut app, save_dir(o, player_run), load_save);
     app.add_plugins((flight_events::plugin, map::plugin, help::plugin, dev::plugin));
     // Scenarios start with the licences earned (their pilots are not the examinees), except the
@@ -578,6 +684,14 @@ pub fn build_app(o: &Options) -> App {
     // access run, which takes the player's path (#375).
     if o.scenario.as_deref().is_some_and(|n| n != "licence" && n != "dev-menu" && n != "starter_ship_access") {
         app.add_systems(Startup, gameplay::grant_starting_licences);
+    }
+    // Spike runs are for flying and looking: nobody sits an exam first, and at a spike start it is
+    // morning.
+    if o.scenario.is_none() && (o.terrain_pieces.is_some() || spike_start(o).is_some()) {
+        app.add_systems(Startup, gameplay::grant_starting_licences);
+    }
+    if spike_start(o).is_some() {
+        app.add_systems(PostStartup, spike_morning);
     }
     if let Some(name) = &o.scenario {
         app.add_plugins(scenario::plugin(name, o.headless));
@@ -588,8 +702,25 @@ pub fn build_app(o: &Options) -> App {
     if !starter { app.add_systems(Startup, move |mut commands: Commands, planet: Res<env::PlanetRes>, tuning: Res<tuning::Tuning>, off: Res<SpawnOffset>, crates: Res<cargo::Crates>| {
         // In the dev area the walker starts inside the mini ship; the flight ship parks on the pad.
         let walker_up = if dev_area_start { dev_area::spawn_up(&planet).unwrap_or(start_up) } else { start_up };
-        walker::spawn_player_at(&mut commands, &planet, &tuning.walker, walker_up, off.0);
-        let ship = ship::spawn_ship(&mut commands, &planet, &tuning, start_up, off.0);
+        match spike {
+            // The player 18 m behind the ship, both looking at what there is to see; at a
+            // lookout the player stands there instead and the ship is behind.
+            Some((up, ahead, lookout)) => {
+                let back = (lookout.unwrap_or(up) * planet.radius - ahead * if lookout.is_some() { 0.0 } else { 18.0 } + ahead.cross(up) * off.0).normalize();
+                walker::spawn_player_facing(&mut commands, &planet, &tuning.walker, back, ahead);
+            }
+            None => {
+                walker::spawn_player_at(&mut commands, &planet, &tuning.walker, walker_up, off.0);
+            }
+        }
+        let ship = match spike {
+            Some((up, ahead, _)) => {
+                let dir = (up * planet.radius + ahead.cross(up) * off.0).normalize();
+                let rot = bevy::math::DQuat::from_mat3(&bevy::math::DMat3::from_cols(ahead.cross(dir).normalize(), dir, -ahead));
+                ship::spawn_ship_at(&mut commands, &planet, &tuning, dir, rot.normalize())
+            }
+            None => ship::spawn_ship(&mut commands, &planet, &tuning, start_up, off.0),
+        };
         if test_crates {
             let t = &crates.0;
             commands.spawn(cargo::crate_bundle(t, "small", Some(ship), cargo::cabin_floor_pos(t, "small", 1.2, 1.5), DVec3::NEG_Z));
@@ -597,7 +728,11 @@ pub fn build_app(o: &Options) -> App {
     }); }
     if !o.headless {
         app.add_plugins((view::plugin, controls::window_plugin, settings::window_plugin, terrain::plugin, daynight::window_plugin, interior::window_plugin, grab::window_plugin, cargo::window_plugin, ore_tub::window_plugin));
-        app.add_plugins((audio::plugin, scatter::plugin, terrain_material::plugin, sky::plugin, sites::plugin, town::window_plugin, named_material::window_plugin, gameplay::window_plugin, notices::window_plugin, map::window_plugin, help::window_plugin, dev::window_plugin));
+        app.insert_resource(o.look_light).add_plugins((look_light::plugin, deep_sky::plugin));
+        if let Some(show) = o.show_surface {
+            app.insert_resource(show).add_plugins(surface_show::plugin);
+        }
+        app.add_plugins((audio::plugin, scatter::plugin, terrain_material::plugin, sky::plugin, farmap::plugin, sites::plugin, town::window_plugin, named_material::window_plugin, gameplay::window_plugin, notices::window_plugin, map::window_plugin, help::window_plugin, dev::window_plugin));
         app.add_plugins((displays::window_plugin, items::window_plugin, container_window::window_plugin, crew_hud::window_plugin, items_net::window_plugin, health::window_plugin, repair_hud::window_plugin, effects::window_plugin, public_status::window_plugin, health_view::window_plugin, gameover::window_plugin, hand_lamp::window_plugin));
         if o.crew_approach.is_some() {
             app.add_plugins(crew_trial::window_plugin);
@@ -626,8 +761,11 @@ pub fn build_app(o: &Options) -> App {
         app.add_plugins(terrain::plugin);
     } else if matches!(o.scenario.as_deref(), Some("planet-flight" | "home_run_flight")) {
         app.init_asset::<StandardMaterial>().init_asset::<terrain_material::TerrainMaterial>().init_asset::<sky::WaterMaterial>();
-        app.init_asset::<bevy::world_serialization::WorldAsset>();
+        app.init_asset::<bevy::world_serialization::WorldAsset>().init_asset::<terrain_material::RockMaterial>();
         app.add_plugins((terrain::plugin, scatter::plugin, sites::plugin));
+    }
+    if o.flight_regions {
+        app.insert_resource(scenario::FlightRegions);
     }
     app
 }

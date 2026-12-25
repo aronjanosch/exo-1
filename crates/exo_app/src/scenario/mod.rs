@@ -61,7 +61,10 @@ mod jobs_helpers;
 mod licence;
 mod mapview;
 mod net;
+mod flight_path;
+mod flight_probe;
 mod planet_flight;
+pub use planet_flight::FlightRegions;
 mod home_run_flight;
 mod reload;
 mod restraint;
@@ -115,6 +118,9 @@ pub fn plugin(name: &str, headless: bool) -> impl Plugin {
         if name == "foreign" {
             // The remote ship is placed before the controllers read it, after net_pre.
             app.add_systems(FixedUpdate, net::foreign_drive.run_if(resource_exists::<ForeignDriver>).after(crate::net_live::net_pre).in_set(crate::phases::Fx::Input));
+        }
+        if (name == "planet-flight" || name == "home_run_flight") && std::env::var("EXO_FLIGHT_PROBE").as_deref() == Ok("1") {
+            app.add_plugins(flight_probe::plugin);
         }
         if (name == "planet-flight" || name == "home_run_flight") && headless {
             app.add_systems(Update, swap::headless_view.in_set(crate::phases::Frame::Camera));
@@ -333,11 +339,12 @@ pub(crate) fn shot(w: &mut World, c: &mut Ctx, script_dir: &std::path::Path, win
     if !windowed {
         return;
     }
-    use bevy::render::view::screenshot::{save_to_disk, Screenshot};
+    use bevy::render::view::screenshot::save_to_disk;
     c.shot_n += 1;
     let _ = std::fs::create_dir_all(script_dir);
     let path = script_dir.join(format!("shot-{:02}-{tag}.png", c.shot_n));
-    w.spawn(Screenshot::primary_window()).observe(save_to_disk(path));
+    let shot = crate::offscreen::screenshot(w);
+            w.spawn(shot).observe(save_to_disk(path));
 }
 
 pub(crate) fn wait(sec: f64) -> Step {

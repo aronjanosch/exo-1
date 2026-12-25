@@ -206,7 +206,11 @@ pub fn basis_for_up(up: DVec3) -> DQuat {
 pub fn spawn_ship(commands: &mut Commands, planet: &PlanetRes, tuning: &crate::tuning::Tuning, up: DVec3, offset_x: f64) -> Entity {
     // Parked 15 m ahead of the walker spawn, floor on the highest ground under the hull.
     let dir = (up * planet.radius + DVec3::new(offset_x, 0.0, -15.0)).normalize();
-    let rot = basis_for_up(dir);
+    spawn_ship_at(commands, planet, tuning, dir, basis_for_up(dir))
+}
+
+/// The parked own ship at `dir` with the attitude `rot`, floor on the highest ground under the hull.
+pub fn spawn_ship_at(commands: &mut Commands, planet: &PlanetRes, tuning: &crate::tuning::Tuning, dir: DVec3, rot: DQuat) -> Entity {
     let mut ground = f64::MIN;
     for c in [DVec3::ZERO, DVec3::new(2., 0., 4.), DVec3::new(-2., 0., 4.), DVec3::new(2., 0., -4.), DVec3::new(-2., 0., -4.)] {
         let d = (dir * planet.radius + rot * c).normalize();

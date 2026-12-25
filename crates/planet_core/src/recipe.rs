@@ -3,7 +3,7 @@
 use serde::Deserialize;
 use std::collections::{BTreeMap, HashMap};
 
-#[derive(Deserialize, Clone, Debug)]
+#[derive(Deserialize, Clone, Copy, Debug)]
 #[serde(rename_all = "lowercase")]
 pub enum Fractal {
     None,
@@ -196,16 +196,20 @@ pub struct Relief {
     /// and relief may scale differently, see #221).
     #[serde(default)]
     pub lake_scale_exponent: Option<f64>,
+    /// Landforms keep their metres on every planet: the scale is the one of this radius (m),
+    /// whatever the planet's. Missing: the planet's own radius.
+    #[serde(default)]
+    pub fixed_radius_m: Option<f64>,
 }
 
 impl Relief {
     /// The factor on the metres of the relief and on its wavelengths at this radius.
     pub fn scale_at(&self, radius: f64) -> f64 {
-        (radius / self.radius_m).powf(self.scale_exponent)
+        (self.fixed_radius_m.unwrap_or(radius) / self.radius_m).powf(self.scale_exponent)
     }
 
     pub fn lake_scale_at(&self, radius: f64) -> f64 {
-        (radius / self.radius_m).powf(self.lake_scale_exponent.unwrap_or(self.scale_exponent))
+        (self.fixed_radius_m.unwrap_or(radius) / self.radius_m).powf(self.lake_scale_exponent.unwrap_or(self.scale_exponent))
     }
 }
 
@@ -215,6 +219,446 @@ fn default_relief_radius() -> f64 {
 
 fn default_scale_exponent() -> f64 {
     1.0
+}
+
+/// The terrain pieces of spike 15 that are switched on (`--terrain-pieces=relief`). All off is the
+/// recipe's own planet. They are part of the coarse cache key (`Planet::cache_key`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Pieces {
+    pub relief: bool,
+    /// Needs `relief`.
+    pub plates: bool,
+    /// Needs `plates`.
+    pub rain: bool,
+    /// Valleys cut into the chains. Needs `plates`.
+    pub valleys: bool,
+    /// Higher, sharper chains under a higher ceiling. Needs `valleys`.
+    pub alpine: bool,
+    /// Canyons along river courses through high dry ground. Needs `rain`.
+    pub canyons: bool,
+    /// One hand-made region with a great canyon (`badlands.rs`). Needs `rain`.
+    pub badlands: bool,
+    /// Regions with their own shape and rock (`regions.rs`). Needs `plates` and `rain`.
+    pub regions: bool,
+    /// Far relief maps. Needs no other piece. View only, so it is not part of `bits`.
+    pub farmap: bool,
+}
+
+impl Pieces {
+    /// A comma list of piece names; empty = none.
+    pub fn parse(s: &str) -> Result<Pieces, String> {
+        let mut p = Pieces::default();
+        for name in s.split(',').map(str::trim).filter(|n| !n.is_empty()) {
+            match name {
+                "relief" => p.relief = true,
+                "plates" => p.plates = true,
+                "rain" => p.rain = true,
+                "valleys" => p.valleys = true,
+                "alpine" => p.alpine = true,
+                "canyons" => p.canyons = true,
+                "badlands" => p.badlands = true,
+                "regions" => p.regions = true,
+                "farmap" => p.farmap = true,
+                _ => return Err(format!("unknown terrain piece '{name}' (known: relief, plates, rain, valleys, alpine, canyons, badlands, regions, farmap)")),
+            }
+        }
+        if p.plates && !p.relief {
+            return Err("terrain piece 'plates' needs 'relief'".into());
+        }
+        if p.rain && !p.plates {
+            return Err("terrain piece 'rain' needs 'plates'".into());
+        }
+        if p.valleys && !p.plates {
+            return Err("terrain piece 'valleys' needs 'plates'".into());
+        }
+        if p.alpine && !p.valleys {
+            return Err("terrain piece 'alpine' needs 'valleys'".into());
+        }
+        if p.regions && !(p.plates && p.rain) {
+            return Err("terrain piece 'regions' needs 'plates' and 'rain'".into());
+        }
+        if p.badlands && !p.rain {
+            return Err("terrain piece 'badlands' needs 'rain'".into());
+        }
+        if p.canyons && !p.rain {
+            return Err("terrain piece 'canyons' needs 'rain'".into());
+        }
+        Ok(p)
+    }
+
+    pub fn bits(&self) -> u8 {
+        self.relief as u8 | (self.plates as u8) << 1 | (self.rain as u8) << 2 | (self.valleys as u8) << 3 | (self.alpine as u8) << 4 | (self.canyons as u8) << 5 | (self.badlands as u8) << 6 | (self.regions as u8) << 7
+    }
+}
+
+/// What the pieces bring as data (`pieces` in the recipe); read only when their switch is on.
+#[derive(Deserialize, Clone, Debug, Default)]
+#[serde(deny_unknown_fields)]
+pub struct PieceData {
+    #[serde(rename = "_comment", default)]
+    pub comment: String,
+    /// Piece `regions`.
+    #[serde(default)]
+    pub regions: Option<RegionsSpec>,
+    /// Piece 1: takes the place of `relief`, to the same rules.
+    #[serde(default)]
+    pub relief: Option<Relief>,
+    /// Look corrections that go with piece 1's taller ground.
+    #[serde(default)]
+    pub relief_look: Option<ReliefLook>,
+    /// Piece 2.
+    #[serde(default)]
+    pub plates: Option<PlateSpec>,
+    #[serde(default)]
+    pub alpine: Option<AlpineSpec>,
+    #[serde(default)]
+    pub canyons: Option<CanyonSpec>,
+    #[serde(default)]
+    pub badlands: Option<BadlandsSpec>,
+    /// Piece 3.
+    #[serde(default)]
+    pub rain: Option<RainSpec>,
+    /// The far relief maps.
+    #[serde(default)]
+    pub farmap: Option<FarSpec>,
+    /// How piece 2's chains are told apart from other high ground.
+    #[serde(default)]
+    pub plates_look: Option<PlatesLook>,
+    #[serde(default)]
+    pub valleys: Option<ValleySpec>,
+}
+
+/// The far relief maps (`farmap.rs`).
+#[derive(Deserialize, Clone, Debug)]
+#[serde(deny_unknown_fields, default)]
+pub struct FarSpec {
+    /// Texels along a cube face's edge; a power of two.
+    pub resolution: usize,
+    /// Exaggeration of the far normal's slope.
+    pub normal_strength: f32,
+    /// How much a closed valley darkens (0..1).
+    pub occlusion: f32,
+    /// A point this far below the mean ground around it (radius and depth in m) is fully closed.
+    pub occlusion_radius_m: f64,
+    pub occlusion_depth_m: f64,
+    /// The camera distance where the maps start to show and where they are all, in texels. A
+    /// chunk's vertex spacing is about 1/48 to 1/96 of its distance.
+    pub fade_texels: [f64; 2],
+}
+
+impl Default for FarSpec {
+    fn default() -> Self {
+        FarSpec { resolution: 512, normal_strength: 1.8, occlusion: 0.5, occlusion_radius_m: 700.0, occlusion_depth_m: 120.0, fade_texels: [48.0, 96.0] }
+    }
+}
+
+#[derive(Deserialize, Clone, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct ClimateRow {
+    pub id: u8,
+    pub climate: Climate,
+}
+
+/// Piece 3: the wind and what it carries. Lengths are in planet radii and rates per radius, so
+/// the climate has the same shape at every radius.
+#[derive(Deserialize, Clone, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct RainSpec {
+    pub seed_offset: i32,
+    /// Where the wind blows to by latitude (degrees from the equator): 0 = eastward,
+    /// 90 = towards the pole, 180 = westward.
+    pub heading: Vec<[f64; 2]>,
+    /// Noise on the heading (degrees) and its wavelength.
+    pub wander_deg: f64,
+    pub wander_radii: f64,
+    /// How far upwind a cell looks, in steps of `step_radii`.
+    pub walk_radii: f64,
+    pub step_radii: f64,
+    /// How fast the air fills over water and dries over land, per radius of way.
+    pub sea_gain: f64,
+    pub land_loss: f64,
+    /// A rise of this height takes 63 % of the water (m at the relief's `radius_m`).
+    pub rise_m: f64,
+    /// The air never gets drier than this (0..1).
+    pub floor: f64,
+    /// How much of the rain on rising ground counts as moisture there, and how far it carries.
+    pub lift_gain: f64,
+    pub lift_fade_radii: f64,
+    pub smooth_passes: usize,
+    /// How often the ground is smoothed before the wind meets it.
+    pub ground_passes: usize,
+    /// Biome rows whose `climate` this piece replaces, by id.
+    pub climate: Vec<ClimateRow>,
+    /// This much of the old moisture noise joins the air before it is ranked.
+    pub broad_noise: f64,
+    /// The result's spread as a share of the old moisture noise's (1 = the same).
+    pub spread: f64,
+    /// Per point: this much of the old moisture noise, `fine_scale` times finer.
+    pub fine_noise: f64,
+    pub fine_scale: f32,
+}
+
+#[derive(Deserialize, Clone, Copy, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct PlatesLook {
+    /// Dark rock of the chain flanks, under all biomes.
+    pub chain_rock: [f32; 3],
+    /// The chain rock starts and is full this high above the sea (m at the tuned radius).
+    pub chain_rock_height_m: [f32; 2],
+    /// Takes the place of the material's snow line: only the crests reach it.
+    pub cap_height_m: f32,
+    pub cap_fade_m: f32,
+    /// How much of the snow steep faces lose (0..1); crests are steep.
+    pub cap_steep_cut: f32,
+    /// Share of the sky that is cloud.
+    pub cloud_coverage: f32,
+}
+
+/// Piece `valleys`: lengths in metres at the relief's radius, scaled like the plates'.
+#[derive(Deserialize, Clone, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct ValleySpec {
+    /// In place of the plates' `core_m` and `ridge_m`.
+    pub core_m: f64,
+    pub ridge_m: f64,
+    /// Ground up to this far above the sea is the chains' foot: not lifted, not cut.
+    pub foot_m: f64,
+    /// Cutting steps, each with its own routing.
+    pub rounds: u32,
+    /// The catchment from which water cuts (km²).
+    pub channel_km2: f64,
+    /// The steepest wall left above a cut (metres up per metre).
+    pub wall_slope: f64,
+    /// Stream power per step, as `drainage.erosion.strength` (catchment exponent 0.5).
+    pub strength: f64,
+    /// The most a node sinks in one step.
+    pub max_step_m: f64,
+}
+
+/// Piece `alpine`: what it changes on top of `plates` and `valleys`. Metres are as written at the
+/// relief's `radius_m`, like theirs.
+#[derive(Deserialize, Clone, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct AlpineSpec {
+    /// Tallest terrain as a share of the atmosphere height, in place of `ceilings::TERRAIN_SHARE`.
+    pub terrain_share: f64,
+    /// The share of the ceiling from which it bends the ground (0.7 without the piece): higher
+    /// leaves the summits pointed.
+    pub ceiling_knee: f64,
+    /// And never above this share of the radius.
+    #[serde(default)]
+    pub radius_share: Option<f64>,
+    pub core_m: f64,
+    pub ridge_m: f64,
+    /// Exponent on the chains' ridge profile (1 = as it is): narrower crests, broader troughs.
+    pub sharpness: f64,
+    /// A broad noise that lets a few summits stand above their neighbours: its wavelength, and
+    /// the factor on the chain's height between and on the summits.
+    pub summit_wavelength_m: f64,
+    pub summit_factor: [f64; 2],
+    pub wall_slope: f64,
+    pub strength: f64,
+    pub max_step_m: f64,
+    /// Snow line and how much steep faces shed, in place of the plates look's.
+    pub cap_height_m: f32,
+    pub cap_steep_cut: f32,
+}
+
+/// Piece `badlands`: metres as they are on the planet.
+#[derive(Deserialize, Clone, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct BadlandsSpec {
+    /// The plateau's radius and its height over the sea.
+    pub radius_m: f64,
+    pub top_over_sea_m: f64,
+    /// The great canyon's depth at the head and at the mouth, and half its floor's width in
+    /// the narrows and in the bowls.
+    pub depth_m: [f64; 2],
+    pub floor_half_m: [f64; 2],
+    /// The region goes where the air is drier than this.
+    pub dry_below: f64,
+    /// Plateau dust, floor gravel, the talus slopes and the rock layers (sRGB).
+    pub ground_color: [f32; 3],
+    pub gravel_color: [f32; 3],
+    pub talus_color: [f32; 3],
+    pub strata_colors: Vec<[f32; 3]>,
+}
+
+/// Piece `regions`: metres as they are on the planet, colours sRGB.
+#[derive(Deserialize, Clone, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct RegionsSpec {
+    /// In a region's plate the general strata stay only on dry hills, this strong.
+    pub desert_strata: f32,
+    /// Ground between two regions (m).
+    pub gap_m: f64,
+    /// Land share the sea level is solved for, in place of the planet's.
+    pub land_fraction: f64,
+    pub badlands: RegionSize,
+    pub trees: TreeSizes,
+    pub needles: NeedlesSpec,
+    pub mountains: MountainsSpec,
+    pub basalt: BasaltSpec,
+}
+
+/// How many regions of a kind and how large (km2).
+#[derive(Deserialize, Clone, Copy, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct RegionSize {
+    pub count: usize,
+    pub area_km2: [f64; 2],
+}
+
+/// Heights (m) trees are grown to with the `regions` piece, and the models' own heights.
+#[derive(Deserialize, Clone, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct TreeSizes {
+    pub normal_m: [f64; 2],
+    pub giant_m: [f64; 2],
+    /// Share of the trees of damp forest that are giants.
+    pub giant_share: f64,
+    pub dwarf_m: [f64; 2],
+    pub model_m: std::collections::BTreeMap<String, f64>,
+}
+
+/// A rock type's id and name (`surface::rock`).
+#[derive(Deserialize, Clone, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct RockType {
+    pub id: u8,
+    pub name: String,
+}
+
+impl RegionsSpec {
+    pub fn rock(&self, kind: crate::regions::Kind) -> &RockSpec {
+        match kind {
+            crate::regions::Kind::Needles => &self.needles.rock,
+            crate::regions::Kind::Basalt => &self.basalt.rock,
+            crate::regions::Kind::Mountains => &self.mountains.rock,
+        }
+    }
+}
+
+/// A rock type and the ground that goes with it.
+#[derive(Deserialize, Clone, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct RockSpec {
+    pub color: [f32; 3],
+    pub dark: [f32; 3],
+    /// The ground on the rock's ledges and slopes, and on the region's floors.
+    pub ground: [f32; 3],
+    pub floor: [f32; 3],
+    /// Trees and shrubs in the region, instead of the biome's tint.
+    #[serde(default)]
+    pub foliage: Option<[f32; 3]>,
+}
+
+#[derive(Deserialize, Clone, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct NeedlesSpec {
+    pub count: usize,
+    pub area_km2: [f64; 2],
+    /// One tower at most per square of this side.
+    pub spacing_m: f64,
+    pub height_m: [f64; 2],
+    pub rock: RockSpec,
+}
+
+#[derive(Deserialize, Clone, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct MountainsSpec {
+    pub count: usize,
+    pub area_km2: [f64; 2],
+    /// The peaks over the massif's foot.
+    pub rise_m: [f64; 2],
+    pub rock: RockSpec,
+    /// Glacial valleys cut into the uplift before the drainage runs.
+    pub valleys: ValleySpec,
+}
+
+#[derive(Deserialize, Clone, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct BasaltSpec {
+    pub count: usize,
+    pub area_km2: [f64; 2],
+    pub rock: RockSpec,
+}
+
+/// Piece `canyons` (#154). Metres as they are on the planet: a ship flies these, at any radius.
+#[derive(Deserialize, Clone, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct CanyonSpec {
+    /// The channel under the floor (m): the water stands the drainage's `river_fill` of it high.
+    pub bed_m: f64,
+    /// A canyon whose median moisture lies under this is dry (the rain piece's steppe edge).
+    pub dry_below: f64,
+    /// The moisture of a dry canyon's ground at most, and the colour of its bed.
+    pub dry_to: f64,
+    pub bed_color: [f32; 3],
+    /// Canyons on a planet, the signature one counted, where enough courses qualify.
+    pub count: usize,
+    pub length_m: [f64; 2],
+    /// The depth a course must reach to count, and the most the cut is made for.
+    pub depth_m: [f64; 2],
+    /// Floor width: the smaller canyons' and the signature one's.
+    pub floor_m: [f64; 2],
+    /// Share of a course that has to be at least the least depth.
+    pub deep_share: f64,
+    /// Rise of the floor per metre upstream.
+    pub grade: f64,
+    /// The walls' mean rise per metre out, and the height of one ledge.
+    pub wall_slope: f64,
+    pub step_m: f64,
+    /// Side canyons up the tributaries: floor width, longest, rise per metre.
+    pub side_floor_m: f64,
+    pub side_length_m: f64,
+    pub side_grade: f64,
+    /// Moisture under which ground counts as dry (the courses prefer it).
+    pub dry_moisture: f64,
+}
+
+/// Piece 2: plates that raise chains and open rifts. Metres are as written at the relief's
+/// `radius_m` and scale with it, like the relief's own.
+#[derive(Deserialize, Clone, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct PlateSpec {
+    pub seed_offset: i32,
+    pub count: usize,
+    /// How far the borders are bent, in radii: broad curves and a finer jag.
+    pub warp: f64,
+    pub warp_fine: f64,
+    pub chain_half_width_m: f64,
+    pub rift_half_width_m: f64,
+    /// Height of the massive under a chain's crest, and of the ridged noise on it.
+    pub core_m: f64,
+    pub ridge_m: f64,
+    pub rift_m: f64,
+    pub crest_wavelength_m: f64,
+    /// Share of the height the crest loses at its low places (0..1).
+    pub crest_variation: f64,
+    pub pass_wavelength_m: f64,
+    pub pass_depth: f64,
+    /// The least land gate under a chain: chains out at sea show as islands.
+    pub sea_gate: f64,
+    /// In place of `drainage.lake_min_depth_m`: chains dam many valleys, and every dam would
+    /// hold a lake.
+    pub lake_min_depth_m: f64,
+    /// Ridges away from the chains, on the peaks field: in place of `relief.ridge`.
+    pub hills: Spline,
+}
+
+#[derive(Deserialize, Clone, Copy, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct ReliefLook {
+    pub strata_strength: f32,
+    pub strata_irregular: f32,
+    /// Cloud shell height as a share of the atmosphere.
+    pub cloud_altitude: f32,
+    /// How high the air's density reaches, as a share of the recipe's scale heights: below 1
+    /// the blue rim from orbit is thinner. The densities rise to match, so the sky straight up
+    /// holds as much air.
+    #[serde(default = "one")]
+    pub air_height: f32,
 }
 
 /// A value drawn per placement from [min, max] (or a fixed number).
@@ -403,6 +847,23 @@ pub struct TerrainLook {
     /// Brightness variation of the grain near the camera (0..1), and where it has faded (m).
     pub detail_strength: f32,
     pub detail_far_m: f32,
+    /// How strongly the bands show on steep rock (0..1).
+    #[serde(default = "default_strata_strength")]
+    pub strata_strength: f32,
+    /// 0 = even bands; 1 = bands of uneven thickness that break up along a slope.
+    #[serde(default)]
+    pub strata_irregular: f32,
+    /// How much of the cap steep faces lose (0..1).
+    #[serde(default = "default_cap_steep_cut")]
+    pub cap_steep_cut: f32,
+}
+
+fn default_cap_steep_cut() -> f32 {
+    0.8
+}
+
+fn default_strata_strength() -> f32 {
+    0.6
 }
 
 /// Sky and haze of a planet, for Bevy's `Atmosphere`: scattering per kilometre (our
@@ -520,6 +981,9 @@ pub struct DrainageSpec {
 #[serde(deny_unknown_fields)]
 pub struct BiomeRow {
     pub id: u8,
+    /// Stable name, for whoever attaches materials to the id.
+    #[serde(default)]
+    pub name: String,
     /// Map colour (atlas, orbit impostor).
     pub color: [f32; 3],
     pub palette: Palette,
@@ -847,6 +1311,14 @@ pub struct Recipe {
     /// The relief; missing = the shape and large bands are the whole ground.
     #[serde(default)]
     pub relief: Option<Relief>,
+    #[serde(default, rename = "pieces")]
+    pub piece_data: PieceData,
+    /// The pieces switched on for this planet (`for_planet_with`).
+    #[serde(skip)]
+    pub pieces: Pieces,
+    /// The rock types of `surface.rs`, by id.
+    #[serde(default)]
+    pub rock_types: Vec<RockType>,
     pub biomes: Vec<BiomeRow>,
     pub scatter: ScatterSpec,
     pub sites: SiteRule,
@@ -854,11 +1326,126 @@ pub struct Recipe {
 
 impl Recipe {
     pub fn for_planet(s: &str, seed: i32, radius: f64) -> Result<Recipe, String> {
+        Recipe::for_planet_with(s, seed, radius, Pieces::default())
+    }
+
+    pub fn for_planet_with(s: &str, seed: i32, radius: f64, pieces: Pieces) -> Result<Recipe, String> {
         let mut r = Recipe::from_json(s)?;
+        r.pieces = pieces;
+        if pieces.plates {
+            let p = r.piece_data.plates.as_ref().ok_or("pieces.plates: this recipe has no data for the piece")?;
+            if let Some(d) = &mut r.drainage {
+                d.lake_min_depth_m = p.lake_min_depth_m;
+            }
+        }
+        if pieces.valleys {
+            let v = r.piece_data.valleys.clone().ok_or("pieces.valleys: this recipe has no data for the piece")?;
+            if v.rounds == 0 {
+                return Err("pieces.valleys.rounds: at least 1".into());
+            }
+            // The chains stand lower before the ceiling bends them: crests that the ceiling
+            // squashes are flat whatever is cut below them.
+            if let Some(p) = &mut r.piece_data.plates {
+                p.core_m = v.core_m;
+                p.ridge_m = v.ridge_m;
+            }
+        }
+        if pieces.rain && r.piece_data.rain.is_none() {
+            return Err("pieces.rain: this recipe has no data for the piece".into());
+        }
+        if let Some(f) = &r.piece_data.farmap
+            && !(f.resolution.is_power_of_two() && f.resolution >= 16)
+        {
+            return Err("pieces.farmap.resolution: a power of two from 16".into());
+        }
+        if pieces.relief {
+            r.relief = Some(r.piece_data.relief.clone().ok_or("pieces.relief: this recipe has no data for the piece")?);
+            if let Some(l) = r.piece_data.relief_look {
+                r.material.strata_strength = l.strata_strength;
+                r.material.strata_irregular = l.strata_irregular;
+                let k = l.air_height.max(0.05);
+                r.sky.rayleigh_scale *= k;
+                r.sky.mie_scale *= k;
+                r.sky.rayleigh_per_km = r.sky.rayleigh_per_km.map(|v| v / k);
+                r.sky.mie_per_km /= k;
+                r.sky.mie_absorption_per_km /= k;
+                if let Some(c) = &mut r.sky.clouds {
+                    c.altitude = l.cloud_altitude;
+                }
+            }
+        }
+        if pieces.plates
+            && let Some(l) = r.piece_data.plates_look
+        {
+            r.material.cap_height_m = l.cap_height_m;
+            r.material.cap_fade_m = l.cap_fade_m;
+            r.material.cap_steep_cut = l.cap_steep_cut;
+            if let Some(c) = &mut r.sky.clouds {
+                c.coverage = l.cloud_coverage;
+            }
+        }
+        if pieces.rain
+            && let Some(p) = &r.piece_data.rain
+        {
+            for c in &p.climate {
+                let row = r.biomes.iter_mut().find(|b| b.id == c.id).ok_or(format!("pieces.rain.climate: no biome {}", c.id))?;
+                row.climate = c.climate.clone();
+            }
+        }
+        if pieces.canyons {
+            let c = r.piece_data.canyons.as_ref().ok_or("pieces.canyons: this recipe has no data for the piece")?;
+            if !(c.count > 0 && c.wall_slope > 0.0 && c.step_m > 0.0 && c.length_m[0] <= c.length_m[1] && c.depth_m[0] <= c.depth_m[1]) {
+                return Err("pieces.canyons: count, wall_slope and step_m above 0, ranges from low to high".into());
+            }
+        }
+        if pieces.regions {
+            let g = r.piece_data.regions.as_ref().ok_or("pieces.regions: this recipe has no data for the piece")?;
+            let sizes = [g.needles.area_km2, g.mountains.area_km2, g.basalt.area_km2, g.badlands.area_km2];
+            if !(sizes.iter().all(|a| a[0] > 0.0 && a[0] <= a[1]) && g.needles.spacing_m > 0.0 && g.needles.height_m[0] <= g.needles.height_m[1] && g.mountains.rise_m[0] <= g.mountains.rise_m[1]) {
+                return Err("pieces.regions: sizes above 0, ranges from low to high".into());
+            }
+        }
+        if pieces.badlands {
+            let b = r.piece_data.badlands.as_ref().ok_or("pieces.badlands: this recipe has no data for the piece")?;
+            if !(b.radius_m > 0.0 && b.depth_m[0] <= b.depth_m[1] && b.floor_half_m[0] <= b.floor_half_m[1] && !b.strata_colors.is_empty()) {
+                return Err("pieces.badlands: radius_m above 0, ranges from low to high, some strata_colors".into());
+            }
+        }
+        if pieces.alpine {
+            let a = r.piece_data.alpine.clone().ok_or("pieces.alpine: this recipe has no data for the piece")?;
+            // A third of the atmosphere is where the obstruction radius lies: paths stay above it.
+            if !(a.terrain_share > 0.0 && a.terrain_share < 1.0 / 3.0 && a.ceiling_knee > 0.0 && a.ceiling_knee < 1.0) {
+                return Err("pieces.alpine: terrain_share between 0 and 1/3, ceiling_knee between 0 and 1".into());
+            }
+            if let Some(p) = &mut r.piece_data.plates {
+                p.core_m = a.core_m;
+                p.ridge_m = a.ridge_m;
+            }
+            if let Some(v) = &mut r.piece_data.valleys {
+                v.wall_slope = a.wall_slope;
+                v.strength = a.strength;
+                v.max_step_m = a.max_step_m;
+            }
+            r.material.cap_height_m = a.cap_height_m;
+            r.material.cap_steep_cut = a.cap_steep_cut;
+        }
         r.seed = seed;
         r.radius = radius;
         r.resolve_wavelengths(radius);
         Ok(r)
+    }
+
+    /// The `alpine` piece's data when its switch is on.
+    pub fn alpine(&self) -> Option<&AlpineSpec> {
+        self.piece_data.alpine.as_ref().filter(|_| self.pieces.alpine)
+    }
+
+    /// The planet's ceiling in metres, from the ceiling the ceilings' rule gives.
+    pub fn terrain_ceiling(&self, by_rule_m: f64) -> f64 {
+        self.alpine().map_or(by_rule_m, |a| {
+            let by_air = by_rule_m * a.terrain_share / crate::ceilings::TERRAIN_SHARE;
+            a.radius_share.map_or(by_air, |s| by_air.min(s * self.radius))
+        })
     }
 
     /// Relative wavelengths become frequencies at this radius. The relief is self-similar:
@@ -874,13 +1461,16 @@ impl Recipe {
                 d.lake_min_depth_m *= lake_s;
             }
         }
+        // Where hills and highland lie are landforms: in metres when the relief is. Continents
+        // and climate stay relative to the planet.
+        let ground = self.relief.as_ref().and_then(|r| r.fixed_radius_m).unwrap_or(radius);
         let m = &mut self.macro_;
-        let mut specs: Vec<&mut NoiseSpec> = vec![&mut m.elevation.noise, &mut m.moisture.noise, &mut m.temperature.noise, &mut m.landform.noise, &mut m.weirdness.noise];
-        if let Some(e) = &mut m.erosion {
-            specs.push(&mut e.noise);
-        }
-        for s in specs {
+        for s in [&mut m.elevation.noise, &mut m.moisture.noise, &mut m.temperature.noise, &mut m.weirdness.noise] {
             s.resolve(radius);
+        }
+        m.landform.noise.resolve(ground);
+        if let Some(e) = &mut m.erosion {
+            e.noise.resolve(ground);
         }
         let relief = self.relief.is_some();
         for b in &mut self.bands {
@@ -980,7 +1570,23 @@ impl Recipe {
                 return Err(format!("{what}: a frequency or a wavelength_radii"));
             }
         }
-        if let Some(rl) = &r.relief {
+        if let Some(p) = &r.piece_data.plates {
+            if p.hills.points.len() < 2 || p.hills.points.windows(2).any(|w| w[1][0] <= w[0][0]) {
+                return Err("pieces.plates.hills: at least two points with rising x".into());
+            }
+            if !(2..=32).contains(&p.count) {
+                return Err("pieces.plates.count: 2 to 32".into());
+            }
+        }
+        if let Some(p) = &r.piece_data.rain {
+            if p.heading.len() < 2 || p.heading.windows(2).any(|w| w[1][0] <= w[0][0]) {
+                return Err("pieces.rain.heading: at least two points with rising x".into());
+            }
+            if !(p.step_radii > 0.0 && p.walk_radii / p.step_radii <= 500.0) {
+                return Err("pieces.rain: step_radii above 0, at most 500 steps".into());
+            }
+        }
+        for rl in r.relief.iter().chain(&r.piece_data.relief) {
             if r.macro_.erosion.is_none() {
                 return Err("relief needs macro.erosion".into());
             }

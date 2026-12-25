@@ -59,7 +59,7 @@ pub fn window_plugin(app: &mut App) {
 }
 
 #[allow(clippy::too_many_arguments)]
-fn update_interior(
+pub(crate) fn update_interior(
     (time, fixed): (Res<Time>, Res<Time<Fixed>>),
     origin: Res<RenderOrigin>,
     planet: Res<PlanetRes>,

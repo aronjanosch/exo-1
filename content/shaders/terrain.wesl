@@ -2,12 +2,11 @@
 // Ground on flats, rock on steep faces (radial up per fragment), strata bands on rock keyed by
 // height above the base radius, a cap high up, a grain near the camera. Patterns are solid 3D
 // noise in planet space: no projection, so no seams at chunk or cube-face edges and no
-// stretching on cliffs (what triplanar mapping is for with textures). No colour constants here:
-// every colour comes from the recipe (vertex palette and the uniform).
+// stretching on cliffs. The optional basalt tile is projected in the same space.
 import bevy_pbr::render::{
     pbr_fragment::pbr_input_from_standard_material,
     pbr_functions::alpha_discard,
-    mesh_view_bindings::view,
+    mesh_view_bindings::{globals, lights, view},
 };
 @if(PREPASS_PIPELINE)
 import bevy_pbr::{
@@ -33,7 +32,8 @@ struct TerrainLook {
     cap: vec4<f32>,
     // x cap fade (m), y strata jitter (m), z detail strength, w detail far (m)
     misc: vec4<f32>,
-    // x number of strata colours
+    // x number of strata colours, y how uneven the bands are (0..1), z their strength,
+    // w how much of the cap steep faces lose (0..1)
     counts: vec4<f32>,
     // rgb ground tint deep under water, w depth (m) where it is full
     water: vec4<f32>,
@@ -42,6 +42,159 @@ struct TerrainLook {
 }
 
 @group(constants::MATERIAL_BIND_GROUP) @binding(100) var<uniform> look: TerrainLook;
+// w: how much the ambient light takes a sky tone from above and a ground tone from below
+@group(constants::MATERIAL_BIND_GROUP) @binding(106) var<uniform> sky: vec4<f32>;
+
+struct Rock {
+    // rgb talus colour, w the number of layers
+    talus: vec4<f32>,
+    // per layer: rgb colour, w its top above the base radius (m); from the bottom up
+    layers: array<vec4<f32>, 32>,
+    // xyz the region's east, w the layers' rise per metre that way; then north the same
+    east: vec4<f32>,
+    north: vec4<f32>,
+    // two faults: normal (east, north), distance along it, step (m)
+    faults: array<vec4<f32>, 2>,
+    // x the planet's radius (m), y enables the basalt experiment, z the astra look
+    shape: vec4<f32>,
+    // per painted rock (granite, basalt, slate): rgb light, w 1 to paint; rgb dark
+    paint: array<vec4<f32>, 6>,
+}
+
+// How far the layers are lifted here (badlands.rs `lift`).
+fn badlands_lift(up: vec3<f32>) -> f32 {
+    let p = vec2(dot(up, badlands.east.xyz), dot(up, badlands.north.xyz)) * badlands.shape.x;
+    var lift = p.x * badlands.east.w + p.y * badlands.north.w;
+    for (var i = 0; i < 2; i++) {
+        let f = badlands.faults[i];
+        lift += f.w * smoothstep(-25.0, 25.0, dot(p, f.xy) - f.z);
+    }
+    return lift;
+}
+@group(constants::MATERIAL_BIND_GROUP) @binding(107) var<uniform> badlands: Rock;
+@group(constants::MATERIAL_BIND_GROUP) @binding(108) var basalt_map: texture_2d<f32>;
+@group(constants::MATERIAL_BIND_GROUP) @binding(109) var basalt_sampler: sampler;
+
+// The badlands' rock at height `h`: its layer, thin darker seams, dark varnish streaked down the
+// cliffs and lighter scree on the slopes under them. Far away the layers fade to their mean.
+fn badlands_rock(rel: vec3<f32>, h: f32, slope: f32) -> vec3<f32> {
+    let n = i32(badlands.talus.w);
+    let z = h - badlands_lift(normalize(rel)) + (value_noise(rel * 0.006) - 0.5) * 7.0 + (value_noise(rel * 0.04) - 0.5) * 1.6;
+    var k = 0;
+    var below = badlands.layers[0].w - 60.0;
+    while k < n - 1 && z >= badlands.layers[k].w {
+        below = badlands.layers[k].w;
+        k += 1;
+    }
+    var c = badlands.layers[k].rgb;
+    // Seams a few metres thick inside a layer.
+    // Stepped, so their edges are sharp at any distance they can be told apart.
+    let seam = value_noise(vec3(floor(z / 2.6) * 0.7 + 0.5, 5.3, 1.7));
+    c *= mix(1.0, 0.82 + 0.36 * seam, 1.0 - smoothstep(0.8, 3.0, fwidth(h)));
+    // A border a pixel wide to the layer below.
+    if k > 0 {
+        c = mix(badlands.layers[k - 1].rgb, c, smoothstep(0.0, max(fwidth(h), 0.15), z - below));
+    }
+    var mean = vec3(0.0);
+    for (var i = 0; i < n; i++) {
+        mean += badlands.layers[i].rgb;
+    }
+    c = mix(c, mean / f32(max(n, 1)), smoothstep(8.0, 30.0, fwidth(h)));
+    // Joints: the face breaks into blocks some metres across, and into grain.
+    let block = value_noise(vec3(rel.x * 0.16, rel.y * 0.16, rel.z * 0.16) + vec3(floor(z / 5.5) * 7.3));
+    c *= mix(1.0, 0.84 + 0.32 * block, 1.0 - smoothstep(1.0, 4.0, fwidth(h)));
+    c *= mix(1.0, 0.9 + 0.2 * value_noise(rel * 0.55), 1.0 - smoothstep(0.3, 1.2, fwidth(h)));
+    let cliff = smoothstep(48.0, 66.0, slope);
+    // Streaks run down: the noise hardly changes with height.
+    let across = rel - normalize(rel) * h;
+    let streak = smoothstep(0.45, 0.75, value_noise(across * 0.11 + vec3(h * 0.004)) * 0.6 + value_noise(across * 0.031 + 7.0 + vec3(h * 0.006)) * 0.4);
+    c *= 1.0 - 0.42 * cliff * streak;
+    let scree = smoothstep(20.0, 30.0, slope) * (1.0 - cliff);
+    // Close by, upright cracks in the rock faces.
+    let crack = smoothstep(0.03, 0.0, abs(value_noise(across * 0.3 + vec3(h * 0.012)) - 0.5));
+    c *= 1.0 - 0.25 * crack * cliff * (1.0 - smoothstep(0.1, 0.6, fwidth(h)));
+    return mix(c, badlands.talus.rgb, scree * 0.6);
+}
+
+struct Far {
+    // x, y: camera distance where the far maps start and are all (m; y 0 = none), z normal
+    // exaggeration, w occlusion strength
+    fade: vec4<f32>,
+    surface: vec4<f32>,
+    deep: vec4<f32>,
+}
+@group(constants::MATERIAL_BIND_GROUP) @binding(102) var<uniform> far: Far;
+@group(constants::MATERIAL_BIND_GROUP) @binding(103) var far_color: texture_cube<f32>;
+@group(constants::MATERIAL_BIND_GROUP) @binding(104) var far_sampler: sampler;
+@group(constants::MATERIAL_BIND_GROUP) @binding(105) var far_normal: texture_cube<f32>;
+
+// Equal-angle cube map, as planet_core::farmap::cube_dir bakes it.
+// A rock face at `rel` (height `h`): 1 granite, 2 basalt, 3 slate.
+fn region_rock(rel: vec3<f32>, h: f32, kind: f32, light: vec3<f32>, dark: vec3<f32>) -> vec3<f32> {
+    // `across` hardly changes with height: what is drawn from it runs upright.
+    let across = rel - normalize(rel) * h;
+    let px = fwidth(h);
+    let near = 1.0 - smoothstep(0.4, 2.0, px);
+    var c = light;
+    if kind < 1.5 {
+        // Massive granite: broad sheets of its own shades, upright cracks, water stains. No bands.
+        c *= 0.82 + 0.36 * value_noise(across * 0.028 + vec3(h * 0.004));
+        // Water stains run down the face; cracks stand upright (no height in their noise).
+        let stain = smoothstep(0.55, 0.8, value_noise(across * 0.11 + vec3(value_noise(rel * 0.02))));
+        c = mix(c, dark, 0.55 * stain);
+        let cell = floor(across * 0.13 + vec3(value_noise(rel * 0.012) * 1.5));
+        let upright = value_noise(cell * 3.7 + 0.5);
+        c *= mix(1.0, 0.86 + 0.28 * upright, 1.0 - smoothstep(1.0, 5.0, px));
+        c *= mix(1.0, 0.86 + 0.28 * value_noise(rel * 0.33), 1.0 - smoothstep(0.6, 2.5, px));
+        let crack = smoothstep(0.035, 0.0, abs(value_noise(across * 0.12) - 0.5)) + 0.6 * smoothstep(0.05, 0.0, abs(value_noise(across * 0.37 + 5.0) - 0.5)) * near;
+        c *= 1.0 - 0.4 * crack * (1.0 - smoothstep(1.0, 4.0, px));
+        // Sheet joints: a few level seams where slabs broke off.
+        c *= 1.0 - 0.22 * smoothstep(0.78, 0.86, value_noise(vec3(h * 0.11, 2.0, 7.0))) * value_noise(across * 0.03) * near;
+        c *= mix(1.0, 0.9 + 0.2 * value_noise(rel * 1.1), near);
+    } else if kind < 2.5 {
+        // Basalt: upright columns a few metres wide, each its own shade.
+        let cell = across * 0.42;
+        let column = value_noise(floor(cell) * 7.31 + 0.5);
+        c = mix(dark, light, mix(0.5, column, 1.0 - smoothstep(0.8, 3.0, px)));
+    } else {
+        // Slate and gneiss: a tilted, folded grain.
+        let z = h * 0.55 + rel.x * 0.6 + rel.z * 0.3 + value_noise(rel * 0.004) * 30.0 + value_noise(rel * 0.03) * 7.0;
+        let grain = value_noise(vec3(z * 0.11, 3.7, 9.1));
+        let fine = value_noise(vec3(z * 0.45, 8.2, 1.3));
+        let mid = mix(dark, light, 0.6);
+        c = mix(mid, mix(dark, light, smoothstep(0.3, 0.7, grain)), 0.45 * (1.0 - smoothstep(2.0, 9.0, px)));
+        c = mix(c, light * 1.35, 0.3 * smoothstep(0.74, 0.82, fine) * near);
+        // Broad faces of their own shade, and dark gullies running down.
+        c *= 0.8 + 0.4 * value_noise(across * 0.022 + vec3(h * 0.003));
+        c = mix(c, dark, 0.5 * smoothstep(0.58, 0.8, value_noise(across * 0.07 + vec3(value_noise(rel * 0.015)))));
+        c *= mix(1.0, 0.86 + 0.28 * value_noise(rel * 0.5), near);
+    }
+    return c;
+}
+
+fn far_lookup(d: vec3<f32>) -> vec3<f32> {
+    let a = abs(d);
+    return atan(d / max(a.x, max(a.y, a.z))) * 1.2732395;
+}
+
+// Rougher than the near water (0.25): its ripples break the sun's glint into specks, and on the
+// far maps' smooth water the same glint is a white patch that reads as snow.
+const FAR_WATER_ROUGHNESS: f32 = 0.45;
+
+// The far maps at direction `d`: xyz colour, and through `normal` and `wet` the rest. Water is
+// drawn per pixel from the dryness (0.5 at a shore), flat.
+fn far_surface(c: vec4<f32>, m: vec4<f32>, d: vec3<f32>, normal: ptr<function, vec3<f32>>, wet: ptr<function, f32>) -> vec3<f32> {
+    let water = smoothstep(0.45, 0.55, 1.0 - c.a);
+    // As the near view looks: the sheet (surface.w its opacity) over ground tinted deep.
+    let under = mix(far.surface.rgb, far.deep.rgb, smoothstep(0.5, 0.0, c.a));
+    let sea = mix(under, far.surface.rgb, far.surface.w);
+    let nm = normalize(m.xyz * 2.0 - 1.0);
+    let tangent = nm - d * dot(nm, d);
+    let land_normal = normalize(d * max(dot(nm, d), 0.05) + tangent * far.fade.z);
+    *normal = normalize(mix(land_normal, d, water));
+    *wet = water;
+    return mix(c.rgb * mix(1.0, m.a, far.fade.w), sea, water);
+}
 
 fn hash3(p: vec3<f32>) -> f32 {
     let q = fract(p * 0.1031);
@@ -67,8 +220,85 @@ fn strata_color(k: i32) -> vec3<f32> {
     return look.strata3.rgb;
 }
 
+// The slope of the value noise at `p`: how the rock's face turns there.
+fn noise_slope(p: vec3<f32>) -> vec3<f32> {
+    let n = value_noise(p);
+    return vec3(value_noise(p + vec3(0.35, 0.0, 0.0)), value_noise(p + vec3(0.0, 0.35, 0.0)), value_noise(p + vec3(0.0, 0.0, 0.35))) - vec3(n);
+}
+
+struct Cliff {
+    gradient: vec3<f32>,
+    cavity: f32,
+    tone: f32,
+}
+
+// Rotate the 2D height derivatives back onto each projection plane. Unlike
+// blending full tangent normals, a flat tile adds no tilt even on diagonals.
+fn cliff_layer(p: vec3<f32>, dx: vec3<f32>, dy: vec3<f32>, w: vec3<f32>) -> Cliff {
+    let a = textureSampleGrad(basalt_map, basalt_sampler, p.yz, dx.yz, dy.yz);
+    let b = textureSampleGrad(basalt_map, basalt_sampler, p.zx, dx.zx, dy.zx);
+    let c = textureSampleGrad(basalt_map, basalt_sampler, p.xy, dx.xy, dy.xy);
+    let gx = vec3(0.0, a.rg - 0.5);
+    let gy = vec3(b.g - 0.5, 0.0, b.r - 0.5);
+    let gz = vec3(c.rg - 0.5, 0.0);
+    let material = a.ba * w.x + b.ba * w.y + c.ba * w.z;
+    return Cliff(gx * w.x + gy * w.y + gz * w.z, material.x, material.y);
+}
+
+fn cliff_surface(rel: vec3<f32>, n: vec3<f32>, dx: vec3<f32>, dy: vec3<f32>, dist: f32) -> Cliff {
+    let s = n * n;
+    let w = s * s / dot(s, s);
+    // Seen from the air over kilometres: the same relief once more, as gullies and spurs.
+    let astra = badlands.shape.z;
+    let spurs = cliff_layer(rel.yzx / 1130.0 + 0.17, dx.yzx / 1130.0, dy.yzx / 1130.0, w.yzx);
+    // Incommensurate periods break repetition on long cliffs. The largest scale
+    // still has relief from the air. Nearer layers drop out before they alias.
+    var cliff = cliff_layer(rel / 179.0, dx / 179.0, dy / 179.0, w);
+    cliff.gradient += spurs.gradient.zxy * 0.85 * astra;
+    cliff.cavity += (spurs.cavity - 0.53) * 0.6 * astra;
+    cliff.tone += (spurs.tone - 0.34) * 0.6 * astra;
+    if dist < 1400.0 {
+        let plates = cliff_layer(rel.zxy / 28.7 + 0.31, dx.zxy / 28.7, dy.zxy / 28.7, w.zxy);
+        let k = 1.0 - smoothstep(480.0, 1400.0, dist);
+        cliff.gradient += plates.gradient.yzx * k * 0.93;
+        cliff.cavity += (plates.cavity - 0.53) * k * 0.68;
+        cliff.tone += (plates.tone - 0.34) * k * 0.59;
+    }
+    if dist < 230.0 {
+        let chips = cliff_layer(rel.yzx / 4.13 + 0.72, dx.yzx / 4.13, dy.yzx / 4.13, w.yzx);
+        let k = 1.0 - smoothstep(58.0, 230.0, dist);
+        cliff.gradient += chips.gradient.zxy * k * 0.55;
+        cliff.cavity += (chips.cavity - 0.53) * k * 0.42;
+        cliff.tone += (chips.tone - 0.34) * k * 0.27;
+    }
+    return cliff;
+}
+
+// Lava in cracks of the ash plains (the astra look): x how much of it is molten, y its heat,
+// z the scorched rim. The crack is a contour of bent noise; a dark crust drifts on top.
+fn lava(rel: vec3<f32>, px: f32) -> vec3<f32> {
+    let field = smoothstep(0.50, 0.66, value_noise(rel / 2100.0 + 41.0));
+    if field <= 0.0 {
+        return vec3(0.0);
+    }
+    let q = rel + 90.0 * vec3(value_noise(rel / 130.0), value_noise(rel / 130.0 + 9.0), value_noise(rel / 130.0 + 23.0))
+        + 14.0 * vec3(value_noise(rel / 21.0 + 3.0), value_noise(rel / 21.0 + 13.0), value_noise(rel / 21.0 + 29.0));
+    let river = abs(value_noise(q / 520.0 + 7.0) - 0.5);
+    let crack = abs(value_noise(q / 150.0 + 31.0) - 0.5);
+    // Half widths in noise units, never thinner than the pixel.
+    let wide = 0.030 * field;
+    let thin = 0.022 * field * field;
+    let body = max(1.0 - smoothstep(wide * 0.6, wide + px / 700.0, river), 0.8 * (1.0 - smoothstep(thin * 0.4, thin + px / 220.0, crack)));
+    let rim = max(1.0 - smoothstep(wide, wide * 3.5 + 0.01, river), 1.0 - smoothstep(thin, thin * 4.0 + 0.01, crack));
+    let drift = globals.time * 0.05;
+    let crust = value_noise(q / 5.0 + drift) * 0.6 + value_noise(q / 1.7 - drift) * 0.4;
+    let open = mix(smoothstep(0.62, 0.36, crust), 0.45, smoothstep(0.8, 4.0, px));
+    return vec3(body, body * (0.10 + 0.90 * open), rim * field);
+}
+
 @fragment
-fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> FragmentOutput {
+fn fragment(in: VertexOutput, @if(!PREPASS_PIPELINE) @location(8) rocks: vec4<f32>,
+    @if(!PREPASS_PIPELINE) @location(9) exposure: vec4<f32>, @builtin(front_facing) is_front: bool) -> FragmentOutput {
     var pbr_input = pbr_input_from_standard_material(in, is_front);
 
     let rel = in.world_position.xyz - look.centre.xyz;
@@ -113,23 +343,79 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     let strata_steep = smoothstep(30.0, 45.0, slope + wobble);
     let wander = (value_noise(rel * 0.003) - 0.5) * 8.0 * look.shape.w;
     let band = (h + wander + (value_noise(rel * 0.015) - 0.5) * 2.0 * look.misc.y) / max(look.shape.w, 0.1);
-    let k = i32(floor(band));
-    let f = fract(band);
+    // Uneven bands: the height coordinate is stretched by noise on itself (thick and thin
+    // bands), bent over a few tens of metres, and the bands fade out in patches.
+    var banded = band;
+    var broken = 1.0;
+    if look.counts.y > 0.0 {
+        let bent = band + (value_noise(rel * 0.012) - 0.5) * 2.0 * look.counts.y;
+        banded = bent + (value_noise(vec3(bent * 0.47, 3.1, 7.7)) - 0.5) * 1.8 * look.counts.y;
+        broken = mix(1.0, smoothstep(0.35, 0.65, value_noise(rel * 0.02 + 19.0)), look.counts.y);
+    }
+    let k = i32(floor(banded));
+    let f = fract(banded);
     let edge = smoothstep(0.0, 0.08, f) * (1.0 - smoothstep(0.92, 1.0, f));
     // Far away a band is thinner than a pixel and the bands alias into contour rings (#236): they
     // fade to their mean colour as a pixel spans more of a band.
     let mean = (look.strata0.rgb + look.strata1.rgb + look.strata2.rgb + look.strata3.rgb) * 0.25;
     let resolved = 1.0 - smoothstep(0.25, 0.75, fwidth(band));
     let layer = mix(mean, mix(strata_color(k - 1), strata_color(k), edge), resolved);
-    let rock_col = mix(rock, layer * (rock / max(max(rock.r, max(rock.g, rock.b)), 0.05) * 0.35 + 0.65), strata_share * strata_steep * 0.6);
+    let rock_col = mix(rock, layer * (rock / max(max(rock.r, max(rock.g, rock.b)), 0.05) * 0.35 + 0.65), strata_share * strata_steep * broken * look.counts.z);
 
     var col = mix(ground, rock_col, rock_t);
+    let above_sea = h - look.shape.x;
+    var basalt = 0.0;
+    @if(!PREPASS_PIPELINE)
+    if badlands.shape.y > 0.5 {
+        let cover = clamp(exposure.x + 0.84 * exposure.y, 0.0, 1.0);
+        basalt = rocks.z * cover * smoothstep(0.0, 0.18, above_sea) * (1.0 - inland);
+        // A volcanic world: ash over all of it, the biome only a hint in the colour.
+        let ash = dot(col, vec3(0.30, 0.50, 0.20));
+        col = mix(col, mix(vec3(ash), col, 0.25) * vec3(0.42, 0.40, 0.39), badlands.shape.z);
+        basalt = max(basalt, 0.88 * badlands.shape.z * smoothstep(0.0, 0.18, above_sea) * (1.0 - inland));
+    }
+
+    if strata_share > 1.5 {
+        let steep = smoothstep(16.0, 30.0, slope + wobble);
+        // Flats are not one colour: sand, pale gravel and darker stony patches.
+        let patchy = value_noise(rel * 0.028) * 0.65 + value_noise(rel * 0.11 + 3.0) * 0.35;
+        var flat_col = ground * mix(0.86, 1.12, smoothstep(0.25, 0.75, patchy));
+        // Pebbles near the camera.
+        let near = 1.0 - smoothstep(30.0, 140.0, length(in.world_position.xyz - view.world_position));
+        let stone = value_noise(rel * 1.3);
+        flat_col *= 1.0 + near * (0.2 * smoothstep(0.68, 0.74, stone) - 0.18 * smoothstep(0.68, 0.74, value_noise(rel * 0.9 + 11.0)) + 0.18 * (value_noise(rel * 4.0) - 0.5));
+        col = mix(col, mix(flat_col, badlands_rock(rel, h, slope), steep), clamp(strata_share - 2.0, 0.0, 1.0));
+        // Rough rock finer than the mesh: the normal breaks into knobs and blocks.
+        let dist = length(in.world_position.xyz - view.world_position);
+        let rough = steep * (noise_slope(rel * 0.11) * 0.45 * (1.0 - smoothstep(250.0, 900.0, dist)) + noise_slope(rel * 0.43) * 0.3 * (1.0 - smoothstep(60.0, 220.0, dist)));
+        pbr_input.N = normalize(pbr_input.N + rough - pbr_input.N * dot(rough, pbr_input.N));
+    }
+
+    // The `regions` piece: every rock type but sediment has its own face on steep ground, by
+    // the surface data's weights.
+    @if(!PREPASS_PIPELINE)
+    if badlands.paint[0].w > 0.0 {
+        let steep = smoothstep(27.0, 40.0, slope + wobble);
+        var painted = 0.0;
+        for (var i = 0; i < 3; i++) {
+            let w = smoothstep(0.25, 0.75, rocks[i + 1]);
+            if w > 0.0 && !(i == 1 && basalt > 0.999) {
+                col = mix(col, region_rock(rel, h, f32(i + 1), badlands.paint[i * 2].rgb, badlands.paint[i * 2 + 1].rgb), steep * w);
+                painted += w;
+            }
+        }
+        let dist = length(in.world_position.xyz - view.world_position);
+        // Exposed basalt replaces the generic rock normals rather than stacking both.
+        if basalt < 0.999 && steep * painted > 0.0 {
+            let rough = steep * min(painted, 1.0) * (1.0 - basalt) * (noise_slope(rel * 0.13) * 0.45 * (1.0 - smoothstep(250.0, 900.0, dist)) + noise_slope(rel * 0.47) * 0.3 * (1.0 - smoothstep(60.0, 220.0, dist)));
+            pbr_input.N = normalize(pbr_input.N + rough - pbr_input.N * dot(rough, pbr_input.N));
+        }
+    }
 
     // Cap high up, kept off the steepest faces.
-    let above_sea = h - look.shape.x;
     // The snow line wanders by about its fade width over a few hundred metres, so it is no contour (#236).
     let cap_wander = (value_noise(rel * 0.004) - 0.5) * 2.0 * look.misc.x;
-    let cap_t = smoothstep(look.cap.w, look.cap.w + look.misc.x, above_sea + wobble + cap_wander) * cap_share * (1.0 - 0.8 * rock_t);
+    let cap_t = smoothstep(look.cap.w, look.cap.w + look.misc.x, above_sea + wobble + cap_wander) * cap_share * (1.0 - look.counts.w * rock_t);
     col = mix(col, look.cap.rgb, cap_t);
 
     // Grain near the camera: two scales of solid noise, faded out with distance.
@@ -140,14 +426,100 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     let blotch = value_noise(rel * 0.045) - 0.5;
     col = col * (1.0 + (grain - 0.5) * look.misc.z * fade + blotch * look.misc.z * 0.6);
 
-    // Under water the ground turns into the deep colour with depth (shallow lighter, seen
-    // through the surface); a wet, lighter band along the shore. Not under a lake or river
-    // above the sea: the vertex colour carries its tint.
     let depth = -above_sea;
     col = mix(col, look.water.rgb, smoothstep(0.0, max(look.water.w, 0.1), depth) * (1.0 - inland));
-    let shore_t = 1.0 - smoothstep(0.0, max(look.shore.w, 0.01), abs(above_sea - look.shore.w * 0.5));
-    col = mix(col, look.shore.rgb, shore_t * 0.6 * (1.0 - inland));
+    if badlands.shape.y < 0.5 {
+        let shore_t = 1.0 - smoothstep(0.0, max(look.shore.w, 0.01), abs(above_sea - look.shore.w * 0.5));
+        col = mix(col, look.shore.rgb, shore_t * 0.6 * (1.0 - inland));
+    } else if abs(above_sea) < 6.0 && inland == 0.0 {
+        // The water plane is fixed. Only the splash and mineral deposits above
+        // it vary, with no bright continuous stripe on a vertical wall.
+        let splash = max(look.shore.w, 0.25) * (0.45 + grain * 2.2);
+        let damp = 1.0 - smoothstep(0.0, splash + 0.5, abs(above_sea));
+        let wash = smoothstep(0.53, 0.76, grain + 0.32 * blotch) * (1.0 - rock_t);
+        col *= mix(vec3(1.0), vec3(0.42, 0.57, 0.65), damp);
+        col = mix(col, look.shore.rgb, 0.085 * wash * damp);
+    }
 
+    var molten = vec3(0.0);
+    @if(!PREPASS_PIPELINE)
+    if badlands.shape.z > 0.5 {
+        let px = max(length(dpdx(rel)), length(dpdy(rel)));
+        molten = lava(rel, px) * smoothstep(1.0, 6.0, above_sea) * (1.0 - smoothstep(16.0, 30.0, slope)) * (1.0 - inland);
+    }
+    @if(!PREPASS_PIPELINE)
+    if badlands.shape.y > 0.5 {
+        let dx = dpdx(rel);
+        let dy = dpdy(rel);
+        let share = basalt * (1.0 - cap_t) * (1.0 - smoothstep(1700.0, 3300.0, dist) * (1.0 - badlands.shape.z));
+        if share > 0.001 {
+            let slab = cliff_surface(rel, n, dx, dy, dist);
+            let base = pbr_input.N;
+            let gradient = slab.gradient - base * dot(base, slab.gradient);
+            pbr_input.N = normalize(base - 1.55 * gradient * share);
+            let wet = exposure.z;
+            let tone = clamp(0.06 + 0.94 * slab.tone + 0.41 * blotch, 0.0, 1.0);
+            let cavity = clamp(slab.cavity, 0.0, 1.0);
+            let coal = badlands.paint[3].rgb * vec3(0.53, 0.69, 0.82);
+            let crystal = badlands.paint[2].rgb * vec3(1.30, 1.36, 1.39);
+            let pigment = mix(coal, crystal, tone) * (0.56 + 0.64 * cavity) * (1.0 - wet * 0.38);
+            // Ash lies on the flats, bare rock shows where it is steep.
+            let warm = mix(vec3(1.0), vec3(1.02, 0.96, 0.90) * mix(1.35, 0.85, smoothstep(12.0, 38.0, slope)), badlands.shape.z);
+            col = mix(col, pigment * warm, share);
+            let roughness = mix(0.95 - 0.25 * tone, 0.44, wet) + 0.04 * (1.0 - cavity);
+            pbr_input.material.perceptual_roughness = mix(pbr_input.material.perceptual_roughness, roughness, share);
+            // Restrict cavity occlusion to indirect light, retaining the sun's actual shadows.
+            let shelter = smoothstep(0.16, 0.65, exposure.w);
+            let sky_view = 0.50 + 0.25 * shelter + 0.25 * max(0.0, dot(pbr_input.N, up));
+            pbr_input.diffuse_occlusion *= mix(1.0, sky_view * (0.32 + 0.68 * cavity), share);
+        }
+    }
+
+    // Where the mesh is coarser than the far maps, they take over colour, normal and water edge,
+    // by the pixel's distance, so there is no step between chunks.
+    // The warped lookup moves 4/pi as fast as the direction at a face's centre (mip choice).
+    let ddx = dpdx(up) * 1.2732395;
+    let ddy = dpdy(up) * 1.2732395;
+    var far_t = 0.0;
+    if far.fade.y > 0.0 {
+        far_t = smoothstep(far.fade.x, far.fade.y, dist);
+    }
+    if far_t > 0.0 {
+        var far_n = up;
+        var wet = 0.0;
+        // Metal gets a 2D gradient for cube samples. Use the continuous direction footprint
+        // across face edges instead. Each face spans two units from -1 to +1.
+        let half_face = 0.5 * f32(textureDimensions(far_color, 0).x);
+        let footprint_sq = max(dot(ddx, ddx), dot(ddy, ddy)) * half_face * half_face;
+        let mip = 0.5 * log2(max(1.0, footprint_sq));
+        let lookup = far_lookup(up);
+        let far_col = far_surface(textureSampleLevel(far_color, far_sampler, lookup, mip), textureSampleLevel(far_normal, far_sampler, lookup, mip), up, &far_n, &wet);
+        // Water, by the mesh or by the map, changes over in a narrow ring (as the water sheet
+        // fades): the two edges differ, and blending them over the whole fade showed both.
+        let mesh_wet = select(0.0, 1.0, inland > 0.0 || above_sea < 0.0);
+        let t = mix(far_t, smoothstep(0.45, 0.55, far_t), max(wet, mesh_wet));
+        col = mix(col, far_col, t);
+        pbr_input.N = normalize(mix(pbr_input.N, far_n, t));
+        pbr_input.world_normal = normalize(mix(pbr_input.world_normal, far_n, t));
+        pbr_input.material.perceptual_roughness = mix(pbr_input.material.perceptual_roughness, mix(0.95, FAR_WATER_ROUGHNESS, wet), t);
+    }
+
+    if sky.w > 0.0 {
+        // Fill light: cool from the sky, weak and warm off the ground, a little more from the
+        // sun's side of the sky so two faces in shade still differ.
+        let facing = clamp(dot(pbr_input.N, up) * 0.5 + 0.5, 0.0, 1.0);
+        var tone = mix(vec3(0.58, 0.48, 0.44), vec3(0.98, 1.0, 1.18), facing * facing * (3.0 - 2.0 * facing));
+        let towards = normalize(sky.xyz - up * dot(sky.xyz, up));
+        let flank = pbr_input.N - up * dot(pbr_input.N, up);
+        tone *= max(1.0 + 0.6 * dot(flank, towards) + 0.45 * dot(flank, cross(up, towards)), 0.3);
+        // Deep between the badlands' walls less of the sky is to be seen.
+        if strata_share > 1.5 {
+            let rim = badlands.layers[max(i32(badlands.talus.w) - 2, 0)].w - 6.0;
+            tone *= 1.0 - 0.22 * smoothstep(15.0, 550.0, rim - h) * clamp(strata_share - 2.0, 0.0, 1.0);
+        }
+        pbr_input.diffuse_occlusion *= mix(vec3(1.0), tone, sky.w);
+    }
+    col *= 1.0 - 0.75 * molten.z;
     pbr_input.material.base_color = vec4(col, 1.0);
     pbr_input.material.base_color = alpha_discard(pbr_input.material.flags, pbr_input.material.alpha_cutoff, pbr_input.material.base_color);
 
@@ -156,6 +528,29 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     out = deferred_output(in, pbr_input);
 } @else {
     out.color = apply_pbr_lighting(pbr_input);
+    // Already exposed, as the disc is: red crust, yellow where it lies open. The rim takes its glow.
+    out.color = vec4(out.color.rgb + mix(vec3(0.55, 0.035, 0.003), vec3(5.5, 1.35, 0.14), molten.y * molten.y) * molten.x
+        + vec3(0.10, 0.014, 0.002) * molten.z, out.color.a);
+    if badlands.shape.y > 0.5 {
+        // A shallow layer of air separates overlapping ridges. Fade out when
+        // the eye leaves the atmosphere and let Bevy take over at distance.
+        let eye_height = length(view.world_position - look.centre.xyz) - look.centre.w - look.shape.x;
+        let valley = 1.0 - smoothstep(60.0, 850.0, max(above_sea, eye_height));
+        let path = (1.0 - exp(-dist / 1700.0)) * valley * (1.0 - smoothstep(3500.0, 9500.0, dist));
+        let forward = max(0.0, dot(-pbr_input.V, sky.xyz));
+        let sunset = 1.0 - smoothstep(0.12, 0.68, dot(up, sky.xyz));
+        let haze = mix(vec3(0.43, 0.66, 0.92), vec3(1.5, 0.79, 0.36), forward * forward * sunset);
+        let radiance = lights.ambient_color.rgb * view.exposure * 0.26;
+        out.color = vec4(mix(out.color.rgb, haze * radiance, path * 0.48 * (1.0 - badlands.shape.z)), out.color.a);
+        if badlands.shape.z > 0.5 {
+            // Dust in the valleys: dark away from the light, glowing gold towards it.
+            let low = 1.0 - smoothstep(40.0, 1500.0, above_sea);
+            let thick = (1.0 - exp(-dist / mix(8000.0, 1700.0, low))) * (1.0 - smoothstep(400.0, 4000.0, eye_height));
+            let lit = 0.05 + 0.80 * pow(forward, 6.0) + 0.14 * forward * forward;
+            let gold = lights.directional_lights[0].color.rgb * view.exposure * 0.16 * lit + lights.ambient_color.rgb * vec3(1.35, 0.92, 0.62) * view.exposure * 0.20;
+            out.color = vec4(mix(out.color.rgb, gold, thick * 0.8), out.color.a);
+        }
+    }
     out.color = main_pass_post_lighting_processing(pbr_input, out.color);
 }
     return out;

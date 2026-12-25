@@ -101,12 +101,13 @@ fn rivers_end_in_the_sea_or_a_lake() {
         for _ in 0..=p.coarse.rivers.len() {
             match p.coarse.rivers[at].next {
                 Mouth::River(j) => at = j as usize,
-                Mouth::Sea => break,
+                Mouth::Sea | Mouth::Sink(_) => break,
                 Mouth::Lake(_) => break,
             }
         }
         let end = &p.coarse.rivers[at];
         match end.next {
+            Mouth::Sink(_) => panic!("no dry sinks on this planet"),
             Mouth::Sea => {
                 if at == start {
                     sea += 1;

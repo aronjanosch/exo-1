@@ -50,6 +50,9 @@ pub struct PlanetDef {
     /// the recipe's own relief.
     #[serde(default)]
     pub terrain_ceiling_m: Option<f64>,
+    /// Terrain pieces switched on by name (`--terrain-pieces`, spike 15); empty = none.
+    #[serde(default)]
+    pub terrain_pieces: Vec<String>,
     /// Colour of the distant sphere (linear-ish sRGB), look only.
     #[serde(default = "grey")]
     pub color: [f32; 3],

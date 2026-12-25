@@ -1,31 +1,36 @@
 use crate::math::*;
 use crate::recipe::*;
-use fastnoise_lite::{FastNoiseLite, FractalType, NoiseType};
+use crate::noise::Noise;
 use serde::Serialize;
 use std::collections::BTreeMap;
 use std::path::Path;
 use std::time::Instant;
 use crate::coarse::{self, Coarse};
+use crate::plates::{PlateGrid, PlateModel};
+use crate::rain::{Ground, RainModel};
+use crate::rivers::Carved;
 
-pub fn make_noise(spec: &NoiseSpec, seed: i32) -> FastNoiseLite {
-    let mut n = FastNoiseLite::with_seed(seed + spec.seed_offset);
-    n.set_noise_type(Some(NoiseType::OpenSimplex2S));
-    n.set_frequency(Some(spec.frequency));
-    n.set_fractal_lacunarity(Some(2.0));
-    n.set_fractal_gain(Some(0.5));
-    n.set_fractal_octaves(Some(spec.octaves));
-    n.set_fractal_type(Some(match spec.fractal {
-        Fractal::None => FractalType::None,
-        Fractal::Fbm => FractalType::FBm,
-        Fractal::Ridged => FractalType::Ridged,
-    }));
-    n
+pub fn make_noise(spec: &NoiseSpec, seed: i32) -> Noise {
+    Noise::new(seed + spec.seed_offset, spec.frequency, spec.fractal, spec.octaves)
 }
 
 #[inline(always)]
-pub fn nz(n: &FastNoiseLite, p: [f32; 3]) -> f32 {
+pub fn nz(n: &Noise, p: [f32; 3]) -> f32 {
     n.get_noise_3d(p[0], p[1], p[2])
 }
+
+/// `nz(w, ..)` for the three axes of a domain warp, each `wa` strong: one noise read at three
+/// shifted points.
+#[inline]
+fn warp_offset(w: &Noise, wa: f64, p: [f32; 3]) -> [f32; 3] {
+    let wa = wa as f32;
+    Noise::each([w; 3], [[p[0] + 1013.0, p[1], p[2]], [p[0], p[1] + 2027.0, p[2]], [p[0], p[1], p[2] + 3041.0]]).map(|v| wa * v)
+}
+
+/// Cells per face edge of the plate masks at most: chains are kilometres wide.
+const PLATE_GRID: usize = 256;
+/// The same for the moisture: climate zones are many kilometres wide.
+const RAIN_GRID: usize = 128;
 
 /// The ridged noise's values that count as no ridge and as a full ridge.
 const RIDGE_NOISE_LOW: f64 = -0.2;
@@ -34,16 +39,18 @@ const RIDGE_NOISE_TOP: f64 = 0.8;
 enum RidgeSplit {
     AllCoarse,
     AllFine,
-    Coarse(FastNoiseLite),
+    Coarse(Noise),
 }
 
 struct ReliefRt {
-    ridge: FastNoiseLite,
+    ridge: Noise,
     /// Which of the ridge's octaves the coarse grid resolves (wavelength at least four cells).
     /// The drainage runs on those; the finer rest is relief a river's valley flattens, like a
     /// high band.
     ridge_split: RidgeSplit,
-    warp: Option<(FastNoiseLite, f64)>,
+    warp: Option<(Noise, f64)>,
+    /// Piece `alpine`: where the summits stand.
+    summits: Option<Noise>,
     scale: f64,
 }
 
@@ -51,9 +58,9 @@ struct BandRt {
     /// Finer than the coarse grid resolves (base frequency above a quarter cell): the relief a
     /// river's valley flattens. At 5 km none is.
     high: bool,
-    noise: FastNoiseLite,
+    noise: Noise,
     amp: f64,
-    warp: Option<(FastNoiseLite, f64)>,
+    warp: Option<(Noise, f64)>,
     scale: BandScale,
 }
 
@@ -109,6 +116,8 @@ pub struct BakeStats {
     pub stats_ms: f64,
     pub sites_ms: f64,
     pub drainage_ms: f64,
+    pub plates_ms: f64,
+    pub rain_ms: f64,
     pub threads: usize,
     pub sea_level_m: f64,
     pub land_fraction_macro: f64,
@@ -179,6 +188,8 @@ pub struct River {
     /// Depth of the bed under the ground and half its width (m).
     pub depth_m: f64,
     pub half_width_m: f64,
+    /// Share of the channel's water that is there: 0 in a dry canyon, 1 elsewhere.
+    pub wet: f64,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -210,17 +221,29 @@ impl MacroCell {
 pub struct Planet {
     pub recipe: Recipe,
     pub radius: f64,
-    n_elev: FastNoiseLite,
-    n_moist: FastNoiseLite,
-    n_temp: FastNoiseLite,
-    n_land: FastNoiseLite,
-    n_weird: FastNoiseLite,
-    n_erosion: Option<FastNoiseLite>,
+    n_elev: Noise,
+    n_moist: Noise,
+    n_temp: Noise,
+    n_land: Noise,
+    n_weird: Noise,
+    n_erosion: Option<Noise>,
     /// The relief's ridge noise and its warp, when the recipe has `relief`.
     relief_rt: Option<ReliefRt>,
+    /// The plates of piece 2, when it is on.
+    pub plate_model: Option<PlateModel>,
+    /// The canyons of the `canyons` piece; empty without it.
+    pub canyons: crate::canyons::Canyons,
+    /// The region of the `badlands` piece; empty without it.
+    /// Piece `regions`.
+    pub regions: crate::regions::Regions,
+    /// Their rock formations (`formations.rs`), laid at the end of the bake.
+    pub formations: Vec<crate::site::Piece>,
+    pub badlands: crate::badlands::Badlands,
+    /// The wind of piece 3, when it is on.
+    pub rain_model: Option<RainModel>,
     /// The factor on the climate's metres and temperature lapse: the relief's scale at
     /// this radius over the scale at `biome_space.tuned_radius_m`; 1 without relief.
-    biome_scale: f64,
+    pub(crate) biome_scale: f64,
     bands: Vec<BandRt>,
     pub(crate) scatter: crate::scatter::ScatterRt,
     pub(crate) stamps: Vec<StampRt>,
@@ -245,24 +268,167 @@ pub struct Planet {
 const PATCH_MAX_STEPS: usize = 8;
 const PATCH_SETTLED_M: f64 = 1e-3;
 
+/// What the noise alone says at a vertex of the macro grid: the passes of the coarse bake all
+/// start from it, so it is worked out once.
+#[derive(Clone, Copy)]
+struct Bare {
+    elev: f32,
+    temp: f32,
+    moist: f32,
+    land: f32,
+    weird: f32,
+    erosion: f32,
+    /// The coarse parts of the relief's ridges and of the bands, and the stamps (m).
+    ridge: f64,
+    lo: f64,
+    stamp: f64,
+}
+
 /// The palette of an id no biome row names: magenta, so a gap shows.
 fn missing_palette() -> Palette {
     Palette { ground: [1.0, 0.0, 1.0], rock: [1.0, 0.0, 1.0], strata: 0.0, cap: 0.0 }
 }
 
-pub(crate) fn par_rows<T: Send, F: Fn(usize, usize) -> T + Sync>(rows: usize, threads: usize, f: F) -> Vec<T> {
-    let threads = threads.max(1);
-    let per = rows.div_ceil(threads);
-    std::thread::scope(|s| {
-        let hs: Vec<_> = (0..threads)
-            .filter(|t| t * per < rows)
-            .map(|t| {
-                let f = &f;
-                s.spawn(move || f(t * per, ((t + 1) * per).min(rows)))
+/// Water never rises downstream, and a bed neither: the canyons move beds after the drainage.
+fn settle(rivers: &mut [River]) {
+    use crate::drainage::Mouth;
+    for _ in 0..rivers.len() {
+        let mut moved = false;
+        for i in 0..rivers.len() {
+            let Mouth::River(j) = rivers[i].next else { continue };
+            let (bed, level, wet) = (rivers[i].bed_m, rivers[i].level_m, rivers[i].wet);
+            let down = &mut rivers[j as usize];
+            // (A dried stretch's bed still hands the height on.)
+            if (wet > 0.0 || down.wet > 0.0) && (down.bed_m > bed || wet >= 1.0 && down.level_m > level.max(down.bed_m)) {
+                down.bed_m = down.bed_m.min(bed);
+                if wet >= 1.0 {
+                    down.level_m = down.level_m.min(level).max(down.bed_m);
+                }
+                moved = true;
+            }
+        }
+        if !moved {
+            break;
+        }
+    }
+}
+
+/// The height up to which the (height, weight) pairs, lowest first, reach `target` weight. Only
+/// the slice of heights where that happens is sorted.
+fn height_at_weight(pairs: &[(f32, f32)], target: f64) -> f64 {
+    let slice = |h: f32| (crate::drainage::key(h) >> 16) as usize;
+    let mut weight = vec![0.0f64; 1 << 16];
+    for p in pairs {
+        weight[slice(p.0)] += p.1 as f64;
+    }
+    let (mut at, mut acc) = (0, 0.0);
+    while at + 1 < weight.len() && acc + weight[at] < target {
+        acc += weight[at];
+        at += 1;
+    }
+    let mut near: Vec<(f32, f32)> = pairs.iter().copied().filter(|p| slice(p.0) == at).collect();
+    near.sort_unstable_by(|a, b| a.0.total_cmp(&b.0));
+    for p in &near {
+        acc += p.1 as f64;
+        if acc >= target {
+            return p.0 as f64;
+        }
+    }
+    pairs.iter().map(|p| p.0).fold(f32::MIN, f32::max) as f64
+}
+
+/// The uphill slope of the ground at every vertex of the macro grid (`Coarse::slope`).
+fn slopes(grid: &crate::drainage::MacroGrid, radius: f64, ground: impl Fn(usize) -> f32 + Sync, threads: usize) -> Vec<[i8; 4]> {
+    use crate::drainage::Mesh;
+    let w = grid.len() / 6;
+    let side = (w as f64).sqrt() as usize;
+    let mut out: Vec<[i8; 4]> = par_rows(6 * side, threads, |r0, r1| {
+        let mut nb = Vec::with_capacity(16);
+        (r0 * side..r1 * side)
+            .map(|k| {
+                if !grid.is_node(k) {
+                    return [0; 4];
+                }
+                let (here, h) = (grid.dir(k), ground(k));
+                grid.neighbours(k, &mut nb);
+                let (mut sum, mut n) = (v3(0.0, 0.0, 0.0), 0.0);
+                for &u in &nb {
+                    let to = grid.dir(u) - here;
+                    let len = to.length() * radius;
+                    sum = sum + to * (((ground(u) - h) as f64) / (len * len) * radius);
+                    n += 1.0;
+                }
+                // Least squares over neighbours spread all round: twice the mean.
+                let g = sum * (2.0 / f64::max(n, 1.0));
+                let g = g - here * here.dot(g);
+                let q = |c: f64| (c / coarse::SLOPE_UNIT).round().clamp(-127.0, 127.0) as i8;
+                [q(g.x), q(g.y), q(g.z), 0]
             })
-            .collect();
-        hs.into_iter().map(|h| h.join().unwrap()).collect()
+            .collect::<Vec<_>>()
     })
+    .into_iter()
+    .flatten()
+    .collect();
+    for k in 0..out.len() {
+        out[k] = out[grid.canon(k)];
+    }
+    // The foot of a cliff: steeper ground among the neighbours uphill, gentler here.
+    let steep = |s: [i8; 4]| (s[0] as f64).hypot(s[1] as f64).hypot(s[2] as f64) * coarse::SLOPE_UNIT;
+    let foot: Vec<i8> = par_map(out.len(), |k| {
+        if !grid.is_node(k) {
+            return 0;
+        }
+        let here = steep(out[k]);
+        let up = v3(out[k][0] as f64, out[k][1] as f64, out[k][2] as f64);
+        if here < 0.08 {
+            return 0;
+        }
+        let mut nb = Vec::with_capacity(16);
+        grid.neighbours(k, &mut nb);
+        let above = nb.iter().filter(|&&u| (grid.dir(u) - grid.dir(k)).dot(up) > 0.0).map(|&u| steep(out[u])).fold(0.0f64, f64::max);
+        (100.0 * smoothstep(0.55, 1.0, above) * smoothstep(0.05, 0.4, above - here)).round() as i8
+    });
+    for (s, f) in out.iter_mut().zip(foot) {
+        s[3] = f;
+    }
+    for k in 0..out.len() {
+        out[k] = out[grid.canon(k)];
+    }
+    out
+}
+
+/// `f(0..n)` on all cores, in order.
+pub(crate) fn par_map<T: Send>(n: usize, f: impl Fn(usize) -> T + Sync) -> Vec<T> {
+    let threads = std::thread::available_parallelism().map_or(1, |t| t.get());
+    par_rows(n, threads, |r0, r1| (r0..r1).map(&f).collect::<Vec<_>>()).into_iter().flatten().collect()
+}
+
+/// `f` over the rows `0..rows` in blocks, on `threads` threads, the blocks' results in order.
+/// Threads take the next block when they are done, so the dear rows (the regions cluster) and the
+/// slow cores do not hold the others up. The blocks do not depend on the thread count.
+pub(crate) fn par_rows<T: Send, F: Fn(usize, usize) -> T + Sync>(rows: usize, threads: usize, f: F) -> Vec<T> {
+    const BLOCKS: usize = 192;
+    let per = rows.div_ceil(BLOCKS).max(1);
+    let blocks = rows.div_ceil(per);
+    let next = std::sync::atomic::AtomicUsize::new(0);
+    let work = || {
+        let mut done = Vec::new();
+        loop {
+            let b = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            if b >= blocks {
+                break done;
+            }
+            done.push((b, f(b * per, ((b + 1) * per).min(rows))));
+        }
+    };
+    let mut done = std::thread::scope(|s| {
+        let helpers: Vec<_> = (1..threads.min(blocks)).map(|_| s.spawn(work)).collect();
+        let mut done = work();
+        done.extend(helpers.into_iter().flat_map(|h| h.join().unwrap()));
+        done
+    });
+    done.sort_unstable_by_key(|d| d.0);
+    done.into_iter().map(|d| d.1).collect()
 }
 
 impl Planet {
@@ -290,6 +456,10 @@ impl Planet {
         let cell_m = std::f64::consts::FRAC_PI_2 * radius / m.resolution as f64;
         let relief_rt = recipe.relief.as_ref().map(|r| ReliefRt {
             ridge: make_noise(&r.ridge_noise, seed),
+            summits: recipe.alpine().map(|a| {
+                let frequency = (1.0 / (a.summit_wavelength_m * r.scale_at(radius))) as f32;
+                Noise::new(seed.wrapping_add(r.ridge_noise.seed_offset + 100), frequency, Fractal::None, 1)
+            }),
             ridge_split: {
                 let top = 1.0 / r.ridge_noise.frequency as f64;
                 let n = r.ridge_noise.octaves;
@@ -305,9 +475,18 @@ impl Planet {
             }),
             scale: r.scale_at(radius),
         });
+        let plate_model = match (&recipe.piece_data.plates, &recipe.relief) {
+            (Some(spec), Some(r)) if recipe.pieces.plates => Some(PlateModel::new(spec, seed, radius, r.scale_at(radius))),
+            _ => None,
+        };
+        let rain_model = match (&recipe.piece_data.rain, &recipe.relief) {
+            (Some(spec), Some(r)) if recipe.pieces.rain => Some(RainModel::new(spec, seed, r.scale_at(radius))),
+            _ => None,
+        };
         let n_erosion = m.erosion.as_ref().map(|e| make_noise(&e.noise, seed));
         let biome_scale = match &recipe.relief {
-            Some(r) => r.scale_at(radius) / r.scale_at(recipe.biome_space.tuned_radius_m),
+            // (The tuned radius's own scale, whatever radius the landforms are pinned to.)
+            Some(r) => r.scale_at(radius) / (recipe.biome_space.tuned_radius_m / r.radius_m).powf(r.scale_exponent),
             None => 1.0,
         };
         let mut palettes = vec![missing_palette(); 256];
@@ -323,6 +502,12 @@ impl Planet {
             n_weird: make_noise(&m.weirdness.noise, seed),
             n_erosion,
             relief_rt,
+            plate_model,
+            canyons: Default::default(),
+            badlands: Default::default(),
+            regions: Default::default(),
+            formations: Vec::new(),
+            rain_model,
             biome_scale,
             bands,
             scatter,
@@ -352,16 +537,57 @@ impl Planet {
 
     /// Macro fields straight from the noise (before or without the baked image).
     pub fn fields_at(&self, dir: V3) -> Fields {
+        self.fields_on(dir, None)
+    }
+
+    /// `fields_at` where the face coordinates of `dir` are known.
+    pub(crate) fn fields_on(&self, dir: V3, at: Option<(usize, f64, f64)>) -> Fields {
         let p = self.p32(dir);
-        let tm = &self.recipe.macro_.temperature;
-        Fields {
-            elev: nz(&self.n_elev, p) as f64,
-            temp: tm.base - tm.latitude_gain * dir.y.abs() + tm.noise_gain * nz(&self.n_temp, p) as f64,
-            moist: nz(&self.n_moist, p) as f64,
-            land: nz(&self.n_land, p) as f64,
-            weird: nz(&self.n_weird, p) as f64,
-            erosion: self.n_erosion.as_ref().map_or(0.0, |n| nz(n, p) as f64),
+        let erosion = self.n_erosion.as_ref();
+        // Without erosion its lane reads the temperature noise again and is dropped.
+        let v = Noise::each(
+            [&self.n_elev, &self.n_temp, &self.n_moist, &self.n_land, &self.n_weird, erosion.unwrap_or(&self.n_temp)],
+            [p, p, self.moist_point(p), p, p, p],
+        );
+        let [elev, temp, moist, land, weird, eroded] = v.map(f64::from);
+        self.fields_from(dir, at, [elev, temp, moist, land], [weird, erosion.map_or(0.0, |_| eroded)])
+    }
+
+    /// Where the moisture noise is read: with the rain shadow baked, at a finer scale.
+    fn moist_point(&self, p: [f32; 3]) -> [f32; 3] {
+        match &self.rain_model {
+            Some(m) if !self.coarse.rain.is_empty() => p.map(|v| v * m.fine().1),
+            _ => p,
         }
+    }
+
+    /// The macro noises of elevation, temperature, moisture and landform: waves of kilometres,
+    /// so far chunks read them between grid nodes (`lattice.rs`).
+    pub(crate) fn broad_noises(&self, p: [f32; 3]) -> [f64; 4] {
+        Noise::each([&self.n_elev, &self.n_temp, &self.n_moist, &self.n_land], [p, p, self.moist_point(p), p]).map(f64::from)
+    }
+
+    /// The noises of weirdness and erosion. The relief's splines are steep in them: between
+    /// grid nodes the far ground would move by centimetres.
+    pub(crate) fn shape_noises(&self, p: [f32; 3]) -> [f64; 2] {
+        match &self.n_erosion {
+            Some(n) => Noise::each([&self.n_weird, n], [p, p]).map(f64::from),
+            None => [nz(&self.n_weird, p) as f64, 0.0],
+        }
+    }
+
+    /// The fields at `dir` from the noises there.
+    pub(crate) fn fields_from(&self, dir: V3, at: Option<(usize, f64, f64)>, [elev, temp, moist, land]: [f64; 4], [weird, erosion]: [f64; 2]) -> Fields {
+        let moist = match &self.rain_model {
+            Some(m) if !self.coarse.rain.is_empty() => at.map_or_else(|| self.coarse.rain.at(dir), |(face, a, b)| self.coarse.rain.at_ab(face, a, b)) + m.fine().0 * moist,
+            _ => moist,
+        };
+        Fields { elev, temp: self.temperature_noise(dir, temp), moist, land, weird, erosion }
+    }
+
+    fn temperature_noise(&self, dir: V3, noise: f64) -> f64 {
+        let tm = &self.recipe.macro_.temperature;
+        tm.base - tm.latitude_gain * dir.y.abs() + tm.noise_gain * noise
     }
 
     pub(crate) fn index_stamps(&mut self) {
@@ -432,22 +658,25 @@ impl Planet {
     }
 
     /// The bands' height split into the part the coarse grid resolves and the finer relief.
-    fn bands_split(&self, p: [f32; 3], f: &Fields) -> (f64, f64) {
+    /// How far the warped band's noise is shifted at `p`; 0 without one.
+    pub(crate) fn band_warp(&self, p: [f32; 3]) -> [f32; 3] {
+        self.bands.iter().find_map(|b| b.warp.as_ref()).map_or([0.0; 3], |(w, wa)| warp_offset(w, *wa, p))
+    }
+
+    /// `warp` is `band_warp` at `p` where the caller knows it.
+    fn bands_split(&self, p: [f32; 3], f: &Fields, chain: f64, warp: Option<[f32; 3]>) -> (f64, f64) {
         let sh = &self.recipe.shape;
         let stretch = sh.stretch.eval(f.get(sh.stretch.field));
         let rough = sh.roughness.eval(f.get(sh.roughness.field));
         let relief = self.recipe.relief.is_some();
-        let flat = self.flatness(f);
+        let flat = self.flatness(f).max(chain);
         let (mut lo, mut hi) = (0.0, 0.0);
         for b in &self.bands {
             let v = if let Some((w, wa)) = &b.warp {
-                let wa = *wa as f32;
-                let q = [
-                    p[0] + wa * nz(w, [p[0] + 1013.0, p[1], p[2]]),
-                    p[1] + wa * nz(w, [p[0], p[1] + 2027.0, p[2]]),
-                    p[2] + wa * nz(w, [p[0], p[1], p[2] + 3041.0]),
-                ];
-                nz(&b.noise, q)
+                // (One warped band's offset may come in ready; another's is its own.)
+                let first = self.bands.iter().find(|x| x.warp.is_some()).is_some_and(|x| std::ptr::eq(x, b));
+                let off = warp.filter(|_| first).unwrap_or_else(|| warp_offset(w, *wa, p));
+                nz(&b.noise, [p[0] + off[0], p[1] + off[1], p[2] + off[2]])
             } else {
                 nz(&b.noise, p)
             };
@@ -489,34 +718,63 @@ impl Planet {
         }
     }
 
-    /// The relief's ridges (m): the part the coarse grid resolves, and the finer rest.
-    fn relief_ridge(&self, p: [f32; 3], f: &Fields) -> (f64, f64) {
+    /// The plates' (chain, rift) at face coordinates; nothing without the piece or before the bake.
+    pub fn plates_ab(&self, face: usize, a: f64, b: f64) -> (f64, f64) {
+        if self.coarse.plates.is_empty() { (0.0, 0.0) } else { self.coarse.plates.at(face, a, b) }
+    }
+
+    /// The relief's ridges (m): the part the coarse grid resolves, and the finer rest. With
+    /// plates the high ridges stand on the chains, only hills and lone massifs elsewhere, and
+    /// the rifts are cut here.
+    fn relief_ridge(&self, p: [f32; 3], f: &Fields, plates: (f64, f64), split: bool) -> (f64, f64) {
         let (Some(r), Some(rt)) = (&self.recipe.relief, &self.relief_rt) else {
             return (0.0, 0.0);
         };
         let q = match &rt.warp {
             Some((w, wa)) => {
-                let wa = *wa as f32;
-                [
-                    p[0] + wa * nz(w, [p[0] + 1013.0, p[1], p[2]]),
-                    p[1] + wa * nz(w, [p[0], p[1] + 2027.0, p[2]]),
-                    p[2] + wa * nz(w, [p[0], p[1], p[2] + 3041.0]),
-                ]
+                let off = warp_offset(w, *wa, p);
+                [p[0] + off[0], p[1] + off[1], p[2] + off[2]]
             }
             None => p,
         };
+        // Piece `alpine`, on chains only: summits, and a sharper profile.
+        let alpine = self.recipe.alpine().filter(|_| plates.0 > 0.0);
+        let summit = alpine.zip(rt.summits.as_ref()).map_or(1.0, |(a, n)| {
+            let t = (nz(n, p) as f64 / 0.6).clamp(0.0, 1.0);
+            let [lo, hi] = a.summit_factor;
+            1.0 + (lo + (hi - lo) * t * t * (3.0 - 2.0 * t) - 1.0) * plates.0.min(1.0)
+        });
+        let sharp = alpine.map(|a| (a.sharpness, plates.0.min(1.0)));
         // The ridged fBm sits mostly between -0.2 and 0.8: that span is the ridge, 0..1.
-        let unit = |v: f32| ((v as f64 - RIDGE_NOISE_LOW) / (RIDGE_NOISE_TOP - RIDGE_NOISE_LOW)).clamp(0.0, 1.0);
-        let ridge_m = r.ridge.eval(f.get(r.ridge.field));
-        let gate = r.land_gate.eval(f.get(r.land_gate.field));
-        let k = rt.scale * ridge_m * gate * self.flatness(f);
-        let full = k * unit(nz(&rt.ridge, q));
-        let lo = match &rt.ridge_split {
-            RidgeSplit::AllCoarse => full,
-            RidgeSplit::AllFine => 0.0,
-            RidgeSplit::Coarse(n) => k * unit(nz(n, q)),
+        // On alpine chains nothing is clipped at the top: clipped ridge noise is a flat summit.
+        let top = sharp.map_or(RIDGE_NOISE_TOP, |(_, w)| RIDGE_NOISE_TOP + (1.0 - RIDGE_NOISE_TOP) * w);
+        let unit = |v: f32| {
+            let u = ((v as f64 - RIDGE_NOISE_LOW) / (top - RIDGE_NOISE_LOW)).clamp(0.0, 1.0);
+            sharp.map_or(u, |(e, w)| u + (u.powf(e) - u) * w)
         };
-        (lo, full - lo)
+        let gate = r.land_gate.eval(f.get(r.land_gate.field));
+        let (k, base) = match &self.recipe.piece_data.plates {
+            Some(spec) if self.plate_model.is_some() => {
+                let (chain, rift) = plates;
+                let hills = spec.hills.eval(f.get(spec.hills.field)) * gate * self.flatness(f);
+                let on_chain = chain * gate.max(spec.sea_gate);
+                (rt.scale * (hills * (1.0 - chain) + spec.ridge_m * on_chain * summit), rt.scale * (spec.core_m * on_chain * (0.5 + 0.5 * summit) - spec.rift_m * rift))
+            }
+            _ => (rt.scale * r.ridge.eval(f.get(r.ridge.field)) * gate * self.flatness(f), 0.0),
+        };
+        // Only a river's valley treats the two parts differently; away from the rivers the coarse
+        // octaves need not be combined a second time.
+        let (full, lo) = match &rt.ridge_split {
+            RidgeSplit::Coarse(n) if split => {
+                let (all, coarse) = rt.ridge.with_fewer(n, q[0], q[1], q[2]);
+                (k * unit(all), k * unit(coarse))
+            }
+            other => {
+                let full = k * unit(nz(&rt.ridge, q));
+                (full, if split && matches!(other, RidgeSplit::AllFine) { 0.0 } else { full })
+            }
+        };
+        (base + lo, full - lo)
     }
 
 
@@ -537,34 +795,145 @@ impl Planet {
         MacroCell { k: [idx(i0, j0), idx(i0 + 1, j0), idx(i0, j0 + 1), idx(i0 + 1, j0 + 1)], fu: u - i0 as f64, fv: v - j0 as f64 }
     }
 
+    /// The coarse ground's uphill slope (rise per metre), tangent to the sphere.
+    pub(crate) fn slope_ab(&self, face: usize, a: f64, b: f64) -> (V3, f64) {
+        if self.coarse.slope.is_empty() {
+            return (v3(0.0, 0.0, 0.0), 0.0);
+        }
+        let c = self.macro_cell(face, a, b);
+        let at = |i: usize| c.bil(|k| self.coarse.slope[k][i] as f64);
+        (v3(at(0), at(1), at(2)) * coarse::SLOPE_UNIT, at(3) * 0.01)
+    }
+
+    /// The `regions` piece's rock detail on the ground `h` (`detail.rs`), for the two vertex
+    /// spacings. None in rivers, on the badlands (they cut their own) and near the sea.
+    #[allow(clippy::too_many_arguments)]
+    fn detail_at(&self, face: usize, a: f64, b: f64, dir: V3, loc: Option<crate::regions::Loc>, f: &Fields, h: f64, relief: f64, spacing: [f64; 2]) -> [f64; 2] {
+        use crate::layout::Code;
+        let badlands = self.regions.weight_of(loc, Code::Badlands);
+        let keep = relief * (1.0 - badlands) * smoothstep(self.sea + 1.0, self.sea + 9.0, h);
+        // Nothing shows on a mesh this wide.
+        if keep <= 0.0 || spacing[0].min(spacing[1]) > 75.0 {
+            return [0.0; 2];
+        }
+        let (slope, below) = self.slope_ab(face, a, b);
+        if slope.dot(slope) < 0.16 * 0.16 {
+            return [0.0; 2];
+        }
+        let mut rocks = self.rock_of(dir, f, self.plates_ab(face, a, b));
+        for (code, kind) in [(Code::Needles, crate::surface::rock::GRANITE), (Code::Basalt, crate::surface::rock::BASALT), (Code::Mountains, crate::surface::rock::SLATE)] {
+            crate::surface::towards(&mut rocks, kind, self.regions.weight_of(loc, code));
+        }
+        let ground = crate::detail::Ground { p: dir * self.radius, up: dir, slope, h, rock: &rocks };
+        // Under the cliffs the fallen rock lies in smooth fans that cover the breaking.
+        let tongue = if below > 0.0 { below * smoothstep(-0.35, 0.45, crate::rivers::vnoise(dir * (self.radius / 55.0))) } else { 0.0 };
+        let [own, up] = crate::detail::detail(&ground, spacing);
+        [own, up].map(|m| (m * (1.0 - 0.75 * tongue) + 7.0 * tongue) * keep)
+    }
+
     /// The drainage's change of the ground at face coordinates (m); 0 before the bake.
-    fn carve_ab(&self, face: usize, a: f64, b: f64) -> f64 {
+    fn carve_ab(&self, face: usize, a: f64, b: f64, smooth: f64) -> f64 {
         if self.coarse.carve.is_empty() {
             return 0.0;
         }
         let c = &self.coarse.carve;
-        self.macro_cell(face, a, b).bil(|k| c[k] as f64 * coarse::UNIT_M as f64)
+        let straight = self.macro_cell(face, a, b).bil(|k| c[k] as f64 * coarse::UNIT_M as f64);
+        if smooth <= 0.0 {
+            return straight;
+        }
+        // A cubic spline over the grid rounds the crests and floors (not at a face's edge,
+        // where the faces would disagree).
+        let n = self.coarse.n;
+        let u = (a + 1.0) * 0.5 * n as f64;
+        let v = (b + 1.0) * 0.5 * n as f64;
+        let edge = u.min(v).min(n as f64 - u).min(n as f64 - v);
+        let share = smooth * ((edge - 1.0) / 3.0).clamp(0.0, 1.0);
+        if share <= 0.0 {
+            return straight;
+        }
+        let (i, j) = (u.floor() as usize, v.floor() as usize);
+        let weights = |t: f64| [(1.0 - t).powi(3), 3.0 * t * t * t - 6.0 * t * t + 4.0, -3.0 * t * t * t + 3.0 * t * t + 3.0 * t + 1.0, t * t * t].map(|w| w / 6.0);
+        let (wu, wv) = (weights(u - i as f64), weights(v - j as f64));
+        let w = n + 1;
+        let mut round = 0.0;
+        for (y, wy) in wv.iter().enumerate() {
+            for (x, wx) in wu.iter().enumerate() {
+                round += wx * wy * c[(face * w + j + y - 1) * w + i + x - 1] as f64 * coarse::UNIT_M as f64;
+            }
+        }
+        straight + (round - straight) * share
     }
 
     /// Water surface at face coordinates (m above the base radius), lakes and rivers only;
     /// None where no surface is defined. Wet where it lies above the ground.
     pub fn water_level_ab(&self, face: usize, a: f64, b: f64) -> Option<f64> {
+        self.water_ab(face, a, b, None).0
+    }
+
+    /// `water_level_ab` and the lakes' share of it. `known` is the rivers' carve at this very
+    /// point where the caller has it: the water does not depend on the ground it was given.
+    pub(crate) fn water_ab(&self, face: usize, a: f64, b: f64, known: Option<Carved>) -> (Option<f64>, Option<f64>) {
+        if self.coarse.water.is_empty() {
+            return (None, None);
+        }
+        let dir = cube_to_sphere(face, a, b);
+        let lake = self.lake_at(face, a, b, dir);
+        let river = if self.river_idx.is_empty() { None } else { known.unwrap_or_else(|| self.river_idx.carve(self.rivers(), dir * self.radius, 0.0)).level };
+        let level = match (lake, river) {
+            (Some(x), Some(y)) => Some(x.max(y)),
+            (x, y) => x.or(y),
+        };
+        // (With the `regions` piece the badlands' canyon has a river.)
+        if level.is_some() && !self.badlands.outlined && self.badlands.covers(dir) {
+            return (None, lake);
+        }
+        (level, lake)
+    }
+
+    /// The lakes' share of `water_level_ab`: the coarse water grid.
+    pub(crate) fn lake_level_ab(&self, face: usize, a: f64, b: f64) -> Option<f64> {
         if self.coarse.water.is_empty() {
             return None;
         }
+        self.lake_at(face, a, b, cube_to_sphere(face, a, b))
+    }
+
+    fn lake_at(&self, face: usize, a: f64, b: f64, dir: V3) -> Option<f64> {
         let w = &self.coarse.water;
-        let l = self.macro_cell(face, a, b).bil(|k| coarse::dequantize_water(w[k]) as f64);
-        let lake = (l > crate::drainage::DRY_BELOW).then_some(l);
+        let cell = self.macro_cell(face, a, b);
+        let l = cell.bil(|k| coarse::dequantize_water(w[k]) as f64);
+        // A corner with next to no weight but no water still pulls the blend hundreds of metres
+        // down: a level far under the wet corners is no level. (Gated: the planet without the
+        // piece stays as it was.)
+        let torn = self.recipe.pieces.regions && cell.k.iter().any(|&k| w[k] != coarse::NO_WATER_RAW && l < coarse::dequantize_water(w[k]) as f64 - 5.0) && cell.k.iter().any(|&k| w[k] == coarse::NO_WATER_RAW);
+        (l > crate::drainage::DRY_BELOW && !torn && !self.badlands.covers(dir)).then_some(l)
+    }
+
+    /// The surface of a river's water at `dir` (m above the base radius), `None` outside every
+    /// channel: the river's share of `water_level_ab`.
+    pub fn river_surface(&self, dir: V3) -> Option<f64> {
         if self.river_idx.is_empty() {
-            return lake;
+            return None;
         }
-        // A river's channel: its level where the point lies in it (the ground is not needed).
-        let dir = cube_to_sphere(face, a, b);
-        let river = self.river_idx.carve(&self.coarse.rivers, self.radius, dir * self.radius, 0.0).level;
-        match (lake, river) {
-            (Some(x), Some(y)) => Some(x.max(y)),
-            (x, y) => x.or(y),
+        let d = dir.normalized();
+        let face = face_of(d);
+        let (a, b) = sphere_to_face_ab(face, d);
+        let lake = self.lake_level_ab(face, a, b).unwrap_or(f64::MIN);
+        self.river_idx.carve(self.rivers(), d * self.radius, 0.0).level.filter(|&l| l > lake + 0.01)
+    }
+
+    /// How much `dir` is a dry canyon's gravel bed (0..1), and the gravel's colour.
+    pub(crate) fn dry_bed(&self, dir: V3) -> (f32, [f32; 3]) {
+        if self.canyons.dryness(dir) <= 0.0 {
+            return (0.0, [0.0; 3]);
         }
+        let gravel = self.river_idx.carve(self.rivers(), dir * self.radius, 0.0).gravel;
+        (gravel as f32, self.canyons.bed_color)
+    }
+
+    /// The point of river `i`'s curve at `t` (0 at its node, 1 where it runs to), a direction.
+    pub fn river_point(&self, i: usize, t: f64) -> V3 {
+        self.river_idx.curve_point(self.rivers(), self.radius, i, t).normalized()
     }
 
     /// Whether a lake or river is near: any macro vertex within about `radius_m` (a square on the
@@ -574,7 +943,7 @@ impl Planet {
             return false;
         }
         let d = dir.normalized();
-        if self.river_idx.within(&self.coarse.rivers, self.radius, d * self.radius, radius_m) {
+        if self.river_idx.within(self.rivers(), d * self.radius, radius_m) {
             return true;
         }
         let face = face_of(d);
@@ -606,46 +975,246 @@ impl Planet {
     /// THE height function: metres above the base radius, from face coordinates. The noise
     /// ground (shape, stamps, bands), then the ground edits of the sites.
     pub fn height_ab(&self, face: usize, a: f64, b: f64, dir: V3) -> (f64, Fields) {
-        let (h, f, _) = self.height_lf_ab(face, a, b, dir);
+        let (h, f, _, _) = self.height_lf_ab(face, a, b, dir);
         (h, f)
     }
 
     /// `height_ab` with the stamps' forced landform too (the stamps are summed once).
-    pub(crate) fn height_lf_ab(&self, face: usize, a: f64, b: f64, dir: V3) -> (f64, Fields, Option<f64>) {
+    pub(crate) fn height_lf_ab(&self, face: usize, a: f64, b: f64, dir: V3) -> (f64, Fields, Option<f64>, crate::badlands::Place) {
+        let (h, f, lf, place, _, _) = self.height_spaced(face, a, b, dir, [0.0; 2], None, &mut None);
+        (h, f, lf, place)
+    }
+
+    /// `height_lf_ab` as a mesh with vertices `spacing[0]` apart draws it; how much higher one
+    /// with `spacing[1]` would (rock detail fades with the spacing; 0 is all of it); and how
+    /// much of the height is rock detail, which climate, biome and surface data look past so
+    /// they are the same at every spacing.
+    pub(crate) fn height_spaced(&self, face: usize, a: f64, b: f64, dir: V3, spacing: [f64; 2], broad: Option<crate::lattice::Broad>, river: &mut Option<Carved>) -> (f64, Fields, Option<f64>, crate::badlands::Place, f64, f64) {
+        let loc = match &broad {
+            Some(b) => b.loc,
+            None => self.regions.locate(dir),
+        };
+        // Where a region's plateau replaces the ground, the ground under it is not built.
+        let replaced = if self.badlands.is_empty() { None } else { self.badlands.replaces(dir) };
+        let (g, mut f, lf, floor, parent, own) = match replaced {
+            Some(top) => (top, self.fields_on(dir, Some((face, a, b))), None, 1.0, 0.0, 0.0),
+            None => self.ground_ab(face, a, b, dir, loc, spacing, broad.as_ref(), river),
+        };
+        let mut place = crate::badlands::Place::default();
+        let mut g = g;
+        if !self.badlands.is_empty() {
+            let outline = self.regions.weight_of(loc, crate::layout::Code::Badlands);
+            // (The rivers' `relief` there, from the carve of the ground.)
+            let dry = if outline > 0.0 { river.map_or(1.0, |c| c.relief) } else { 1.0 };
+            (g, place) = self.badlands.apply(dir, g, outline, dry);
+            place.weight = place.weight.max(self.regions.remnant(loc));
+        }
+        let w = place.weight;
+        let mut lf = lf;
+        if w > 0.0 {
+            // Desert from rim to floor, whatever the grid and the height say: the plateau would
+            // otherwise be cold enough for snow.
+            let mix = |a: f64, b: f64| a + (b - a) * w;
+            f.moist = mix(f.moist, -0.6);
+            f.land = mix(f.land, -0.3);
+            f.temp = mix(f.temp, 0.9 + self.recipe.macro_.temperature.lapse_per_m / self.biome_scale * (g - own - self.sea).max(0.0));
+            if w > 0.5 {
+                lf = None;
+            }
+        } else {
+            place.region = self.regions.place(loc, g, floor);
+            if let Some(p) = place.region {
+                self.region_climate(p, g - own, &mut f);
+                if p.weight > 0.5 {
+                    lf = None;
+                }
+            }
+        }
+        let h = self.on_pad(loc, dir, g);
+        let own = if own != 0.0 && h != g { h - self.on_pad(loc, dir, g - own) } else { own };
+        // (A landing spot is level at every spacing.)
+        let parent = if parent != 0.0 && h != g { self.on_pad(loc, dir, g + parent) - h } else { parent };
+        (h, f, lf, place, parent, own)
+    }
+
+    /// The regions' share of the climate.
+    fn region_climate(&self, p: crate::regions::RegionPlace, g: f64, f: &mut Fields) {
+        let mix = |a: f64, b: f64| a + (b - a) * p.weight;
+        let lapse = self.recipe.macro_.temperature.lapse_per_m / self.biome_scale;
+        match p.kind {
+            // Forest from the floor to the towers' tops.
+            crate::regions::Kind::Needles => {
+                f.moist = mix(f.moist, 0.5);
+                f.temp = mix(f.temp, 0.55 + lapse * (g - self.sea).max(0.0));
+                f.weird = mix(f.weird, 0.0);
+            }
+            // Bare high up: the climate follows the new ground, and nothing but rock and snow
+            // over the valleys.
+            crate::regions::Kind::Mountains => {
+                let high = ((g - p.base - 340.0) / 220.0).clamp(0.0, 1.0);
+                // No colder than the country around until high up: rock shows below the snow.
+                f.temp = mix(f.temp, 0.85 + lapse * (g - self.sea).max(0.0) - 0.75 * high);
+                f.moist = mix(f.moist, 0.1 - 0.7 * high);
+                f.weird = mix(f.weird, 0.0);
+            }
+            crate::regions::Kind::Basalt => {}
+        }
+    }
+
+    /// A levelled landing spot of a region, if `dir` lies on one.
+    fn on_pad(&self, loc: Option<crate::regions::Loc>, dir: V3, g: f64) -> f64 {
+        loc.map_or(g, |l| self.regions.pad(l, dir, g))
+    }
+
+    /// The ground without the badlands: the noise, the regions, the edits and the canyons; and
+    /// how much it is a region's floor.
+    fn ground_ab(&self, face: usize, a: f64, b: f64, dir: V3, loc: Option<crate::regions::Loc>, spacing: [f64; 2], broad: Option<&crate::lattice::Broad>, river: &mut Option<Carved>) -> (f64, Fields, Option<f64>, f64, f64, f64) {
         let (sh, lf) = self.stamp_height(dir);
-        let (h, f) = self.base_height_with(face, a, b, dir, sh);
-        (self.soft_ceiling(self.apply_edits(dir, h)), f, lf)
+        let (h, mut f, floor, relief) = self.base_height_with(face, a, b, dir, sh, loc, broad, river);
+        let [mine, up] = if self.coarse.slope.is_empty() { [0.0; 2] } else { self.detail_at(face, a, b, dir, loc, &f, h, relief, spacing) };
+        // What the detail is worth after the ground's edits and canyons.
+        let under = self.canyons.floor_under(dir);
+        let finish = |g: f64| self.soft_ceiling(self.apply_edits(dir, g)).min(under);
+        let whole = finish(h + mine);
+        let own = if mine == 0.0 { 0.0 } else { whole - finish(h) };
+        // Through the same edits and ceiling: under a ceiling that bends the ground, the bare
+        // difference of the details stepped by metres between a level and the next.
+        let parent = if up == mine { 0.0 } else { finish(h + up) - whole };
+        // A dry canyon is steppe down to its floor, whatever the climate grid says in a corner.
+        let dry = self.canyons.dryness(dir);
+        if dry > 0.0 {
+            f.moist += (f.moist.min(self.canyons.dry_moisture) - f.moist) * dry;
+        }
+        (whole, f, lf, floor, parent, own)
+    }
+
+    /// What the regions make of the ground before water cuts into it: their broad shapes.
+    /// The calm country's ground: flatter than `full`, held on its side of the sea so the coasts
+    /// stay where they were.
+    fn calmed(&self, full: f64, damped: f64) -> f64 {
+        let keep = 0.85 * (full - self.sea).abs();
+        full - (full - damped).clamp(-keep, keep)
+    }
+
+    fn regional(&self, loc: Option<crate::regions::Loc>, g: f64) -> f64 {
+        if loc.is_none() {
+            return g;
+        }
+        let g = self.regions.broad(loc, g);
+        match self.badlands_top() {
+            Some(top) => self.regions.plateau(loc, g, top),
+            None => g,
+        }
+    }
+
+    /// The badlands plateau's height, with both pieces on.
+    fn badlands_top(&self) -> Option<f64> {
+        let spec = self.recipe.piece_data.badlands.as_ref().filter(|_| self.recipe.pieces.badlands && self.recipe.pieces.regions)?;
+        let high = (self.sea + spec.top_over_sea_m).min(self.ceiling_m * 0.9);
+        // Not so high above its river that the canyon gets deeper than the data says.
+        Some(self.regions.canyon_floor().map_or(high, |floor| high.min(floor + spec.depth_m[1] - 40.0)))
     }
 
     /// The tallest terrain is planet data (ceilings first): above 70 % of `ceiling_m` the
     /// height bends towards it and never reaches it. Infinite = no ceiling.
+    pub fn sea_m(&self) -> f64 {
+        self.sea
+    }
+
     pub fn soft_ceiling(&self, h: f64) -> f64 {
         let c = self.ceiling_m;
-        let knee = 0.7 * c;
-        if h <= knee || !c.is_finite() { h } else { knee + 0.3 * c * ((h - knee) / (0.3 * c)).tanh() }
+        // The room is written out: `1.0 - 0.7` is not `0.3` to the last bit, and the ground of a
+        // planet without the piece must not move.
+        let (share, rest) = self.recipe.alpine().map_or((0.7, 0.3), |a| (a.ceiling_knee, 1.0 - a.ceiling_knee));
+        let (knee, room) = (share * c, rest * c);
+        if h <= knee || !c.is_finite() { h } else { knee + room * ((h - knee) / room).tanh() }
     }
 
     pub fn base_height_ab(&self, face: usize, a: f64, b: f64, dir: V3) -> (f64, Fields) {
-        self.base_height_with(face, a, b, dir, self.stamp_height(dir).0)
+        let (h, f, _, _) = self.base_height_with(face, a, b, dir, self.stamp_height(dir).0, self.regions.locate(dir), None, &mut None);
+        (h, f)
     }
 
-    fn base_height_with(&self, face: usize, a: f64, b: f64, dir: V3, stamp_m: f64) -> (f64, Fields) {
-        let f = self.fields_at(dir);
-        let (lo, hi) = self.bands_split(self.p32(dir), &f);
-        let (ridge_lo, ridge_hi) = self.relief_ridge(self.p32(dir), &f);
+    fn base_height_with(&self, face: usize, a: f64, b: f64, dir: V3, stamp_m: f64, loc: Option<crate::regions::Loc>, broad: Option<&crate::lattice::Broad>, river: &mut Option<Carved>) -> (f64, Fields, f64, f64) {
+        let f = broad.map_or_else(|| self.fields_on(dir, Some((face, a, b))), |x| x.f);
+        let plates = self.plates_ab(face, a, b);
+        let (lo, hi) = self.bands_split(self.p32(dir), &f, plates.0, broad.map(|x| x.band_warp));
+        let split = self.river_idx.near(dir * self.radius);
+        let (ridge_lo, ridge_hi) = self.relief_ridge(self.p32(dir), &f, plates, split);
         let hi = hi + ridge_hi;
-        let g = self.shape_offset(&f) + ridge_lo + stamp_m + lo + self.carve_ab(face, a, b);
+        let massif = self.regions.weight_of(loc, crate::layout::Code::Mountains);
+        let calm = self.regions.calm_of(loc, broad.map_or_else(|| self.regions.calm_noise(dir), |x| x.calm), plates.0);
+        let hi = hi * (1.0 - 0.75 * calm);
+        let base = self.shape_offset(&f);
+        let g = self.calmed(base + ridge_lo + stamp_m + lo, base + ridge_lo * (1.0 - 0.92 * calm) + stamp_m + lo * (1.0 - 0.85 * calm));
+        let g = self.regional(loc, g) + self.carve_ab(face, a, b, 0.5 * massif);
+        let (fine, floor) = self.regions.fine(loc, dir, g);
         if self.river_idx.is_empty() {
-            return (g + hi, f);
+            return (g + hi + fine, f, floor, 1.0);
         }
-        let c = self.river_idx.carve(&self.coarse.rivers, self.radius, dir * self.radius, g);
-        (c.ground + hi * c.relief, f)
+        let c = self.river_idx.carve(self.rivers(), dir * self.radius, g);
+        *river = Some(c);
+        (c.ground + (hi + fine) * c.relief, f, floor, c.relief)
     }
 
-    /// The noise ground alone (shape, stamps, bands): what the drainage starts from.
-    fn noise_height_ab(&self, dir: V3) -> (f64, Fields) {
-        let f = self.fields_at(dir);
-        (self.shape_offset(&f) + self.relief_ridge(self.p32(dir), &f).0 + self.stamp_height(dir).0 + self.bands_split(self.p32(dir), &f).0, f)
+    /// The noise ground alone (shape, stamps, bands) and the regions' broad shapes: what the
+    /// drainage starts from.
+    fn noise_height_ab(&self, face: usize, a: f64, b: f64) -> (f64, Fields) {
+        let dir = cube_to_sphere(face, a, b);
+        let f = self.fields_on(dir, Some((face, a, b)));
+        let plates = self.plates_ab(face, a, b);
+        let stamp = self.stamp_height(dir).0;
+        let (ridge, lo) = (self.relief_ridge(self.p32(dir), &f, plates, true).0, self.bands_split(self.p32(dir), &f, plates.0, None).0);
+        self.noise_ground(dir, f, plates.0, ridge, lo, stamp)
+    }
+
+    /// `noise_height_ab` from what is kept of the vertex.
+    fn noise_height_bare(&self, face: usize, a: f64, b: f64, bare: &Bare) -> (f64, Fields) {
+        if !self.bare_outlives_rain() {
+            return self.noise_height_ab(face, a, b);
+        }
+        let dir = cube_to_sphere(face, a, b);
+        // (Without the rain grid the moisture is the noise, which is kept.)
+        let moist = match &self.rain_model {
+            Some(_) if !self.coarse.rain.is_empty() => {
+                let [x, y, z] = self.moist_point(self.p32(dir));
+                self.n_moist.get_noise_3d(x, y, z)
+            }
+            _ => bare.moist,
+        };
+        let f = self.fields_from(dir, Some((face, a, b)), [bare.elev, bare.temp, moist, bare.land].map(f64::from), [bare.weird, bare.erosion].map(f64::from));
+        self.noise_ground(dir, f, self.plates_ab(face, a, b).0, bare.ridge, bare.lo, bare.stamp)
+    }
+
+    /// The vertex's `Bare`, before the rain: `fields_at` and the coarse noise terms.
+    fn bare_ab(&self, face: usize, a: f64, b: f64, dir: V3) -> Bare {
+        let p = self.p32(dir);
+        let (broad, shape) = (self.broad_noises(p), self.shape_noises(p));
+        let f = self.fields_from(dir, Some((face, a, b)), broad, shape);
+        // (Each came from an f32: nothing is lost.)
+        let [elev, temp, moist, land] = broad.map(|v| v as f32);
+        let [weird, erosion] = shape.map(|v| v as f32);
+        let plates = self.plates_ab(face, a, b);
+        let (ridge, lo) = (self.relief_ridge(p, &f, plates, true).0, self.bands_split(p, &f, plates.0, None).0);
+        Bare { elev, temp, moist, land, weird, erosion, ridge, lo, stamp: self.stamp_height(dir).0 }
+    }
+
+    /// False if a recipe shapes the ground by moisture: the rain then changes what `Bare` keeps.
+    fn bare_outlives_rain(&self) -> bool {
+        let r = &self.recipe;
+        let wet = |f: FieldName| f == FieldName::Moisture;
+        !(wet(r.shape.offset.field) || wet(r.shape.stretch.field) || wet(r.shape.roughness.field))
+            && r.relief.as_ref().is_none_or(|x| !(wet(x.flatness.field) || wet(x.ridge.field) || wet(x.land_gate.field)))
+            && r.piece_data.plates.as_ref().is_none_or(|x| !wet(x.hills.field))
+    }
+
+    /// The noise ground from its terms: the calm country and the regions' broad shapes.
+    fn noise_ground(&self, dir: V3, f: Fields, chain: f64, ridge: f64, lo: f64, stamp: f64) -> (f64, Fields) {
+        let loc = self.regions.locate(dir);
+        let calm = self.regions.calm(loc, dir, chain);
+        let base = self.shape_offset(&f);
+        let g = self.calmed(base + ridge + stamp + lo, base + ridge * (1.0 - 0.92 * calm) + stamp + lo * (1.0 - 0.85 * calm));
+        (self.regions.canyon_for_drainage(loc, self.regional(loc, g)), f)
     }
 
     pub fn base_height_at(&self, dir: V3) -> f64 {
@@ -686,6 +1255,10 @@ impl Planet {
                 if let Some(r) = r {
                     let x = r.distance(v);
                     d += x * x;
+                    // It only grows: out of the two nearest is out.
+                    if d >= second.0 {
+                        break;
+                    }
                 }
             }
             if d < best.0 {
@@ -705,19 +1278,12 @@ impl Planet {
         let (h, f) = self.height_ab(face, a, b, d);
         let (sh, lf) = self.stamp_height(d);
         let ha = h - self.sea;
-        let up = if d.y.abs() < 0.99 { v3(0.0, 1.0, 0.0) } else { v3(1.0, 0.0, 0.0) };
-        let east = d.cross(up).normalized();
-        let north = east.cross(d);
-        let e = 2.0 / self.radius;
-        let hh = |v: V3| self.height_at(v);
-        let gx = (hh(d + east * e) - hh(d - east * e)) / 4.0;
-        let gy = (hh(d + north * e) - hh(d - north * e)) / 4.0;
         Sample {
             height: h,
             height_above_sea: ha,
             sea: self.sea,
             biome: self.biome_for(ha, &f, lf) as i32,
-            slope_deg: gx.hypot(gy).atan().to_degrees(),
+            slope_deg: self.slope_deg(d),
             water_depth: self.water_depth_ab(face, a, b, h),
             temperature: self.temperature_at(&f, ha),
             moisture: f.moist,
@@ -726,6 +1292,18 @@ impl Planet {
             macro_elevation: f.elev,
             stamp_height: sh,
         }
+    }
+
+    /// The slope of the ground at the unit direction `d`, from its heights 2 m around.
+    pub(crate) fn slope_deg(&self, d: V3) -> f64 {
+        let up = if d.y.abs() < 0.99 { v3(0.0, 1.0, 0.0) } else { v3(1.0, 0.0, 0.0) };
+        let east = d.cross(up).normalized();
+        let north = east.cross(d);
+        let e = 2.0 / self.radius;
+        let hh = |v: V3| self.height_at(v);
+        let gx = (hh(d + east * e) - hh(d - east * e)) / 4.0;
+        let gy = (hh(d + north * e) - hh(d - north * e)) / 4.0;
+        gx.hypot(gy).atan().to_degrees()
     }
 
     /// Collision patch heights in a tangent frame: for each grid point (x, z) the height y
@@ -766,12 +1344,34 @@ impl Planet {
         self.biome_scale
     }
 
-    pub fn palette(&self, id: u8) -> Palette {
-        self.palettes[id as usize].clone()
+    /// The two biomes' palettes at a point; on a chain (piece 2) their ground and rock turn to
+    /// the dark chain rock with height, without strata, and take the cap. One function for the
+    /// chunks and the far map, so both agree.
+    pub(crate) fn palettes_at(&self, pair: BiomePair, chain: f64, h_above_sea: f64) -> (Palette, Palette) {
+        let (mut a, mut b) = (self.palette(pair.lo), self.palette(pair.hi));
+        let Some(l) = self.recipe.piece_data.plates_look.filter(|_| self.plate_model.is_some()) else {
+            return (a, b);
+        };
+        let smooth = |a: f64, b: f64, x: f64| {
+            let t = ((x - a) / (b - a).max(1e-9)).clamp(0.0, 1.0);
+            t * t * (3.0 - 2.0 * t)
+        };
+        let [lo, hi] = l.chain_rock_height_m.map(|m| m as f64 * self.biome_scale);
+        let w = (smooth(0.08, 0.35, chain) * smooth(lo, hi, h_above_sea)) as f32;
+        if w == 0.0 {
+            return (a, b);
+        }
+        for p in [&mut a, &mut b] {
+            p.ground = crate::look::lerp3(p.ground, l.chain_rock, w);
+            p.rock = crate::look::lerp3(p.rock, l.chain_rock, w);
+            p.strata *= 1.0 - w;
+            p.cap += (1.0 - p.cap) * w;
+        }
+        (a, b)
     }
 
-    pub(crate) fn palette_ref(&self, id: u8) -> &Palette {
-        &self.palettes[id as usize]
+    pub fn palette(&self, id: u8) -> Palette {
+        self.palettes[id as usize].clone()
     }
 
     pub fn biome_color(&self, id: u8) -> [f32; 3] {
@@ -788,6 +1388,17 @@ impl Planet {
         self.bake_with(threads, None, true)
     }
 
+    /// The coarse cache's key. With a terrain piece on it also holds the switches and the
+    /// ceiling (the cached sites keep a ground height that the ceiling bends).
+    pub fn cache_key(&self, places_hash: u64) -> u64 {
+        let r = &self.recipe;
+        let key = coarse::cache_key(r.source_hash, r.seed, self.radius, r.macro_.resolution, places_hash);
+        match r.pieces.bits() {
+            0 => key,
+            bits => coarse::fnv(&self.ceiling_m.to_bits().to_le_bytes(), coarse::fnv(&[bits], key)),
+        }
+    }
+
     /// `bake` with the coarse layer cached in `cache` (loaded when one fits, else baked and
     /// written), and `full_stats` = false skipping the statistics a game never reads (walks, the
     /// site coverage, the stamp features); the sea, the drainage and the sites stay.
@@ -800,8 +1411,8 @@ impl Planet {
 
         let t0 = Instant::now();
         let places_hash = coarse::fnv(format!("{:?}", self.places).as_bytes(), coarse::FNV_START);
-        let key = coarse::cache_key(self.recipe.source_hash, self.recipe.seed, self.radius, n, places_hash);
-        let cached = cache.and_then(|d| Coarse::load(d, key)).filter(|c| c.n == n && c.carve.len() == 6 * w * w && c.water.len() == 6 * w * w);
+        let key = self.cache_key(places_hash);
+        let cached = cache.and_then(|d| Coarse::load(d, key)).filter(|c| c.n == n && c.plates.is_empty() == self.plate_model.is_none() && c.rain.is_empty() == self.rain_model.is_none() && c.carve.len() == 6 * w * w && c.water.len() == 6 * w * w);
         if let Some(c) = cached {
             self.sea = c.sea;
             self.coarse = c;
@@ -821,19 +1432,22 @@ impl Planet {
         }
         st.coarse_ms = t0.elapsed().as_secs_f64() * 1e3;
         st.coarse_bytes = self.coarse.bytes();
+        // Landing spots, levelled into the finished ground of the regions.
+        if !self.regions.is_empty() {
+            let mut laid = self.regions.clone();
+            laid.lay_pads(|d| self.height_at(d), |d| self.water_within(d, 140.0));
+            self.regions = laid;
+        }
 
         let t0 = Instant::now();
         // The placement is the slowest part at a large radius: the cache keeps what it found.
+        // Whether this bake learned something the cache does not hold yet.
+        let fresh = self.coarse.sites.is_none() || self.coarse.formations.is_none() || self.coarse.ground.as_ref().is_none_or(|g| g.ceiling_m.to_bits() != self.ceiling_m.to_bits());
         let (sites, misses) = match self.coarse.sites.clone() {
             Some(c) => (self.restore_sites(&c), c.misses),
             None => {
                 let (sites, misses, generated) = self.place_sites_v2();
                 self.coarse.sites = Some(coarse::SiteCache { sites: generated, misses: misses.clone() });
-                if let Some(d) = cache
-                    && let Err(e) = self.coarse.save(d, key)
-                {
-                    eprintln!("planet_core: coarse layer not cached in {}: {e}", d.display());
-                }
                 (sites, misses)
             }
         };
@@ -845,71 +1459,30 @@ impl Planet {
         }
         st.sites_ms = t0.elapsed().as_secs_f64() * 1e3;
 
-        let hr;
         let t0 = Instant::now();
-        {
-            let this = &*self;
-            let stride = 2usize;
-            #[derive(Default)]
-            struct Acc {
-                w: f64,
-                land: f64,
-                hsum: f64,
-                min: f64,
-                max: f64,
-                biomes: BTreeMap<u8, f64>,
+        if fresh {
+            self.coarse.ground = Some(self.ground_stats(n, threads));
+        }
+        let ground = self.coarse.ground.as_ref().expect("taken above or cached");
+        st.land_fraction_full = ground.land_fraction;
+        st.mean_height_above_sea = ground.mean_m;
+        st.min_height_above_sea = ground.min_m;
+        st.max_height_above_sea = ground.max_m;
+        let mut hr = (ground.min_m + self.sea, ground.max_m + self.sea);
+        if !self.regions.is_empty() {
+            hr.1 = hr.1.max(self.regions.top_m());
+        }
+        for row in &self.recipe.biomes {
+            let share = ground.biomes.iter().find(|b| b.0 == row.id).map_or(0.0, |b| b.1);
+            st.biome_area_share.insert(row.id.to_string(), share);
+            if let Some(min) = row.min_share
+                && share < min
+            {
+                st.quota_misses.push(format!("biome row {}: area share {:.2} % below its quota {:.2} %", row.id, share * 100.0, min * 100.0));
             }
-            let parts = par_rows(6 * (n / stride + 1), threads, |r0, r1| {
-                let mut acc = Acc { min: f64::MAX, max: f64::MIN, ..Default::default() };
-                let g = n / stride + 1;
-                for row in r0..r1 {
-                    let (face, jj) = (row / g, row % g);
-                    let j = jj * stride;
-                    let b = -1.0 + j as f64 * 2.0 / n as f64;
-                    for ii in 0..g {
-                        let a = -1.0 + (ii * stride) as f64 * 2.0 / n as f64;
-                        let dir = cube_to_sphere(face, a, b);
-                        let (h, f) = this.height_ab(face, a, b, dir);
-                        let ha = h - this.sea;
-                        let wgt = this.area_weight(face, a, b);
-                        let lf = this.stamp_height(dir).1;
-                        acc.w += wgt;
-                        acc.hsum += wgt * ha;
-                        if ha > 0.0 {
-                            acc.land += wgt;
-                        }
-                        acc.min = acc.min.min(ha);
-                        acc.max = acc.max.max(ha);
-                        *acc.biomes.entry(this.biome_for(ha, &f, lf)).or_insert(0.0) += wgt;
-                    }
-                }
-                acc
-            });
-            let mut tot = Acc { min: f64::MAX, max: f64::MIN, ..Default::default() };
-            for p in parts {
-                tot.w += p.w;
-                tot.land += p.land;
-                tot.hsum += p.hsum;
-                tot.min = tot.min.min(p.min);
-                tot.max = tot.max.max(p.max);
-                for (k, v) in p.biomes {
-                    *tot.biomes.entry(k).or_insert(0.0) += v;
-                }
-            }
-            st.land_fraction_full = tot.land / tot.w;
-            st.mean_height_above_sea = tot.hsum / tot.w;
-            st.min_height_above_sea = tot.min;
-            st.max_height_above_sea = tot.max;
-            hr = (tot.min + self.sea, tot.max + self.sea);
-            for row in &self.recipe.biomes {
-                let share = tot.biomes.get(&row.id).copied().unwrap_or(0.0) / tot.w;
-                st.biome_area_share.insert(row.id.to_string(), share);
-                if let Some(min) = row.min_share
-                    && share < min
-                {
-                    st.quota_misses.push(format!("biome row {}: area share {:.2} % below its quota {:.2} %", row.id, share * 100.0, min * 100.0));
-                }
-            }
+        }
+        if !self.badlands.is_empty() {
+            hr.1 = hr.1.max(self.badlands.top_m + 20.0);
         }
         self.height_range = hr;
         if full_stats {
@@ -919,8 +1492,78 @@ impl Planet {
         st.stats_ms = t0.elapsed().as_secs_f64() * 1e3;
 
         self.baked = true;
+        self.formations = match self.coarse.formations.take() {
+            Some(f) if !fresh => f,
+            _ => self.lay_formations(),
+        };
+        self.coarse.formations = Some(self.formations.clone());
+        if fresh
+            && let Some(d) = cache
+            && let Err(e) = self.coarse.save(d, key)
+        {
+            eprintln!("planet_core: coarse layer not cached in {}: {e}", d.display());
+        }
         st.bake_ms = t_all.elapsed().as_secs_f64() * 1e3;
         st
+    }
+
+    /// The finished ground at every second vertex of the macro grid.
+    fn ground_stats(&self, n: usize, threads: usize) -> coarse::GroundCache {
+        let stride = 2usize;
+        #[derive(Default)]
+        struct Acc {
+            w: f64,
+            land: f64,
+            hsum: f64,
+            min: f64,
+            max: f64,
+            biomes: BTreeMap<u8, f64>,
+        }
+        let parts = par_rows(6 * (n / stride + 1), threads, |r0, r1| {
+            let mut acc = Acc { min: f64::MAX, max: f64::MIN, ..Default::default() };
+            let g = n / stride + 1;
+            for row in r0..r1 {
+                let (face, jj) = (row / g, row % g);
+                let j = jj * stride;
+                let b = -1.0 + j as f64 * 2.0 / n as f64;
+                for ii in 0..g {
+                    let a = -1.0 + (ii * stride) as f64 * 2.0 / n as f64;
+                    let dir = cube_to_sphere(face, a, b);
+                    let (h, f) = self.height_ab(face, a, b, dir);
+                    let ha = h - self.sea;
+                    let wgt = self.area_weight(face, a, b);
+                    let lf = self.stamp_height(dir).1;
+                    acc.w += wgt;
+                    acc.hsum += wgt * ha;
+                    if ha > 0.0 {
+                        acc.land += wgt;
+                    }
+                    acc.min = acc.min.min(ha);
+                    acc.max = acc.max.max(ha);
+                    *acc.biomes.entry(self.biome_for(ha, &f, lf)).or_insert(0.0) += wgt;
+                }
+            }
+            acc
+        });
+        let mut tot = Acc { min: f64::MAX, max: f64::MIN, ..Default::default() };
+        for p in parts {
+            tot.w += p.w;
+            tot.land += p.land;
+            tot.hsum += p.hsum;
+            tot.min = tot.min.min(p.min);
+            tot.max = tot.max.max(p.max);
+            for (k, v) in p.biomes {
+                *tot.biomes.entry(k).or_insert(0.0) += v;
+            }
+        }
+        coarse::GroundCache {
+            ceiling_m: self.ceiling_m,
+            land_fraction: tot.land / tot.w,
+            mean_m: tot.hsum / tot.w,
+            min_m: tot.min,
+            max_m: tot.max,
+            biomes: tot.biomes.iter().map(|(&k, &v)| (k, v / tot.w)).collect(),
+        }
     }
 
     /// `bake`, failing when a biome row misses its quota (`min_share`).
@@ -943,15 +1586,252 @@ impl Planet {
     fn index_rivers(&mut self) {
         let spacing = std::f64::consts::FRAC_PI_2 * self.radius / self.recipe.macro_.resolution as f64;
         let fill = self.recipe.drainage.as_ref().map_or(0.0, |d| d.river_fill);
-        self.river_idx = crate::rivers::RiverIndex::build(&self.coarse.rivers, self.radius, spacing, fill);
+        self.river_idx = crate::rivers::RiverIndex::build(&self.coarse.rivers, self.radius, spacing, fill, self.recipe.pieces.regions);
+        self.river_idx.banks = self.recipe.pieces.bits() != 0;
+        self.canyons = Default::default();
+        self.badlands = Default::default();
+        self.regions = Default::default();
+        let mut avoid: Vec<(V3, f64)> = self.places.iter().map(|p| (p.dir(), p.site(0.0, self.radius).reach_m)).collect();
+        if let Some(spec) = self.recipe.piece_data.regions.clone().filter(|_| self.recipe.pieces.regions) {
+            self.regions = crate::regions::Regions::build(&spec, self.coarse.layout.clone(), self.recipe.seed as u64, self.radius, self.sea, self.ceiling_m);
+            avoid.extend(self.coarse.layout.spots.iter().map(|s| (s.centre, (s.area_m2 / std::f64::consts::PI).sqrt() * 1.3)));
+        }
+        if let Some(spec) = self.recipe.piece_data.badlands.clone().filter(|_| self.recipe.pieces.badlands) {
+            if self.recipe.pieces.regions {
+                self.badlands = self.canyon_on_rivers(&spec);
+            } else {
+                let nodes: Vec<V3> = self.coarse.rivers.iter().map(|r| r.dir).collect();
+                self.badlands = crate::badlands::Badlands::build(&spec, self.recipe.seed as u64, self.radius, self.sea, self.ceiling_m, &Planetside(self), &nodes, &avoid);
+                if !self.badlands.is_empty() {
+                    avoid.push((self.badlands.centre, self.badlands.radius_m * 1.3));
+                }
+            }
+        }
+        let Some(spec) = self.recipe.piece_data.canyons.clone().filter(|_| self.recipe.pieces.canyons) else {
+            if self.recipe.pieces.regions {
+                self.drop_into_canyons();
+            }
+            return;
+        };
+        self.canyons = crate::canyons::Canyons::build(&spec, &self.coarse.rivers, &self.river_idx, self.radius, self.sea, &Planetside(self), &avoid);
+        if self.recipe.pieces.regions {
+            self.drop_into_canyons();
+        }
+    }
+
+    /// The rivers as the ground sees them: on the canyon floors where there are canyons.
+    pub fn rivers(&self) -> &[River] {
+        if self.canyons.rivers.is_empty() { &self.coarse.rivers } else { &self.canyons.rivers }
     }
 
     /// The coarse global layer from recipe and seed: the sea level (an area-weighted percentile of
     /// the noise ground at the grid vertices), then the rivers and lakes of the drainage.
+    /// The badlands canyon along the rivers the drainage sent through the plateau.
+    fn canyon_on_rivers(&self, spec: &crate::recipe::BadlandsSpec) -> crate::badlands::Badlands {
+        use crate::drainage::Mouth;
+        let Some((spot, centre, radius)) = self.regions.spots(crate::layout::Code::Badlands).next() else { return Default::default() };
+        let Some(top) = self.badlands_top() else { return Default::default() };
+        let rivers = &self.coarse.rivers;
+        let inside: Vec<bool> = rivers.iter().map(|r| self.regions.layout.at(r.dir).is_some_and(|(k, sd)| k == spot && sd > -900.0)).collect();
+        // The main stem: the biggest river inside, up by its largest inflow and down to where
+        // it leaves.
+        let mut inflow: Vec<Vec<usize>> = vec![Vec::new(); rivers.len()];
+        for (j, r) in rivers.iter().enumerate() {
+            if let Mouth::River(i) = r.next {
+                inflow[i as usize].push(j);
+            }
+        }
+        let largest = |list: &[usize]| list.iter().copied().filter(|&j| inside[j]).max_by(|&a, &b| rivers[a].catchment_km2.total_cmp(&rivers[b].catchment_km2));
+        // How far a way runs inside, from a vertex down.
+        let down = |mut at: usize| {
+            let mut line = vec![at];
+            while let Mouth::River(j) = rivers[at].next {
+                at = j as usize;
+                if !inside[at] || line.len() > 600 {
+                    break;
+                }
+                line.push(at);
+            }
+            line
+        };
+        // The main stem: the way through with the most water over the most ground.
+        let worth = |line: &[usize]| line.iter().map(|&i| rivers[i].catchment_km2.sqrt()).sum::<f64>();
+        let Some(main) = (0..rivers.len()).filter(|&i| inside[i] && !inflow[i].iter().any(|&j| inside[j])).map(down).max_by(|a, b| worth(a).total_cmp(&worth(b))) else { return Default::default() };
+        let course = |nodes: &[usize]| -> Vec<(V3, f64, f64)> {
+            nodes.iter().map(|&i| (self.river_point(i, 0.0), rivers[i].bed_m + rivers[i].depth_m, rivers[i].half_width_m)).collect()
+        };
+        let mut courses = vec![course(&main)];
+        // Tributaries that run a while inside.
+        for &m in &main {
+            for &j in &inflow[m] {
+                if main.contains(&j) || !inside[j] || courses.len() > 4 {
+                    continue;
+                }
+                let mut side = vec![j, m];
+                while let Some(u) = largest(&inflow[side[0]]) {
+                    side.insert(0, u);
+                }
+                if side.len() > 10 {
+                    courses.push(course(&side));
+                }
+            }
+        }
+        crate::badlands::Badlands::on_rivers(spec, self.recipe.seed as u64, self.radius, self.sea, top, centre, radius, &courses)
+    }
+
+    /// The biggest rivers part into two more arms before the sea.
+    fn lay_deltas(&mut self) {
+        use crate::drainage::Mouth;
+        let rivers = &self.coarse.rivers;
+        let mut mouths: Vec<usize> = (0..rivers.len()).filter(|&i| rivers[i].next == Mouth::Sea && rivers[i].catchment_km2 > 25.0).collect();
+        mouths.sort_by(|&a, &b| rivers[b].catchment_km2.total_cmp(&rivers[a].catchment_km2));
+        let mut arms = Vec::new();
+        for &m in mouths.iter().take(5) {
+            // The vertex two steps above the mouth is where the arms leave.
+            let above = |i: usize| (0..rivers.len()).filter(|&j| rivers[j].next == Mouth::River(i as u32)).max_by(|&a, &b| rivers[a].catchment_km2.total_cmp(&rivers[b].catchment_km2));
+            let Some(fork) = above(m).and_then(above) else { continue };
+            let (from, end) = (rivers[fork].dir, rivers[m].to);
+            let along = (end - from * from.dot(end)).normalized();
+            let across = from.cross(along).normalized();
+            let reach = self.radius * from.dot(end).clamp(-1.0, 1.0).acos() * 1.15;
+            for side in [-1.0, 1.0] {
+                let to = crate::look::walk(from, (along + across * (side * 0.75)).normalized(), reach, self.radius);
+                if self.height_at_noise(to) < self.sea {
+                    let r = &rivers[fork];
+                    arms.push(River { dir: from, to, next: Mouth::Sea, half_width_m: r.half_width_m * 0.6, bed_m: r.bed_m.min(self.sea - 0.5), level_m: r.level_m, ..*r });
+                }
+            }
+        }
+        self.coarse.rivers.extend(arms);
+    }
+
+    /// The coarse ground at `dir`, before any river.
+    fn height_at_noise(&self, dir: V3) -> f64 {
+        let face = face_of(dir);
+        let (a, b) = sphere_to_face_ab(face, dir);
+        self.noise_height_ab(face, a, b).0
+    }
+
+    /// A river starts at the first grid node past its lake, so nothing would cut what rises
+    /// between the two: the channel is laid on from the lake's last nodes to it.
+    fn lay_outflows(&mut self, grid: &crate::drainage::MacroGrid, lakes: &[crate::drainage::LakeOut]) {
+        use crate::drainage::{Mouth, NONE};
+        for lake in lakes {
+            if lake.outlet == NONE {
+                continue;
+            }
+            let out = grid.dir(lake.outlet as usize);
+            let Some(into) = self.coarse.rivers.iter().position(|r| r.dir.dot(out) > 1.0 - 1e-12) else { continue };
+            let river = self.coarse.rivers[into].clone();
+            let fill = self.recipe.drainage.as_ref().map_or(0.0, |d| d.river_fill as f64);
+            // At the lake's level, and never uphill into the river.
+            let level = (lake.level_m as f64).max(river.level_m);
+            let bed = (level - river.depth_m * fill).max(river.bed_m);
+            let mut next = into;
+            for &v in lake.spill.iter().rev().take_while(|&&v| v != NONE) {
+                let dir = grid.dir(v as usize);
+                self.coarse.rivers.push(River { dir, bed_m: bed, level_m: level, next: Mouth::River(next as u32), to: self.coarse.rivers[next].dir, ..river.clone() });
+                next = self.coarse.rivers.len() - 1;
+            }
+        }
+    }
+
+    /// Small lakes at the head of streams in the massifs, each drained by its stream.
+    fn lay_tarns(&mut self, grid: &crate::drainage::MacroGrid) {
+        use crate::drainage::{Mesh, Mouth};
+        let n = self.recipe.macro_.resolution;
+        let w = n + 1;
+        let mut fed = vec![false; self.coarse.rivers.len()];
+        for r in &self.coarse.rivers {
+            if let Mouth::River(j) = r.next {
+                fed[j as usize] = true;
+            }
+        }
+        let mut taken: Vec<V3> = Vec::new();
+        let mut nb = Vec::with_capacity(16);
+        // Canonical node: (depth below the lake's level, level).
+        let mut wet = std::collections::HashMap::<usize, (f32, f64)>::new();
+        // A river's vertex is its node's direction to the bit: the first stream that starts at each.
+        let bits = |d: V3| [d.x.to_bits(), d.y.to_bits(), d.z.to_bits()];
+        let mut heads = std::collections::HashMap::<[u64; 3], usize>::new();
+        for (i, r) in self.coarse.rivers.iter().enumerate() {
+            if !fed[i] {
+                heads.entry(bits(r.dir)).or_insert(i);
+            }
+        }
+        for k in 0..6 * w * w {
+            if !grid.is_node(k) {
+                continue;
+            }
+            let dir = grid.dir(k);
+            // A stream's first vertex, with no other water at it.
+            // (The dot product also drops the nodes whose stored direction is short of unit length.)
+            let Some(&at) = heads.get(&bits(dir)).filter(|_| dir.dot(dir) > 1.0 - 1e-12) else { continue };
+            if self.regions.weight_of(self.regions.locate(dir), crate::layout::Code::Mountains) < 0.9 || taken.iter().any(|&t| self.radius * dir.dot(t).clamp(-1.0, 1.0).acos() < 900.0) {
+                continue;
+            }
+            let level = self.coarse.rivers[at].level_m;
+            taken.push(dir);
+            grid.neighbours(k, &mut nb);
+            wet.insert(k, (7.0, level));
+            for &u in &nb {
+                wet.entry(u).or_insert((1.5, level));
+            }
+            self.coarse.lakes.push(Lake { level_m: level, area_m2: grid.area_m2(k) * 3.0, depth_m: 7.0, deepest: dir, outlet: Some(dir) });
+        }
+        // Every entry of a node, on every face.
+        let mut marked = vec![false; 6 * w * w];
+        wet.keys().for_each(|&k| marked[k] = true);
+        for e in 0..6 * w * w {
+            if marked[grid.canon(e)] {
+                let (depth, level) = wet[&grid.canon(e)];
+                let h = self.height_at_noise(grid.dir(e)) + self.coarse.carve[e] as f64 * coarse::UNIT_M as f64;
+                self.coarse.carve[e] = self.coarse.carve[e].saturating_add(coarse::quantize_carve((level - depth as f64 - h).min(0.0) as f32));
+                self.coarse.water[e] = coarse::quantize_water(level as f32);
+            }
+        }
+    }
+
+    /// Water that crosses a canyon falls to its floor: the canyons are cut after the drainage
+    /// has run, so they know ways it did not.
+    fn drop_into_canyons(&mut self) {
+        let list = self.rivers();
+        // Judged along the drawn course, which leaves the drainage's vertex by up to a cell.
+        let floors: Vec<Option<f64>> = par_map(list.len(), |i| {
+            [0.0, 0.25, 0.5, 0.75, 1.0]
+                .iter()
+                .filter_map(|&t| {
+                    let d = self.river_point(i, t);
+                    let side = Some(self.canyons.cut(d, f64::MAX)).filter(|&z| z < f64::MAX);
+                    [side, self.badlands.floor_at(d)].into_iter().flatten().min_by(f64::total_cmp)
+                })
+                .min_by(f64::total_cmp)
+        });
+        let rivers = if self.canyons.rivers.is_empty() { &mut self.coarse.rivers } else { &mut self.canyons.rivers };
+        for (r, floor) in rivers.iter_mut().zip(floors) {
+            if let Some(floor) = floor
+                && floor < r.level_m
+                && r.wet > 0.0
+            {
+                r.bed_m = r.bed_m.min(floor - r.depth_m);
+                r.level_m = r.bed_m + 0.75 * r.depth_m * r.wet;
+            }
+        }
+        settle(rivers);
+    }
+
     fn bake_coarse(&mut self, threads: usize, st: &mut BakeStats) {
         let n = self.recipe.macro_.resolution;
         let w = n + 1;
         let t0 = Instant::now();
+        self.regions = Default::default();
+        self.badlands = Default::default();
+        // The plates come first: the sea level and the drainage see their chains.
+        self.coarse = Coarse::default();
+        if let Some(model) = &self.plate_model {
+            self.coarse.plates = PlateGrid::bake(model, n.min(PLATE_GRID), threads);
+        }
+        st.plates_ms = t0.elapsed().as_secs_f64() * 1e3;
         let parts = {
             let this = &*self;
             par_rows(6 * w, threads, |r0, r1| {
@@ -962,45 +1842,133 @@ impl Planet {
                     for i in 0..w {
                         let a = -1.0 + i as f64 * 2.0 / n as f64;
                         let dir = cube_to_sphere(face, a, b);
-                        let f = this.fields_at(dir);
-                        out.push(((this.shape_offset(&f) + this.relief_ridge(this.p32(dir), &f).0 + this.stamp_height(dir).0) as f32, this.area_weight(face, a, b) as f32));
+                        let bare = this.bare_ab(face, a, b, dir);
+                        let shape = this.shape_offset(&Fields { elev: bare.elev as f64, temp: this.temperature_noise(dir, f64::from(bare.temp)), moist: bare.moist as f64, land: bare.land as f64, weird: bare.weird as f64, erosion: bare.erosion as f64 });
+                        out.push((bare, (shape + bare.ridge + bare.stamp) as f32, this.area_weight(face, a, b) as f32));
                     }
                 }
                 out
             })
         };
-        let mut pairs: Vec<(f32, f32)> = parts.into_iter().flatten().collect();
+        let mut pairs = Vec::with_capacity(6 * w * w);
+        let mut bare = Vec::with_capacity(6 * w * w);
+        // The wind needs the ground where it is, and sorting for the sea level loses that.
+        let mut ground: Vec<Ground> = Vec::with_capacity(if self.rain_model.is_some() { 6 * w * w } else { 0 });
+        for (vertex, height, weight) in parts.into_iter().flatten() {
+            if self.rain_model.is_some() {
+                ground.push(Ground { height, noise: vertex.moist });
+            }
+            pairs.push((height, weight));
+            bare.push(vertex);
+        }
         st.macro_ms = t0.elapsed().as_secs_f64() * 1e3;
 
         let t0 = Instant::now();
-        pairs.sort_unstable_by(|a, b| a.0.partial_cmp(&b.0).unwrap());
+        // (Sums of `f32` weights in `f64` are exact, whatever their order.)
         let total: f64 = pairs.iter().map(|p| p.1 as f64).sum();
-        let target = total * (1.0 - self.recipe.sea_level.land_fraction);
-        let mut acc = 0.0;
-        self.sea = pairs.last().unwrap().0 as f64;
-        for p in &pairs {
-            acc += p.1 as f64;
-            if acc >= target {
-                self.sea = p.0 as f64;
-                break;
-            }
-        }
+        // (With regions the calm country keeps every bit of land above the sea, and broad shapes
+        // add some: less of it is asked for.)
+        let asked = self.recipe.piece_data.regions.as_ref().filter(|_| self.recipe.pieces.regions).map_or(self.recipe.sea_level.land_fraction, |r| r.land_fraction);
+        self.sea = height_at_weight(&pairs, total * (1.0 - asked));
         let above: f64 = pairs.iter().filter(|p| p.0 as f64 > self.sea).map(|p| p.1 as f64).sum();
         st.sea_level_m = self.sea;
         st.land_fraction_macro = above / total;
         drop(pairs);
         st.sea_ms = t0.elapsed().as_secs_f64() * 1e3;
 
-        self.coarse = Coarse { n, sea: self.sea, carve: vec![0; 6 * w * w], water: vec![coarse::NO_WATER_RAW; 6 * w * w], ..Default::default() };
+        let t0 = Instant::now();
+        let mut rain = match &self.rain_model {
+            Some(model) => model.bake(&ground, n, n.min(RAIN_GRID), self.sea, threads),
+            None => Default::default(),
+        };
+        st.rain_ms = t0.elapsed().as_secs_f64() * 1e3;
+        let plates = std::mem::take(&mut self.coarse.plates);
+        self.coarse = Coarse { n, sea: self.sea, carve: vec![0; 6 * w * w], water: vec![coarse::NO_WATER_RAW; 6 * w * w], plates, ..Default::default() };
+        if self.recipe.pieces.regions {
+            let t0 = Instant::now();
+            self.coarse.rain = rain;
+            self.lay_out_regions(threads, &bare);
+            // The wind meets the regions' ground.
+            if let Some(model) = &self.rain_model {
+                let ground: Vec<Ground> = par_map(ground.len(), |k| {
+                    let (row, i) = (k / w, k % w);
+                    let dir = cube_to_sphere(row / w, -1.0 + i as f64 * 2.0 / n as f64, -1.0 + (row % w) as f64 * 2.0 / n as f64);
+                    let height = self.regional(self.regions.locate(dir), ground[k].height as f64) as f32;
+                    Ground { height, noise: ground[k].noise }
+                });
+                self.coarse.rain = model.bake(&ground, n, n.min(RAIN_GRID), self.sea, threads);
+            }
+            rain = std::mem::take(&mut self.coarse.rain);
+            st.drainage_phases_ms.insert("0 regions".into(), t0.elapsed().as_secs_f64() * 1e3);
+        }
+        self.coarse.rain = rain;
         // rivers and lakes: cut into the noise ground before the sites look for space
         let t0 = Instant::now();
         if let Some(spec) = self.recipe.drainage.clone() {
-            self.drain(&spec, threads, st);
+            self.drain(&spec, &bare, threads, st);
         }
         st.drainage_ms = t0.elapsed().as_secs_f64() * 1e3;
     }
 
-    fn drain(&mut self, spec: &DrainageSpec, threads: usize, st: &mut BakeStats) {
+    /// Chooses where the regions lie, from the ground without them.
+    fn lay_out_regions(&mut self, threads: usize, bare: &[Bare]) {
+        use crate::drainage::{self, Mesh};
+        use crate::layout::{Code, Land, Layout, Want, GRID};
+        let Some(spec) = self.recipe.piece_data.regions.clone() else { return };
+        let grid = drainage::MacroGrid::new(GRID, self.radius, threads);
+        let w = GRID + 1;
+        // The calm country is part of the ground the layout reads.
+        self.regions = crate::regions::Regions::build(&spec, Default::default(), self.recipe.seed as u64, self.radius, self.sea, self.ceiling_m);
+        let places: Vec<(V3, f64)> = self.places.iter().map(|p| (p.dir(), p.site(0.0, self.radius).reach_m + 1500.0)).collect();
+        let parts = {
+            let (this, grid, places) = (&*self, &grid, &places);
+            par_rows(6 * w, threads, |r0, r1| {
+                let mut out = Vec::with_capacity((r1 - r0) * w);
+                for row in r0..r1 {
+                    let (face, j) = (row / w, row % w);
+                    let b = -1.0 + j as f64 * 2.0 / GRID as f64;
+                    for i in 0..w {
+                        if !grid.is_node(row * w + i) {
+                            out.push(Land::default());
+                            continue;
+                        }
+                        let a = -1.0 + i as f64 * 2.0 / GRID as f64;
+                        let dir = cube_to_sphere(face, a, b);
+                        // Every vertex of this grid is one of the macro grid's, when that is finer by a power of two.
+                        let (h, f) = match this.recipe.macro_.resolution {
+                            n if n.is_power_of_two() && n >= GRID => this.noise_height_bare(face, a, b, &bare[(face * (n + 1) + j * (n / GRID)) * (n + 1) + i * (n / GRID)]),
+                            _ => this.noise_height_ab(face, a, b),
+                        };
+                        let (chain, rift) = this.plates_ab(face, a, b);
+                        let taken = places.iter().any(|&(d, r)| this.radius * dir.dot(d).clamp(-1.0, 1.0).acos() < r);
+                        out.push(Land { h: h - this.sea, chain, rift, moist: f.moist, flow: 0.0, taken });
+                    }
+                }
+                out
+            })
+        };
+        let mut lands: Vec<Land> = parts.into_iter().flatten().collect();
+        let h: Vec<f32> = lands.iter().map(|l| (l.h + self.sea) as f32).collect();
+        let rain: Vec<f32> = (0..grid.len()).map(|k| if grid.is_node(k) { grid.area_m2(k) as f32 } else { 0.0 }).collect();
+        let sea_area = self.recipe.drainage.as_ref().map_or(0.0, |d| d.sea_min_area_km2 * 1e6);
+        let sea = drainage::ocean(&grid, &h, self.sea as f32, sea_area);
+        let routing = drainage::route(&grid, &h, &sea, &[]);
+        let flow = drainage::accumulate(&routing, &rain);
+        for (l, f) in lands.iter_mut().zip(flow) {
+            l.flow = f as f64;
+        }
+        let want = |code, s: (usize, [f64; 2])| Want { code, count: s.0, area_km2: s.1 };
+        let mut wants = vec![want(Code::Mountains, (spec.mountains.count, spec.mountains.area_km2))];
+        if self.recipe.pieces.badlands {
+            wants.push(want(Code::Badlands, (spec.badlands.count.min(1), spec.badlands.area_km2)));
+        }
+        wants.push(want(Code::Needles, (spec.needles.count, spec.needles.area_km2)));
+        wants.push(want(Code::Basalt, (spec.basalt.count, spec.basalt.area_km2)));
+        self.coarse.layout = Layout::grow(&grid, self.recipe.seed as u64, self.radius, &lands, &routing.rcv, &wants, spec.gap_m);
+        self.regions = crate::regions::Regions::build(&spec, self.coarse.layout.clone(), self.recipe.seed as u64, self.radius, self.sea, self.ceiling_m);
+    }
+
+    fn drain(&mut self, spec: &DrainageSpec, bare: &[Bare], threads: usize, st: &mut BakeStats) {
         use crate::drainage::{self, Mesh, Mouth};
         let n = self.recipe.macro_.resolution;
         let w = n + 1;
@@ -1024,7 +1992,7 @@ impl Planet {
                             continue;
                         }
                         let a = -1.0 + i as f64 * 2.0 / n as f64;
-                        let (hh, f) = this.noise_height_ab(cube_to_sphere(face, a, b));
+                        let (hh, f) = this.noise_height_bare(face, a, b, &bare[k]);
                         h.push(hh as f32);
                         rain.push((grid.area_m2(k) * (spec.rain_base + spec.rain_moisture_gain * f.moist).max(0.0)) as f32);
                     }
@@ -1039,15 +2007,24 @@ impl Planet {
             (h, rain)
         };
         st.drainage_phases_ms.insert("1 ground".into(), t0.elapsed().as_secs_f64() * 1e3);
-        let d = drainage::drain(&grid, &h0, &rain, self.sea as f32, spec);
+        // With valleys the drainage starts from the ground they are cut into.
+        let cut = self.valley_ground(&grid, &h0);
+        if cut.is_some() {
+            st.drainage_phases_ms.insert("1 valleys".into(), t0.elapsed().as_secs_f64() * 1e3 - st.drainage_phases_ms["1 ground"]);
+        }
+        let d = drainage::drain(&grid, cut.as_deref().unwrap_or(&h0), &rain, self.sea as f32, spec);
         for (i, (name, ms)) in d.phases_ms.iter().enumerate() {
             st.drainage_phases_ms.insert(format!("{} {name}", i + 2), *ms);
         }
         for k in 0..6 * w * w {
             let c = grid.canon(k);
             // The grid keeps the erosion and the lakes; the rivers' cross-sections are polylines.
-            self.coarse.carve[k] = coarse::quantize_carve(d.erosion[c]);
+            let valley = cut.as_ref().map_or(0.0, |h| h[c] - h0[c]);
+            self.coarse.carve[k] = coarse::quantize_carve(d.erosion[c] + valley);
             self.coarse.water[k] = coarse::quantize_water(d.lake_water[c]);
+        }
+        if self.recipe.pieces.regions {
+            self.coarse.slope = slopes(&grid, self.radius, |v| h0[v] + self.coarse.carve[v] as f32 * coarse::UNIT_M, threads);
         }
         self.coarse.lakes = d
             .lakes
@@ -1074,9 +2051,16 @@ impl Planet {
                     to: if r.rcv == drainage::NONE { dir } else { grid.dir(r.rcv as usize) },
                     depth_m: r.depth_m as f64,
                     half_width_m: r.half_width_m as f64,
+                    wet: 1.0,
                 }
             })
             .collect();
+
+        if self.recipe.pieces.regions {
+            self.lay_deltas();
+            self.lay_tarns(&grid);
+            self.lay_outflows(&grid, &d.lakes);
+        }
 
         let spacing = std::f64::consts::FRAC_PI_2 * self.radius / n as f64;
         st.river_nodes = d.rivers.len();
@@ -1102,6 +2086,36 @@ impl Planet {
         st.erosion_max_m = d.erosion_max_m;
         st.erosion_mean_m = d.erosion_mean_m;
         st.carve_max_m = -d.carve.iter().copied().fold(0.0f32, f32::min) as f64;
+    }
+
+    /// The drainage's starting ground with the chains' valleys cut into it, when the piece is on.
+    fn valley_ground(&self, grid: &crate::drainage::MacroGrid, h0: &[f32]) -> Option<Vec<f32>> {
+        use crate::drainage::Mesh;
+        let (spec, relief) = (self.recipe.piece_data.valleys.as_ref()?, self.recipe.relief.as_ref()?);
+        if !self.recipe.pieces.valleys {
+            return None;
+        }
+        let n = self.recipe.macro_.resolution;
+        let w = n + 1;
+        let chain: Vec<f32> = par_map(grid.len(), |k| {
+            let (row, i) = (k / w, k % w);
+            self.plates_ab(row / w, -1.0 + i as f64 * 2.0 / n as f64, -1.0 + (row % w) as f64 * 2.0 / n as f64).0 as f32
+        });
+        let k = relief.scale_at(self.radius);
+        let spec = crate::recipe::ValleySpec { foot_m: spec.foot_m * k, max_step_m: spec.max_step_m * k, ..spec.clone() };
+        let mut cut = crate::valleys::grow(grid, h0, &chain, self.sea as f32, &spec);
+        // The massifs stand on uplift of their own, and their valleys cut into that.
+        if let Some(regions) = self.recipe.piece_data.regions.as_ref().filter(|_| !self.regions.is_empty()) {
+            let own = &regions.mountains.valleys;
+            let massif: Vec<f32> = par_map(grid.len(), |k| {
+                let (row, i) = (k / w, k % w);
+                let dir = cube_to_sphere(row / w, -1.0 + i as f64 * 2.0 / n as f64, -1.0 + (row % w) as f64 * 2.0 / n as f64);
+                self.regions.weight_of(self.regions.locate(dir), crate::layout::Code::Mountains) as f32
+            });
+            let own = crate::recipe::ValleySpec { foot_m: own.foot_m * k, max_step_m: own.max_step_m, ..own.clone() };
+            cut = crate::valleys::grow(grid, &cut, &massif, self.sea as f32, &own);
+        }
+        Some(cut)
     }
 
     /// Area element of the cube-sphere mapping at (a, b), relative units.
@@ -1295,7 +2309,9 @@ impl Planet {
             let d = v3(rr * phi.cos(), z, rr * phi.sin());
             // Land by the macro height (cheap; the sea level is the macro percentile).
             let f = self.fields_at(d);
-            if self.shape_offset(&f) + self.relief_ridge(self.p32(d), &f).0 + self.stamp_height(d).0 <= self.sea {
+            let face = face_of(d);
+            let (a, b) = sphere_to_face_ab(face, d);
+            if self.shape_offset(&f) + self.relief_ridge(self.p32(d), &f, self.plates_ab(face, a, b), true).0 + self.stamp_height(d).0 <= self.sea {
                 continue;
             }
             cover.push(sites.iter().map(|s| dist(s, &d)).fold(f64::MAX, f64::min));
@@ -1306,6 +2322,47 @@ impl Planet {
         st.site_min_pair_m = min_pair;
         st.site_mean_nn_m = sum / n as f64;
         st.site_max_nn_m = max;
+    }
+}
+
+/// What the choice of canyon courses reads: the planet before its canyons.
+struct Planetside<'a>(&'a Planet);
+
+impl crate::canyons::Land for Planetside<'_> {
+    fn ground(&self, dir: V3) -> f64 {
+        self.0.soft_ceiling(self.0.base_height_at(dir))
+    }
+
+    fn moisture(&self, dir: V3) -> f64 {
+        self.0.fields_at(dir).moist
+    }
+
+    fn rift(&self, dir: V3) -> f64 {
+        let face = face_of(dir);
+        let (a, b) = sphere_to_face_ab(face, dir);
+        self.0.plates_ab(face, a, b).1
+    }
+}
+
+impl crate::badlands::Country for Planetside<'_> {
+    fn ground(&self, dir: V3) -> f64 {
+        crate::canyons::Land::ground(self, dir)
+    }
+
+    fn moisture(&self, dir: V3) -> f64 {
+        crate::canyons::Land::moisture(self, dir)
+    }
+
+    fn plates(&self, dir: V3) -> (f64, f64) {
+        let face = face_of(dir);
+        let (a, b) = sphere_to_face_ab(face, dir);
+        self.0.plates_ab(face, a, b)
+    }
+
+    fn lake(&self, dir: V3) -> bool {
+        let face = face_of(dir);
+        let (a, b) = sphere_to_face_ab(face, dir);
+        self.0.lake_level_ab(face, a, b).is_some()
     }
 }
 

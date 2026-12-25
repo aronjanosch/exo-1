@@ -117,8 +117,13 @@ pub fn spawn_player(commands: &mut Commands, planet: &PlanetRes, cfg: &WalkerCon
 /// `spawn_player` at another start direction (`--start <place>`).
 pub fn spawn_player_at(commands: &mut Commands, planet: &PlanetRes, cfg: &WalkerConfig, start_up: DVec3, offset_x: f64) -> Entity {
     let up = (start_up * planet.radius + DVec3::new(offset_x, 0.0, 0.0)).normalize();
+    spawn_player_facing(commands, planet, cfg, up, DVec3::NEG_Z)
+}
+
+/// The player on the ground at `up`, looking along `forward`.
+pub fn spawn_player_facing(commands: &mut Commands, planet: &PlanetRes, cfg: &WalkerConfig, up: DVec3, forward: DVec3) -> Entity {
     let pos = planet.centre + up * (planet.surface(up) + 2.0);
-    let mut w = Walker::new(pos, DVec3::NEG_Z);
+    let mut w = Walker::new(pos, forward);
     w.cfg = *cfg;
     commands.spawn(Player { w, ship: None, seated: false, pitch: 0.0, fly: false, noclip: false, body: None, cabin_up: DVec3::Y, up, view_up: up }).id()
 }

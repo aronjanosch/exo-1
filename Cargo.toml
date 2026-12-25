@@ -59,6 +59,10 @@ debug = false
 [profile.dev.package.sound_core]
 opt-level = 3
 
+# The ground is worked out while one plays, on the cores the frame needs too.
+[profile.dev.package.planet_core]
+opt-level = 3
+
 [profile.release]
 opt-level = 3
 lto = "thin"

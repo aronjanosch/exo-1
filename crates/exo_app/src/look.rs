@@ -52,7 +52,7 @@ pub fn camera_pose(planet: &PlanetRes, vp: &Viewpoint) -> Option<(DVec3, DQuat, 
         let rot = walker_core::look_rot(look, from);
         return Some((pos, rot, from));
     }
-    let spot = planet.pgen.spot(&vp.spot)?;
+    let spot = planet.pgen.spot(&spot_kind(vp))?;
     let cam_dir = from_v3(walk(spot.dir, -spot.facing, vp.back_m, planet.radius));
     let up = cam_dir;
     let facing = from_v3(spot.facing);
@@ -60,21 +60,40 @@ pub fn camera_pose(planet: &PlanetRes, vp: &Viewpoint) -> Option<(DVec3, DQuat, 
     let f = DQuat::from_axis_angle(up, -vp.turn_deg.to_radians()) * f;
     let p = vp.pitch_deg.to_radians();
     let look = f * p.cos() + up * p.sin();
-    let pos = planet.centre + cam_dir * (planet.surface(cam_dir) + vp.height_m);
+    let mut pos = planet.centre + cam_dir * (planet.surface(cam_dir) + vp.height_m);
+    let spot_dir = from_v3(spot.dir);
+    if vp.aim {
+        let ground = planet.surface(spot_dir);
+        pos = planet.centre + cam_dir * (ground + vp.height_m).max(planet.surface(cam_dir) + 50.0);
+        let look = (planet.centre + spot_dir * ground - pos).normalize();
+        return Some((pos, walker_core::look_rot(look, up), spot_dir));
+    }
     Some((pos, walker_core::look_rot(look, up), from_v3(spot.dir)))
 }
 
+/// The spot a viewpoint stands at. `EXO_LOOK_PLAIN=<index>:<bearing>` pins the landing plain.
+fn spot_kind(vp: &Viewpoint) -> String {
+    match std::env::var("EXO_LOOK_PLAIN") {
+        Ok(pin) if vp.spot == "plain" && !pin.is_empty() => format!("plain:{pin}"),
+        _ if vp.spot == "valley" => std::env::var("EXO_LOOK_VALLEY").ok().filter(|p| !p.is_empty()).map_or_else(|| "valley".into(), |p| format!("valley:{p}")),
+        _ => vp.spot.clone(),
+    }
+}
+
 /// Sun direction (towards the sun) for a viewpoint pose: the same angles in every spot's frame.
-fn sun_for(vps: &Viewpoints, vp: &Viewpoint, pos: DVec3, rot: DQuat, centre: DVec3) -> DVec3 {
-    let up = (pos - centre).normalize();
+fn sun_for(vps: &Viewpoints, vp: &Viewpoint, pos: DVec3, rot: DQuat, centre: DVec3, aimed_at: Option<DVec3>) -> DVec3 {
+    let mut up = (pos - centre).normalize();
     let fwd = rot * DVec3::NEG_Z;
+    if let Some(spot) = aimed_at {
+        up = spot;
+    }
     if vp.spot == "orbit" {
         let left = rot * DVec3::NEG_X;
         return (up * 0.8 + left * 0.5 + (rot * DVec3::Y) * 0.3).normalize();
     }
     let f = (fwd - up * fwd.dot(up)).normalize();
     let right = f.cross(up);
-    let (el, az) = (vps.sun_elevation_deg.to_radians(), vps.sun_azimuth_deg.to_radians());
+    let (el, az) = (vp.sun_elevation_deg.unwrap_or(vps.sun_elevation_deg).to_radians(), vp.sun_azimuth_deg.unwrap_or(vps.sun_azimuth_deg).to_radians());
     up * el.sin() + (f * az.cos() + right * az.sin()) * el.cos()
 }
 
@@ -167,6 +186,7 @@ fn settled(w: &World) -> bool {
     let ring = w.resource::<Ring>();
     ring.pending() == 0
         && w.get_resource::<Terrain>().is_none_or(|t| t.pending == 0)
+        && w.get_resource::<crate::farmap::FarMapState>().is_none_or(|f| !f.pending())
         && w.get_resource::<crate::scatter::ScatterView>().is_none_or(|s| s.pending == 0)
 }
 
@@ -185,6 +205,21 @@ fn shot_time(w: &World, pl: &PlanetRes, ground: DVec3, ts: &TimeShot) -> Option<
 }
 
 /// With `time` the sun is the clock's, stopped at that time of day, and the shot is `<time id>.png`.
+#[derive(Component)]
+struct LookShip;
+
+/// The starter ship's study model ahead of the spot, for scale.
+fn place_look_ship(w: &mut World, pl: &PlanetRes, vp: &planet_core::look::Viewpoint, ahead: f64) {
+    let Some(at) = pl.pgen.spot(&spot_kind(vp)) else { return };
+    let dir = walk(at.dir, at.facing, ahead, pl.radius);
+    let up = from_v3(dir);
+    let pos = pl.centre + up * (pl.surface(up) + vp.ship_up_m);
+    // Broadside, so its length shows.
+    let rot = crate::ship::basis_for_up(up) * bevy::math::DQuat::from_rotation_y(std::f64::consts::FRAC_PI_2);
+    let scene = w.resource::<AssetServer>().load(GltfAssetLabel::Scene(0).from_asset("ship/starting-ship-study.glb"));
+    w.spawn((bevy::world_serialization::WorldAssetRoot(scene), Transform::from_rotation(rot.as_quat()), crate::origin::WorldPos(pos), crate::terrain::PlanetScene(pl.id), LookShip));
+}
+
 fn shoot(out: PathBuf, vps: Viewpoints, k: usize, time: Option<TimeShot>) -> Step {
     Box::new(move |w, c: &mut Ctx| {
         let vp = &vps.viewpoints[k];
@@ -208,15 +243,31 @@ fn shoot(out: PathBuf, vps: Viewpoints, k: usize, time: Option<TimeShot>) -> Ste
                 w.resource_mut::<crate::daynight::Sun>().fixed = None;
                 *w.resource_mut::<crate::daynight::DayClock>() = crate::daynight::DayClock { t, rate: 0.0 };
             } else {
-                set_sun(w, sun_for(&vps, vp, pos, rot, pl.centre));
+                set_sun(w, sun_for(&vps, vp, pos, rot, pl.centre, vp.aim.then_some(ground)));
             }
             w.resource_mut::<ViewState>().look = Some((pos, rot));
+            if let Some(ahead) = vp.ship_m {
+                place_look_ship(w, &pl, vp, ahead);
+            }
             place_walker(w, pl.centre + ground * pl.surface(ground));
             c.v.insert("look_stage", 0.0);
             c.v.insert("look_t", 0.0);
             c.phase = "look settle".into();
             let s = pl.pgen.sample(to_v3(ground));
             println!("look {name} {}: spot biome {}, {:.1} m above sea, slope {:.1} deg", vp.id, s.biome, s.height_above_sea, s.slope_deg);
+            if vp.spot == "valley"
+                && let Some(at) = pl.pgen.spot(&spot_kind(vp))
+            {
+                println!("look {name} {}: pin EXO_LOOK_VALLEY={},{},{},{},{},{}", vp.id, at.dir.x, at.dir.y, at.dir.z, at.facing.x, at.facing.y, at.facing.z);
+            }
+            if vp.spot == "plain" {
+                let kind = spot_kind(vp);
+                let pin = match kind.strip_prefix("plain:") {
+                    Some(pin) => format!("pinned to {pin}"),
+                    None => pl.pgen.landing_plain().map_or_else(String::new, |p| format!("chosen {}:{:.1}", p.index, p.bearing_deg)),
+                };
+                println!("look {name} {}: landing plain {pin}", vp.id);
+            }
             return false;
         }
         let stage = c.v["look_stage"];
@@ -225,12 +276,21 @@ fn shoot(out: PathBuf, vps: Viewpoints, k: usize, time: Option<TimeShot>) -> Ste
             c.v.insert("look_t", c.t);
             c.phase = format!("look {} {}", name.to_lowercase(), shot_id);
         } else if stage == 1.0 && c.t - c.v["look_t"] >= HOLD_SECS {
-            use bevy::render::view::screenshot::{save_to_disk, Screenshot};
+            use bevy::render::view::screenshot::save_to_disk;
             if let Some(sv) = w.get_resource::<crate::scatter::ScatterView>() {
                 let line = format!("look {name} {}: scatter {} instances in {} cells, {} entities", vp.id, sv.instances, sv.shown_cells, sv.entities);
                 println!("{line}");
                 c.report.push(line);
             }
+            // A shot with work still pending may miss ground or trees: say so.
+            println!(
+                "look {name} {}: at the shot, pending patches {}, chunks {}, scatter {}; settled after {:.1} s of {SETTLE_LIMIT} s",
+                vp.id,
+                w.resource::<Ring>().pending(),
+                w.get_resource::<Terrain>().map_or(0, |t| t.pending),
+                w.get_resource::<crate::scatter::ScatterView>().map_or(0, |s| s.pending),
+                c.v["look_t"],
+            );
             let dir = planet_dir(&out, &name);
             let _ = std::fs::create_dir_all(&dir);
             let path = dir.join(format!("{shot_id}.png"));
@@ -240,12 +300,17 @@ fn shoot(out: PathBuf, vps: Viewpoints, k: usize, time: Option<TimeShot>) -> Ste
                 println!("{line}");
                 c.report.push(line);
             }
-            w.spawn(Screenshot::primary_window()).observe(save_to_disk(path));
+            let shot = crate::offscreen::screenshot(w);
+            w.spawn(shot).observe(save_to_disk(path));
             c.v.insert("look_stage", 2.0);
             c.v.insert("look_t", c.t);
             c.v.insert("look_shots", c.v.get("look_shots").copied().unwrap_or(0.0) + 1.0);
             c.phase = "look shot".into();
         } else if stage == 2.0 && c.t - c.v["look_t"] >= 0.3 {
+            let ships: Vec<Entity> = w.query_filtered::<Entity, With<LookShip>>().iter(w).collect();
+            for e in ships {
+                w.despawn(e);
+            }
             c.phase.clear();
             return true;
         }

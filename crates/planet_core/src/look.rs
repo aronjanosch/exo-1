@@ -3,6 +3,7 @@
 use crate::math::*;
 use crate::landform::ShapeRt;
 use crate::planet::*;
+use crate::recipe::FieldName;
 use serde::Deserialize;
 
 /// A fixed viewpoint (`content/look/viewpoints.json`). `spot` names a place from
@@ -28,6 +29,21 @@ pub struct Viewpoint {
     pub from: Option<[f64; 3]>,
     #[serde(default)]
     pub radii: Option<f64>,
+    /// The camera looks down at the spot from `back_m` behind it, `height_m` above the SPOT's
+    /// ground (50 m over its own at least); the sun stands in the spot's frame.
+    #[serde(default)]
+    pub aim: bool,
+    /// This viewpoint's sun elevation instead of the file's.
+    #[serde(default)]
+    pub sun_elevation_deg: Option<f64>,
+    /// This viewpoint's sun azimuth instead of the file's.
+    #[serde(default)]
+    pub sun_azimuth_deg: Option<f64>,
+    /// A ship for scale this far ahead of the spot, `ship_up_m` over the ground there.
+    #[serde(default)]
+    pub ship_m: Option<f64>,
+    #[serde(default)]
+    pub ship_up_m: f64,
 }
 
 #[derive(Deserialize, Clone, Debug)]
@@ -64,9 +80,10 @@ pub struct TimeShot {
 impl Viewpoints {
     pub fn from_json(s: &str) -> Result<Viewpoints, String> {
         let v: Viewpoints = serde_json::from_str(s).map_err(|e| e.to_string())?;
-        let known = ["orbit", "basin", "rim", "plateau", "crater", "canyon", "mesa", "spire", "caldera", "signature", "site", "forest_edge", "coast", "river", "lake"];
+        let known = ["orbit", "basin", "rim", "plateau", "crater", "canyon", "mesa", "spire", "caldera", "signature", "site", "forest_edge", "coast", "river", "lake", "plain", "valley", "gorge", "gorge_rim", "gorge_bank", "drygorge", "drygorge_rim", "drygorge_bank", "badlands_rim", "badlands_narrow", "badlands_bowl", "badlands_fly", "badlands_side", "needles_floor", "needles_high", "needles_fly", "needles_far", "needles_pad", "mountains_pad", "basalt_pad", "plateau_pad", "mountains_floor", "mountains_high", "mountains_fly", "mountains_far", "mountains_tarn", "form_arch", "form_overhang", "form_balanced", "form_stack", "regions_pair", "basalt_floor", "basalt_high", "basalt_fly", "basalt_far", "river_source", "river_middle", "river_mouth"];
         for p in &v.viewpoints {
-            if !known.contains(&p.spot.as_str()) && !p.spot.starts_with("site:") && p.spot != "landmark" {
+            let region = ["needles", "mountains", "basalt", "plateau"].iter().any(|r| p.spot.starts_with(r));
+            if !region && !known.contains(&p.spot.as_str()) && !p.spot.starts_with("site:") && !p.spot.starts_with("pin:") && p.spot != "landmark" {
                 return Err(format!("viewpoint {}: unknown spot {}", p.id, p.spot));
             }
             if p.spot == "orbit" && p.from.is_none() {
@@ -141,7 +158,7 @@ pub fn walk(d: V3, t: V3, metres: f64, radius: f64) -> V3 {
     (d * a.cos() + t * a.sin()).normalized()
 }
 
-fn lerp3(a: [f32; 3], b: [f32; 3], t: f32) -> [f32; 3] {
+pub(crate) fn lerp3(a: [f32; 3], b: [f32; 3], t: f32) -> [f32; 3] {
     let t = t.clamp(0.0, 1.0);
     [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t]
 }
@@ -222,9 +239,9 @@ impl Planet {
                         // does at its borders; the snow line in the look's scaled metres.
                         let pair = self.biome_pair(ha, &f, lf);
                         let rock = lf.unwrap_or(f.land).clamp(0.0, 1.0) as f32 * 0.5;
-                        let (pa, pb) = (self.palette_ref(pair.lo), self.palette_ref(pair.hi));
+                        let (pa, pb) = self.palettes_at(pair, self.plates_ab(face, a, b).0, ha);
                         let colour = |p: &crate::recipe::Palette| lerp3(p.ground, p.rock, rock * p.strata);
-                        let g = lerp3(colour(pa), colour(pb), pair.hi_share);
+                        let g = lerp3(colour(&pa), colour(&pb), pair.hi_share);
                         let k = self.look_scale();
                         let cap_share = pa.cap + (pb.cap - pa.cap) * pair.hi_share;
                         let cap = ((ha - m.cap_height_m as f64 * k) / (m.cap_fade_m as f64 * k).max(1.0)).clamp(0.0, 1.0) as f32 * cap_share;
@@ -337,6 +354,290 @@ impl Planet {
         }
     }
 
+    /// The steepest slope (rise over run) over the ship and the player beside it; `None` on wet
+    /// ground.
+    fn slope_dry(&self, d: V3) -> Option<f64> {
+        let h = self.height_at(d);
+        if h <= self.sea + 2.0 || self.sample(d).water_depth > 0.0 {
+            return None;
+        }
+        let (e, n) = tangent_frame(d);
+        let mut worst = 0.0f64;
+        for m in [6.0, 14.0, 24.0] {
+            for k in 0..8 {
+                let t = k as f64 * std::f64::consts::FRAC_PI_4;
+                let p = walk(d, e * t.cos() + n * t.sin(), m, self.radius);
+                if self.sample(p).water_depth > 0.0 {
+                    return None;
+                }
+                worst = worst.max((self.height_at(p) - h).abs() / m);
+            }
+        }
+        Some(worst)
+    }
+
+    fn level_dry(&self, d: V3) -> bool {
+        self.slope_dry(d).is_some_and(|s| s < 0.07)
+    }
+
+    /// Where the player stands at a `badlands` start: just short of the brink ahead of the
+    /// ship, or the far wall is all flat horizon. `None` without the piece or a brink ahead.
+    pub fn lookout(&self, from: &Spot) -> Option<V3> {
+        if self.badlands.is_empty() {
+            return None;
+        }
+        let here = self.height_at(from.dir);
+        let brink = (20..150).find(|&m| self.height_at(walk(from.dir, from.facing, f64::from(m), self.radius)) < here - 4.0)?;
+        Some(walk(from.dir, from.facing, f64::from(brink - 3), self.radius))
+    }
+
+    /// The `badlands` rim: the first level ground back from the brink, still facing in.
+    fn badlands_start(&self) -> Option<Spot> {
+        let view = self.spot("badlands_rim")?;
+        let right = view.facing.cross(view.dir).normalized();
+        for k in 2..40 {
+            let back = k as f64 * 10.0;
+            for off in [0.0, 30.0, -30.0, 60.0, -60.0] {
+                let p = walk(walk(view.dir, view.facing * -1.0, back, self.radius), right, off, self.radius);
+                if self.height_at(p) > self.badlands.top_m - 30.0 && self.level_dry(p) {
+                    return Some(Spot { dir: p, facing: (view.facing - p * p.dot(view.facing)).normalized() });
+                }
+            }
+        }
+        None
+    }
+
+    fn canyon_mouth_start(&self) -> Option<Spot> {
+        if !self.badlands.is_empty() {
+            return self.badlands_start();
+        }
+        let c = self.canyons.list.first()?;
+        for k in 1..c.course.len().saturating_sub(1) {
+            let (d, floor) = c.course[k];
+            let next = c.course[k + 1].0;
+            let along = (next - d * d.dot(next)).normalized();
+            let side = d.cross(along).normalized();
+            for m in [40.0, 55.0, 70.0, 85.0] {
+                for s in [side, -side] {
+                    let p = walk(d, s, m, self.radius);
+                    if (self.height_at(p) - floor).abs() < 8.0 && self.level_dry(p) {
+                        return Some(Spot { dir: p, facing: (along - p * p.dot(along)).normalized() });
+                    }
+                }
+            }
+        }
+        None
+    }
+
+    /// The country above a canyon is often mountain, so not the first level spot but the best one:
+    /// flat and near the edge.
+    fn canyon_rim_start(&self) -> Option<Spot> {
+        if !self.badlands.is_empty() {
+            return self.badlands_start();
+        }
+        const STEEPEST: f64 = 0.2;
+        let c = self.canyons.list.first()?;
+        let mut best: Option<(f64, Spot)> = None;
+        for k in (1..c.course.len().saturating_sub(1)).step_by(2) {
+            let (d, floor) = c.course[k];
+            let ahead = c.course[k - 1].0;
+            let along = (ahead - d * d.dot(ahead)).normalized();
+            for side in [d.cross(along).normalized(), -d.cross(along).normalized()] {
+                let mut m = c.floor_m * 0.5;
+                while m < 900.0 && self.height_at(walk(d, side, m, self.radius)) < floor + 0.85 * c.median_depth_m {
+                    m += 10.0;
+                }
+                for extra in (2..16).map(|i| i as f64 * 15.0) {
+                    let p = walk(d, side, m + extra, self.radius);
+                    if self.height_at(p) <= floor + 0.6 * c.median_depth_m {
+                        continue;
+                    }
+                    let Some(slope) = self.slope_dry(p).filter(|&s| s < STEEPEST) else { continue };
+                    let score = slope + extra / 2000.0;
+                    if best.as_ref().is_none_or(|b| score < b.0) {
+                        let f = along - side;
+                        best = Some((score, Spot { dir: p, facing: (f - p * p.dot(f)).normalized() }));
+                    }
+                }
+            }
+        }
+        best.map(|b| b.1)
+    }
+
+    /// The foot of the chain with the most mountain above it, among the places `lit` accepts (the
+    /// caller knows the sun: far from the equator a foot can lie in polar night).
+    pub fn chain_foot_start(&self, lit: impl Fn(V3) -> bool) -> Option<Spot> {
+        const POINTS: usize = 60_000;
+        self.plate_model.as_ref()?;
+        let golden = std::f64::consts::PI * (3.0 - 5f64.sqrt());
+        let chain = |d: V3| {
+            let face = face_of(d);
+            let (a, b) = sphere_to_face_ab(face, d);
+            self.plates_ab(face, a, b).0
+        };
+        let mut found: Vec<(f64, Spot)> = Vec::new();
+        for i in 0..POINTS {
+            let y = 1.0 - 2.0 * (i as f64 + 0.5) / POINTS as f64;
+            let q = (1.0 - y * y).sqrt();
+            let d = v3(q * (golden * i as f64).cos(), y, q * (golden * i as f64).sin());
+            if chain(d) > 0.1 || !lit(d) {
+                continue;
+            }
+            let (e, n) = tangent_frame(d);
+            let towards: Vec<(V3, V3)> = (0..8)
+                .map(|k| {
+                    let t = k as f64 * std::f64::consts::FRAC_PI_4;
+                    let dir = e * t.cos() + n * t.sin();
+                    (dir, walk(d, dir, 2500.0, self.radius))
+                })
+                .filter(|&(_, p)| chain(p) > 0.5)
+                .collect();
+            if towards.is_empty() {
+                continue;
+            }
+            let h = self.height_at(d);
+            if h < self.sea + 3.0 {
+                continue;
+            }
+            if let Some((rise, facing)) = towards.iter().map(|&(dir, p)| (self.height_at(p) - h, dir)).max_by(|a, b| a.0.total_cmp(&b.0)) {
+                found.push((rise, Spot { dir: d, facing }));
+            }
+        }
+        found.sort_by(|a, b| b.0.total_cmp(&a.0));
+        found.into_iter().map(|f| f.1).find(|s| self.level_dry(s.dir))
+    }
+
+    /// The point of the chains (of all land without plates) with the highest walls on two opposite sides and an open axis
+    /// between them, facing up that axis.
+    fn valley_spot(&self) -> Option<Spot> {
+        const POINTS: usize = 40_000;
+        let golden = std::f64::consts::PI * (3.0 - 5f64.sqrt());
+        let mut best: Option<(f64, Spot)> = None;
+        for i in 0..POINTS {
+            let y = 1.0 - 2.0 * (i as f64 + 0.5) / POINTS as f64;
+            let q = (1.0 - y * y).sqrt();
+            let d = v3(q * (golden * i as f64).cos(), y, q * (golden * i as f64).sin());
+            let face = face_of(d);
+            let (a, b) = sphere_to_face_ab(face, d);
+            // Without plates there are no chains: any land will do.
+            if self.plate_model.is_some() && self.plates_ab(face, a, b).0 < 0.4 {
+                continue;
+            }
+            let h = self.height_at(d);
+            if h < self.sea + 30.0 {
+                continue;
+            }
+            let (e, n) = tangent_frame(d);
+            let at = |k: usize, m: f64| {
+                let t = k as f64 * std::f64::consts::FRAC_PI_4;
+                let dir = e * t.cos() + n * t.sin();
+                (dir, self.height_at(walk(d, dir, m, self.radius)) - h)
+            };
+            let rise: Vec<(V3, f64)> = (0..8).map(|k| at(k, 500.0)).collect();
+            for k in 0..4 {
+                let walls = rise[(k + 2) % 8].1.min(rise[(k + 6) % 8].1);
+                let (up, down) = if rise[k].1 > rise[k + 4].1 { (k, k + 4) } else { (k + 4, k) };
+                let score = walls - rise[up].1.abs() * 0.5 - rise[down].1.abs() * 0.5;
+                if best.as_ref().is_none_or(|(s, _)| score > *s) {
+                    best = Some((score, Spot { dir: d, facing: rise[up].0 }));
+                }
+            }
+        }
+        best.map(|b| b.1)
+    }
+
+    /// Beside the first formation whose prop ends in `name`: where the ground is lowest around
+    /// it, some way off.
+    fn formation_spot(&self, name: &str) -> Option<Spot> {
+        let found = self.formations.iter().filter(|f| f.prop.contains(name));
+        // The overhang with the deepest drop before it, the others as they come.
+        let f = if name == "overhang" {
+            found.max_by(|a, b| {
+                let drop = |f: &crate::site::Piece| f.ground_m - self.height_at(walk(f.pos.normalized(), f.basis[0], 60.0, self.radius));
+                drop(a).total_cmp(&drop(b))
+            })?
+        } else {
+            { found }.next()?
+        };
+        let at = f.pos.normalized();
+        let off = match name {
+            "arch" => 85.0,
+            "overhang" => 70.0,
+            _ => 55.0,
+        } * f.scale;
+        let e = if at.y.abs() < 0.9 { v3(0.0, 1.0, 0.0) } else { v3(1.0, 0.0, 0.0) }.cross(at).normalized();
+        let n = at.cross(e);
+        // An overhang is looked at from below and beside: out over its drop.
+        let towards = |k: u32| {
+            let a = k as f64 * std::f64::consts::FRAC_PI_6;
+            walk(at, e * a.cos() + n * a.sin(), off, self.radius)
+        };
+        let dry = |d: &V3| !self.water_within(*d, 8.0);
+        let stand = if name == "overhang" {
+            // Along the brink, a little out: the shelf stands in profile against the drop.
+            let side = (f.basis[2] * 1.0 + f.basis[0] * 0.25).normalized();
+            walk(at, (side - at * at.dot(side)).normalized(), 34.0 * f.scale, self.radius)
+        } else {
+            (0..12).map(towards).filter(dry).min_by(|&a, &b| self.height_at(a).total_cmp(&self.height_at(b)))?
+        };
+        let aim = if name == "overhang" { walk(at, f.basis[0] - at * at.dot(f.basis[0]), 9.0 * f.scale, self.radius) } else { at };
+        Some(Spot { dir: stand, facing: (aim - stand * stand.dot(aim)).normalized() })
+    }
+
+    /// Where to see the longest river: its source, its middle or its mouth.
+    fn river_spot(&self, kind: &str) -> Option<Spot> {
+        use crate::drainage::Mouth;
+        let rivers = self.rivers();
+        let mut run = vec![0usize; rivers.len()];
+        let mut best: Vec<usize> = Vec::new();
+        for start in 0..rivers.len() {
+            run[start] += 1;
+            if let Mouth::River(j) = rivers[start].next {
+                run[j as usize] = 0;
+            }
+        }
+        for start in 0..rivers.len() {
+            let mut line = vec![start];
+            while let Mouth::River(j) = rivers[line[line.len() - 1]].next {
+                line.push(j as usize);
+                if line.len() > 4000 {
+                    break;
+                }
+            }
+            if rivers[line[line.len() - 1]].next == Mouth::Sea && line.len() > best.len() {
+                best = line;
+            }
+        }
+        let i = *match kind {
+            "river_source" => best.get(3),
+            "river_middle" => best.get(best.len() / 2),
+            _ => best.get(best.len().saturating_sub(5)),
+        }?;
+        let (dir, ahead) = (self.river_point(i, 0.0), self.river_point(i, 0.9));
+        Some(Spot { dir, facing: (ahead - dir * dir.dot(ahead)).normalized() })
+    }
+
+    /// Between the closest two regions, facing one of them.
+    fn pair_spot(&self) -> Option<Spot> {
+        let mut centres: Vec<V3> = self.regions.list.iter().map(|r| r.centre).collect();
+        if !self.badlands.is_empty() {
+            centres.push(self.badlands.centre);
+        }
+        let mut best: Option<(f64, V3, V3)> = None;
+        for (i, &a) in centres.iter().enumerate() {
+            for &b in &centres[i + 1..] {
+                if best.is_none_or(|x| a.dot(b) > x.0) {
+                    best = Some((a.dot(b), a, b));
+                }
+            }
+        }
+        let (_, a, b) = best?;
+        // The horizon hides one from the other near the ground: over the middle, high up,
+        // the two to the left and right.
+        let mid = (a + b).normalized();
+        Some(Spot { dir: mid, facing: mid.cross(b).normalized() })
+    }
+
     /// A named spot for the look harness: `basin` (its shore, facing the centre), `rim` (on
     /// top of the escarpment, facing down it), `plateau` (near the top's edge, facing out),
     /// `site` (30 m from the first site, facing it), `forest_edge` (outside a forest, facing
@@ -389,6 +690,100 @@ impl Planet {
                 }
                 None
             }
+            // Fixed coordinates, direction then facing: the same ground whatever terrain moves.
+            _ if kind.starts_with("pin:") => {
+                let v: Vec<f64> = kind["pin:".len()..].split(',').filter_map(|x| x.trim().parse().ok()).collect();
+                (v.len() == 6).then(|| {
+                    // Squared up: rounded coordinates are a hair off a right angle.
+                    let (d, f) = (v3(v[0], v[1], v[2]).normalized(), v3(v[3], v[4], v[5]));
+                    Spot { dir: d, facing: (f - d * d.dot(f)).normalized() }
+                })
+            }
+            // Spike 15: a mountain valley, looking up it. `valley:x,y,z,x,y,z` pins the dir and
+            // facing, so runs with other pieces stand on the same spot.
+            _ if kind == "valley" || kind.starts_with("valley:") => {
+                if let Some(pin) = kind.strip_prefix("valley:") {
+                    let v: Vec<f64> = pin.split(',').filter_map(|x| x.trim().parse().ok()).collect();
+                    return (v.len() == 6).then(|| Spot { dir: v3(v[0], v[1], v[2]).normalized(), facing: v3(v[3], v[4], v[5]).normalized() });
+                }
+                self.valley_spot()
+            }
+            // Spike 15, the signature canyon: `gorge` on its floor looking down it, `gorge_rim`
+            // on its rim looking across and along. Without canyons, a river.
+            // `drygorge*`: the same on the first dry canyon. `*_bank`: low beside the bed, looking
+            // across it.
+            // The `badlands` piece: on the brink looking in, on the floor in a narrow and in a
+            // bowl, and the start of the low flight through. Without the piece, the gorge.
+            // The longest river at its source, half way and at its mouth, looking downstream.
+            "river_source" | "river_middle" | "river_mouth" => match self.river_spot(kind) {
+                Some(s) => Some(s),
+                None => return self.spot("river"),
+            },
+            k if ["needles", "mountains", "basalt", "plateau"].iter().any(|r| k.starts_with(r)) && k.contains('_') => // (River and lake water counts as sea, so no walk starts in it.)
+            match self.regions.view(kind, |d| {
+                let h = self.height_at(d);
+                let face = crate::math::face_of(d);
+                let (a, b) = crate::math::sphere_to_face_ab(face, d);
+                if self.water_level_ab(face, a, b).is_some_and(|w| w > h) { self.sea } else { h }
+            }) {
+                Some((dir, facing)) => Some(Spot { dir, facing }),
+                None => return self.spot("river"),
+            },
+            // Near a rock formation of each kind, looking at it.
+            "form_arch" | "form_overhang" | "form_balanced" | "form_stack" => match self.formation_spot(&kind["form_".len()..]) {
+                Some(s) => Some(s),
+                None => return self.spot("river"),
+            },
+            // Over one region, looking at its nearest neighbour.
+            "regions_pair" => match self.pair_spot() {
+                Some(s) => Some(s),
+                None => return self.spot("river"),
+            },
+            "badlands_rim" | "badlands_narrow" | "badlands_bowl" | "badlands_fly" | "badlands_side" => match self.badlands.view(&kind["badlands_".len()..], |d| self.height_at(d)) {
+                Some((dir, facing)) => Some(Spot { dir, facing }),
+                None => return self.spot("river"),
+            },
+            "gorge" | "gorge_rim" | "gorge_bank" | "drygorge" | "drygorge_rim" | "drygorge_bank" => {
+                let canyon = if kind.starts_with("dry") { self.canyons.list.iter().find(|c| c.dry) } else { self.canyons.list.first() };
+                let Some(c) = canyon else { return self.spot("river") };
+                let k = c.course.len() / 2;
+                let (d, floor) = c.course[k];
+                // Downstream, towards the mouth.
+                let ahead = c.course[k.saturating_sub(3)].0;
+                let along = (ahead - d * d.dot(ahead)).normalized();
+                if kind.ends_with("gorge") {
+                    return Some(Spot { dir: d, facing: along });
+                }
+                let side = d.cross(along).normalized();
+                if kind.ends_with("_bank") {
+                    let at = walk(d, side, 24.0, self.radius);
+                    let f = along * 0.6 - side;
+                    return Some(Spot { dir: at, facing: (f - at * at.dot(f)).normalized() });
+                }
+                let mut m = c.floor_m * 0.5;
+                while m < 900.0 && self.height_at(walk(d, side, m, self.radius)) < floor + 0.9 * c.median_depth_m {
+                    m += 10.0;
+                }
+                let at = walk(d, side, m + 25.0, self.radius);
+                Some(Spot { dir: at, facing: ((along - side) - at * at.dot(along - side)).normalized() })
+            }
+            // Spike 15, where a flight begins (`--start`): ground flat and dry enough for the
+            // ship and the player, beside the signature canyon's mouth, on its rim, or at the foot
+            // of a chain. `facing` points at what there is to see.
+            // Beside a region's landing spot (the `regions` piece): on its level square.
+            "start_needles" | "start_massif" | "start_basalt" => {
+                let region = match kind {
+                    "start_needles" => "needles_pad",
+                    "start_massif" => "mountains_pad",
+                    _ => "basalt_pad",
+                };
+                let (dir, facing) = self.regions.view(region, |d| self.height_at(d))?;
+                // (The view's camera stands 32 m short of the spot's middle.)
+                let at = walk(dir, facing, 32.0, self.radius);
+                Some(Spot { dir: at, facing: (facing - at * at.dot(facing)).normalized() })
+            }
+            "start_canyon" => self.canyon_mouth_start(),
+            "start_canyon_rim" => self.canyon_rim_start(),
             // `site`: the first site proper; `site:<kind>`: the first of a kind; `landmark`: the
             // first landmark. Standing outside the footprint, facing the centre.
             _ if kind == "site" || kind == "landmark" || kind.starts_with("site:") => {
@@ -401,6 +796,15 @@ impl Planet {
                 let (e, _) = tangent_frame(s.dir);
                 let d = walk(s.dir, e, s.footprint_m + if s.category == SiteCategory::Landmark { 120.0 } else { 12.0 }, r);
                 Some(Spot { dir: d, facing: (s.dir - d * s.dir.dot(d)).normalized() })
+            }
+            "plain" => self.landing_plain().map(|p| p.spot),
+            // A pinned plain, `plain:<lattice index>:<bearing>`: the same camera on two planets.
+            _ if kind.starts_with("plain:") => {
+                let (i, b) = kind["plain:".len()..].split_once(':')?;
+                let (i, b) = (i.parse().ok().filter(|&i| i < PLAIN_LATTICE)?, b.parse::<f64>().ok()?.to_radians());
+                let d = plain_candidate(i);
+                let (e, n) = tangent_frame(d);
+                Some(Spot { dir: d, facing: e * b.cos() + n * b.sin() })
             }
             "river" => {
                 use crate::drainage::Mouth;
@@ -493,6 +897,93 @@ impl Planet {
             }
             _ => None,
         }
+    }
+}
+
+/// Lattice of the landing plain's candidates.
+const PLAIN_LATTICE: usize = 6000;
+
+fn plain_candidate(i: usize) -> V3 {
+    let golden = std::f64::consts::PI * (3.0 - 5f64.sqrt());
+    let y = 1.0 - 2.0 * (i as f64 + 0.5) / PLAIN_LATTICE as f64;
+    let k = (1.0 - y * y).sqrt();
+    let th = golden * i as f64;
+    v3(k * th.cos(), y, k * th.sin())
+}
+
+/// The landing plain a planet picks: its lattice index and the bearing of its skyline (degrees
+/// from east towards north) pin it for another run.
+#[derive(Copy, Clone, Debug)]
+pub struct LandingPlain {
+    pub index: usize,
+    pub bearing_deg: f64,
+    pub spot: Spot,
+}
+
+impl Planet {
+    /// Flat inland ground next to rugged country, facing the highest thing on its skyline.
+    /// Candidates are judged by fields the terrain pieces leave alone (continentalness, erosion,
+    /// weirdness); "dry and level" and the skyline are read off the ground itself, so another
+    /// planet may pick another plain: pin it (`plain:<index>:<bearing>`) to compare.
+    pub fn landing_plain(&self) -> Option<LandingPlain> {
+        let r = self.radius;
+        let ring = |c: V3, m: f64, k: usize| {
+            let (e, n) = tangent_frame(c);
+            let a = k as f64 * std::f64::consts::TAU / 16.0;
+            walk(c, e * a.cos() + n * a.sin(), m, r)
+        };
+        let mut candidates: Vec<(f64, usize)> = (0..PLAIN_LATTICE)
+            .filter_map(|i| {
+                let d = plain_candidate(i);
+                let f = self.fields_at(d);
+                if d.y.abs() > 0.6 || f.erosion < 0.4 || !(0.08..0.6).contains(&f.elev) {
+                    return None;
+                }
+                let mut rugged = 0.0;
+                for m in [2000.0, 3500.0, 5000.0] {
+                    for k in 0..16 {
+                        let f = self.fields_at(ring(d, m, k));
+                        if f.erosion < 0.2 && f.elev > 0.0 {
+                            rugged += f.get(FieldName::Peaks).max(0.0);
+                        }
+                    }
+                }
+                Some((rugged, i))
+            })
+            .collect();
+        candidates.sort_by(|a, b| b.0.total_cmp(&a.0).then(a.1.cmp(&b.1)));
+        let level = |d: V3| {
+            let h = self.height_at(d);
+            h - self.sea > 3.0
+                && [60.0, 250.0].iter().all(|&m| {
+                    (0..16).step_by(2).all(|k| {
+                        let p = ring(d, m, k);
+                        (self.height_at(p) - h).abs() < m * 0.1 && self.sample(p).water_depth <= 0.0
+                    })
+                })
+        };
+        let index = candidates.iter().map(|c| c.1).find(|&i| level(plain_candidate(i)))?;
+        let d = plain_candidate(index);
+        // The skyline: the bearing whose ground stands highest above the eye's horizontal.
+        let eye = r + self.height_at(d) + 1.7;
+        let (e, n) = tangent_frame(d);
+        let mut best = (f64::MIN, e);
+        for k in 0..72 {
+            let a = k as f64 * std::f64::consts::TAU / 72.0;
+            let t = e * a.cos() + n * a.sin();
+            let mut m = 500.0;
+            while m <= 8000.0 {
+                let top = r + self.height_at(walk(d, t, m, r));
+                let th = m / r;
+                let angle = (top * th.cos() - eye).atan2(top * th.sin());
+                if angle > best.0 {
+                    best = (angle, t);
+                }
+                m += 100.0;
+            }
+        }
+        let bearing_deg = best.1.dot(n).atan2(best.1.dot(e)).to_degrees();
+        Some(LandingPlain { index, bearing_deg, spot: Spot { dir: d, facing: best.1 } })
     }
 }
 

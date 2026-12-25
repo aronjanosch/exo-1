@@ -12,12 +12,39 @@ import bevy_pbr::render::{
 };
 @if(PREPASS_PIPELINE)
 import bevy_pbr::prepass::io::VertexOutput;
-@else
-import bevy_pbr::render::forward_io::VertexOutput;
+
+// What goes to the fragment stage. Forward: bevy's `forward_io::VertexOutput`, field for field,
+// and the surface data's rock weights behind it (terrain.wesl).
+@if(PREPASS_PIPELINE)
+alias Out = VertexOutput;
+@if(!PREPASS_PIPELINE)
+struct Out {
+    @builtin(position) position: vec4<f32>,
+    @location(0) world_position: vec4<f32>,
+    @location(1) world_normal: vec3<f32>,
+    @if(VERTEX_UVS_A)
+    @location(2) uv: vec2<f32>,
+    @if(VERTEX_UVS_B)
+    @location(3) uv_b: vec2<f32>,
+    @if(VERTEX_TANGENTS)
+    @location(4) world_tangent: vec4<f32>,
+    @if(VERTEX_COLORS)
+    @location(5) color: vec4<f32>,
+    @if(VERTEX_OUTPUT_INSTANCE_INDEX)
+    @location(6) @interpolate(flat) instance_index: u32,
+    @if(VISIBILITY_RANGE_DITHER)
+    @location(7) @interpolate(flat) visibility_range_dither: i32,
+    // sediment, granite, basalt, slate
+    @location(8) rocks: vec4<f32>,
+    // Bare rock, scree, wetness, convexity. Unpack before interpolation (Surface::pack).
+    @location(9) exposure: vec4<f32>,
+}
 
 struct MorphParams {
     // x 1 when morphing is on (F4 toggles it); y, z the morph range in chunk edges (near, far)
     on: vec4<f32>,
+    // xyz the camera, w 1 to measure from it (the shadow passes draw from the light)
+    eye: vec4<f32>,
 }
 @group(constants::MATERIAL_BIND_GROUP) @binding(101) var<uniform> morph_params: MorphParams;
 
@@ -45,11 +72,13 @@ struct TerrainVertex {
     @location(5) color: vec4<f32>,
     @location(10) morph_delta: vec3<f32>,
     @location(11) morph_normal: vec4<f32>,
+    @if(!PREPASS_PIPELINE)
+    @location(12) surface: vec4<u32>,
 }
 
 @vertex
-fn vertex(v: TerrainVertex) -> VertexOutput {
-    var out: VertexOutput;
+fn vertex(v: TerrainVertex) -> Out {
+    var out: Out;
     let world_from_local = mesh_functions::get_world_from_local(v.instance_index);
     // The tag holds the chunk's edge and bounding radius (log2(m) x 4096, 16 bits each; 0 for a
     // root). The factor: 0 nearer than `near` edges from the bound, 1 from `far` edges on.
@@ -58,7 +87,8 @@ fn vertex(v: TerrainVertex) -> VertexOutput {
     if tag != 0u {
         let edge = exp2(f32(tag & 0xffffu) / 4096.0);
         let bound = exp2(f32(tag >> 16u) / 4096.0);
-        let d = max(length(view.world_position - world_from_local[3].xyz) - bound, 0.0);
+        let eye = select(view.world_position, morph_params.eye.xyz, morph_params.eye.w > 0.5);
+        let d = max(length(eye - world_from_local[3].xyz) - bound, 0.0);
         m = clamp((d / edge - morph_params.on.y) / (morph_params.on.z - morph_params.on.y), 0.0, 1.0) * morph_params.on.x;
     }
     let local = v.position + v.morph_delta * m;
@@ -76,6 +106,10 @@ fn vertex(v: TerrainVertex) -> VertexOutput {
     out.color = v.color;
     @if(!PREPASS_PIPELINE && VERTEX_TANGENTS)
     out.world_tangent = v.ground_b;
+    @if(!PREPASS_PIPELINE)
+    out.rocks = unpack4x8unorm(v.surface.x);
+    @if(!PREPASS_PIPELINE)
+    out.exposure = vec4(unpack4x8unorm(v.surface.y).xy, unpack4x8unorm(v.surface.z).zw);
     @if(VERTEX_NORMALS && PREPASS_PIPELINE && NORMAL_PREPASS_OR_DEFERRED_PREPASS)
     out.world_normal = mesh_functions::mesh_normal_local_to_world(normalize(mix(v.normal, v.morph_normal.xyz, m)), v.instance_index);
     @if(VERTEX_NORMALS && !PREPASS_PIPELINE)

@@ -1,6 +1,7 @@
 use crate::env::{from_v3, PlanetRes};
 use crate::origin::{RenderOrigin, WorldPos};
 use crate::terrain::PlanetScene;
+use crate::terrain_material::{is_rock, new_rock, RockMaterial};
 use bevy::math::DVec3;
 use bevy::prelude::*;
 use planet_core::recipe::SiteCategory;
@@ -18,18 +19,20 @@ const RECHECK_M: f64 = 250.0;
 pub struct SiteView {
     for_planet: Option<warp_core::PlanetId>,
     meshes: HashMap<String, Handle<Mesh>>,
-    materials: HashMap<[u8; 3], Handle<StandardMaterial>>,
+    materials: HashMap<([u8; 3], bool), Handle<RockMaterial>>,
     /// Entities of the sites on screen, by site index.
     shown: HashMap<usize, Vec<Entity>>,
     checked_at: Option<DVec3>,
     pub pieces: usize,
 }
 
+const FORMATION_RANGE_M: f64 = 4500.0;
+
 fn range_of(c: SiteCategory) -> f64 {
     if c == SiteCategory::Landmark { LANDMARK_RANGE_M } else { SITE_RANGE_M }
 }
 
-pub fn update_sites(mut commands: Commands, planet: Res<PlanetRes>, origin: Res<RenderOrigin>, assets: Res<AssetServer>, mut view: ResMut<SiteView>, mut mats: ResMut<Assets<StandardMaterial>>) {
+pub fn update_sites(mut commands: Commands, planet: Res<PlanetRes>, origin: Res<RenderOrigin>, assets: Res<AssetServer>, mut view: ResMut<SiteView>, mut mats: ResMut<Assets<RockMaterial>>) {
     if view.for_planet != Some(planet.id) {
         // The terrain despawns the old planet's scene, these entities with it.
         view.for_planet = Some(planet.id);
@@ -47,19 +50,30 @@ pub fn update_sites(mut commands: Commands, planet: Res<PlanetRes>, origin: Res<
     let r = planet.radius;
     let dist = |d: planet_core::V3| from_v3(d).dot(up).clamp(-1.0, 1.0).acos() * r;
     let sites = &planet.pgen.sites;
-    let gone: Vec<usize> = view.shown.keys().copied().filter(|&i| dist(sites[i].dir) > range_of(sites[i].category) * KEEP_FACTOR).collect();
+    let formations = &planet.pgen.formations;
+    // How far an entry is and how far it is shown from.
+    let seen = |i: usize| match i.checked_sub(sites.len()) {
+        None => (dist(sites[i].dir), range_of(sites[i].category)),
+        Some(k) => (dist(formations[k].pos.normalized()), FORMATION_RANGE_M),
+    };
+    let gone: Vec<usize> = view.shown.keys().copied().filter(|&i| seen(i).0 > seen(i).1 * KEEP_FACTOR).collect();
     for i in gone {
         for e in view.shown.remove(&i).unwrap_or_default() {
             commands.entity(e).try_despawn();
         }
     }
     let lin = crate::terrain_material::srgb_to_linear;
-    for i in 0..sites.len() {
-        if view.shown.contains_key(&i) || dist(sites[i].dir) > range_of(sites[i].category) {
+    for i in 0..sites.len() + formations.len() {
+        if view.shown.contains_key(&i) || seen(i).0 > seen(i).1 {
             continue;
         }
         let mut entities = Vec::new();
-        for p in planet.pgen.site_pieces(i) {
+        // Past the sites come the `regions` formations, one piece each.
+        let pieces = match i.checked_sub(sites.len()) {
+            None => planet.pgen.site_pieces(i),
+            Some(k) => vec![planet.pgen.formations[k].clone()],
+        };
+        for p in pieces {
             let [x, u, z] = p.basis.map(|v| from_v3(v).as_vec3());
             let transform = Transform { rotation: Quat::from_mat3(&Mat3::from_cols(x, u, z)), scale: Vec3::splat(p.scale as f32), ..default() };
             let at = WorldPos(planet.centre + from_v3(p.pos));
@@ -76,12 +90,13 @@ pub fn update_sites(mut commands: Commands, planet: Res<PlanetRes>, origin: Res<
                 .or_insert_with(|| assets.load(GltfAssetLabel::Primitive { mesh: 0, primitive: 0 }.from_asset(format!("props/{}.glb", p.prop))))
                 .clone();
             let q = p.tint.map(|c| (c.clamp(0.0, 1.0) * 31.0).round() as u8);
+            let rock = is_rock(&p.prop);
             let mat = view
                 .materials
-                .entry(q)
+                .entry((q, rock))
                 .or_insert_with(|| {
                     let c = q.map(|v| lin(v as f32 / 31.0));
-                    mats.add(StandardMaterial { base_color: Color::linear_rgb(c[0], c[1], c[2]), perceptual_roughness: 0.85, ..default() })
+                    mats.add(new_rock(Color::linear_rgb(c[0], c[1], c[2]), 0.85, rock))
                 })
                 .clone();
             entities.push(commands.spawn((Mesh3d(mesh), MeshMaterial3d(mat), transform, at, PlanetScene(planet.id))).id());

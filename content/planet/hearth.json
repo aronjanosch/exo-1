@@ -22,6 +22,65 @@
     "radius_m": 100000.0, "scale_exponent": 0.5,
     "lake_scale_exponent": 0.8
   },
+  "pieces": {
+    "_comment": "Spike 15 terrain pieces, read only with --terrain-pieces. relief: piece 1, the relief for a 30 km planet under a 1000 m ceiling.",
+    "relief": {
+      "continent": { "field": "elevation", "points": [[-1.0, -900.0], [-0.45, -420.0], [-0.15, -60.0], [0.0, 0.0], [0.08, 30.0], [0.25, 80.0], [0.5, 220.0], [0.8, 330.0], [1.0, 380.0]] },
+      "flatness": { "field": "erosion", "points": [[-1,1],[0.15,1],[0.4,0.45],[0.6,0.08],[1,0.03]] },
+      "ridge": { "field": "peaks", "points": [[-1,0],[-0.5,350],[0,950],[0.5,1700],[1,2100]] },
+      "land_gate": { "field": "elevation", "points": [[-0.2, 0.3], [0.0, 0.8], [0.2, 1.0], [1.0, 1.0]] },
+      "ridge_noise": { "seed_offset": 20, "wavelength_radii": 0.045, "fractal": "ridged", "octaves": 4 },
+      "ridge_warp": { "seed_offset": 21, "wavelength_radii": 0.02, "amplitude": 400.0 },
+      "radius_m": 100000.0, "scale_exponent": 0.5,
+      "lake_scale_exponent": 0.8, "fixed_radius_m": 30000
+    },
+    "relief_look": { "strata_strength": 0.35, "strata_irregular": 1.0, "cloud_altitude": 0.2, "air_height": 0.5 },
+    "rain": {
+      "seed_offset": 60,
+      "heading": [[0, 180], [24, 180], [36, 20], [55, 20], [66, 160], [90, 160]],
+      "wander_deg": 30.0, "wander_radii": 0.8, "walk_radii": 1.2, "step_radii": 0.02,
+      "sea_gain": 20.0, "land_loss": 0.4, "rise_m": 1500.0, "floor": 0.03,
+      "lift_gain": 0.6, "lift_fade_radii": 0.1, "smooth_passes": 2,
+      "broad_noise": 0.25, "spread": 1.2, "fine_noise": 0.06, "fine_scale": 6.0, "ground_passes": 4,
+      "climate": [
+        { "id": 8, "climate": { "moisture": [-0.3, -0.12] } },
+        { "id": 6, "climate": { "moisture": [-0.12, 0.05] } },
+        { "id": 7, "climate": { "weirdness": [0.45, 1.0], "moisture": [-0.1, 1.0] } },
+        { "id": 2, "climate": { "landform": [0.55, 1.0] } },
+        { "id": 3, "climate": { "temperature": [-2.0, 0.45], "height_above_sea": [2.6, 10.0], "moisture": [-0.15, 1.0] } }
+      ]
+    },
+    "valleys": { "core_m": 1050, "ridge_m": 1950, "foot_m": 60, "rounds": 20, "channel_km2": 0.5, "wall_slope": 0.45, "strength": 3.0, "max_step_m": 200 },
+    "alpine": { "terrain_share": 0.16, "radius_share": 0.06, "ceiling_knee": 0.85, "core_m": 1600, "ridge_m": 3100, "sharpness": 1.5, "summit_wavelength_m": 9000, "summit_factor": [0.65, 1.35], "wall_slope": 0.9, "strength": 4.0, "max_step_m": 300, "cap_height_m": 390, "cap_steep_cut": 0.6 },
+    "canyons": { "count": 5, "length_m": [3000, 15000], "depth_m": [150, 350], "floor_m": [120, 220], "deep_share": 0.6, "grade": 0.004, "wall_slope": 1.7, "step_m": 48, "side_floor_m": 70, "side_length_m": 2000, "side_grade": 0.12, "dry_moisture": 0.05, "bed_m": 3.2, "dry_below": -0.12, "dry_to": -0.22, "bed_color": [0.56, 0.5, 0.4] },
+    "regions": {
+      "desert_strata": 0.35,
+      "gap_m": 4000,
+      "land_fraction": 0.62,
+      "badlands": { "count": 1, "area_km2": [100, 150] },
+      "trees": { "normal_m": [8, 18], "giant_m": [25, 35], "giant_share": 0.025, "dwarf_m": [2, 5], "model_m": { "tree_a": 5.4, "tree_b": 5.7, "tree_c": 7.4, "tree_r": 7.2 } },
+      "needles": { "count": 3, "area_km2": [30, 80], "spacing_m": 135, "height_m": [80, 400],
+        "rock": { "color": [0.72, 0.68, 0.62], "dark": [0.43, 0.41, 0.39], "ground": [0.40, 0.52, 0.26], "floor": [0.38, 0.50, 0.24], "foliage": [0.24, 0.36, 0.23] } },
+      "mountains": { "count": 3, "area_km2": [70, 170], "rise_m": [600, 1150],
+        "valleys": { "core_m": 0, "ridge_m": 0, "rounds": 16, "strength": 7.0, "max_step_m": 220, "wall_slope": 1.35, "channel_km2": 0.12, "foot_m": 10 },
+        "rock": { "color": [0.34, 0.36, 0.40], "dark": [0.19, 0.21, 0.25], "ground": [0.44, 0.43, 0.42], "floor": [0.33, 0.36, 0.27], "foliage": [0.20, 0.29, 0.23] } },
+      "basalt": { "count": 3, "area_km2": [15, 40],
+        "rock": { "color": [0.23, 0.22, 0.23], "dark": [0.12, 0.12, 0.13], "ground": [0.27, 0.26, 0.23], "floor": [0.27, 0.26, 0.23] } }
+    },
+    "badlands": { "radius_m": 6000, "top_over_sea_m": 900, "depth_m": [520, 820], "floor_half_m": [95, 560], "dry_below": -0.12,
+      "ground_color": [0.72, 0.52, 0.36], "gravel_color": [0.78, 0.6, 0.42], "talus_color": [0.82, 0.63, 0.43],
+      "strata_colors": [[0.56, 0.24, 0.16], [0.78, 0.42, 0.22], [0.82, 0.62, 0.34], [0.86, 0.74, 0.56], [0.42, 0.2, 0.19], [0.68, 0.45, 0.3], [0.74, 0.33, 0.2]] },
+    "farmap": { "resolution": 512, "normal_strength": 1.8, "occlusion": 0.5, "occlusion_radius_m": 700.0, "occlusion_depth_m": 120.0, "fade_texels": [48.0, 96.0] },
+    "plates_look": { "chain_rock": [0.22, 0.18, 0.17], "chain_rock_height_m": [40.0, 110.0], "cap_height_m": 225.0, "cap_fade_m": 14.0, "cap_steep_cut": 0.25, "cloud_coverage": 0.3 },
+    "plates": {
+      "seed_offset": 40, "count": 10, "warp": 0.3, "warp_fine": 0.07,
+      "chain_half_width_m": 6500, "rift_half_width_m": 3000.0,
+      "core_m": 1100, "ridge_m": 2000, "rift_m": 250.0,
+      "crest_wavelength_m": 12000.0, "crest_variation": 0.4, "pass_wavelength_m": 14000, "pass_depth": 0.75,
+      "sea_gate": 0.7, "lake_min_depth_m": 350.0,
+      "hills": { "field": "peaks", "points": [[-1,100],[-0.5,400],[0,700],[0.6,900],[1,1400]] }
+    }
+  },
   "shape": {
     "offset": { "field": "elevation", "points": [[-1.0, -45.0], [-0.35, -12.0], [0.0, 2.0], [0.4, 12.0], [1.0, 45.0]] },
     "stretch": { "field": "landform", "points": [[-1.0, 0.6], [0.0, 0.9], [0.5, 1.3], [1.0, 1.8]] },
@@ -83,16 +142,17 @@
     "lake_min_depth_m": 250.0, "lake_min_area_m2": 250000.0, "lake_evaporation": 1.0, "sea_min_area_km2": 0.5, "river_sinks": "fill",
     "erosion": { "iterations": 5, "strength": 0.003, "area_exponent": 0.5, "max_m": 15.0 }
   },
+  "rock_types": [ { "id": 0, "name": "sediment" }, { "id": 1, "name": "granite" }, { "id": 2, "name": "basalt" }, { "id": 3, "name": "slate" } ],
   "biomes": [
-    { "id": 5, "climate": { "height_above_sea": [-10.0, 0.0] }, "color": [0.3, 0.36, 0.42], "palette": { "ground": [0.45, 0.48, 0.4], "rock": [0.4, 0.4, 0.38], "strata": 0.2, "cap": 0.0 }, "scatter": { "flora": 0.0, "rocks": 1.0, "grass": 0.0, "flower": 0.0, "spiky": 0.0, "wrack": 0.0, "crooked": 0.0, "violet": 0.0 }, "tints": { "ground": [0.45, 0.48, 0.4], "foliage": [0.4, 0.5, 0.35], "rock": [0.5, 0.5, 0.48] } },
-    { "id": 4, "climate": { "height_above_sea": [0.0, 0.08] }, "min_share": 0.005, "color": [0.88, 0.82, 0.64], "palette": { "ground": [0.86, 0.8, 0.62], "rock": [0.6, 0.55, 0.48], "strata": 0.3, "cap": 0.0 }, "scatter": { "flora": 0.2, "rocks": 0.5, "tuft": 0.3, "grass": 0.0, "flower": 0.0, "spiky": 0.0, "wrack": 1.0, "crooked": 0.0, "violet": 0.0 }, "tints": { "ground": [0.8, 0.78, 0.5], "foliage": [0.5, 0.6, 0.3], "rock": [0.7, 0.68, 0.62] } },
-    { "id": 3, "climate": { "temperature": [-2.0, 0.45], "height_above_sea": [2.6, 10.0] }, "min_share": 0.005, "color": [0.9, 0.92, 0.95], "palette": { "ground": [0.88, 0.9, 0.92], "rock": [0.55, 0.55, 0.6], "strata": 0.3, "cap": 1.0 }, "scatter": { "flora": 0.15, "tuft": 0.0, "grass": 0.0, "flower": 0.0, "spiky": 0.0, "wrack": 0.0, "crooked": 1.0, "violet": 0.0 }, "tints": { "ground": [0.85, 0.88, 0.85], "foliage": [0.8, 0.85, 0.8], "rock": [0.85, 0.85, 0.9] } },
-    { "id": 2, "climate": { "landform": [0.4, 1.0] }, "min_share": 0.01, "color": [0.45, 0.4, 0.38], "palette": { "ground": [0.5, 0.44, 0.4], "rock": [0.48, 0.42, 0.4], "strata": 1.0, "cap": 0.6 }, "scatter": { "tree_round": 0.2, "tree_crooked": 0.5, "rocks": 2.5, "tuft": 0.4, "grass": 0.0, "flower": 0.0, "spiky": 0.0, "wrack": 0.0, "crooked": 0.0, "violet": 0.0 }, "tints": { "ground": [0.55, 0.5, 0.42], "foliage": [0.5, 0.45, 0.4], "rock": [0.6, 0.5, 0.45] } },
-    { "id": 7, "climate": { "weirdness": [0.25, 1.0], "moisture": [-0.1, 1.0] }, "min_share": 0.005, "color": [0.62, 0.42, 0.72], "palette": { "ground": [0.55, 0.42, 0.62], "rock": [0.45, 0.4, 0.5], "strata": 0.6, "cap": 0.3 }, "scatter": { "tree_round": 1.2, "tuft": 1.0, "grass": 0.0, "flower": 0.0, "spiky": 0.0, "wrack": 0.0, "crooked": 0.0, "violet": 1.0 }, "tints": { "ground": [0.6, 0.45, 0.7], "foliage": [0.75, 0.45, 0.85], "rock": [0.5, 0.45, 0.55] } },
-    { "id": 0, "climate": { "moisture": [0.05, 1.0], "temperature": [0.6, 2.0], "height_above_sea": [0.1, 1.6] }, "min_share": 0.02, "color": [0.2, 0.55, 0.2], "palette": { "ground": [0.22, 0.52, 0.2], "rock": [0.45, 0.43, 0.4], "strata": 0.6, "cap": 0.5 }, "scatter": { "tree_round": 1.5, "tree_crooked": 1.2, "shrub": 1.3, "grass": 0.0, "flower": 0.0, "spiky": 0.0, "wrack": 0.0, "crooked": 0.0, "violet": 0.0 }, "tints": { "ground": [0.3, 0.62, 0.25], "foliage": [0.25, 0.6, 0.25], "rock": [0.5, 0.5, 0.5] } },
-    { "id": 1, "climate": { "moisture": [-1.0, -0.3], "temperature": [0.6, 2.0] }, "min_share": 0.02, "color": [0.75, 0.65, 0.4], "palette": { "ground": [0.74, 0.64, 0.4], "rock": [0.62, 0.52, 0.4], "strata": 0.8, "cap": 0.3 }, "scatter": { "tree_round": 0.25, "tree_crooked": 0.15, "shrub": 1.6, "grass": 0.0, "flower": 0.0, "spiky": 1.0, "wrack": 0.0, "crooked": 0.0, "violet": 0.0 }, "tints": { "ground": [0.78, 0.7, 0.4], "foliage": [0.65, 0.6, 0.3], "rock": [0.7, 0.62, 0.5] } },
-    { "id": 6, "climate": { "moisture": [-0.3, 0.05], "erosion": [-1.0, 0.1] }, "min_share": 0.02, "color": [0.5, 0.75, 0.35], "palette": { "ground": [0.45, 0.68, 0.3], "rock": [0.5, 0.48, 0.42], "strata": 0.5, "cap": 0.4 }, "scatter": { "tree_round": 0.15, "tree_crooked": 0.1, "shrub": 1.3, "tuft": 0.4, "grass": 0.0, "flower": 1.0, "spiky": 0.0, "wrack": 0.0, "crooked": 0.0, "violet": 0.0 }, "tints": { "ground": [0.5, 0.72, 0.32], "foliage": [0.4, 0.65, 0.3], "rock": [0.55, 0.55, 0.5] } },
-    { "id": 8, "climate": { "moisture": [-0.3, 0.05], "erosion": [0.1, 1.0] }, "min_share": 0.02, "color": [0.72, 0.74, 0.4], "palette": { "ground": [0.72, 0.74, 0.4], "rock": [0.55, 0.52, 0.45], "strata": 0.4, "cap": 0.2 }, "tints": { "ground": [0.7, 0.72, 0.42], "foliage": [0.6, 0.7, 0.35], "rock": [0.6, 0.56, 0.48] }, "scatter": { "tuft": 0.4, "shrub": 0.3, "rocks": 0.3, "grass": 1.0, "flower": 0.0, "spiky": 0.0, "wrack": 0.0, "crooked": 0.0, "violet": 0.0 } }
+    { "id": 5, "name": "seabed", "climate": { "height_above_sea": [-10.0, 0.0] }, "color": [0.3, 0.36, 0.42], "palette": { "ground": [0.45, 0.48, 0.4], "rock": [0.4, 0.4, 0.38], "strata": 0.2, "cap": 0.0 }, "scatter": { "flora": 0.0, "rocks": 1.0, "grass": 0.0, "flower": 0.0, "spiky": 0.0, "wrack": 0.0, "crooked": 0.0, "violet": 0.0 }, "tints": { "ground": [0.45, 0.48, 0.4], "foliage": [0.4, 0.5, 0.35], "rock": [0.5, 0.5, 0.48] } },
+    { "id": 4, "name": "beach", "climate": { "height_above_sea": [0.0, 0.08] }, "min_share": 0.005, "color": [0.88, 0.82, 0.64], "palette": { "ground": [0.70, 0.64, 0.50], "rock": [0.6, 0.55, 0.48], "strata": 0.3, "cap": 0.0 }, "scatter": { "flora": 0.2, "rocks": 0.5, "tuft": 0.3, "grass": 0.0, "flower": 0.0, "spiky": 0.0, "wrack": 1.0, "crooked": 0.0, "violet": 0.0 }, "tints": { "ground": [0.6, 0.57, 0.4], "foliage": [0.42, 0.44, 0.3], "rock": [0.7, 0.68, 0.62] } },
+    { "id": 3, "name": "snow", "climate": { "temperature": [-2.0, 0.45], "height_above_sea": [2.6, 10.0] }, "min_share": 0.005, "color": [0.9, 0.92, 0.95], "palette": { "ground": [0.88, 0.9, 0.92], "rock": [0.55, 0.55, 0.6], "strata": 0.3, "cap": 1.0 }, "scatter": { "flora": 0.15, "tuft": 0.0, "grass": 0.0, "flower": 0.0, "spiky": 0.0, "wrack": 0.0, "crooked": 1.0, "violet": 0.0 }, "tints": { "ground": [0.85, 0.88, 0.85], "foliage": [0.3, 0.36, 0.33], "rock": [0.85, 0.85, 0.9] } },
+    { "id": 2, "name": "highland", "climate": { "landform": [0.4, 1.0] }, "min_share": 0.01, "color": [0.45, 0.4, 0.38], "palette": { "ground": [0.5, 0.44, 0.4], "rock": [0.48, 0.42, 0.4], "strata": 1.0, "cap": 0.6 }, "scatter": { "tree_round": 0.2, "tree_crooked": 0.5, "rocks": 2.5, "tuft": 0.4, "grass": 0.0, "flower": 0.0, "spiky": 0.0, "wrack": 0.0, "crooked": 0.0, "violet": 0.0 }, "tints": { "ground": [0.42, 0.41, 0.31], "foliage": [0.33, 0.36, 0.27], "rock": [0.6, 0.5, 0.45] } },
+    { "id": 7, "name": "violet_wood", "climate": { "weirdness": [0.25, 1.0], "moisture": [-0.1, 1.0] }, "min_share": 0.005, "color": [0.62, 0.42, 0.72], "palette": { "ground": [0.40, 0.33, 0.41], "rock": [0.45, 0.4, 0.5], "strata": 0.6, "cap": 0.3 }, "scatter": { "tree_round": 1.2, "tuft": 1.0, "grass": 0.0, "flower": 0.0, "spiky": 0.0, "wrack": 0.0, "crooked": 0.0, "violet": 1.0 }, "tints": { "ground": [0.44, 0.34, 0.46], "foliage": [0.45, 0.31, 0.5], "rock": [0.5, 0.45, 0.55] } },
+    { "id": 0, "name": "forest", "climate": { "moisture": [0.05, 1.0], "temperature": [0.6, 2.0], "height_above_sea": [0.1, 1.6] }, "min_share": 0.02, "color": [0.2, 0.55, 0.2], "palette": { "ground": [0.25, 0.33, 0.18], "rock": [0.45, 0.43, 0.4], "strata": 0.6, "cap": 0.5 }, "scatter": { "tree_round": 1.5, "tree_crooked": 1.2, "shrub": 1.3, "grass": 0.0, "flower": 0.0, "spiky": 0.0, "wrack": 0.0, "crooked": 0.0, "violet": 0.0 }, "tints": { "ground": [0.26, 0.38, 0.2], "foliage": [0.27, 0.42, 0.23], "rock": [0.5, 0.5, 0.5] } },
+    { "id": 1, "name": "desert", "climate": { "moisture": [-1.0, -0.3], "temperature": [0.6, 2.0] }, "min_share": 0.02, "color": [0.75, 0.65, 0.4], "palette": { "ground": [0.64, 0.55, 0.38], "rock": [0.62, 0.52, 0.4], "strata": 0.8, "cap": 0.3 }, "scatter": { "tree_round": 0.25, "tree_crooked": 0.15, "shrub": 1.6, "grass": 0.0, "flower": 0.0, "spiky": 1.0, "wrack": 0.0, "crooked": 0.0, "violet": 0.0 }, "tints": { "ground": [0.56, 0.5, 0.32], "foliage": [0.45, 0.42, 0.27], "rock": [0.7, 0.62, 0.5] } },
+    { "id": 6, "name": "meadow", "climate": { "moisture": [-0.3, 0.05], "erosion": [-1.0, 0.1] }, "min_share": 0.02, "color": [0.5, 0.75, 0.35], "palette": { "ground": [0.36, 0.42, 0.23], "rock": [0.5, 0.48, 0.42], "strata": 0.5, "cap": 0.4 }, "scatter": { "tree_round": 0.15, "tree_crooked": 0.1, "shrub": 1.3, "tuft": 0.4, "grass": 0.0, "flower": 1.0, "spiky": 0.0, "wrack": 0.0, "crooked": 0.0, "violet": 0.0 }, "tints": { "ground": [0.36, 0.46, 0.24], "foliage": [0.37, 0.47, 0.27], "rock": [0.55, 0.55, 0.5] } },
+    { "id": 8, "name": "steppe", "climate": { "moisture": [-0.3, 0.05], "erosion": [0.1, 1.0] }, "min_share": 0.02, "color": [0.72, 0.74, 0.4], "palette": { "ground": [0.54, 0.51, 0.32], "rock": [0.55, 0.52, 0.45], "strata": 0.4, "cap": 0.2 }, "tints": { "ground": [0.55, 0.52, 0.31], "foliage": [0.44, 0.45, 0.27], "rock": [0.6, 0.56, 0.48] }, "scatter": { "tuft": 0.4, "shrub": 0.3, "rocks": 0.3, "grass": 1.0, "flower": 0.0, "spiky": 0.0, "wrack": 0.0, "crooked": 0.0, "violet": 0.0 } }
   ],
   "scatter": {
     "storeys": {
@@ -121,7 +181,7 @@
       { "id": "flora", "weight": 1.0, "entries": [
         { "id": "tree_round", "weight": 0.55, "storey": "tree", "mesh": "tree_a", "tint": "foliage", "mask": "forest",
           "slope_deg": [0.0, 25.0], "height_above_sea_m": [0.5, 1000.0], "scale": [0.8, 1.4], "sink_m": 0.2,
-          "rare": { "chance": 0.002, "mesh": "giant", "scale": 1.0, "tint": [0.85, 0.45, 0.95] } },
+          "rare": { "chance": 0.002, "mesh": "giant", "scale": 1.0, "tint": [0.62, 0.42, 0.62] } },
         { "id": "tree_crooked", "weight": 0.35, "storey": "tree", "mesh": "tree_b", "tint": "foliage", "mask": "forest",
           "slope_deg": [0.0, 28.0], "height_above_sea_m": [0.5, 1000.0], "scale": [0.8, 1.5], "sink_m": 0.2 },
         { "id": "tree_lone", "weight": 0.012, "storey": "tree", "mesh": "tree_a", "tint": "foliage", "cluster": "grove",
@@ -207,7 +267,7 @@
         { "prop": "rock_round", "scale": [0.3, 0.6], "sink_m": 0.1, "align": 0.6, "tint": [0.74, 0.70, 0.64], "scatter": { "count": [3, 6], "radius_m": [3.0, 10.0] } }
       ],
       "grove": [
-        { "prop": "mushroom_giant", "scale": [0.4, 1.0], "sink_m": 0.2, "tint": [0.85, 0.50, 0.90], "scatter": { "count": [4, 7], "radius_m": [2.0, 12.0] } },
+        { "prop": "mushroom_giant", "scale": [0.4, 1.0], "sink_m": 0.2, "tint": [0.62, 0.42, 0.62], "scatter": { "count": [4, 7], "radius_m": [2.0, 12.0] } },
         { "prop": "crystal", "scale": [0.6, 1.6], "sink_m": 0.15, "align": 0.3, "tint": [0.50, 0.90, 1.00], "scatter": { "count": [8, 14], "radius_m": [1.0, 14.0] } }
       ],
       "settlement": [

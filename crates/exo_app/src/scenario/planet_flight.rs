@@ -1,6 +1,44 @@
 //! `planet-flight`: a repeatable flight for frame spikes on a big planet.
+use super::flight_path::{HeightPath, STEP};
 use super::*;
 use crate::frame_cost::{summary, FrameRec, FrameSpikes};
+use planet_core::layout::Code;
+use std::sync::{Arc, Mutex};
+
+/// Set by `--flight-regions`: legs through the badlands, the needles and a massif follow.
+#[derive(Resource)]
+pub struct FlightRegions;
+
+/// Metres the leg through a region covers, and its height over the ground.
+const REGION_SPEED: f64 = 150.0;
+const REGION_SECS: f64 = 20.0;
+
+/// A leg across the middle of the largest region of this kind, if the planet has one.
+fn region_leg(planet: &PlanetRes, name: &'static str, code: Code) -> Option<Leg> {
+    let (_, centre, _) = planet.pgen.regions.spots(code).max_by(|a, b| a.2.total_cmp(&b.2))?;
+    let centre = crate::env::from_v3(centre);
+    let east = DVec3::Y.cross(centre).normalize();
+    let back = -0.5 * REGION_SPEED * REGION_SECS / planet.radius;
+    let start = centre * back.cos() + east * back.sin();
+    let heading = east * back.cos() - centre * back.sin();
+    Some(Leg { name, hold: 8.0, secs: REGION_SECS, start, heading, speed: REGION_SPEED, agl: |_, _| 120.0 })
+}
+
+/// One line of the closing table: the leg's frames and the chunks built during it.
+fn row(name: &str, frames: &[FrameRec], builds: &[(f32, u32)]) -> String {
+    let dt: Vec<f64> = frames.iter().map(|f| f.dt_ms).collect();
+    let (p50, p99, worst, _) = summary(&dt, TARGET_MAX);
+    let debt = frames.iter().filter(|f| f.cost.lod_debt).count() as f64 / frames.len().max(1) as f64 * 100.0;
+    let ms: Vec<f64> = builds.iter().map(|b| f64::from(b.0)).collect();
+    let (b50, b99, _, _) = summary(&ms, TARGET_MAX);
+    let latticed: Vec<u32> = builds.iter().map(|b| b.1).filter(|&n| n > 0).collect();
+    // Nodes worked out against the vertices they served.
+    let share = latticed.iter().map(|&n| f64::from(n)).sum::<f64>() / (latticed.len().max(1) * planet_core::chunk::M * planet_core::chunk::M) as f64;
+    format!(
+        "table: {name:<32} | {p50:>6.1} | {p99:>6.1} | {worst:>6.1} | {debt:>5.1} | {:>6} | {b50:>6.1} | {b99:>6.1} | {:>4} | {:>4.0}",
+        builds.len(), latticed.len(), share * 100.0
+    )
+}
 
 /// One leg: name, hold before it (s), duration (s), and the path: time -> (direction from the
 /// planet centre, height above the ground or the base radius, speed along the ground).
@@ -17,19 +55,27 @@ struct Leg {
     agl: fn(f64, f64) -> f64,
 }
 
-/// Pose at `t` s into a leg: position (planet space) and velocity.
-fn leg_pose(planet: &PlanetRes, leg: &Leg, atmosphere: f64, t: f64) -> (DVec3, DVec3) {
-    let r = planet.radius;
-    let at = |t: f64| {
-        let ang = leg.speed * t / r;
-        let dir = leg.start * ang.cos() + leg.heading * ang.sin();
-        // Terrain following: the higher ground of here and 1.5 s ahead.
-        let ahead = leg.start * (ang + leg.speed * 1.5 / r).cos() + leg.heading * (ang + leg.speed * 1.5 / r).sin();
-        let ground = planet.surface(dir).max(planet.surface(ahead));
-        dir * (ground + (leg.agl)(t, atmosphere))
-    };
+/// Direction from the planet centre at `t` s into a leg.
+fn leg_dir(planet: &PlanetRes, leg: &Leg, t: f64) -> DVec3 {
+    let ang = leg.speed * t / planet.radius;
+    leg.start * ang.cos() + leg.heading * ang.sin()
+}
+
+/// The ground a leg flies over, as a path the ship can follow (radius from the planet centre).
+fn leg_ground(planet: &PlanetRes, leg: &Leg) -> HeightPath {
+    let t0 = std::time::Instant::now();
+    // Peaks may come up to half the leg's lowest height above ground (its end; no leg climbs).
+    let path = HeightPath::plan(leg.secs, 0.5 * (leg.agl)(leg.secs, 0.0), |t| planet.surface(leg_dir(planet, leg, t)));
+    println!("path: {}: at most {:.1} m/s² up or down, planned in {:.0} ms", leg.name, path.peak_accel(), t0.elapsed().as_secs_f64() * 1e3);
+    path
+}
+
+/// Pose at `t` s into a leg: position (planet space) and the velocity that leads to the next
+/// tick's position, where the physics step takes the ship.
+fn leg_pose(planet: &PlanetRes, leg: &Leg, ground: &HeightPath, atmosphere: f64, t: f64) -> (DVec3, DVec3) {
+    let at = |t: f64| leg_dir(planet, leg, t) * (ground.at(t) + (leg.agl)(t, atmosphere));
     let p = at(t);
-    (p, (at(t + 0.05) - p) / 0.05)
+    (p, (at(t + STEP) - p) / STEP)
 }
 
 fn pose_ship(w: &mut World, pos: DVec3, vel: DVec3) {
@@ -110,6 +156,83 @@ pub(super) fn write_csv(dir: &std::path::Path, frames: &[FrameRec], file: &str) 
     println!("frames: {}", path.display());
 }
 
+/// Which leg to fly, asked when the planet is there; `None` = leave it out.
+type LegOf = Box<dyn Fn(&mut World) -> Option<Leg> + Send + Sync>;
+
+fn leg_of(leg: Leg) -> LegOf {
+    let leg = Mutex::new(Some(leg));
+    Box::new(move |_| leg.lock().unwrap().take())
+}
+
+/// Holds at the leg's start, flies it and reports it.
+fn fly(s: &mut Vec<Step>, of: LegOf, table: Arc<Mutex<Vec<String>>>) {
+    let chosen: Arc<Mutex<Option<Option<Arc<(Leg, HeightPath)>>>>> = Arc::default();
+    let pick = chosen.clone();
+    let caught_up: Mutex<Option<f64>> = Mutex::new(None);
+    s.push(Box::new(move |w, c| {
+        // The path is planned here, in the hold: the measured frames only read it.
+        let l = pick.lock().unwrap().get_or_insert_with(|| of(w).map(|l| {
+            let ground = leg_ground(&planet(w), &l);
+            Arc::new((l, ground))
+        })).clone();
+        let Some(l) = l else { return true };
+        let (l, ground) = &*l;
+        if c.t == 0.0 {
+            begin(w, c, &format!("hold before {}", l.name));
+        }
+        let atm = w.resource::<SystemRes>().0.planet(w.resource::<PlanetRes>().id).atmosphere_height;
+        let pl = planet(w);
+        // Held at the start but already with the leg's velocity: what first shows in flight
+        // (engine effects, their pipelines) warms up here, not in the measured frames.
+        let (p, v) = leg_pose(&pl, l, ground, atm, 0.0);
+        pose_ship(w, p, v);
+        // The jump to the start is the worst case of catching up: every chunk there is missing.
+        let mut caught_up = caught_up.lock().unwrap();
+        if caught_up.is_none() && c.t > 0.1 && w.get_resource::<crate::terrain::Terrain>().is_some_and(|t| t.pending == 0) {
+            *caught_up = Some(c.t);
+        }
+        if c.t >= l.hold {
+            c.phase.clear();
+            let (frames, uploads) = (spikes(w).all.len(), spikes(w).all.iter().map(|f| f.cost.terrain_up.n).sum::<u32>());
+            spikes(w).reset();
+            let after = caught_up.map_or_else(|| "not".to_string(), |t| format!("{t:.2} s"));
+            let line = format!("catch-up: {}: full detail after {after}, {} chunks built, {uploads} uploaded in {frames} frames", l.name, builds(w).len());
+            println!("{line}");
+            c.report.push(line);
+            return true;
+        }
+        false
+    }));
+    s.push(Box::new(move |w, c| {
+        let Some(l) = chosen.lock().unwrap().clone().flatten() else { return true };
+        let (l, ground) = &*l;
+        if c.t == 0.0 {
+            begin(w, c, l.name);
+        }
+        let atm = w.resource::<SystemRes>().0.planet(w.resource::<PlanetRes>().id).atmosphere_height;
+        let pl = planet(w);
+        let (p, v) = leg_pose(&pl, l, ground, atm, c.t);
+        pose_ship(w, p, v);
+        if c.t < l.secs {
+            return false;
+        }
+        let frames = std::mem::take(&mut spikes(w).all);
+        let threshold = spikes(w).threshold_ms;
+        leg_report(c, l.name, &frames, threshold);
+        table.lock().unwrap().push(row(l.name, &frames, &builds(w)));
+        let mut all = std::mem::take(&mut c.frames);
+        all.extend(frames);
+        c.frames = all;
+        c.phase.clear();
+        true
+    }));
+}
+
+/// The chunk builds since the last call.
+fn builds(w: &mut World) -> Vec<(f32, u32)> {
+    w.get_resource::<crate::terrain::Terrain>().and_then(|t| t.builds.lock().ok().map(|mut l| std::mem::take(&mut *l))).unwrap_or_default()
+}
+
 pub(super) fn planet_flight_steps(s: &mut Vec<Step>, out_dir: &std::path::Path) {
     s.push(Box::new(|w, _| {
         put_at_seat(w);
@@ -136,51 +259,50 @@ pub(super) fn planet_flight_steps(s: &mut Vec<Step>, out_dir: &std::path::Path) 
         },
         Leg { name: "low SCM 350 m/s, 40 m", hold: 6.0, secs: 20.0, start: DVec3::new(0.5, 0.8, -0.3).normalize(), heading: east(DVec3::new(0.5, 0.8, -0.3).normalize()), speed: 350.0, agl: |_, _| 40.0 },
     ];
-    let legs: Vec<std::sync::Arc<Leg>> = legs.into_iter().map(std::sync::Arc::new).collect();
-    for leg in legs {
-        let l = leg.clone();
-        s.push(Box::new(move |w, c| {
-            if c.t == 0.0 {
-                begin(w, c, &format!("hold before {}", l.name));
-            }
-            let atm = w.resource::<SystemRes>().0.planet(w.resource::<PlanetRes>().id).atmosphere_height;
-            let pl = planet(w);
-            // Held at the start but already with the leg's velocity: what first shows in flight
-            // (engine effects, their pipelines) warms up here, not in the measured frames.
-            let (p, v) = leg_pose(&pl, &l, atm, 0.0);
-            pose_ship(w, p, v);
-            if c.t >= l.hold {
-                c.phase.clear();
-                spikes(w).reset();
-                return true;
-            }
-            false
-        }));
-        let l = leg.clone();
-        s.push(Box::new(move |w, c| {
-            if c.t == 0.0 {
-                begin(w, c, l.name);
-            }
-            let atm = w.resource::<SystemRes>().0.planet(w.resource::<PlanetRes>().id).atmosphere_height;
-            let pl = planet(w);
-            let (p, v) = leg_pose(&pl, &l, atm, c.t);
-            pose_ship(w, p, v);
-            if c.t < l.secs {
-                return false;
-            }
-            let frames = std::mem::take(&mut spikes(w).all);
-            let threshold = spikes(w).threshold_ms;
-            leg_report(c, l.name, &frames, threshold);
-            let mut all = std::mem::take(&mut c.frames);
-            all.extend(frames);
-            c.frames = all;
-            c.phase.clear();
-            true
-        }));
+    let table: Arc<Mutex<Vec<String>>> = Arc::default();
+    s.push(Box::new(|w, c| {
+        // Playable: the ground around the ship is built.
+        if c.t == 0.0 {
+            begin(w, c, "waiting for the ground");
+        }
+        if spikes(w).all.last().is_none_or(|f| f.cost.terrain_pending > 0) {
+            return false;
+        }
+        if let Some(launch) = crate::frame_cost::LAUNCH.get() {
+            let chunks = w.get_resource::<crate::terrain::Terrain>().and_then(|t| t.builds.lock().ok().map(|l| l.len())).unwrap_or(0);
+            let line = format!("first playable frame: {:.1} s after launch, {chunks} chunks built", launch.elapsed().as_secs_f64());
+            println!("{line}");
+            c.report.push(line);
+        }
+        c.phase.clear();
+        true
+    }));
+    if std::env::var("EXO_BASALT_FLIGHT").as_deref() == Ok("1") {
+        let basalt: LegOf = Box::new(|w| {
+            let leg = region_leg(&planet(w), "basalt 150 m/s, 120 m", Code::Basalt);
+            Some(leg.expect("EXO_BASALT_FLIGHT needs a planet with a basalt region"))
+        });
+        fly(s, basalt, table.clone());
+    } else {
+        for leg in legs {
+            fly(s, leg_of(leg), table.clone());
+        }
+        for (name, code) in [("badlands 150 m/s, 120 m", Code::Badlands), ("needles 150 m/s, 120 m", Code::Needles), ("massif 150 m/s, 120 m", Code::Mountains)] {
+            fly(s, Box::new(move |w| w.contains_resource::<FlightRegions>().then(|| region_leg(&planet(w), name, code)).flatten()), table.clone());
+        }
     }
-    let dir = out_dir.to_path_buf();
     s.push(Box::new(move |_, c| {
+        let head = format!("table: {:<32} | {:>6} | {:>6} | {:>6} | {:>5} | {:>6} | {:>6} | {:>6} | {:>4} | {:>4}", "leg (frames ms, debt %, chunk ms)", "p50", "p99", "worst", "debt", "chunks", "median", "p99", "lat", "node%");
+        for line in std::iter::once(&head).chain(table.lock().unwrap().iter()) {
+            println!("{line}");
+            c.report.push(line.clone());
+        }
+        true
+    }));
+    let dir = out_dir.to_path_buf();
+    s.push(Box::new(move |w, c| {
         write_csv(&dir, &c.frames, "frames-planet-flight.csv");
+        flight_probe::write(w, &dir);
         true
     }));
 }
@@ -194,10 +316,11 @@ pub(super) fn lod_morph_steps(s: &mut Vec<Step>, out_dir: &std::path::Path, wind
     s.extend(sit());
     let a = DVec3::new(0.3, 1.0, 0.2).normalize();
     let leg = std::sync::Arc::new(Leg { name: "slow descent 30 m/s, 700 to 80 m", hold: 8.0, secs: 21.0, start: a, heading: DVec3::Y.cross(a).normalize(), speed: 30.0, agl: |t, _| 700.0 - 620.0 * (t / 21.0).clamp(0.0, 1.0) });
-    let l = leg.clone();
+    let ground: Arc<std::sync::OnceLock<HeightPath>> = Arc::default();
+    let (l, g) = (leg.clone(), ground.clone());
     s.push(Box::new(move |w, c| {
         let pl = planet(w);
-        let (p, _) = leg_pose(&pl, &l, 0.0, 0.0);
+        let (p, _) = leg_pose(&pl, &l, g.get_or_init(|| leg_ground(&pl, &l)), 0.0, 0.0);
         pose_ship(w, p, DVec3::ZERO);
         c.t >= l.hold
     }));
@@ -208,7 +331,7 @@ pub(super) fn lod_morph_steps(s: &mut Vec<Step>, out_dir: &std::path::Path, wind
             c.v.insert("next", 0.0);
         }
         let pl = planet(w);
-        let (p, v) = leg_pose(&pl, &leg, 0.0, c.t);
+        let (p, v) = leg_pose(&pl, &leg, ground.get().expect("planned in the hold"), 0.0, c.t);
         pose_ship(w, p, v);
         if c.t >= c.v["next"] {
             shot(w, c, &dir, windowed, &format!("t{:04}", (c.t * 100.0).round() as u32));

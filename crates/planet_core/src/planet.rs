@@ -1005,7 +1005,8 @@ impl Planet {
         let (h, mut f, floor, relief) = self.base_height_with(face, a, b, dir, sh, loc, broad, river);
         let [mine, up] = if self.coarse.slope.is_empty() { [0.0; 2] } else { self.detail_at(face, a, b, dir, loc, &f, h, relief, spacing) };
         // What the detail is worth after the ground's edits and canyons.
-        let finish = |g: f64| self.canyons.cut(dir, self.soft_ceiling(self.apply_edits(dir, g)));
+        let under = self.canyons.floor_under(dir);
+        let finish = |g: f64| self.soft_ceiling(self.apply_edits(dir, g)).min(under);
         let whole = finish(h + mine);
         let own = if mine == 0.0 { 0.0 } else { whole - finish(h) };
         // Through the same edits and ceiling: under a ceiling that bends the ground, the bare

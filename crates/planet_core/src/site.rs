@@ -56,6 +56,9 @@ impl Rng {
     }
 }
 
+/// How many items a thread takes at a time: most candidates are turned down in no time.
+const BITE: usize = 8;
+
 /// Runs `body` with a function that maps `f` over a batch on all cores, in order. The threads
 /// live as long as `body`: it asks for many small batches.
 fn with_workers<I: Copy + Send + Sync, O: Send, R>(f: impl Fn(I) -> O + Sync, body: impl FnOnce(&mut dyn FnMut(&[I]) -> Vec<O>) -> R) -> R {
@@ -66,9 +69,9 @@ fn with_workers<I: Copy + Send + Sync, O: Send, R>(f: impl Fn(I) -> O + Sync, bo
     let work = |batch: &Batch<I>| {
         let mut out = Vec::new();
         loop {
-            let i = batch.1.fetch_add(1, Ordering::Relaxed);
-            let Some(&x) = batch.0.get(i) else { break out };
-            out.push((i, f(x)));
+            let from = batch.1.fetch_add(BITE, Ordering::Relaxed);
+            let Some(rest) = batch.0.get(from..).filter(|r| !r.is_empty()) else { break out };
+            out.extend(rest.iter().take(BITE).enumerate().map(|(i, &x)| (from + i, f(x))));
         }
     };
     let helpers = std::thread::available_parallelism().map_or(1, |t| t.get()) - 1;
@@ -92,7 +95,7 @@ fn with_workers<I: Copy + Send + Sync, O: Send, R>(f: impl Fn(I) -> O + Sync, bo
         // (`jobs` goes with this closure, which ends the workers before the scope joins them.)
         let mut map = move |items: &[I]| {
             let batch: Batch<I> = Arc::new((items.to_vec(), AtomicUsize::new(0)));
-            let woken = jobs.len().min(items.len().saturating_sub(1));
+            let woken = jobs.len().min(items.len().saturating_sub(1) / BITE);
             for job in &jobs[..woken] {
                 job.send(batch.clone()).expect("a site worker died");
             }
@@ -247,6 +250,8 @@ impl Planet {
         for (i, s) in placed.iter().enumerate() {
             near.insert_point(i as u32, s.dir);
         }
+        // Read by all the judges, written between their batches.
+        let standing = std::sync::RwLock::new((placed, near));
         let mut tries = vec![0u32; kinds.len()];
         let mut got = vec![0u32; kinds.len()];
         let dist = |a: V3, b: V3| self.radius * a.dot(b).clamp(-1.0, 1.0).acos();
@@ -262,83 +267,81 @@ impl Planet {
             let rr = (1.0 - z * z).sqrt();
             v3(rr * phi.cos(), z, rr * phi.sin())
         };
-        let ground = |(ki, d): (usize, V3)| self.site_ground(ki, reach[ki], d);
-        with_workers(ground, |eval| loop {
+        // What a candidate is worth where it can stand: (score, ground height).
+        let judge = |(ki, d): (usize, V3)| {
+            let k = &kinds[ki];
+            let reach_k = reach[ki];
+            let (placed, near) = &*standing.read().expect("no judge died");
+            let room = !near.any_near(d, widest, |i| {
+                let s = &placed[i as usize];
+                let sep = match s.kind {
+                    Some(sk) if sk == ki => k.min_separation_m.max(k.min_separation_all_m),
+                    Some(sk) => k.min_separation_all_m.max(kinds[sk].min_separation_all_m),
+                    // A hand-placed place: clear of its reach plus this kind's footprint.
+                    None => k.min_separation_all_m.max(s.reach_m + reach_k),
+                };
+                dist(s.dir, d) < sep
+            })
+            // Never under a stamp (the stamps' grid holds their reach plus the widest footprint).
+            && !self.stamp_grid.at(d).iter().any(|&i| {
+                let s = &self.stamps[i as usize];
+                dist(s.c, d) < s.reach_m + k.footprint_m
+            })
+            && !rule.budgets.iter().any(|b| {
+                let mut n = 0u32;
+                b.category == k.category
+                    && near.any_near(d, b.radius_m, |i| {
+                        let s = &placed[i as usize];
+                        n += (s.category == b.category && dist(s.dir, d) < b.radius_m) as u32;
+                        n >= b.max
+                    })
+            });
+            if !room {
+                return None;
+            }
+            let (ha, height) = self.site_ground(ki, reach_k, d)?;
+            let score = if k.prefer_high {
+                ha
+            } else {
+                // Distance to the nearest site: exact up to three cells, beyond that "far".
+                let mut nearest = f64::MAX;
+                for within in [widest, 3.0 * widest] {
+                    near.any_near(d, within, |i| {
+                        nearest = nearest.min(dist(placed[i as usize].dir, d));
+                        false
+                    });
+                    if nearest <= within {
+                        break;
+                    }
+                }
+                nearest
+            };
+            Some((score, height))
+        };
+        with_workers(judge, |eval| loop {
             let mut any = false;
             for &ki in &order {
-                let k = &kinds[ki];
                 if got[ki] >= want[ki] || tries[ki] >= scaled_candidates {
                     continue;
                 }
                 any = true;
-                let reach_k = reach[ki];
                 let best_of = rule.best_of.max(1);
                 let mut best: Option<(f64, V3, f64)> = None;
                 let mut found = 0;
                 while found < best_of && tries[ki] < scaled_candidates {
-                    // The next candidates of the sequence, looked at ahead of their turn: those
-                    // the sites so far leave room for are judged on all cores, then all are taken
-                    // in order. What the look ahead drew and did not reach is drawn again.
-                    let ahead = ((best_of - found) as f64 * takes[ki].1 / takes[ki].0).ceil().max(1.0) as usize;
+                    // The next candidates of the sequence, judged on all cores ahead of their
+                    // turn and then taken in order. What was drawn and not reached is drawn again.
+                    let ahead = ((best_of - found) as f64 * takes[ki].1 / takes[ki].0).ceil() as usize;
+                    let ahead = ahead.clamp(1, (scaled_candidates - tries[ki]).min(1 << 14) as usize);
                     let mut peek = rng.clone();
-                    let mut window = Vec::new();
-                    let mut free = Vec::with_capacity(ahead);
-                    while free.len() < ahead && window.len() < (scaled_candidates - tries[ki]) as usize {
-                        let d = draw(&mut peek);
-                        let open = !near.any_near(d, widest, |i| {
-                            let s = &placed[i as usize];
-                            let sep = match s.kind {
-                                Some(sk) if sk == ki => k.min_separation_m.max(k.min_separation_all_m),
-                                Some(sk) => k.min_separation_all_m.max(kinds[sk].min_separation_all_m),
-                                // A hand-placed place: clear of its reach plus this kind's footprint.
-                                None => k.min_separation_all_m.max(s.reach_m + reach_k),
-                            };
-                            dist(s.dir, d) < sep
-                        })
-                        // Never under a stamp (the stamps' grid holds their reach plus the widest footprint).
-                        && !self.stamp_grid.at(d).iter().any(|&i| {
-                            let s = &self.stamps[i as usize];
-                            dist(s.c, d) < s.reach_m + k.footprint_m
-                        })
-                        && !rule.budgets.iter().any(|b| {
-                            let mut n = 0u32;
-                            b.category == k.category
-                                && near.any_near(d, b.radius_m, |i| {
-                                    let s = &placed[i as usize];
-                                    n += (s.category == b.category && dist(s.dir, d) < b.radius_m) as u32;
-                                    n >= b.max
-                                })
-                        });
-                        if open {
-                            free.push((ki, d));
-                        }
-                        window.push(open.then_some(d));
-                    }
-                    let mut judged = eval(&free).into_iter();
-                    for candidate in window {
+                    let window: Vec<(usize, V3)> = (0..ahead).map(|_| (ki, draw(&mut peek))).collect();
+                    for (&(_, d), judged) in window.iter().zip(eval(&window)) {
                         tries[ki] += 1;
-                        draw(&mut rng);
-                        let Some(d) = candidate else { continue };
                         takes[ki].1 += 1.0;
-                        let Some((ha, height)) = judged.next().flatten() else { continue };
+                        draw(&mut rng);
+                        let Some((score, height)) = judged else { continue };
                         takes[ki].0 += 1.0;
                         found += 1;
-                        let score = if k.prefer_high {
-                            ha
-                        } else {
-                            // Distance to the nearest site: exact up to three cells, beyond that "far".
-                            let mut nearest = f64::MAX;
-                            for within in [widest, 3.0 * widest] {
-                                near.any_near(d, within, |i| {
-                                    nearest = nearest.min(dist(placed[i as usize].dir, d));
-                                    false
-                                });
-                                if nearest <= within {
-                                    break;
-                                }
-                            }
-                            nearest
-                        };
                         if best.is_none_or(|b| score > b.0) {
                             best = Some((score, d, height));
                         }
@@ -349,6 +352,7 @@ impl Planet {
                 }
                 if let Some((_, d, ground)) = best {
                     let yaw = rng.next() * std::f64::consts::TAU;
+                    let (placed, near) = &mut *standing.write().expect("no judge died");
                     near.insert_point(placed.len() as u32, d);
                     placed.push(self.make_site(ki, d, yaw, ground));
                     generated.push((ki as u32, d, yaw, ground));
@@ -359,6 +363,7 @@ impl Planet {
                 break;
             }
         });
+        let (placed, _) = standing.into_inner().expect("no judge died");
         let mut misses: Vec<String> = kinds
             .iter()
             .enumerate()

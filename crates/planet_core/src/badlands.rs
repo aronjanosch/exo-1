@@ -426,9 +426,21 @@ impl Badlands {
             }
             for i in block.first..block.end {
                 let s = self.against(i, at);
-                if s.edge <= WALL_REACH_M {
-                    wall(i, s, &mut low);
+                if s.edge > WALL_REACH_M {
+                    continue;
                 }
+                // The same bound for this segment alone, before its wall is worked out.
+                let (p, q) = (&self.points[i as usize], &self.points[i as usize + 1]);
+                let mix = |a: f64, b: f64| a + (b - a) * s.t;
+                let floor = mix(p.floor, q.floor);
+                let u = s.edge + wander.min(0.0);
+                let inner = mix(p.inner, q.inner);
+                let rise = if u > 0.0 { (k1_low * u).min(inner) + k2_low * (u - inner / k1_low - mix(p.bench, q.bench) * widen).max(0.0) } else { 0.0 };
+                let slope = if talus > 0.0 { floor + (u + 30.0).max(0.0) * 0.62 - 5.2 } else { f64::MAX };
+                if (floor + rise - dent).min(slope).max(floor) >= low {
+                    continue;
+                }
+                wall(i, s, &mut low);
             }
         }
         let mut bed = 0.0;
@@ -447,7 +459,9 @@ impl Badlands {
         // Buttes and mesas stand on the floor of the wide parts.
         for b in &self.buttes {
             let d = ((at[0] - b.at[0]).powi(2) + (at[1] - b.at[1]).powi(2)).sqrt();
-            if d > b.radius * 1.6 + 200.0 {
+            // (A butte only raises the ground, at most to its top; and its outline, ragged as
+            // it is, ends within 0.55 radii and 18 m of this.)
+            if d > b.radius * 1.6 + 200.0 || b.top <= low || b.radius * 1.55 + 128.0 < d {
                 continue;
             }
             // A ragged outline: lobes, then buttresses and cracks (creased noise).

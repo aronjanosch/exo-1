@@ -1,3 +1,4 @@
+import package::shaders::relief::cliff_surface;
 import package::shaders::landscape::{sky_fill, low_air};
 // Loose rocks and formations beside the terrain (#404): the same baked relief as the cliffs
 // (terrain.wesl), projected in planet space so a block continues the wall it leans on, and the
@@ -33,20 +34,6 @@ struct RockLook {
 @group(constants::MATERIAL_BIND_GROUP) @binding(101) var rock_map: texture_2d<f32>;
 @group(constants::MATERIAL_BIND_GROUP) @binding(102) var rock_sampler: sampler;
 
-struct Layer {
-    gradient: vec3<f32>,
-    // x cavity, y tone
-    material: vec2<f32>,
-}
-
-fn layer(p: vec3<f32>, dx: vec3<f32>, dy: vec3<f32>, w: vec3<f32>) -> Layer {
-    let a = textureSampleGrad(rock_map, rock_sampler, p.yz, dx.yz, dy.yz);
-    let b = textureSampleGrad(rock_map, rock_sampler, p.zx, dx.zx, dy.zx);
-    let c = textureSampleGrad(rock_map, rock_sampler, p.xy, dx.xy, dy.xy);
-    let g = vec3(0.0, a.rg - 0.5) * w.x + vec3(b.g - 0.5, 0.0, b.r - 0.5) * w.y + vec3(c.rg - 0.5, 0.0) * w.z;
-    return Layer(g, a.ba * w.x + b.ba * w.y + c.ba * w.z);
-}
-
 @fragment
 fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> FragmentOutput {
 @if(VISIBILITY_RANGE_DITHER)
@@ -71,17 +58,11 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     share *= look.params.x * (1.0 - smoothstep(1700.0, 3300.0, dist));
     if share > 0.001 {
         let n = pbr_input.N;
-        let s = n * n;
-        let w = s * s / dot(s, s);
-        // The cliff's two nearer scales, at the same places in space.
-        let plates = layer(rel.zxy / 28.7 + 0.31, dx.zxy / 28.7, dy.zxy / 28.7, w.zxy);
-        let chips = layer(rel.yzx / 4.13 + 0.72, dx.yzx / 4.13, dy.yzx / 4.13, w.yzx);
-        let near = 1.0 - smoothstep(58.0, 230.0, dist);
-        var gradient = plates.gradient.yzx * 0.93 + chips.gradient.zxy * 0.7 * near;
-        gradient -= n * dot(n, gradient);
+        let slab = cliff_surface(rock_map, rock_sampler, 0.0, rel, n, dx, dy, dist);
+        let gradient = slab.gradient - n * dot(n, slab.gradient);
         pbr_input.N = normalize(n - 1.55 * gradient * share);
-        let cavity = clamp(plates.material.x + (chips.material.x - 0.53) * 0.55 * near, 0.0, 1.0);
-        let tone = clamp(0.1 + plates.material.y + (chips.material.y - 0.34) * 0.4 * near, 0.0, 1.0);
+        let cavity = clamp(slab.cavity, 0.0, 1.0);
+        let tone = clamp(0.1 + slab.tone, 0.0, 1.0);
         let stone = pbr_input.material.base_color.rgb * mix(0.62, 1.38, tone) * (0.56 + 0.64 * cavity);
         pbr_input.material.base_color = vec4(mix(pbr_input.material.base_color.rgb, stone, share), 1.0);
         pbr_input.material.perceptual_roughness = mix(pbr_input.material.perceptual_roughness, 0.95 - 0.25 * tone, share);

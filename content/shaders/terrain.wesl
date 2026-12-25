@@ -1,3 +1,4 @@
+import package::shaders::relief::cliff_surface;
 import package::shaders::landscape::{sky_fill, low_air};
 // Terrain material (#66): StandardMaterial lighting with our own base colour.
 // Ground on flats, rock on steep faces (radial up per fragment), strata bands on rock keyed by
@@ -56,7 +57,7 @@ struct Rock {
     north: vec4<f32>,
     // two faults: normal (east, north), distance along it, step (m)
     faults: array<vec4<f32>, 2>,
-    // x the planet's radius (m), y enables the basalt experiment, z the astra look, w atmosphere height (m)
+    // x the planet's radius (m), y enables surface relief, z the astra look, w atmosphere height (m)
     shape: vec4<f32>,
     // per painted rock (granite, basalt, slate): rgb light, w 1 to paint; rgb dark
     paint: array<vec4<f32>, 6>,
@@ -227,54 +228,6 @@ fn noise_slope(p: vec3<f32>) -> vec3<f32> {
     return vec3(value_noise(p + vec3(0.35, 0.0, 0.0)), value_noise(p + vec3(0.0, 0.35, 0.0)), value_noise(p + vec3(0.0, 0.0, 0.35))) - vec3(n);
 }
 
-struct Cliff {
-    gradient: vec3<f32>,
-    cavity: f32,
-    tone: f32,
-}
-
-// Rotate the 2D height derivatives back onto each projection plane. Unlike
-// blending full tangent normals, a flat tile adds no tilt even on diagonals.
-fn cliff_layer(p: vec3<f32>, dx: vec3<f32>, dy: vec3<f32>, w: vec3<f32>) -> Cliff {
-    let a = textureSampleGrad(basalt_map, basalt_sampler, p.yz, dx.yz, dy.yz);
-    let b = textureSampleGrad(basalt_map, basalt_sampler, p.zx, dx.zx, dy.zx);
-    let c = textureSampleGrad(basalt_map, basalt_sampler, p.xy, dx.xy, dy.xy);
-    let gx = vec3(0.0, a.rg - 0.5);
-    let gy = vec3(b.g - 0.5, 0.0, b.r - 0.5);
-    let gz = vec3(c.rg - 0.5, 0.0);
-    let material = a.ba * w.x + b.ba * w.y + c.ba * w.z;
-    return Cliff(gx * w.x + gy * w.y + gz * w.z, material.x, material.y);
-}
-
-fn cliff_surface(rel: vec3<f32>, n: vec3<f32>, dx: vec3<f32>, dy: vec3<f32>, dist: f32) -> Cliff {
-    let s = n * n;
-    let w = s * s / dot(s, s);
-    // Seen from the air over kilometres: the same relief once more, as gullies and spurs.
-    let astra = badlands.shape.z;
-    let spurs = cliff_layer(rel.yzx / 1130.0 + 0.17, dx.yzx / 1130.0, dy.yzx / 1130.0, w.yzx);
-    // Incommensurate periods break repetition on long cliffs. The largest scale
-    // still has relief from the air. Nearer layers drop out before they alias.
-    var cliff = cliff_layer(rel / 179.0, dx / 179.0, dy / 179.0, w);
-    cliff.gradient += spurs.gradient.zxy * 0.85 * astra;
-    cliff.cavity += (spurs.cavity - 0.53) * 0.6 * astra;
-    cliff.tone += (spurs.tone - 0.34) * 0.6 * astra;
-    if dist < 1400.0 {
-        let plates = cliff_layer(rel.zxy / 28.7 + 0.31, dx.zxy / 28.7, dy.zxy / 28.7, w.zxy);
-        let k = 1.0 - smoothstep(480.0, 1400.0, dist);
-        cliff.gradient += plates.gradient.yzx * k * 0.93;
-        cliff.cavity += (plates.cavity - 0.53) * k * 0.68;
-        cliff.tone += (plates.tone - 0.34) * k * 0.59;
-    }
-    if dist < 230.0 {
-        let chips = cliff_layer(rel.yzx / 4.13 + 0.72, dx.yzx / 4.13, dy.yzx / 4.13, w.yzx);
-        let k = 1.0 - smoothstep(58.0, 230.0, dist);
-        cliff.gradient += chips.gradient.zxy * k * 0.55;
-        cliff.cavity += (chips.cavity - 0.53) * k * 0.42;
-        cliff.tone += (chips.tone - 0.34) * k * 0.27;
-    }
-    return cliff;
-}
-
 // Lava in cracks of the ash plains (the astra look): x how much of it is molten, y its heat,
 // z the scorched rim. The crack is a contour of bent noise; a dark crust drifts on top.
 fn lava(rel: vec3<f32>, px: f32) -> vec3<f32> {
@@ -367,7 +320,7 @@ fn fragment(in: VertexOutput, @if(!PREPASS_PIPELINE) @location(8) rocks: vec4<f3
     let above_sea = h - look.shape.x;
     var basalt = 0.0;
     @if(!PREPASS_PIPELINE)
-    if badlands.shape.y > 0.5 {
+    if badlands.shape.y > 0.5 && badlands.paint[2].w > 0.0 {
         let cover = clamp(exposure.x + 0.84 * exposure.y, 0.0, 1.0);
         basalt = rocks.z * cover * smoothstep(0.0, 0.18, above_sea) * (1.0 - inland);
         // A volcanic world: ash over all of it, the biome only a hint in the colour.
@@ -406,8 +359,8 @@ fn fragment(in: VertexOutput, @if(!PREPASS_PIPELINE) @location(8) rocks: vec4<f3
             }
         }
         let dist = length(in.world_position.xyz - view.world_position);
-        // Exposed basalt replaces the generic rock normals rather than stacking both.
-        if basalt < 0.999 && steep * painted > 0.0 {
+        // Baked relief replaces the generic rock normals rather than stacking both.
+        if badlands.shape.y < 0.5 && steep * painted > 0.0 {
             let rough = steep * min(painted, 1.0) * (1.0 - basalt) * (noise_slope(rel * 0.13) * 0.45 * (1.0 - smoothstep(250.0, 900.0, dist)) + noise_slope(rel * 0.47) * 0.3 * (1.0 - smoothstep(60.0, 220.0, dist)));
             pbr_input.N = normalize(pbr_input.N + rough - pbr_input.N * dot(rough, pbr_input.N));
         }
@@ -443,7 +396,7 @@ fn fragment(in: VertexOutput, @if(!PREPASS_PIPELINE) @location(8) rocks: vec4<f3
         let moss = col * mix(vec3(0.52, 0.70, 0.65), vec3(1.64, 1.29, 0.81), smoothstep(-0.30, 0.12, cover));
         let soil = mix(ground * vec3(1.13, 0.52, 0.61), rock * vec3(0.80, 0.66, 0.50), 0.44);
         col = mix(col, mix(moss, soil, open) * (1.0 + detail * 0.74), turf);
-        if close > 0.0 {
+        if close > 0.0 && badlands.shape.y < 0.5 {
             let grit = noise_slope(rel * 6.5) * (0.68 * close * turf);
             pbr_input.N = normalize(pbr_input.N + grit - pbr_input.N * dot(grit, pbr_input.N));
         }
@@ -451,7 +404,7 @@ fn fragment(in: VertexOutput, @if(!PREPASS_PIPELINE) @location(8) rocks: vec4<f3
 
     let depth = -above_sea;
     col = mix(col, look.water.rgb, smoothstep(0.0, max(look.water.w, 0.1), depth) * (1.0 - inland));
-    if badlands.shape.y < 0.5 {
+    if badlands.shape.y < 0.5 || badlands.paint[2].w <= 0.0 {
         let shore_t = 1.0 - smoothstep(0.0, max(look.shore.w, 0.01), abs(above_sea - look.shore.w * 0.5));
         col = mix(col, look.shore.rgb, shore_t * 0.6 * (1.0 - inland));
     } else if abs(above_sea) < 6.0 && inland == 0.0 {
@@ -474,12 +427,22 @@ fn fragment(in: VertexOutput, @if(!PREPASS_PIPELINE) @location(8) rocks: vec4<f3
     if badlands.shape.y > 0.5 {
         let dx = dpdx(rel);
         let dy = dpdy(rel);
-        let share = basalt * (1.0 - cap_t) * (1.0 - smoothstep(1700.0, 3300.0, dist) * (1.0 - badlands.shape.z));
-        if share > 0.001 {
-            let slab = cliff_surface(rel, n, dx, dy, dist);
+        let dry = smoothstep(0.0, 0.8, above_sea) * (1.0 - inland);
+        let fade_out = 1.0 - smoothstep(1700.0, 3300.0, dist);
+        let share = basalt * (1.0 - cap_t) * mix(fade_out, 1.0, badlands.shape.z);
+        // Exposed stone holds relief at flight altitude. Soil fills the
+        // hollows and grass softens the smaller ridges.
+        let exposure_mix = max(rock_t, smoothstep(0.04, 0.34, blotch + (grain - 0.5) * fade * 0.4) * 0.6);
+        let soil = dry * (1.0 - cap_t) * fade_out * (1.0 - share)
+            * mix(0.46, 0.95, exposure_mix) * (1.0 - 0.48 * turf);
+        if share + soil > 0.001 {
+            let slab = cliff_surface(basalt_map, basalt_sampler, badlands.shape.z, rel, n, dx, dy, dist);
             let base = pbr_input.N;
             let gradient = slab.gradient - base * dot(base, slab.gradient);
-            pbr_input.N = normalize(base - 1.55 * gradient * share);
+            pbr_input.N = normalize(base - 1.55 * gradient * (share + soil));
+            let weather = clamp((slab.tone - 0.34) * 1.1 + (slab.cavity - 0.53) * 0.68, -0.62, 0.75);
+            col *= 1.0 + soil * weather;
+            pbr_input.diffuse_occlusion *= 1.0 - soil * 0.38 * (1.0 - smoothstep(0.04, 0.58, slab.cavity));
             let wet = exposure.z;
             let tone = clamp(0.06 + 0.94 * slab.tone + 0.41 * blotch, 0.0, 1.0);
             let cavity = clamp(slab.cavity, 0.0, 1.0);

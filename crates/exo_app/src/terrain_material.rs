@@ -89,7 +89,7 @@ pub struct RockUniform {
     pub east: Vec4,
     pub north: Vec4,
     pub faults: [Vec4; 2],
-    /// x planet radius in metres, y basalt relief, z volcanic palette, w atmosphere height in metres.
+    /// x planet radius in metres, y surface relief, z volcanic palette, w atmosphere height in metres.
     pub shape: Vec4,
     /// With the `regions` piece, the faces of granite, basalt and slate: light colour (w 1),
     /// dark colour.
@@ -186,9 +186,9 @@ pub fn canopy_image() -> Image {
 
 fn rock_uniform(planet: &PlanetRes) -> RockUniform {
     let mut out = RockUniform::default();
+    out.shape.y = f32::from(basalt_enabled());
     out.shape.w = planet.field.atmosphere_height as f32;
     if let Some(g) = planet.pgen.recipe.piece_data.regions.as_ref().filter(|_| planet.pgen.recipe.pieces.regions) {
-        out.shape.y = f32::from(basalt_enabled());
         for (i, rock) in [&g.needles.rock, &g.basalt.rock, &g.mountains.rock].into_iter().enumerate() {
             out.paint[i * 2] = lin(rock.color);
             out.paint[i * 2 + 1] = lin(rock.dark);

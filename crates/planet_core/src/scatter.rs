@@ -1,7 +1,7 @@
 use crate::math::*;
+use crate::noise::Noise;
 use crate::planet::*;
 use crate::recipe::*;
-use fastnoise_lite::FastNoiseLite;
 
 pub(crate) struct EntryRt {
     pub storey: usize,
@@ -17,7 +17,7 @@ pub(crate) struct EntryRt {
 
 pub(crate) struct ScatterRt {
     pub storeys: Vec<(String, Storey)>,
-    pub masks: Vec<(FastNoiseLite, f32, f32)>,
+    pub masks: Vec<(Noise, f32, f32)>,
     pub clusters: Vec<ClusterPreset>,
     pub entries: Vec<EntryRt>,
     /// Per biome row id: multiplier per entry (group x entry multipliers).

@@ -4,9 +4,10 @@
 //! coarse bake, after the sea level and before the drainage. The result is ranked over the land
 //! and given the old moisture noise's values, so the biome thresholds keep their meaning.
 use crate::math::*;
+use crate::noise::Noise;
+use crate::recipe::Fractal;
 use crate::planet::par_rows;
 use crate::recipe::RainSpec;
-use fastnoise_lite::{FastNoiseLite, FractalType, NoiseType};
 
 /// Stored moisture of 1.
 const UNIT: f64 = 20_000.0;
@@ -15,7 +16,7 @@ pub struct RainModel {
     spec: RainSpec,
     /// The height that takes most of the air's water, in metres at this radius.
     rise_m: f64,
-    wander: FastNoiseLite,
+    wander: Noise,
 }
 
 /// The height of a vertex of the macro grid, and the old moisture noise there.
@@ -28,11 +29,7 @@ pub struct Ground {
 impl RainModel {
     /// `metres` scales the spec's heights (the relief's factor at this radius).
     pub fn new(spec: &RainSpec, seed: i32, metres: f64) -> RainModel {
-        let mut wander = FastNoiseLite::with_seed(seed.wrapping_add(spec.seed_offset));
-        wander.set_noise_type(Some(NoiseType::OpenSimplex2S));
-        wander.set_frequency(Some(1.0 / spec.wander_radii as f32));
-        wander.set_fractal_type(Some(FractalType::FBm));
-        wander.set_fractal_octaves(Some(2));
+        let wander = Noise::new(seed.wrapping_add(spec.seed_offset), 1.0 / spec.wander_radii as f32, Fractal::Fbm, 2);
         RainModel { spec: spec.clone(), rise_m: (spec.rise_m * metres).max(1.0), wander }
     }
 

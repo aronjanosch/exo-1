@@ -3,9 +3,10 @@
 //! nothing happens. One pass in the coarse bake, no simulation over time. The result is a pair of
 //! masks on a vertex-centred cube grid (edge samples lie on the cube edges, so faces agree).
 use crate::math::*;
+use crate::noise::Noise;
+use crate::recipe::Fractal;
 use crate::recipe::PlateSpec;
 use crate::planet::par_rows;
-use fastnoise_lite::{FastNoiseLite, FractalType, NoiseType};
 
 /// Stored mask value of 1.
 const FULL: f64 = 60_000.0;
@@ -20,10 +21,10 @@ pub struct PlateModel {
     plates: Vec<Plate>,
     spec: PlateSpec,
     radius: f64,
-    warp: FastNoiseLite,
-    warp_fine: FastNoiseLite,
-    crest: FastNoiseLite,
-    pass: FastNoiseLite,
+    warp: Noise,
+    warp_fine: Noise,
+    crest: Noise,
+    pass: Noise,
 }
 
 /// What the plates do at a point.
@@ -81,14 +82,7 @@ impl PlateModel {
             })
             .collect();
         // Noise on the unit sphere, so one layout at every radius.
-        let noise = |offset: i32, frequency: f32, octaves: i32| {
-            let mut n = FastNoiseLite::with_seed(seed.wrapping_add(offset));
-            n.set_noise_type(Some(NoiseType::OpenSimplex2S));
-            n.set_frequency(Some(frequency));
-            n.set_fractal_type(Some(FractalType::FBm));
-            n.set_fractal_octaves(Some(octaves));
-            n
-        };
+        let noise = |offset: i32, frequency: f32, octaves: i32| Noise::new(seed.wrapping_add(offset), frequency, Fractal::Fbm, octaves);
         let mut spec = spec.clone();
         spec.chain_half_width_m *= metres;
         spec.rift_half_width_m *= metres;
@@ -105,7 +99,7 @@ impl PlateModel {
     }
 
     fn warped(&self, d: V3) -> V3 {
-        let at = |n: &FastNoiseLite, o: f64| n.get_noise_3d((d.x + o) as f32, d.y as f32, d.z as f32) as f64;
+        let at = |n: &Noise, o: f64| n.get_noise_3d((d.x + o) as f32, d.y as f32, d.z as f32) as f64;
         let w = v3(at(&self.warp, 0.0), at(&self.warp, 11.3), at(&self.warp, 23.9)) * self.spec.warp;
         let f = v3(at(&self.warp_fine, 0.0), at(&self.warp_fine, 11.3), at(&self.warp_fine, 23.9)) * self.spec.warp_fine;
         (d + w + f).normalized()
@@ -149,7 +143,7 @@ impl PlateModel {
             }
         }
         if chain > 0.0 {
-            let at = |n: &FastNoiseLite| n.get_noise_3d(dir.x as f32, dir.y as f32, dir.z as f32) as f64;
+            let at = |n: &Noise| n.get_noise_3d(dir.x as f32, dir.y as f32, dir.z as f32) as f64;
             // The crest rises and falls; in a narrow band of the pass noise it drops to a saddle.
             let crest = 1.0 - self.spec.crest_variation * smooth(0.5, -0.5, at(&self.crest));
             let gap = 1.0 - smooth(0.04, 0.18, at(&self.pass).abs());

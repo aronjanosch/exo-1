@@ -1,6 +1,6 @@
 use crate::math::*;
 use crate::recipe::*;
-use fastnoise_lite::{FastNoiseLite, FractalType, NoiseType};
+use crate::noise::Noise;
 use serde::Serialize;
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -9,24 +9,21 @@ use crate::coarse::{self, Coarse};
 use crate::plates::{PlateGrid, PlateModel};
 use crate::rain::{Ground, RainModel};
 
-pub fn make_noise(spec: &NoiseSpec, seed: i32) -> FastNoiseLite {
-    let mut n = FastNoiseLite::with_seed(seed + spec.seed_offset);
-    n.set_noise_type(Some(NoiseType::OpenSimplex2S));
-    n.set_frequency(Some(spec.frequency));
-    n.set_fractal_lacunarity(Some(2.0));
-    n.set_fractal_gain(Some(0.5));
-    n.set_fractal_octaves(Some(spec.octaves));
-    n.set_fractal_type(Some(match spec.fractal {
-        Fractal::None => FractalType::None,
-        Fractal::Fbm => FractalType::FBm,
-        Fractal::Ridged => FractalType::Ridged,
-    }));
-    n
+pub fn make_noise(spec: &NoiseSpec, seed: i32) -> Noise {
+    Noise::new(seed + spec.seed_offset, spec.frequency, spec.fractal, spec.octaves)
 }
 
 #[inline(always)]
-pub fn nz(n: &FastNoiseLite, p: [f32; 3]) -> f32 {
+pub fn nz(n: &Noise, p: [f32; 3]) -> f32 {
     n.get_noise_3d(p[0], p[1], p[2])
+}
+
+/// `nz(w, ..)` for the three axes of a domain warp, each `wa` strong: one noise read at three
+/// shifted points.
+#[inline]
+fn warp_offset(w: &Noise, wa: f64, p: [f32; 3]) -> [f32; 3] {
+    let wa = wa as f32;
+    Noise::each([w; 3], [[p[0] + 1013.0, p[1], p[2]], [p[0], p[1] + 2027.0, p[2]], [p[0], p[1], p[2] + 3041.0]]).map(|v| wa * v)
 }
 
 /// Cells per face edge of the plate masks at most: chains are kilometres wide.
@@ -41,18 +38,18 @@ const RIDGE_NOISE_TOP: f64 = 0.8;
 enum RidgeSplit {
     AllCoarse,
     AllFine,
-    Coarse(FastNoiseLite),
+    Coarse(Noise),
 }
 
 struct ReliefRt {
-    ridge: FastNoiseLite,
+    ridge: Noise,
     /// Which of the ridge's octaves the coarse grid resolves (wavelength at least four cells).
     /// The drainage runs on those; the finer rest is relief a river's valley flattens, like a
     /// high band.
     ridge_split: RidgeSplit,
-    warp: Option<(FastNoiseLite, f64)>,
+    warp: Option<(Noise, f64)>,
     /// Piece `alpine`: where the summits stand.
-    summits: Option<FastNoiseLite>,
+    summits: Option<Noise>,
     scale: f64,
 }
 
@@ -60,9 +57,9 @@ struct BandRt {
     /// Finer than the coarse grid resolves (base frequency above a quarter cell): the relief a
     /// river's valley flattens. At 5 km none is.
     high: bool,
-    noise: FastNoiseLite,
+    noise: Noise,
     amp: f64,
-    warp: Option<(FastNoiseLite, f64)>,
+    warp: Option<(Noise, f64)>,
     scale: BandScale,
 }
 
@@ -223,12 +220,12 @@ impl MacroCell {
 pub struct Planet {
     pub recipe: Recipe,
     pub radius: f64,
-    n_elev: FastNoiseLite,
-    n_moist: FastNoiseLite,
-    n_temp: FastNoiseLite,
-    n_land: FastNoiseLite,
-    n_weird: FastNoiseLite,
-    n_erosion: Option<FastNoiseLite>,
+    n_elev: Noise,
+    n_moist: Noise,
+    n_temp: Noise,
+    n_land: Noise,
+    n_weird: Noise,
+    n_erosion: Option<Noise>,
     /// The relief's ridge noise and its warp, when the recipe has `relief`.
     relief_rt: Option<ReliefRt>,
     /// The plates of piece 2, when it is on.
@@ -403,10 +400,8 @@ impl Planet {
         let relief_rt = recipe.relief.as_ref().map(|r| ReliefRt {
             ridge: make_noise(&r.ridge_noise, seed),
             summits: recipe.alpine().map(|a| {
-                let mut n = FastNoiseLite::with_seed(seed.wrapping_add(r.ridge_noise.seed_offset + 100));
-                n.set_noise_type(Some(NoiseType::OpenSimplex2S));
-                n.set_frequency(Some((1.0 / (a.summit_wavelength_m * r.scale_at(radius))) as f32));
-                n
+                let frequency = (1.0 / (a.summit_wavelength_m * r.scale_at(radius))) as f32;
+                Noise::new(seed.wrapping_add(r.ridge_noise.seed_offset + 100), frequency, Fractal::None, 1)
             }),
             ridge_split: {
                 let top = 1.0 / r.ridge_noise.frequency as f64;
@@ -492,25 +487,26 @@ impl Planet {
     pub(crate) fn fields_on(&self, dir: V3, at: Option<(usize, f64, f64)>) -> Fields {
         let p = self.p32(dir);
         let tm = &self.recipe.macro_.temperature;
+        // The moisture noise is read at a finer scale over the baked rain grid.
+        let rain = self.rain_model.as_ref().filter(|_| !self.coarse.rain.is_empty()).map(|m| m.fine());
+        let pm = rain.map_or(p, |(_, scale)| p.map(|v| v * scale));
+        let erosion = self.n_erosion.as_ref();
+        // Without erosion its lane reads the temperature noise again and is dropped.
+        let [elev, temp, moist, land, weird, eroded] = Noise::each(
+            [&self.n_elev, &self.n_temp, &self.n_moist, &self.n_land, &self.n_weird, erosion.unwrap_or(&self.n_temp)],
+            [p, p, pm, p, p, p],
+        );
+        let moist = match rain {
+            Some((share, _)) => at.map_or_else(|| self.coarse.rain.at(dir), |(face, a, b)| self.coarse.rain.at_ab(face, a, b)) + share * moist as f64,
+            None => moist as f64,
+        };
         Fields {
-            elev: nz(&self.n_elev, p) as f64,
-            temp: tm.base - tm.latitude_gain * dir.y.abs() + tm.noise_gain * nz(&self.n_temp, p) as f64,
-            moist: self.moisture_at(dir, p, at),
-            land: nz(&self.n_land, p) as f64,
-            weird: nz(&self.n_weird, p) as f64,
-            erosion: self.n_erosion.as_ref().map_or(0.0, |n| nz(n, p) as f64),
-        }
-    }
-
-    /// The macro moisture: the noise, or with the rain shadow baked its grid plus a little of
-    /// the noise at a finer scale.
-    fn moisture_at(&self, dir: V3, p: [f32; 3], at: Option<(usize, f64, f64)>) -> f64 {
-        match &self.rain_model {
-            Some(m) if !self.coarse.rain.is_empty() => {
-                let (share, scale) = m.fine();
-                at.map_or_else(|| self.coarse.rain.at(dir), |(face, a, b)| self.coarse.rain.at_ab(face, a, b)) + share * nz(&self.n_moist, p.map(|v| v * scale)) as f64
-            }
-            _ => nz(&self.n_moist, p) as f64,
+            elev: elev as f64,
+            temp: tm.base - tm.latitude_gain * dir.y.abs() + tm.noise_gain * temp as f64,
+            moist,
+            land: land as f64,
+            weird: weird as f64,
+            erosion: erosion.map_or(0.0, |_| eroded as f64),
         }
     }
 
@@ -584,10 +580,7 @@ impl Planet {
     /// The bands' height split into the part the coarse grid resolves and the finer relief.
     /// How far the warped band's noise is shifted at `p`; 0 without one.
     pub(crate) fn band_warp(&self, p: [f32; 3]) -> [f32; 3] {
-        self.bands.iter().find_map(|b| b.warp.as_ref()).map_or([0.0; 3], |(w, wa)| {
-            let wa = *wa as f32;
-            [wa * nz(w, [p[0] + 1013.0, p[1], p[2]]), wa * nz(w, [p[0], p[1] + 2027.0, p[2]]), wa * nz(w, [p[0], p[1], p[2] + 3041.0])]
-        })
+        self.bands.iter().find_map(|b| b.warp.as_ref()).map_or([0.0; 3], |(w, wa)| warp_offset(w, *wa, p))
     }
 
     /// `warp` is `band_warp` at `p` where the caller knows it.
@@ -602,10 +595,7 @@ impl Planet {
             let v = if let Some((w, wa)) = &b.warp {
                 // (One warped band's offset may come in ready; another's is its own.)
                 let first = self.bands.iter().find(|x| x.warp.is_some()).is_some_and(|x| std::ptr::eq(x, b));
-                let off = warp.filter(|_| first).unwrap_or_else(|| {
-                    let wa = *wa as f32;
-                    [wa * nz(w, [p[0] + 1013.0, p[1], p[2]]), wa * nz(w, [p[0], p[1] + 2027.0, p[2]]), wa * nz(w, [p[0], p[1], p[2] + 3041.0])]
-                });
+                let off = warp.filter(|_| first).unwrap_or_else(|| warp_offset(w, *wa, p));
                 nz(&b.noise, [p[0] + off[0], p[1] + off[1], p[2] + off[2]])
             } else {
                 nz(&b.noise, p)
@@ -662,12 +652,8 @@ impl Planet {
         };
         let q = match &rt.warp {
             Some((w, wa)) => {
-                let wa = *wa as f32;
-                [
-                    p[0] + wa * nz(w, [p[0] + 1013.0, p[1], p[2]]),
-                    p[1] + wa * nz(w, [p[0], p[1] + 2027.0, p[2]]),
-                    p[2] + wa * nz(w, [p[0], p[1], p[2] + 3041.0]),
-                ]
+                let off = warp_offset(w, *wa, p);
+                [p[0] + off[0], p[1] + off[1], p[2] + off[2]]
             }
             None => p,
         };

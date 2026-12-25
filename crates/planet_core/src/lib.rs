@@ -12,6 +12,7 @@ pub mod grid;
 pub mod landform;
 pub mod look;
 pub mod math;
+pub mod noise;
 pub mod place;
 pub mod planet;
 pub mod plates;

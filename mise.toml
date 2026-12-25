@@ -11,3 +11,7 @@ mr-boxington = "2.5.1"
 # Everything mbx keeps on this machine (store, target dirs, incremental state), oldest out first.
 # Its defaults grow with the disk, to 200 GiB and more.
 MBX_GC_MAX_TOTAL_SIZE = "40GiB"
+# By default mbx wants 45 GiB free on a 460 GB disk and, below that, deletes the store and the target
+# dirs after every build: Bevy was compiled again each time. Below 8 GiB free it still cleans up.
+MBX_GC_MIN_FREE_SIZE = "8GiB"
+MBX_GC_STORE_RESERVE_SIZE = "4GiB"

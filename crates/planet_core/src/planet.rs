@@ -245,7 +245,7 @@ pub struct Planet {
     pub rain_model: Option<RainModel>,
     /// The factor on the climate's metres and temperature lapse: the relief's scale at
     /// this radius over the scale at `biome_space.tuned_radius_m`; 1 without relief.
-    biome_scale: f64,
+    pub(crate) biome_scale: f64,
     bands: Vec<BandRt>,
     pub(crate) scatter: crate::scatter::ScatterRt,
     pub(crate) stamps: Vec<StampRt>,

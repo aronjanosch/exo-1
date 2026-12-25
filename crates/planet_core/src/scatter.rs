@@ -138,8 +138,13 @@ impl Planet {
             let d = cube_to_sphere(face, a, b);
             d * (self.radius + self.height_ab(face, a, b, d).0)
         };
-        let ta = at(a + step, b) - at(a - step, b);
-        let tb = at(a, b + step) - at(a, b - step);
+        // (With the `regions` piece a height is dear: one side each way, from the spot itself.)
+        let (ta, tb) = if self.recipe.pieces.regions {
+            let here = dir * (self.radius + h);
+            (at(a + step, b) - here, at(a, b + step) - here)
+        } else {
+            (at(a + step, b) - at(a - step, b), at(a, b + step) - at(a, b - step))
+        };
         let mut nrm = ta.cross(tb).normalized();
         if nrm.dot(dir) < 0.0 {
             nrm = -nrm;
@@ -151,7 +156,12 @@ impl Planet {
     fn passes(&self, e: &EntryRt, spec: &ScatterEntry, g: &Ground, sites: &[&crate::site::Site]) -> bool {
         let ha = g.h - g.water;
         let c = g.nrm.dot(g.dir);
-        if ha < spec.height_above_sea_m[0] || ha > spec.height_above_sea_m[1] || c < e.cos_slope[0] - 1e-9 || c > e.cos_slope[1] + 1e-9 {
+        // Trees hold on steeper ground in the mountains, as a mountain forest does.
+        let mut steepest = e.cos_slope[0];
+        if c < steepest && self.recipe.pieces.regions && self.scatter.storeys[e.storey].0 == "tree" && self.regions.place_at(g.dir, g.h).is_some_and(|p| p.kind == crate::regions::Kind::Mountains && p.weight > 0.5) {
+            steepest = steepest.min(40f64.to_radians().cos());
+        }
+        if ha < spec.height_above_sea_m[0] || ha > spec.height_above_sea_m[1] || c < steepest - 1e-9 || c > e.cos_slope[1] + 1e-9 {
             return false;
         }
         // Badlands: rock on the floors and talus; plants only where it is damp, on the floor and
@@ -215,6 +225,10 @@ impl Planet {
             return out;
         }
         let mut w = vec![0.0f32; mine.len()];
+        // With the `regions` piece plants follow the habitat (`vegetation.rs`) instead of the
+        // biome's multipliers and the masks.
+        let habitat = self.recipe.pieces.regions.then(|| crate::vegetation::Cell::new(self, face, a0, b0, size, edge_m));
+        let ids: Vec<&str> = self.recipe.scatter.groups.iter().flat_map(|g| g.entries.iter().map(|e| e.id.as_str())).collect();
         for ci in 0..n {
             for cj in 0..n {
                 let h = |salt: u32| hash01(key, 0, ci, cj, salt);
@@ -223,19 +237,24 @@ impl Planet {
                 let (a, b) = (a0 + s * size, b0 + t * size);
                 let dir = cube_to_sphere(face, a, b);
                 let p = self.p32(dir);
-                // The regions' landing spots stay clear of trees and bushes.
-                if self.scatter.storeys[storey].0 != "ground" && self.recipe.pieces.regions && self.regions.on_landing_spot(self.regions.locate(dir)) {
-                    continue;
-                }
-                // Cheap part first: weights from the biome at the point and the masks.
-                let (hh, fl) = self.height_ab(face, a.clamp(-1.0, 1.0), b.clamp(-1.0, 1.0), dir);
-                let lf = self.stamp_height(dir).1;
-                let biome = self.biome_for(hh - self.sea, &fl, lf);
+                // Cheap part first: weights from the biome at the point and the masks. (With the
+                // habitat grid no spot needs its own height for that.)
+                let here = habitat.as_ref().map(|c| c.at(self, a.clamp(-1.0, 1.0), b.clamp(-1.0, 1.0)));
+                let biome = match &here {
+                    Some(at) => at.biome,
+                    None => {
+                        let (hh, fl) = self.height_ab(face, a.clamp(-1.0, 1.0), b.clamp(-1.0, 1.0), dir);
+                        self.biome_for(hh - self.sea, &fl, self.stamp_height(dir).1)
+                    }
+                };
                 let m = self.mults(biome);
                 let mut total = 0.0;
                 for (k, &i) in mine.iter().enumerate() {
                     let e = &self.scatter.entries[i];
-                    w[k] = e.weight * m.get(i).copied().unwrap_or(1.0) * self.mask_weight(e.mask, p);
+                    w[k] = match &here {
+                        Some(at) if !is_rock(specs[i]) => self.plant_weight(ids[i], at, dir * self.radius) as f32,
+                        _ => e.weight * m.get(i).copied().unwrap_or(1.0) * self.mask_weight(e.mask, p),
+                    };
                     total += w[k];
                 }
                 // Heaps of boulders under the badlands' cliffs.
@@ -280,6 +299,10 @@ impl Planet {
                 }
                 let i = mine[k];
                 let (e, spec) = (&self.scatter.entries[i], specs[i]);
+                // The regions' landing spots stay clear of trees and bushes.
+                if self.scatter.storeys[storey].0 != "ground" && self.recipe.pieces.regions && self.regions.on_landing_spot(self.regions.locate(dir)) {
+                    continue;
+                }
                 let g = self.ground(face, a, b, step);
                 if !self.passes(e, spec, &g, &sites) {
                     continue;
@@ -338,18 +361,19 @@ impl Planet {
                             Some(p) if p.kind == crate::regions::Kind::Mountains && p.weight > 0.5 => p.base + 380.0,
                             _ => self.sea + (self.recipe.material.cap_height_m + self.recipe.material.cap_fade_m) as f64 * self.look_scale(),
                         };
-                        if row == "snow" || g.h > line {
+                        if (row == "snow" && place.is_none_or(|p| p.kind != crate::regions::Kind::Mountains)) || g.h > line {
                             continue;
                         }
                         let damp = row == "forest" || place.is_some_and(|p| p.kind == crate::regions::Kind::Needles);
-                        let range = if g.h > self.sea + 0.7 * (line - self.sea) {
-                            sizes.dwarf_m
-                        } else if damp && (hm(6) as f64) < sizes.giant_share {
-                            sizes.giant_m
-                        } else {
-                            sizes.normal_m
-                        };
+                        // Dwarfed more and more over the last 180 m under the line.
+                        let dwarfed = smoothstep(line - 180.0, line - 20.0, g.h);
+                        let grown = if damp && (hm(6) as f64) < sizes.giant_share { sizes.giant_m } else { sizes.normal_m };
+                        let range = [0, 1].map(|k| grown[k] + (sizes.dwarf_m[k] - grown[k]) * dwarfed);
                         sc = ((range[0] + (range[1] - range[0]) * hm(2) as f64) / model) as f32;
+                    }
+                    // Grass at the water stands as reeds.
+                    if self.recipe.pieces.regions && spec.mesh == "grass" && g.h - g.water < 2.2 && self.water_level_ab(face, a.clamp(-1.0, 1.0), b.clamp(-1.0, 1.0)).is_some() {
+                        sc *= 2.4;
                     }
                     // Boulders from 0.5 to 12 m, most of them small, bigger under cliffs, and
                     // sunk by a part of their size.

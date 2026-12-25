@@ -35,4 +35,5 @@ pub use math::*;
 pub use planet::{BakeStats, Planet, Sample};
 pub use recipe::{Pieces, Recipe};
 mod lattice;
+mod vegetation;
 pub mod layout;

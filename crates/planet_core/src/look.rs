@@ -690,7 +690,11 @@ impl Planet {
             // Fixed coordinates, direction then facing: the same ground whatever terrain moves.
             _ if kind.starts_with("pin:") => {
                 let v: Vec<f64> = kind["pin:".len()..].split(',').filter_map(|x| x.trim().parse().ok()).collect();
-                (v.len() == 6).then(|| Spot { dir: v3(v[0], v[1], v[2]).normalized(), facing: v3(v[3], v[4], v[5]).normalized() })
+                (v.len() == 6).then(|| {
+                    // Squared up: rounded coordinates are a hair off a right angle.
+                    let (d, f) = (v3(v[0], v[1], v[2]).normalized(), v3(v[3], v[4], v[5]));
+                    Spot { dir: d, facing: (f - d * d.dot(f)).normalized() }
+                })
             }
             // Spike 15: a mountain valley, looking up it. `valley:x,y,z,x,y,z` pins the dir and
             // facing, so runs with other pieces stand on the same spot.

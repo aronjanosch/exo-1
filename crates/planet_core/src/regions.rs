@@ -91,6 +91,8 @@ pub struct Regions {
     sea: f64,
     ceiling: f64,
     seed: f64,
+    /// The lowest point of the canyons' ways: every point of the ground asks for it.
+    canyon_floor: Option<f64>,
     /// Built for a planet with the piece (else everything here does nothing).
     planned: bool,
     /// Landing spots per spot: flat place and height.
@@ -203,6 +205,7 @@ impl Regions {
                 out.list.push(Region { kind, centre, radius_m, base, top_m });
             }
         }
+        out.canyon_floor = out.frames.iter().flat_map(|f| &f.path).map(|p| p.1).min_by(f64::total_cmp);
         out.layout = layout;
         out
     }
@@ -594,7 +597,7 @@ impl Regions {
 
     /// The lowest point of the river's way through the badlands (m above the base radius).
     pub fn canyon_floor(&self) -> Option<f64> {
-        self.frames.iter().flat_map(|f| &f.path).map(|p| p.1).min_by(f64::total_cmp)
+        self.canyon_floor
     }
 
     /// The ground with the landing spot at `dir` levelled into it.

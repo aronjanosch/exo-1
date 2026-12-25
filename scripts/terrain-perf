@@ -1,0 +1,37 @@
+#!/usr/bin/env python3
+"""Cost of the terrain per chunk and per bake in instructions and cycles (macOS `time -l`), which
+other programs on the machine disturb far less than wall time. Give one or more builds of
+`terrain_bench` to compare: scripts/terrain-perf [--full] BENCH [BENCH ...]
+Instructions repeat to a percent, so one run each does; `--full` adds the other places and takes
+the least of two runs."""
+import re, subprocess, sys, tempfile
+
+FULL = "--full" in sys.argv
+PLACES = ["Needles", "Mountains", "Basalt", "Badlands", "Outside", "Coast"] if FULL else ["Needles", "Mountains", "Badlands", "Outside"]
+RUNS = 6 if FULL else 3
+
+
+def cost(args):
+    err = subprocess.run(["/usr/bin/time", "-l", *args], capture_output=True, text=True).stderr
+    got = [re.search(rf"(\d+)\s+{name}", err) for name in ("instructions retired", "cycles elapsed")]
+    if None in got:
+        sys.exit(f"no counters from {args}: {err[-500:]}")
+    return [int(m[1]) for m in got]
+
+
+def least(args, n=2 if FULL else 1):
+    return [min(x) for x in zip(*(cost(args) for _ in range(n)))]
+
+
+for bench in [a for a in sys.argv[1:] if a != "--full"]:
+    print(bench)
+    whole = least([bench, "--no-chunks", "--no-heights"])
+    print(f"  bake       {whole[0] / 1e9:8.2f} G instructions {whole[1] / 1e9:8.2f} G cycles")
+    with tempfile.TemporaryDirectory() as cache:
+        base = [bench, f"--cache={cache}", "--no-heights"]
+        cost([*base, "--no-chunks"])
+        for place in PLACES:
+            for name, depths in [("far  d6-7 ", "6,7"), ("near d9-10", "9,10")]:
+                one, many = (least([*base, f"--places={place}", f"--depths={depths}", f"--runs={r}"]) for r in (1, 1 + RUNS))
+                i, c = ((b - a) / (RUNS * 32) / 1e6 for a, b in zip(one, many))
+                print(f"  {place:<10} {name} {i:7.2f} M instructions {c:7.2f} M cycles per chunk")

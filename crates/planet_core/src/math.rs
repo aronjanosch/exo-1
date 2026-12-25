@@ -113,33 +113,24 @@ pub fn face_of(d: V3) -> usize {
     }
 }
 
-/// Inverse of `cube_to_sphere` on the given face: Gauss-Newton from the gnomonic guess.
+/// Inverse of `cube_to_sphere` on the given face, `d` of unit length. With x, y the direction's
+/// parts along the face's axes, the mapping squared reads 6x² = a²(3 - b²), 6y² = b²(3 - a²):
+/// a² - b² = 2(x² - y²), and a quadratic for a². Written so that nothing cancels.
+#[inline]
 pub fn sphere_to_face_ab(face: usize, d: V3) -> (f64, f64) {
-    let nrm = FACE_NORMALS[face];
-    let u = v3(nrm.y, nrm.z, nrm.x);
-    let v = nrm.cross(u);
-    let dn = d.dot(nrm).max(1e-9);
-    let (mut a, mut b) = (d.dot(u) / dn, d.dot(v) / dn);
-    for _ in 0..8 {
-        let r = cube_to_sphere(face, a, b) - d;
-        let e = 1e-6;
-        let ja = (cube_to_sphere(face, a + e, b) - cube_to_sphere(face, a - e, b)) * (0.5 / e);
-        let jb = (cube_to_sphere(face, a, b + e) - cube_to_sphere(face, a, b - e)) * (0.5 / e);
-        let (m00, m01, m11) = (ja.dot(ja), ja.dot(jb), jb.dot(jb));
-        let (g0, g1) = (ja.dot(r), jb.dot(r));
-        let det = m00 * m11 - m01 * m01;
-        if det.abs() < 1e-18 {
-            break;
-        }
-        let da = (m11 * g0 - m01 * g1) / det;
-        let db = (m00 * g1 - m01 * g0) / det;
-        a -= da;
-        b -= db;
-        if da.abs() < 1e-13 && db.abs() < 1e-13 {
-            break;
-        }
-    }
-    (a, b)
+    let (x, y) = match face {
+        0 => (d.z, -d.y),
+        1 => (-d.z, -d.y),
+        2 => (d.x, -d.z),
+        3 => (-d.x, -d.z),
+        4 => (d.y, -d.x),
+        _ => (-d.y, -d.x),
+    };
+    let (x2, y2) = (x * x, y * y);
+    let diff = 2.0 * (x2 - y2);
+    let p = 3.0 + diff;
+    let root = (p * p - 24.0 * x2).max(0.0).sqrt();
+    (x * (12.0 / (p + root)).sqrt(), y * (12.0 / (3.0 - diff + root)).sqrt())
 }
 
 #[inline(always)]
@@ -169,4 +160,24 @@ pub fn hash(key: u32, kind: u32, ci: u32, cj: u32, salt: u32) -> u32 {
 #[inline(always)]
 pub fn hash01(key: u32, kind: u32, ci: u32, cj: u32, salt: u32) -> f32 {
     (hash(key, kind, ci, cj, salt) >> 8) as f32 / 16777216.0
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn face_coordinates_invert_the_cube_mapping() {
+        for face in 0..6 {
+            for i in 0..=80 {
+                for j in 0..=80 {
+                    // A little past the edges too: chunk aprons and walks reach over them.
+                    let (a, b) = (f64::from(i) * 0.02625 - 1.05, f64::from(j) * 0.02625 - 1.05);
+                    let (x, y) = sphere_to_face_ab(face, cube_to_sphere(face, a, b).normalized());
+                    let edge = a.abs().max(b.abs()) <= 1.0;
+                    assert!((x - a).abs() < if edge { 1e-14 } else { 1e-2 } && (y - b).abs() < if edge { 1e-14 } else { 1e-2 }, "face {face}: ({a}, {b}) came back as ({x}, {y})");
+                }
+            }
+        }
+    }
 }

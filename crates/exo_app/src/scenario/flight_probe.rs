@@ -1,5 +1,5 @@
-//! `EXO_FLIGHT_PROBE=1`: how the ship and the chase camera move during `planet-flight`, per fixed
-//! tick and per drawn frame. Off by default, so the frame measurements stay as they are.
+//! `EXO_FLIGHT_PROBE=1`: how the ship and the chase camera move during `planet-flight` and
+//! `home_run_flight`, per fixed tick and per drawn frame. Off by default, so the frame measurements stay as they are.
 use super::*;
 use crate::origin::{BodyInterp, WorldPose};
 use crate::precision::Wide;

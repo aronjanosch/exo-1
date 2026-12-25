@@ -119,7 +119,7 @@ pub fn plugin(name: &str, headless: bool) -> impl Plugin {
             // The remote ship is placed before the controllers read it, after net_pre.
             app.add_systems(FixedUpdate, net::foreign_drive.run_if(resource_exists::<ForeignDriver>).after(crate::net_live::net_pre).in_set(crate::phases::Fx::Input));
         }
-        if name == "planet-flight" && std::env::var("EXO_FLIGHT_PROBE").as_deref() == Ok("1") {
+        if (name == "planet-flight" || name == "home_run_flight") && std::env::var("EXO_FLIGHT_PROBE").as_deref() == Ok("1") {
             app.add_plugins(flight_probe::plugin);
         }
         if (name == "planet-flight" || name == "home_run_flight") && headless {

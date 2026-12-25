@@ -16,6 +16,7 @@ const EASE: usize = 10;
 /// Ticks averaged per pass for the lie of the land, the same way (three passes, 3 s each side).
 const LAND: usize = 60;
 
+#[derive(Default)]
 pub(super) struct HeightPath {
     /// Height at `i * STEP`.
     h: Vec<f64>,
@@ -25,6 +26,7 @@ impl HeightPath {
     /// The lowest path within `MAX_ACCEL` that keeps to the lie of the land and never sinks more
     /// than `dip` m below `ground(t)`: the caller flies at least that much higher. The dip lets it
     /// cross a needle or a rim closer instead of flying the whole leg at the height of its peaks.
+    /// With no `dip` it keeps to the ground itself, down into every hollow it can reach.
     /// Before the start and after the end the ground counts as level: the leg starts settled and
     /// climbs over nothing it does not fly over.
     pub fn plan(secs: f64, dip: f64, ground: impl Fn(f64) -> f64) -> HeightPath {
@@ -35,7 +37,7 @@ impl HeightPath {
         let pad = ahead + ease + 3 * LAND;
         let leg: Vec<f64> = (0..n).map(|i| ground(i as f64 * STEP)).collect();
         let ground: Vec<f64> = (0..n + 2 * pad).map(|i| leg[i.saturating_sub(pad).min(n - 1)]).collect();
-        let floor: Vec<f64> = eased(ground.clone(), LAND).iter().zip(&ground[3 * LAND..]).map(|(land, g)| land.max(g - dip)).collect();
+        let floor: Vec<f64> = eased(ground.clone(), LAND).iter().zip(&ground[3 * LAND..]).map(|(land, g)| if dip > 0.0 { land.max(g - dip) } else { *g }).collect();
         // The easing averages heights up to `ease` ticks away. Each of them clears the highest floor
         // within `ease` ticks, so the average clears the floor here.
         let wide: Vec<f64> = floor.windows(2 * ease + 1).map(|w| w.iter().copied().fold(f64::MIN, f64::max)).collect();

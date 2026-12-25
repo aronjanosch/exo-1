@@ -362,19 +362,32 @@ pub(crate) fn par_map<T: Send>(n: usize, f: impl Fn(usize) -> T + Sync) -> Vec<T
     par_rows(n, threads, |r0, r1| (r0..r1).map(&f).collect::<Vec<_>>()).into_iter().flatten().collect()
 }
 
+/// `f` over the rows `0..rows` in blocks, on `threads` threads, the blocks' results in order.
+/// Threads take the next block when they are done, so the dear rows (the regions cluster) and the
+/// slow cores do not hold the others up. The blocks do not depend on the thread count.
 pub(crate) fn par_rows<T: Send, F: Fn(usize, usize) -> T + Sync>(rows: usize, threads: usize, f: F) -> Vec<T> {
-    let threads = threads.max(1);
-    let per = rows.div_ceil(threads);
-    std::thread::scope(|s| {
-        let hs: Vec<_> = (0..threads)
-            .filter(|t| t * per < rows)
-            .map(|t| {
-                let f = &f;
-                s.spawn(move || f(t * per, ((t + 1) * per).min(rows)))
-            })
-            .collect();
-        hs.into_iter().map(|h| h.join().unwrap()).collect()
-    })
+    const BLOCKS: usize = 192;
+    let per = rows.div_ceil(BLOCKS).max(1);
+    let blocks = rows.div_ceil(per);
+    let next = std::sync::atomic::AtomicUsize::new(0);
+    let work = || {
+        let mut done = Vec::new();
+        loop {
+            let b = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            if b >= blocks {
+                break done;
+            }
+            done.push((b, f(b * per, ((b + 1) * per).min(rows))));
+        }
+    };
+    let mut done = std::thread::scope(|s| {
+        let helpers: Vec<_> = (1..threads.min(blocks)).map(|_| s.spawn(work)).collect();
+        let mut done = work();
+        done.extend(helpers.into_iter().flat_map(|h| h.join().unwrap()));
+        done
+    });
+    done.sort_unstable_by_key(|d| d.0);
+    done.into_iter().map(|d| d.1).collect()
 }
 
 impl Planet {

@@ -65,7 +65,7 @@ fn setup(mut commands: Commands, trial: Res<StarterShip>, mut meshes: ResMut<Ass
     };
     commands.entity(ship).with_children(|c| {
         c.spawn((FireLight, PointLight { color: Color::srgb(1.0, 0.62, 0.28), intensity: 0.0, range: 9.0, shadow_maps_enabled: false, ..default() }, Transform::default()));
-        let mat = materials.add(StandardMaterial { base_color: Color::srgb(0.27, 0.26, 0.25), perceptual_roughness: 1.0, ..default() });
+        let mat = materials.add(puff_material());
         for i in 0..PUFFS {
             c.spawn((Puff(i), Mesh3d(look.ball.clone()), MeshMaterial3d(mat.clone()), Transform::default(), Visibility::Hidden));
         }
@@ -93,9 +93,23 @@ fn extinguisher_lamp(mut commands: Commands, trial: Res<StarterShip>, mut meshes
     });
 }
 
-/// A solid lump with flat faces, as everything aboard: see-through balls look like soap bubbles.
+/// A small cloud of solid balls with flat faces, as everything aboard: see-through balls look like
+/// soap bubbles, and one ball alone like a rock.
 pub(super) fn puff_mesh() -> Mesh {
-    Sphere::new(0.5).mesh().ico(1).expect("20 faces, once divided").with_duplicated_vertices().with_computed_flat_normals()
+    let ball = |size: f32, x: f32, y: f32, z: f32| {
+        let m = Sphere::new(0.5 * size).mesh().ico(1).expect("20 faces, once divided");
+        m.with_duplicated_vertices().with_computed_flat_normals().translated_by(Vec3::new(x, y, z))
+    };
+    let mut cloud = ball(0.75, 0.0, 0.08, 0.0);
+    for (size, x, y, z) in [(0.55, 0.34, -0.04, 0.08), (0.50, -0.33, -0.06, 0.12), (0.46, 0.04, -0.02, -0.33), (0.42, -0.12, 0.32, -0.08)] {
+        cloud.merge(&ball(size, x, y, z)).expect("the same kind of mesh");
+    }
+    cloud
+}
+
+/// Light grey with a glow of its own, so that the unlit side is no black stone.
+pub(super) fn puff_material() -> StandardMaterial {
+    StandardMaterial { base_color: Color::srgb(0.46, 0.44, 0.42), emissive: LinearRgba::rgb(0.075, 0.068, 0.062), perceptual_roughness: 1.0, reflectance: 0.0, ..default() }
 }
 
 /// Share of its size a puff this far (m) from the eye is drawn at.
@@ -167,8 +181,9 @@ fn puffs(time: Res<Time>, trial: Res<StarterShip>, fire: Res<HoldBlaze>, places:
     // Both of the last frame, as in `sight`.
     let eye = trial.ship.and_then(|e| places.get(e).ok()).zip(cam.single().ok()).map(|(s, c)| s.affine().inverse().transform_point3(c.translation()));
     let n = fire.flames.len();
-    // A small flame smokes a little, not at once with all puffs.
-    let shown = ((fire.total() * 7.0).ceil() as usize).min(PUFFS);
+    // A small flame smokes a little, not at once with all puffs; in thick smoke the haze is enough.
+    let clear = 1.0 - 0.75 * fire.smoke;
+    let shown = ((fire.total() * 7.0).min(PUFFS as f32) * clear).ceil() as usize;
     for (p, mut tr, mut vis) in &mut puffs {
         if n == 0 || p.0 >= shown {
             vis.set_if_neq(Visibility::Hidden);
@@ -179,8 +194,8 @@ fn puffs(time: Res<Time>, trial: Res<StarterShip>, fire: Res<HoldBlaze>, places:
         let (a, b) = (spot(p.0 + 900) - 0.5, spot(p.0 + 1300) - 0.5);
         let foot = fire.flames[p.0 % n].0.as_vec3();
         tr.translation = foot + Vec3::new(a * (0.5 + 1.2 * f), 0.8 + PUFF_RISE * f, b * (0.5 + 1.2 * f));
-        tr.rotation = Quat::from_rotation_y(6.0 * a + f) * Quat::from_rotation_x(6.0 * b);
-        tr.scale = Vec3::splat((0.18 + 0.30 * spot(p.0 + 1700)) * puff_size(f) * eye.map_or(1.0, |e| near(e.distance(tr.translation)))) * Vec3::new(1.0, 0.8, 1.0);
+        tr.rotation = Quat::from_rotation_y(6.0 * a + f);
+        tr.scale = Vec3::splat((0.22 + 0.20 * spot(p.0 + 1700) + 0.45 * f) * puff_size(f) * eye.map_or(1.0, |e| near(e.distance(tr.translation)))) * Vec3::new(1.0, 0.8, 1.0);
     }
 }
 

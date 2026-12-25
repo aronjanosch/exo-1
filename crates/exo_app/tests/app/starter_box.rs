@@ -368,6 +368,31 @@ fn without_a_blow_nothing_happens_to_the_box() {
     assert!(events.1.is_empty(), "{:?}", events.1);
 }
 
+/// The reminder of a damaged box in quiet flight: the same bursts on both sides, none once repaired.
+#[test]
+fn a_damaged_cool_box_sparks_now_and_then_on_both_sides() {
+    let mut c = joined(43600);
+    let (mut host, mut guest) = (Events::default(), Events::default());
+    let quiet = |c: &mut Crew, secs: usize, host: &mut Events, guest: &mut Events| {
+        for _ in 0..secs * 60 {
+            c.step();
+            host.read(&c.host);
+            guest.read(&c.guest);
+        }
+    };
+    quiet(&mut c, 5, &mut host, &mut guest);
+    assert_eq!((host.count(BoxEventKind::Sparked), guest.count(BoxEventKind::Sparked)), (0, 0), "a whole box is quiet");
+    strike(&mut c.host);
+    quiet(&mut c, 13, &mut host, &mut guest);
+    let often = host.count(BoxEventKind::Sparked);
+    quiet(&mut c, 82, &mut host, &mut guest);
+    let n = host.count(BoxEventKind::Sparked) - often;
+    println!("{often} bursts right after the blow, then {n} bursts in 82 s");
+    assert!((5..=11).contains(&often) && (2..=4).contains(&n), "{often}, {n}");
+    assert_eq!(guest.count(BoxEventKind::Sparked), often + n);
+    assert_eq!(host.count(BoxEventKind::Smoking), 0);
+}
+
 #[test]
 fn the_box_files_are_strict() {
     let rule = include_str!("../../../../content/tuning/junction_box.json");

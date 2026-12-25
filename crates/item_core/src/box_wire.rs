@@ -21,6 +21,9 @@ pub enum BoxEventKind {
     Smoking,
     Ignited,
     Repaired,
+    /// A damaged, cool box spits a short burst of sparks: often right after a blow, then now and
+    /// then, the reminder that it is still broken. Sparks, the light's flicker and the crackle hang on this.
+    Sparked,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]

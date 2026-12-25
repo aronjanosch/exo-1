@@ -42,6 +42,7 @@
     {"id": "p-edge", "spot": "plateau_edge", "height_m": 1.7, "pitch_deg": 6.0, "sun_elevation_deg": 55.0},
     {"id": "p-in", "spot": "plateau_in", "height_m": 1.7, "pitch_deg": 6.0, "sun_elevation_deg": 55.0},
     {"id": "veg-forest", "spot": "pin:0.0137323,0.9994750,-0.0293453,-0.00000,0.02935,0.99957", "height_m": 1.7, "pitch_deg": 2.0, "sun_elevation_deg": 55.0},
+    {"id": "veg-grove", "spot": "pin:0.0137323,0.9994750,-0.0293453,-0.00000,0.02935,0.99957", "height_m": 1.7, "turn_deg": 49.0, "pitch_deg": 6.0, "sun_elevation_deg": 55.0},
     {"id": "veg-forest-fly", "spot": "pin:0.0137323,0.9994750,-0.0293453,-0.00000,0.02935,0.99957", "height_m": 60.0, "back_m": 80.0, "pitch_deg": -14.0, "sun_elevation_deg": 55.0},
     {"id": "veg-river", "spot": "pin:-0.2181393,0.3020257,-0.9280063,0.78574,-0.50962,-0.35056", "height_m": 1.7, "pitch_deg": 2.0, "sun_elevation_deg": 55.0},
     {"id": "veg-river-fly", "spot": "pin:-0.2181393,0.3020257,-0.9280063,0.78574,-0.50962,-0.35056", "height_m": 60.0, "back_m": 80.0, "pitch_deg": -14.0, "sun_elevation_deg": 55.0},

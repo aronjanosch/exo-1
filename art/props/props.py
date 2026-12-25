@@ -282,7 +282,9 @@ def umbrella(name, thin):
             p.stem([twig[0], twig[-1]], 0.035, 0.015, 3)
             ends.append(twig[-1])
         for e in ends:
-            p.spray(e, UP * 0.35 + Vector((0.5, 0, 0)) + (e - trunk[-1]) * 0.35, 10, 0.55, 0.19, spread=1.5, droop=0.2, trail=0.75)
+            p.spray(e, UP * 0.35 + Vector((0.5, 0, 0)) + (e - trunk[-1]) * 0.35, 9, 0.70, 0.32, spread=1.65, droop=0.26, trail=0.46)
+        # Overlapping skirts close the crown around the forks. Keep gaps between limbs.
+        p.spray(limb[1], around(a, 0.85, 0.32), 4, 0.85, 0.43, spread=1.1, droop=0.42, tone=0.78)
     return p.finish(name)
 
 
@@ -309,8 +311,8 @@ def spire(name, thin):
         size = 1.95 * (1 - h) ** 0.8 + 0.22
         for k in range(5 if t < 9 else 4):
             a = k * math.tau / 5 + t * 1.1 + rng.uniform(-0.3, 0.3)
-            torn = rng.uniform(0.55, 1.2) * (0.78 + 0.3 * math.cos(a))
-            p.frond(at, around(a, 1.0, 0.35 + 0.5 * h), size * torn, 3, 0.34 + 0.24 * size, 0.17, 0.6 + 0.4 * h, tone=0.72 + 0.24 * h)
+            torn = rng.uniform(0.78, 1.2) * (0.95 + 0.18 * math.cos(a))
+            p.frond(at, around(a, 1.0, 0.35 + 0.5 * h), size * torn, 3, 0.41 + 0.30 * size, 0.32, 0.55 + 0.32 * h, tone=0.82 + 0.18 * h)
     p.spray(mast[-1], UP, 3, 0.4, 0.07, spread=0.3, droop=0.0, tone=0.95)
     return p.finish(name)
 
@@ -330,7 +332,7 @@ def shrub(name, thin):
         a = i * GOLDEN
         s = p.grow((0, 0, -0.05), around(a, 0.35 + 0.09 * i, 1.0), 0.55 + 0.05 * (i % 4), 2, pull=(0.25, 0, 0), wobble=0.15)
         p.stem(s, 0.028, 0.01, 3)
-        p.spray(s[-1], (s[-1] - s[0]) + UP * 0.2, 6, 0.3, 0.11, spread=1.3, droop=0.15, trail=0.3)
+        p.spray(s[-1], (s[-1] - s[0]) + UP * 0.2, 6, 0.46, 0.23, spread=1.65, droop=0.29, trail=0.36)
     return p.finish(name)
 
 
@@ -383,12 +385,22 @@ def bent_blade(p, at, direction, length, width, bend, tone):
 
 def tuft(rng):
     """Ground cover: a tussock of arching blades, all combed a little one way."""
-    p = Plant("tuft-4", (0, 0, 0), 0.5)
-    for i in range(12):
-        a = i * GOLDEN
-        lean = 0.25 + 0.75 * (i / 12)
-        at = around(a, 0.07 * lean, -0.03)
-        bent_blade(p, at, around(a, lean, 1.0) + Vector((0.3, 0, 0)), p.rng.uniform(0.38, 0.62), 0.045, p.rng.uniform(0.5, 1.3), p.rng.uniform(0.75, 1.0))
+    p = Plant("sedge", (0, 0, 0), 0.45)
+    # Spend a single triangle on each blade. Bright tips read as a
+    # continuous sunlit canopy while the roots disappear into the ground.
+    for j in range(5):
+        root = around(j * GOLDEN, 0.10 * j, -0.065)
+        for i in range(8):
+            a = i * GOLDEN + j
+            height = p.rng.uniform(0.19, 0.44) * (1.0 - 0.09 * j)
+            base = root + around(a, 0.09, 0)
+            side = around(a + math.pi / 2, 0.025, 0)
+            tip = base + around(a, height * (0.16 + 0.095 * i), height) + Vector((0.10, 0, 0))
+            vs = [p.bm.verts.new(v) for v in (base - side, base + side, tip)]
+            f = p.bm.faces.new(vs)
+            for k, loop in enumerate(f.loops):
+                loop.vert[p.nrm] = around(a, 0.22, 1).normalized()
+                loop[p.col] = (1.0, 1.0, 0.76, 0.8) if k == 2 else (0.69, 0.77, 0.52, 0.52)
     return p.finish("tuft")
 
 

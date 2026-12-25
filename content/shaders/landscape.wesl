@@ -1,3 +1,4 @@
+import package::shaders::weather::twilight;
 import bevy_pbr::render::mesh_view_bindings::{lights, view};
 
 // The sky remains visible to a slope facing away from the sun. A broad side
@@ -13,7 +14,7 @@ fn sky_fill(n: vec3<f32>, up: vec3<f32>, sun: vec3<f32>) -> vec3<f32> {
 // Approximate the density along the sightline at both ends and halfway.
 // A low ridge seen from above still has air in front of it. The atmosphere
 // renderer handles the distant horizon and the view from orbit.
-fn low_air(rgb: vec3<f32>, eye: vec3<f32>, point: vec3<f32>, sea: f32, air: f32, sky: vec4<f32>) -> vec3<f32> {
+fn low_air(rgb: vec3<f32>, eye: vec3<f32>, point: vec3<f32>, sea: f32, air: f32, sky: vec4<f32>, shell: f32) -> vec3<f32> {
     if air <= 0.0 || sky.w <= 0.0 { return rgb; }
     let height = vec3(length(eye), length((eye + point) * 0.5), length(point)) - sea;
     let scale = min(air * 0.14, 680.0);
@@ -31,5 +32,12 @@ fn low_air(rgb: vec3<f32>, eye: vec3<f32>, point: vec3<f32>, sea: f32, air: f32,
     let valley = dot(density * density * density, vec3(1.0, 4.0, 1.0) / 6.0);
     let path = 1.0 - exp(-(mean + 1.1 * valley) * d / 1550.0);
     let local = (1.0 - smoothstep(0.22, 0.7, height.x / air)) * (1.0 - smoothstep(4000.0, 10000.0, d));
-    return mix(rgb, radiance, 0.52 * path * local * daylight * sky.w);
+    let base = mix(rgb, radiance, 0.52 * path * local * daylight * sky.w);
+    if shell <= 0.0 { return base; }
+    // Low sunlight catches airborne dust between ridges. Keep nearby
+    // silhouettes crisp and blend the distant end into aerial perspective.
+    let evening = twilight(dot(normalize(eye), sky.xyz));
+    let scatter = mix(vec3(0.058, 0.078, 0.15), vec3(0.57, 0.185, 0.084), pow(forward, 6.0));
+    let depth = path * smoothstep(35.0, 600.0, d) * local;
+    return mix(base, scatter, evening * sky.w * depth * 0.27);
 }

@@ -25,6 +25,7 @@ pub struct WaterLookUniform {
     pub surface: Vec4,
     pub ripple: Vec4,
     pub clouds: Vec4,
+    pub evening: Vec4,
 }
 
 #[derive(Asset, AsBindGroup, Reflect, Debug, Clone, Default)]
@@ -50,6 +51,7 @@ fn water_uniform(planet: &PlanetRes, centre_render: Vec3) -> WaterLookUniform {
     WaterLookUniform {
         centre: centre_render.extend(0.0),
         clouds: Vec4::ZERO,
+        evening: Vec4::ZERO,
         surface: lin_pub(w.surface).truncate().extend(w.alpha),
         ripple: Vec4::new(w.ripple_m, w.ripple_speed, f32::from(crate::terrain_material::basalt_enabled()), 0.0),
     }
@@ -155,9 +157,11 @@ pub fn update_sky(
             // `look_light` owns the astra switch in the last component.
             let astra = m.extension.look.ripple.w;
             let clouds = m.extension.look.clouds;
+            let evening = m.extension.look.evening;
             m.extension.look = water_uniform(&planet, c);
             m.extension.look.ripple.w = astra;
             m.extension.look.clouds = clouds;
+            m.extension.look.evening = evening;
         }
     }
 }
@@ -290,6 +294,8 @@ pub struct CloudLookUniform {
     /// x drift (cells per second), y and z: the distance where the cloud starts to show and
     /// where it is full (m), w selects cinematic cloud shading.
     pub misc: Vec4,
+    /// Shell radius in metres and warmth of the atmosphere.
+    pub shell: Vec4,
 }
 
 #[derive(Asset, AsBindGroup, Reflect, Debug, Clone, Default)]
@@ -346,6 +352,12 @@ pub(crate) fn cloud_shadow(planet: &PlanetRes, light: &crate::look_light::LookLi
     cloud_uniform(planet, DVec3::ZERO, mode).map_or(Vec4::ZERO, |(c, radius)| Vec4::new(radius as f32, c.sun.w, c.misc.x, c.color.w))
 }
 
+/// Relative red scattering distinguishes dusty air from blue air.
+pub(crate) fn warmth(planet: &PlanetRes) -> f32 {
+    let [r, _, b] = planet.pgen.recipe.sky.rayleigh_per_km;
+    ((r - b) / (r + b).max(0.001) * 0.8 + 0.5).clamp(0.0, 1.0)
+}
+
 fn cloud_uniform(planet: &PlanetRes, sun: DVec3, mode: f32) -> Option<(CloudLookUniform, f64)> {
     let c = planet.pgen.recipe.sky.clouds.as_ref().filter(|c| !legacy() && planet.field.atmosphere_height > 0.0 && (planet.radius >= c.min_radius_m || (mode == 1.0 && planet.radius >= 5000.0)))?;
     let h = planet.field.atmosphere_height;
@@ -357,6 +369,7 @@ fn cloud_uniform(planet: &PlanetRes, sun: DVec3, mode: f32) -> Option<(CloudLook
         CloudLookUniform {
             color: Vec4::new(col.x, col.y, col.z, c.coverage),
             sun: s.extend(cells),
+            shell: Vec4::new(radius as f32, warmth(planet), 0.0, 0.0),
             misc: Vec4::new(c.drift_m_s / c.scale_m.max(1.0), (0.03 * h) as f32, (0.2 * h) as f32, mode),
         },
         radius,

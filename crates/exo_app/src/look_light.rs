@@ -220,11 +220,20 @@ fn sky_and_haze(
     let Some(t) = terrain else { return };
     let astra = f32::from(look.astra());
     let clouds = crate::sky::cloud_shadow(&planet, &look);
-    if waters.get(&t.water).is_some_and(|m| m.extension.look.ripple.w != astra || m.extension.look.clouds != clouds)
+    let evening = if look.cinematic() && !look.astra() && planet.field.atmosphere_height > 0.0 {
+        sun.dir.as_vec3().extend(crate::sky::warmth(&planet))
+    } else {
+        Vec4::ZERO
+    };
+    if waters.get(&t.water).is_some_and(|m| {
+        let w = &m.extension.look;
+        w.ripple.w != astra || w.clouds != clouds || (w.evening - evening).abs().max_element() > 0.001
+    })
         && let Some(mut m) = waters.get_mut(&t.water)
     {
         m.extension.look.ripple.w = astra;
         m.extension.look.clouds = clouds;
+        m.extension.look.evening = evening;
     }
     if mats.get(&t.material).is_some_and(|m| m.extension.badlands.shape.z != astra || m.extension.badlands.clouds != clouds)
         && let Some(mut m) = mats.get_mut(&t.material)

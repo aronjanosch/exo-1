@@ -518,7 +518,7 @@ fn fragment(in: VertexOutput, @if(!PREPASS_PIPELINE) @location(8) rocks: vec4<f3
         + vec3(0.10, 0.014, 0.002) * molten.z, out.color.a);
     let eye = view.world_position - look.centre.xyz;
     let sea = look.centre.w + look.shape.x;
-    out.color = vec4(low_air(out.color.rgb, eye, rel, sea, badlands.shape.w, sky), out.color.a);
+    out.color = vec4(low_air(out.color.rgb, eye, rel, sea, badlands.shape.w, sky, badlands.clouds.x), out.color.a);
     if badlands.shape.z > 0.5 && badlands.shape.w > 0.0 && lights.n_directional_lights > 0u {
         let eye_height = length(eye) - sea;
         let forward = saturate(dot(-pbr_input.V, sky.xyz));

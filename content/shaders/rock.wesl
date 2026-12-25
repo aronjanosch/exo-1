@@ -100,7 +100,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     }
     let eye = view.world_position - look.centre.xyz;
     let sea = look.centre.w + look.params.z;
-    out.color = vec4(low_air(out.color.rgb, eye, rel, sea, look.params.w, look.sky), out.color.a);
+    out.color = vec4(low_air(out.color.rgb, eye, rel, sea, look.params.w, look.sky, look.clouds.x), out.color.a);
     out.color = main_pass_post_lighting_processing(pbr_input, out.color);
 }
     return out;

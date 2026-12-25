@@ -1,4 +1,4 @@
-import package::shaders::weather::cloud_light;
+import package::shaders::weather::{cloud_light, afterglow, twilight, shell_hit, bank, wind};
 // Water surface (#67): the planet's surface colour, more opaque at grazing angles, and a
 // gentle moving ripple in the normal (two layers of solid noise in planet space). No
 // fluid simulation. The basalt comparison adds a directional sky and shorter waves.
@@ -25,6 +25,7 @@ struct WaterLook {
     // x ripple size (m), y speed (m/s), z directional reflection, w the astra look
     ripple: vec4<f32>,
     clouds: vec4<f32>,
+    evening: vec4<f32>,
 }
 
 @group(constants::MATERIAL_BIND_GROUP) @binding(100) var<uniform> water: WaterLook;
@@ -167,7 +168,25 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     if directional && dot(rel, up) > 0.0 {
         let ray = reflect(-pbr_input.V, n);
         let fresnel = 0.021 + 0.979 * pow(1.0 - facing, 5.0);
-        let sky = reflected_sky(ray, up);
+        var sky = reflected_sky(ray, up);
+        let star = water.evening.xyz;
+        let evening = twilight(dot(star, up));
+        if evening > 0.0 && dot(star, star) > 0.5 {
+            let glow = afterglow(dot(ray, up), dot(ray, star), water.evening.w);
+            sky = mix(sky, glow * 0.56, evening * 0.72);
+        }
+        // Waves smear the fine edges. Reflect only the broad cloud banks,
+        // leaving the direct glint to the shadowed specular lobe.
+        if water.clouds.x > length(rel) && dot(ray, up) > 0.0 {
+            let hit = shell_hit(rel, ray, water.clouds.x);
+            let body = bank((hit * water.clouds.y + wind(water.clouds.z)) * 6.7);
+            let threshold = 0.61 - 0.32 * water.clouds.w;
+            let cover = smoothstep(threshold - 0.06, threshold + 0.17, body);
+            let day = smoothstep(-0.13, 0.26, dot(star, up));
+            let lit = mix(vec3(0.32, 0.37, 0.46), vec3(0.65, 0.24, 0.095), evening);
+            let cloud = mix(vec3(0.028, 0.022, 0.045), lit, day) * (1.0 - 0.45 * cover);
+            sky = mix(sky, cloud, cover * 0.60 * smoothstep(0.0, 0.3, water.clouds.w));
+        }
         out.color = vec4(out.color.rgb + sky * fresnel, out.color.a);
     }
     out.color = main_pass_post_lighting_processing(pbr_input, out.color);

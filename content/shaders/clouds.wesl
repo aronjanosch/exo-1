@@ -34,11 +34,14 @@ fn cloud_bank(dir: vec3<f32>, p: vec3<f32>, delta: vec3<f32>) -> vec4<f32> {
     let back = pow(saturate(dot(ray, sun)), 5.0);
     let q = p * 6.7;
     let footprint = max(length(dpdx(q)), length(dpdy(q)));
+    // The orbital footprint covers many small wisps. Preserve the front,
+    // with less contrast in fine edges and self-shadowing at a distance.
+    let orbit = smoothstep(0.18, 0.95, dist / look.shell.x);
     let body = bank(q);
     let edge = (value_noise(q * 10.7) - 0.5) * 0.17 * (1.0 - smoothstep(0.035, 0.1, footprint))
         + (value_noise(q.zxy * 26.3) - 0.5) * 0.085 * (1.0 - smoothstep(0.012, 0.046, footprint));
     let threshold = 0.61 - 0.32 * look.color.w;
-    let d = smoothstep(threshold - 0.07, threshold + 0.16, body + edge);
+    let d = smoothstep(threshold - 0.07, threshold + 0.16, body + edge * (1.0 - orbit * 0.55));
     // Use the observer's horizon for the sky gradient. Cloud tops still
     // see sunlight after the ground falls into shadow.
     let eye = dir * look.shell.x - delta;
@@ -47,7 +50,7 @@ fn cloud_bank(dir: vec3<f32>, p: vec3<f32>, delta: vec3<f32>) -> vec4<f32> {
     let evening = twilight(elevation) * smoothstep(0.0, look.misc.y, look.shell.x - length(eye));
     if d < 0.004 && evening < 0.001 { discard; }
     let shadow = bank(q + toward * 0.23);
-    let lit = smoothstep(-0.13, 0.16, body + edge - shadow);
+    let lit = mix(smoothstep(-0.13, 0.16, body + edge - shadow), 0.64 + 0.22 * d, orbit);
     let rim = (1.0 - d) * (0.35 + back);
     let dusk = 1.0 - smoothstep(0.0, 0.38, height);
     let light = mix(vec3(1.0, 0.97, 0.93), vec3(1.0, 0.56, 0.32), dusk);
@@ -63,7 +66,7 @@ fn cloud_bank(dir: vec3<f32>, p: vec3<f32>, delta: vec3<f32>) -> vec4<f32> {
     let col = mix(base, look.color.rgb * (underside + ember), evening);
     let facing = smoothstep(0.02, 0.55, abs(dot(ray, dir)));
     let near = smoothstep(look.misc.y, look.misc.y + look.misc.z, dist);
-    let cover = near * d * mix(0.16, 0.84, facing) * smoothstep(0.0, 0.3, look.color.w);
+    let cover = near * d * mix(0.16, 0.84, facing) * (1.0 - 0.14 * orbit) * smoothstep(0.0, 0.3, look.color.w);
     let veil = evening * mix(0.78, 0.17, smoothstep(-0.035, 0.12, elevation)) * (1.0 - cover);
     let sky = afterglow(dot(ray, up), dot(ray, sun), look.shell.y);
     let alpha = cover + veil;

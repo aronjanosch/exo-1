@@ -15,11 +15,26 @@ fn value_noise(p: vec3<f32>) -> f32 {
     return mix(a, b, u.z);
 }
 
-// Keep several weather systems visible on small worlds. Sample the same
-// field upwind of the sun for broad shadows and break only the edges into wisps.
+// Bend broad fronts around pressure centres. Coordinates are planet-fixed
+// and drift with the same wind for the sky, ground shadows and reflections.
+fn turn_front(p: vec3<f32>, centre: vec3<f32>, spin: f32) -> vec3<f32> {
+    let offset = p - centre;
+    // Half-angle rotation tapers to the surrounding flow without a seam.
+    let a = spin * exp(-dot(offset, offset) * 0.58);
+    let axis = normalize(centre);
+    let across = offset - axis * dot(offset, axis);
+    return p + (cross(axis, across) - a * across) * (2.0 * a / (1.0 + a * a));
+}
+
 fn bank(p: vec3<f32>) -> f32 {
-    return value_noise(p) * 0.52 + value_noise(p.yzx * 2.13 + 7.1) * 0.30
-        + value_noise(p.zxy * 4.61 + 13.7) * 0.18;
+    let q = p * 0.32;
+    let bend = turn_front(turn_front(q, vec3(2.8, 2.4, 3.9), 1.8), vec3(-2.6, -2.8, -3.7), -1.65);
+    let wave = value_noise(bend * 0.62 + 8.1) - 0.5;
+    let lat = bend.y + wave * 2.25 + 0.22 * bend.z;
+    let bands = value_noise(vec3(bend.x * 0.42, lat * 1.48, bend.z * 0.53));
+    let streak = value_noise(vec3(bend.z, lat * 3.6, bend.x) + 7.1);
+    let threads = value_noise(vec3(bend.x * 2.2, lat * 9.0, bend.z * 1.7));
+    return 0.40 * bands + 0.20 * streak + 0.18 * threads + 0.22 * value_noise(p * 1.12) + wave * 0.12;
 }
 
 // A short interval of indirect light while the star passes below the horizon.

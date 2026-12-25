@@ -9,7 +9,7 @@ use crate::look::{tangent_frame, walk};
 use crate::math::*;
 use crate::recipe::BadlandsSpec;
 use crate::rivers::vnoise;
-use std::collections::HashMap;
+use std::collections::BTreeMap;
 
 /// Sample spacing along the courses (m) and the size of the lookup cells.
 /// Half width of the side narrows (m).
@@ -62,6 +62,69 @@ struct Butte {
     top: f64,
 }
 
+/// Where a place lies against one segment of a course.
+struct Against {
+    /// Distance outside the segment's floor (m).
+    edge: f64,
+    t: f64,
+    /// Distance from the segment's line, and the way there.
+    d: f64,
+    off: [f64; 2],
+    ab: [f64; 2],
+    len2: f64,
+    half: f64,
+}
+
+/// Segments of one course in a row (by their first points), and what bounds them all: most are
+/// ruled out together.
+#[derive(Debug, Clone, Copy)]
+struct Block {
+    first: u32,
+    end: u32,
+    lo: [f64; 2],
+    hi: [f64; 2],
+    half: f64,
+    floor: f64,
+    /// Least and most.
+    inner: [f64; 2],
+    bench: f64,
+}
+
+/// Segments in a block.
+const BLOCK: usize = 8;
+
+impl Block {
+    /// How far `at` is from the box around the block's segments: no segment is closer.
+    #[inline]
+    fn distance(&self, at: [f64; 2]) -> f64 {
+        let d = [0, 1].map(|c| (self.lo[c] - at[c]).max(at[c] - self.hi[c]).max(0.0));
+        (d[0] * d[0] + d[1] * d[1]).sqrt()
+    }
+}
+
+/// The blocks reaching each cell of a rectangle of cells.
+#[derive(Default)]
+struct Cells {
+    lo: [i32; 2],
+    size: [i32; 2],
+    /// Where each cell's blocks start in `list`; one more than cells.
+    start: Vec<u32>,
+    list: Vec<u32>,
+}
+
+impl Cells {
+    #[inline]
+    fn at(&self, at: [f64; 2]) -> &[u32] {
+        let x = (at[0] / CELL_M).floor() as i32 - self.lo[0];
+        let y = (at[1] / CELL_M).floor() as i32 - self.lo[1];
+        if x < 0 || y < 0 || x >= self.size[0] || y >= self.size[1] {
+            return &[];
+        }
+        let k = (y * self.size[0] + x) as usize;
+        &self.list[self.start[k] as usize..self.start[k + 1] as usize]
+    }
+}
+
 /// What a place in the region is, for colour and scatter.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct Place {
@@ -94,8 +157,10 @@ pub struct Badlands {
     /// (normal east, normal north, distance along it, step), all in flat metres.
     pub tilt: [f64; 2],
     pub faults: [[f64; 4]; 2],
-    /// Segments (by their first point) per cell.
-    cells: HashMap<(i32, i32), Vec<u32>>,
+    blocks: Vec<Block>,
+    cells: Cells,
+    /// The thickest hard layer (m).
+    hard_m: f64,
     e: V3,
     n: V3,
     planet_radius: f64,
@@ -203,16 +268,54 @@ impl Badlands {
         self.faults.iter().fold(x * self.tilt[0] + y * self.tilt[1], |h, f| h + f[3] * smoothstep(-25.0, 25.0, x * f[0] + y * f[1] - f[2]))
     }
 
+    /// The distance outside the nearest floor at flat place `at` (0 or less on it) and that
+    /// floor's half width, `f64::MAX` where no wall reaches; with it the segment it is.
+    fn nearest(&self, at: [f64; 2]) -> (f64, f64, u32) {
+        let (mut nearest, mut wide, mut seg) = (f64::MAX, 0.0, u32::MAX);
+        for &b in self.cells.at(at) {
+            let block = &self.blocks[b as usize];
+            let edge = block.distance(at) - block.half;
+            // (A millimetre, so rounding can not skip the segment that wins.)
+            if edge - 1e-3 >= nearest || edge - 1e-3 > WALL_REACH_M {
+                continue;
+            }
+            for i in block.first..block.end {
+                let s = self.against(i, at);
+                if s.edge <= WALL_REACH_M && s.edge < nearest {
+                    (nearest, wide, seg) = (s.edge, s.half, i);
+                }
+            }
+        }
+        (nearest, wide, seg)
+    }
+
+    /// How flat place `at` lies against the segment from point `i`.
+    #[inline]
+    fn against(&self, i: u32, at: [f64; 2]) -> Against {
+        let (p, q) = (&self.points[i as usize], &self.points[i as usize + 1]);
+        let ab = [q.at[0] - p.at[0], q.at[1] - p.at[1]];
+        let ap = [at[0] - p.at[0], at[1] - p.at[1]];
+        let len2 = (ab[0] * ab[0] + ab[1] * ab[1]).max(1e-9);
+        let t = ((ap[0] * ab[0] + ap[1] * ab[1]) / len2).clamp(0.0, 1.0);
+        let off = [ap[0] - ab[0] * t, ap[1] - ab[1] * t];
+        let d = (off[0] * off[0] + off[1] * off[1]).sqrt();
+        let half = p.half + (q.half - p.half) * t;
+        Against { edge: d - half, t, d, off, ab, len2, half }
+    }
+
     /// The canyons' cut at flat place `at`: the ground they allow there, the distance outside
-    /// the nearest floor, and how much it is a dry channel.
-    fn canyon(&self, at: [f64; 2]) -> (f64, f64, f64) {
-        let Some(list) = self.cells.get(&((at[0] / CELL_M).floor() as i32, (at[1] / CELL_M).floor() as i32)) else {
+    /// the nearest floor, and how much it is a dry channel. Where they allow more than `cap`,
+    /// the first is only some height of at least `cap` (but `f64::MAX` still means no canyon).
+    fn canyon(&self, at: [f64; 2], cap: f64) -> (f64, f64, f64) {
+        let (nearest, wide, closest) = self.nearest(at);
+        if closest == u32::MAX {
             return (f64::MAX, f64::MAX, 0.0);
-        };
+        }
         // Spurs and alcoves: the walls' distance wanders on three scales.
         // Flutes and gullies are creased (the absolute value), so cliffs break into ribs.
         let wander = noise(at, 620.0, self.seed) * 210.0 + noise(at, 210.0, self.seed + 3.0) * 85.0 + (noise(at, 75.0, self.seed + 7.0).abs() - 0.3) * 40.0 + (noise(at, 24.0, self.seed + 9.0).abs() - 0.3) * 11.0;
-        let (mut low, mut floor_at, mut nearest, mut wide) = (f64::MAX, 0.0, f64::MAX, 0.0);
+        // (Room for what the dry channels and terraces below take off.)
+        let (mut low, mut floor_at) = (cap + 20.0, 0.0);
         // (The fine noises are built by the first segment that needs them.)
         let mut crags = None;
         let crag_noise = || (noise(at, 17.0, self.seed + 5.0).abs() - 0.3) * 13.0 + (noise(at, 6.0, self.seed + 6.0).abs() - 0.3) * 4.0;
@@ -230,42 +333,16 @@ impl Badlands {
         let mut rubble = None;
         let rubble_noise = || (noise(at, 13.0, self.seed + 139.0).abs() - 0.3) * 6.0 + (noise(at, 38.0, self.seed + 149.0).abs() - 0.3) * 11.0;
         let mut talus_top = None;
-        // The most the layers, crags and ledges below take off a wall's smooth profile
-        // (a layer's height, a thin bed, the crags' and ledges' depth).
-        let thickest = self.layers.windows(2).fold(0.0f64, |m, l| m.max(l[1].top - l[0].top));
-        let dent = thickest + 13.0 + 6.0 + 23.0;
-        // Where `at` lies against each segment. The one whose floor is closest goes first, so
-        // the rest have something low to be measured against.
-        let mut near = Vec::with_capacity(list.len() + 1);
-        near.push((f64::MAX, 0u32, 0.0, 0.0, [0.0; 2], [0.0; 2], 0.0, 0.0));
-        for &i in list {
-            let (p, q) = (self.points[i as usize], self.points[i as usize + 1]);
-            let ab = [q.at[0] - p.at[0], q.at[1] - p.at[1]];
-            let ap = [at[0] - p.at[0], at[1] - p.at[1]];
-            let len2 = (ab[0] * ab[0] + ab[1] * ab[1]).max(1e-9);
-            let t = ((ap[0] * ab[0] + ap[1] * ab[1]) / len2).clamp(0.0, 1.0);
-            let off = [ap[0] - ab[0] * t, ap[1] - ab[1] * t];
-            let d = (off[0] * off[0] + off[1] * off[1]).sqrt();
-            let half = p.half + (q.half - p.half) * t;
-            if d - half > WALL_REACH_M {
-                continue;
-            }
-            let entry = (d - half, i, t, d, off, ab, len2, half);
-            if entry.0 < near[0].0 {
-                near[0] = entry;
-            }
-            near.push(entry);
-        }
-        if near[0].0 == f64::MAX {
-            near.clear();
-        }
-        for &(edge, i, t, d, off, ab, len2, half) in &near {
-            let (p, q) = (self.points[i as usize], self.points[i as usize + 1]);
+        // The most the layers, crags and ledges below take off a wall's smooth profile: a hard
+        // layer's bench with its thin beds, the crags, the ledges.
+        let dent = (0.55 * self.hard_m + 2.8) * (1.0 - 0.8 * cliff) + 5.2 + 10.8 * (1.0 - 0.7 * cliff) + 0.1;
+        // The least steep a wall can be at its foot and above its bench, whichever way it leans.
+        let (k1_low, k2_low) = (2.7 * 0.55, 1.05 * 0.55 * (1.0 + 0.45 * gentle) * (1.0 + 2.2 * cliff));
+        let mut wall = |i: u32, s: Against, low: &mut f64| {
+            let Against { edge, t, d, off, ab, len2, half } = s;
+            let (p, q) = (&self.points[i as usize], &self.points[i as usize + 1]);
             let mix = |a: f64, b: f64| a + (b - a) * t;
             let mut u = edge;
-            if u < nearest {
-                (nearest, wide) = (u, half);
-            }
             // (The narrows are too tight for the walls to wander.)
             let calm = if self.outlined { 0.05 + 0.95 * smoothstep(NARROW_HALF_M + 4.0, 60.0, half) } else { 1.0 };
             u += wander * smoothstep(-10.0, 70.0, u) * calm;
@@ -291,8 +368,8 @@ impl Badlands {
             let cone = if u > -30.0 { talus * smoothstep(45.0, 100.0, half) } else { 0.0 };
             let slope = if cone > 0.0 { floor + (u + 30.0) * 0.62 + *rubble.get_or_insert_with(rubble_noise) * smoothstep(-25.0, 0.0, u) } else { f64::MAX };
             // Most segments in reach are far off and lie above what a nearer one already cut.
-            if (smooth - dent).min(slope).max(floor) >= low {
-                continue;
+            if (smooth - dent).min(slope).max(floor) >= *low {
+                return;
             }
             // The floor keeps its own shape; the layers take over up the wall.
             // Thin beds inside the layers: small ledges all the way up.
@@ -327,8 +404,31 @@ impl Badlands {
                 z += (slope - z) * cone * (1.0 - smoothstep(talus_top * 0.7, talus_top, here));
             }
             let z = z.max(floor);
-            if z < low {
-                (low, floor_at) = (z, floor);
+            if z < *low {
+                (*low, floor_at) = (z, floor);
+            }
+        };
+        // The one whose floor is closest goes first, so the rest have something low to be
+        // measured against.
+        wall(closest, self.against(closest, at), &mut low);
+        for &b in self.cells.at(at) {
+            let block = &self.blocks[b as usize];
+            let edge = block.distance(at) - block.half;
+            if edge - 1e-3 > WALL_REACH_M {
+                continue;
+            }
+            // Nothing in the block is closer than this once the walls have wandered, nor lower.
+            let u = edge - 1e-3 + wander.min(0.0);
+            let rise = if u > 0.0 { (k1_low * u).min(block.inner[0]) + k2_low * (u - block.inner[1] / k1_low - block.bench * widen).max(0.0) } else { 0.0 };
+            let slope = if talus > 0.0 { block.floor + (u + 30.0).max(0.0) * 0.62 - 5.2 } else { f64::MAX };
+            if (block.floor + rise - dent).min(slope).max(block.floor) >= low {
+                continue;
+            }
+            for i in block.first..block.end {
+                let s = self.against(i, at);
+                if s.edge <= WALL_REACH_M {
+                    wall(i, s, &mut low);
+                }
             }
         }
         let mut bed = 0.0;
@@ -400,7 +500,7 @@ impl Badlands {
             // (Not in a river's way: the layers would move its bed.)
             h += (self.strata(h - lift, [0.5, 0.5]) - (h - lift)) * (4.0 * w * (1.0 - w)).min(1.0) * dry;
         }
-        let (cut, from_floor, bed) = self.canyon(at);
+        let (cut, from_floor, bed) = self.canyon(at, h);
         (h.min(cut), Self::placed(w, cut, from_floor, bed))
     }
 
@@ -422,14 +522,14 @@ impl Badlands {
             return Place::default();
         }
         let Some(at) = self.local(dir) else { return Place::default() };
-        let (z, from_floor, bed) = self.canyon(at);
+        let (z, from_floor, bed) = self.canyon(at, f64::MIN);
         Self::placed(self.plateau_weight(at), z, from_floor, bed)
     }
 
     /// The canyon's floor under `dir`, where `dir` lies inside the canyon.
     pub fn floor_at(&self, dir: V3) -> Option<f64> {
         let at = self.local(dir)?;
-        let (z, from_floor, _) = self.canyon(at);
+        let (z, from_floor, _) = self.canyon(at, f64::MAX);
         (from_floor < 120.0 && z < f64::MAX).then_some(z - 1.0)
     }
 
@@ -441,7 +541,7 @@ impl Badlands {
             return false;
         }
         let Some(at) = self.local(dir) else { return false };
-        self.plateau_weight(at) > 0.06 || self.canyon(at).1 < 150.0
+        self.plateau_weight(at) > 0.06 || self.nearest(at).0 < 150.0
     }
 
     /// Spots to look from: (where, facing), both unit.
@@ -730,26 +830,65 @@ impl Badlands {
                 self.courses.push((first, self.points.len()));
             }
         }
+        self.index();
+    }
 
+    /// The blocks of the courses and the cells each one reaches.
+    fn index(&mut self) {
+        self.hard_m = self.layers.windows(2).filter(|l| l[1].hard).fold(0.0f64, |m, l| m.max(l[1].top - l[0].top));
+        let mut cells: BTreeMap<(i32, i32), Vec<u32>> = BTreeMap::new();
         for &(first, end) in &self.courses {
-            for i in first..end - 1 {
-                let (p, q) = (self.points[i], self.points[i + 1]);
-                let reach = p.half.max(q.half) + WALL_REACH_M;
-                let lo = [p.at[0].min(q.at[0]) - reach, p.at[1].min(q.at[1]) - reach];
-                let hi = [p.at[0].max(q.at[0]) + reach, p.at[1].max(q.at[1]) + reach];
-                for x in (lo[0] / CELL_M).floor() as i32..=(hi[0] / CELL_M).floor() as i32 {
-                    for y in (lo[1] / CELL_M).floor() as i32..=(hi[1] / CELL_M).floor() as i32 {
-                        // Only cells the segment's reach touches.
-                        let c = [(x as f64 + 0.5) * CELL_M, (y as f64 + 0.5) * CELL_M];
-                        let ab = [q.at[0] - p.at[0], q.at[1] - p.at[1]];
-                        let t = (((c[0] - p.at[0]) * ab[0] + (c[1] - p.at[1]) * ab[1]) / (ab[0] * ab[0] + ab[1] * ab[1]).max(1e-9)).clamp(0.0, 1.0);
-                        if (c[0] - p.at[0] - ab[0] * t).hypot(c[1] - p.at[1] - ab[1] * t) < reach + CELL_M * 0.71 {
-                            self.cells.entry((x, y)).or_default().push(i as u32);
+            for from in (first..end - 1).step_by(BLOCK) {
+                let to = (from + BLOCK).min(end - 1);
+                let points = &self.points[from..=to];
+                let fold = |f: fn(&Point) -> f64, best: fn(f64, f64) -> f64| points.iter().map(f).reduce(best).unwrap_or(0.0);
+                let id = self.blocks.len() as u32;
+                self.blocks.push(Block {
+                    first: from as u32,
+                    end: to as u32,
+                    lo: [fold(|p| p.at[0], f64::min), fold(|p| p.at[1], f64::min)],
+                    hi: [fold(|p| p.at[0], f64::max), fold(|p| p.at[1], f64::max)],
+                    half: fold(|p| p.half, f64::max),
+                    floor: fold(|p| p.floor, f64::min),
+                    inner: [fold(|p| p.inner, f64::min), fold(|p| p.inner, f64::max)],
+                    bench: fold(|p| p.bench, f64::max),
+                });
+                for i in from..to {
+                    let (p, q) = (self.points[i], self.points[i + 1]);
+                    let reach = p.half.max(q.half) + WALL_REACH_M;
+                    let lo = [p.at[0].min(q.at[0]) - reach, p.at[1].min(q.at[1]) - reach];
+                    let hi = [p.at[0].max(q.at[0]) + reach, p.at[1].max(q.at[1]) + reach];
+                    for x in (lo[0] / CELL_M).floor() as i32..=(hi[0] / CELL_M).floor() as i32 {
+                        for y in (lo[1] / CELL_M).floor() as i32..=(hi[1] / CELL_M).floor() as i32 {
+                            // Only cells the segment's reach touches.
+                            let c = [(x as f64 + 0.5) * CELL_M, (y as f64 + 0.5) * CELL_M];
+                            let ab = [q.at[0] - p.at[0], q.at[1] - p.at[1]];
+                            let t = (((c[0] - p.at[0]) * ab[0] + (c[1] - p.at[1]) * ab[1]) / (ab[0] * ab[0] + ab[1] * ab[1]).max(1e-9)).clamp(0.0, 1.0);
+                            if (c[0] - p.at[0] - ab[0] * t).hypot(c[1] - p.at[1] - ab[1] * t) < reach + CELL_M * 0.71 {
+                                let list = cells.entry((y, x)).or_default();
+                                if list.last() != Some(&id) {
+                                    list.push(id);
+                                }
+                            }
                         }
                     }
                 }
             }
         }
+        let Some(&(y0, _)) = cells.keys().next() else { return };
+        let y1 = cells.keys().next_back().map_or(y0, |k| k.0);
+        let x0 = cells.keys().map(|k| k.1).min().unwrap_or(0);
+        let x1 = cells.keys().map(|k| k.1).max().unwrap_or(0);
+        let size = [x1 - x0 + 1, y1 - y0 + 1];
+        let mut grid = Cells { lo: [x0, y0], size, start: Vec::with_capacity((size[0] * size[1]) as usize + 1), list: Vec::new() };
+        for y in y0..=y1 {
+            for x in x0..=x1 {
+                grid.start.push(grid.list.len() as u32);
+                grid.list.extend(cells.get(&(y, x)).into_iter().flatten());
+            }
+        }
+        grid.start.push(grid.list.len() as u32);
+        self.cells = grid;
     }
 
     /// The canyon along the rivers that run through the plateau of a region: `courses` as

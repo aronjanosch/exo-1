@@ -1377,6 +1377,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "bevy_metal_timestamps"
+version = "0.1.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a81db9fbdc22e1bde421d76c6679e63926e076071f7e49c3be202c1d1c189c80"
+dependencies = [
+ "bevy",
+ "wgpu",
+]
+
+[[package]]
 name = "bevy_mikktspace"
 version = "1.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2930,11 +2940,10 @@ version = "0.1.0"
 dependencies = [
  "avian3d",
  "bevy",
+ "bevy_metal_timestamps",
  "campaign_core",
- "container_core",
  "content_core",
  "controls_core",
- "crew_core",
  "daynight_core",
  "device_core",
  "diag_core",
@@ -3021,7 +3030,6 @@ dependencies = [
  "content_core",
  "glam 0.33.12",
  "serde",
- "serde_json",
 ]
 
 [[package]]
@@ -3368,7 +3376,6 @@ dependencies = [
  "content_core",
  "glam 0.33.12",
  "serde",
- "serde_json",
  "walker_core",
 ]
 
@@ -6317,7 +6324,6 @@ dependencies = [
  "content_core",
  "glam 0.33.12",
  "serde",
- "serde_json",
 ]
 
 [[package]]

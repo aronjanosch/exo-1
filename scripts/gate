@@ -10,8 +10,11 @@ if ! flock -n 9; then
     echo "gate: waiting for another gate on this machine ($lock)" >&2
     flock 9
 fi
+# Through mise, so the shared build store is used whatever `cargo` the caller's PATH finds first.
+cargo="cargo"
+command -v mise >/dev/null 2>&1 && cargo="mise exec -- cargo"
 cpu="${EXO_GATE_CPU:-0}"
 if [ "$cpu" != 0 ] && command -v systemd-run >/dev/null 2>&1 && systemd-run --user --scope -q true 2>/dev/null; then
-    exec systemd-run --user --scope -q -p CPUQuota=$(( $(nproc) * cpu ))% nice -n 15 cargo t "$@"
+    exec systemd-run --user --scope -q -p CPUQuota=$(( $(nproc) * cpu ))% nice -n 15 $cargo t "$@"
 fi
-exec nice -n 15 cargo t "$@"
+exec nice -n 15 $cargo t "$@"

@@ -68,6 +68,13 @@ pub(super) fn leg_report(c: &mut Ctx, name: &str, frames: &[FrameRec], threshold
     );
     println!("{line}");
     c.report.push(line);
+    let gpu: Vec<f64> = frames.iter().map(|f| f.cost.gpu_ms).filter(|&g| g > 0.0).collect();
+    if !gpu.is_empty() {
+        let (g50, g99, gmax, _) = summary(&gpu, threshold);
+        let line = format!("gpu: {name}: p50 {g50:.1} p99 {g99:.1} max {gmax:.1} ms (frame p50 {p50:.1}, main thread p50 {m50:.1})");
+        println!("{line}");
+        c.report.push(line);
+    }
     let debt = frames.iter().filter(|f| f.cost.lod_debt).count() as f64 / frames.len().max(1) as f64 * 100.0;
     let queue = frames.iter().map(|f| f.cost.terrain_pending).max().unwrap_or(0);
     let ok = p99 <= TARGET_P99 && max <= TARGET_MAX && debt <= TARGET_DEBT;

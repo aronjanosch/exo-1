@@ -13,6 +13,7 @@ bevy = { version = "=0.20.1" }
 avian3d = { version = "=0.8.0", default-features = false }
 glam = "0.33.2"
 fastnoise-lite = "=1.1.1"
+bevy_metal_timestamps = { version = "=0.1.2", features = ["stages"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 planet_core = { path = "crates/planet_core" }
@@ -29,7 +30,6 @@ production_core = { path = "crates/production_core" }
 display_core = { path = "crates/display_core" }
 item_core = { path = "crates/item_core" }
 health_core = { path = "crates/health_core" }
-container_core = { path = "crates/container_core" }
 fire_core = { path = "crates/fire_core" }
 device_core = { path = "crates/device_core" }
 reactor_core = { path = "crates/reactor_core" }
@@ -49,9 +49,11 @@ debug = "line-tables-only"
 
 [profile.dev.package."*"]
 opt-level = 3
-# Line tables keep file:line in backtraces; full debug info made each statically linked
-# test binary 2 GB and its link take about 27 s.
-debug = "line-tables-only"
+# No debug info for other people's crates: their line tables were half of every rlib and two thirds
+# of the Bevy library (0.78 instead of 0.26 GB). Backtraces still name their functions, and a panic
+# prints its own file:line. Working inside Bevy or Avian: `CARGO_PROFILE_DEV_DEBUG` does not reach
+# them, set this line to "line-tables-only" for the time being.
+debug = false
 
 # The mixer synthesises on the audio thread: unoptimised it risks dropouts in `cargo run`.
 [profile.dev.package.sound_core]

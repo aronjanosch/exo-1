@@ -17,7 +17,7 @@ Every command the initiator should type, run once yourself exactly as written (d
 
 ## 3. Clean up
 
-Remove what this work left: worktrees of pushed branches (`git worktree remove`), their target dirs (`~/.cache/exo-1-target-<name>`), finished background processes (`pgrep -af cargo`), scratch files that matter to nobody. Leave other sessions' worktrees and unstaged files alone. Done when you can say how many GB you freed.
+Remove what this work left: worktrees of pushed branches (`git worktree remove`; mbx deletes their build output), finished background processes (`pgrep -af cargo`), scratch files that matter to nobody. Leave other sessions' worktrees and unstaged files alone. Done when you can say how many GB you freed.
 
 ## 4. Report
 

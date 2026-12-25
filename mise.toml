@@ -1,10 +1,13 @@
-# Dev tools for this repo (`mise install`). cargo-nextest runs `cargo t`.
+# Dev tools for this repo (`mise install`, needs mise 2026.9.2). cargo-nextest runs `cargo t`.
 [tools]
 "aqua:nextest-rs/nextest/cargo-nextest" = "0.9.146"
+# mr-boxington (`mbx`) runs under every cargo command: a checkout takes Bevy and the other crates
+# from one store on the machine instead of compiling them again, and old build output is deleted.
+# Off on one machine: `mr_boxington = false` in a `mise.local.toml`.
+rust = { version = "stable", mr_boxington = true }
+mr-boxington = "2.5.1"
 
-# Each checkout builds into its own cache dir outside the tree: `~/Work/exo-1` into
-# `~/.cache/exo-1-target`, a lane `~/Work/exo-1-<name>` into `~/.cache/exo-1-target-<name>`
-# (exo-orchestrate). Without it a fresh worktree builds everything again into `./target`.
 [env]
-# HOME on Linux and macOS, USERPROFILE on Windows (PowerShell sets no HOME).
-CARGO_TARGET_DIR = "{{ get_env(name='HOME', default=get_env(name='USERPROFILE', default='')) }}/.cache/exo-1-target{{ config_root | basename | replace(from='exo-1', to='') }}"
+# Everything mbx keeps on this machine (store, target dirs, incremental state), oldest out first.
+# Its defaults grow with the disk, to 200 GiB and more.
+MBX_GC_MAX_TOTAL_SIZE = "40GiB"

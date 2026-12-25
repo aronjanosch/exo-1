@@ -30,7 +30,7 @@ pub struct Site {
     pub(crate) edits: std::sync::Arc<Vec<EditRt>>,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Piece {
     pub prop: String,
     pub pos: V3,

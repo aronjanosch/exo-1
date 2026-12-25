@@ -1382,16 +1382,13 @@ impl Planet {
 
         let t0 = Instant::now();
         // The placement is the slowest part at a large radius: the cache keeps what it found.
+        // Whether this bake learned something the cache does not hold yet.
+        let fresh = self.coarse.sites.is_none() || self.coarse.formations.is_none() || self.coarse.ground.as_ref().is_none_or(|g| g.ceiling_m.to_bits() != self.ceiling_m.to_bits());
         let (sites, misses) = match self.coarse.sites.clone() {
             Some(c) => (self.restore_sites(&c), c.misses),
             None => {
                 let (sites, misses, generated) = self.place_sites_v2();
                 self.coarse.sites = Some(coarse::SiteCache { sites: generated, misses: misses.clone() });
-                if let Some(d) = cache
-                    && let Err(e) = self.coarse.save(d, key)
-                {
-                    eprintln!("planet_core: coarse layer not cached in {}: {e}", d.display());
-                }
                 (sites, misses)
             }
         };
@@ -1403,73 +1400,26 @@ impl Planet {
         }
         st.sites_ms = t0.elapsed().as_secs_f64() * 1e3;
 
-        let mut hr;
         let t0 = Instant::now();
-        {
-            let this = &*self;
-            let stride = 2usize;
-            #[derive(Default)]
-            struct Acc {
-                w: f64,
-                land: f64,
-                hsum: f64,
-                min: f64,
-                max: f64,
-                biomes: BTreeMap<u8, f64>,
-            }
-            let parts = par_rows(6 * (n / stride + 1), threads, |r0, r1| {
-                let mut acc = Acc { min: f64::MAX, max: f64::MIN, ..Default::default() };
-                let g = n / stride + 1;
-                for row in r0..r1 {
-                    let (face, jj) = (row / g, row % g);
-                    let j = jj * stride;
-                    let b = -1.0 + j as f64 * 2.0 / n as f64;
-                    for ii in 0..g {
-                        let a = -1.0 + (ii * stride) as f64 * 2.0 / n as f64;
-                        let dir = cube_to_sphere(face, a, b);
-                        let (h, f) = this.height_ab(face, a, b, dir);
-                        let ha = h - this.sea;
-                        let wgt = this.area_weight(face, a, b);
-                        let lf = this.stamp_height(dir).1;
-                        acc.w += wgt;
-                        acc.hsum += wgt * ha;
-                        if ha > 0.0 {
-                            acc.land += wgt;
-                        }
-                        acc.min = acc.min.min(ha);
-                        acc.max = acc.max.max(ha);
-                        *acc.biomes.entry(this.biome_for(ha, &f, lf)).or_insert(0.0) += wgt;
-                    }
-                }
-                acc
-            });
-            let mut tot = Acc { min: f64::MAX, max: f64::MIN, ..Default::default() };
-            for p in parts {
-                tot.w += p.w;
-                tot.land += p.land;
-                tot.hsum += p.hsum;
-                tot.min = tot.min.min(p.min);
-                tot.max = tot.max.max(p.max);
-                for (k, v) in p.biomes {
-                    *tot.biomes.entry(k).or_insert(0.0) += v;
-                }
-            }
-            st.land_fraction_full = tot.land / tot.w;
-            st.mean_height_above_sea = tot.hsum / tot.w;
-            st.min_height_above_sea = tot.min;
-            st.max_height_above_sea = tot.max;
-            hr = (tot.min + self.sea, tot.max + self.sea);
-            if !self.regions.is_empty() {
-                hr.1 = hr.1.max(self.regions.top_m());
-            }
-            for row in &self.recipe.biomes {
-                let share = tot.biomes.get(&row.id).copied().unwrap_or(0.0) / tot.w;
-                st.biome_area_share.insert(row.id.to_string(), share);
-                if let Some(min) = row.min_share
-                    && share < min
-                {
-                    st.quota_misses.push(format!("biome row {}: area share {:.2} % below its quota {:.2} %", row.id, share * 100.0, min * 100.0));
-                }
+        if fresh {
+            self.coarse.ground = Some(self.ground_stats(n, threads));
+        }
+        let ground = self.coarse.ground.as_ref().expect("taken above or cached");
+        st.land_fraction_full = ground.land_fraction;
+        st.mean_height_above_sea = ground.mean_m;
+        st.min_height_above_sea = ground.min_m;
+        st.max_height_above_sea = ground.max_m;
+        let mut hr = (ground.min_m + self.sea, ground.max_m + self.sea);
+        if !self.regions.is_empty() {
+            hr.1 = hr.1.max(self.regions.top_m());
+        }
+        for row in &self.recipe.biomes {
+            let share = ground.biomes.iter().find(|b| b.0 == row.id).map_or(0.0, |b| b.1);
+            st.biome_area_share.insert(row.id.to_string(), share);
+            if let Some(min) = row.min_share
+                && share < min
+            {
+                st.quota_misses.push(format!("biome row {}: area share {:.2} % below its quota {:.2} %", row.id, share * 100.0, min * 100.0));
             }
         }
         if !self.badlands.is_empty() {
@@ -1483,9 +1433,78 @@ impl Planet {
         st.stats_ms = t0.elapsed().as_secs_f64() * 1e3;
 
         self.baked = true;
-        self.formations = self.lay_formations();
+        self.formations = match self.coarse.formations.take() {
+            Some(f) if !fresh => f,
+            _ => self.lay_formations(),
+        };
+        self.coarse.formations = Some(self.formations.clone());
+        if fresh
+            && let Some(d) = cache
+            && let Err(e) = self.coarse.save(d, key)
+        {
+            eprintln!("planet_core: coarse layer not cached in {}: {e}", d.display());
+        }
         st.bake_ms = t_all.elapsed().as_secs_f64() * 1e3;
         st
+    }
+
+    /// The finished ground at every second vertex of the macro grid.
+    fn ground_stats(&self, n: usize, threads: usize) -> coarse::GroundCache {
+        let stride = 2usize;
+        #[derive(Default)]
+        struct Acc {
+            w: f64,
+            land: f64,
+            hsum: f64,
+            min: f64,
+            max: f64,
+            biomes: BTreeMap<u8, f64>,
+        }
+        let parts = par_rows(6 * (n / stride + 1), threads, |r0, r1| {
+            let mut acc = Acc { min: f64::MAX, max: f64::MIN, ..Default::default() };
+            let g = n / stride + 1;
+            for row in r0..r1 {
+                let (face, jj) = (row / g, row % g);
+                let j = jj * stride;
+                let b = -1.0 + j as f64 * 2.0 / n as f64;
+                for ii in 0..g {
+                    let a = -1.0 + (ii * stride) as f64 * 2.0 / n as f64;
+                    let dir = cube_to_sphere(face, a, b);
+                    let (h, f) = self.height_ab(face, a, b, dir);
+                    let ha = h - self.sea;
+                    let wgt = self.area_weight(face, a, b);
+                    let lf = self.stamp_height(dir).1;
+                    acc.w += wgt;
+                    acc.hsum += wgt * ha;
+                    if ha > 0.0 {
+                        acc.land += wgt;
+                    }
+                    acc.min = acc.min.min(ha);
+                    acc.max = acc.max.max(ha);
+                    *acc.biomes.entry(self.biome_for(ha, &f, lf)).or_insert(0.0) += wgt;
+                }
+            }
+            acc
+        });
+        let mut tot = Acc { min: f64::MAX, max: f64::MIN, ..Default::default() };
+        for p in parts {
+            tot.w += p.w;
+            tot.land += p.land;
+            tot.hsum += p.hsum;
+            tot.min = tot.min.min(p.min);
+            tot.max = tot.max.max(p.max);
+            for (k, v) in p.biomes {
+                *tot.biomes.entry(k).or_insert(0.0) += v;
+            }
+        }
+        coarse::GroundCache {
+            ceiling_m: self.ceiling_m,
+            land_fraction: tot.land / tot.w,
+            mean_m: tot.hsum / tot.w,
+            min_m: tot.min,
+            max_m: tot.max,
+            biomes: tot.biomes.iter().map(|(&k, &v)| (k, v / tot.w)).collect(),
+        }
     }
 
     /// `bake`, failing when a biome row misses its quota (`min_share`).
@@ -1716,18 +1735,16 @@ impl Planet {
     fn drop_into_canyons(&mut self) {
         let list = self.rivers();
         // Judged along the drawn course, which leaves the drainage's vertex by up to a cell.
-        let floors: Vec<Option<f64>> = (0..list.len())
-            .map(|i| {
-                [0.0, 0.25, 0.5, 0.75, 1.0]
-                    .iter()
-                    .filter_map(|&t| {
-                        let d = self.river_point(i, t);
-                        let side = Some(self.canyons.cut(d, f64::MAX)).filter(|&z| z < f64::MAX);
-                        [side, self.badlands.floor_at(d)].into_iter().flatten().min_by(f64::total_cmp)
-                    })
-                    .min_by(f64::total_cmp)
-            })
-            .collect();
+        let floors: Vec<Option<f64>> = par_map(list.len(), |i| {
+            [0.0, 0.25, 0.5, 0.75, 1.0]
+                .iter()
+                .filter_map(|&t| {
+                    let d = self.river_point(i, t);
+                    let side = Some(self.canyons.cut(d, f64::MAX)).filter(|&z| z < f64::MAX);
+                    [side, self.badlands.floor_at(d)].into_iter().flatten().min_by(f64::total_cmp)
+                })
+                .min_by(f64::total_cmp)
+        });
         let rivers = if self.canyons.rivers.is_empty() { &mut self.coarse.rivers } else { &mut self.canyons.rivers };
         for (r, floor) in rivers.iter_mut().zip(floors) {
             if let Some(floor) = floor

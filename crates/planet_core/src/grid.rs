@@ -5,11 +5,32 @@
 //! scan over all of them (the results are identical, not just close).
 use crate::math::*;
 use std::collections::HashMap;
+use std::hash::{BuildHasherDefault, Hasher};
 
 pub struct Grid {
     cell: f64,
     radius: f64,
-    map: HashMap<u64, Vec<u32>>,
+    map: HashMap<u64, Vec<u32>, BuildHasherDefault<CellHash>>,
+}
+
+/// The keys are the grid's own cells: one multiplication spreads them, far cheaper than the
+/// default hasher in a lookup made per height. (The map is never iterated, so no order shows.)
+#[derive(Default)]
+struct CellHash(u64);
+
+impl Hasher for CellHash {
+    fn write(&mut self, _: &[u8]) {
+        unreachable!("cells are keyed by u64");
+    }
+    #[inline]
+    fn write_u64(&mut self, v: u64) {
+        // Golden-ratio multiplier; the rotation brings the well mixed high bits to the low end.
+        self.0 = v.wrapping_mul(0x9E37_79B9_7F4A_7C15).rotate_left(32);
+    }
+    #[inline]
+    fn finish(&self) -> u64 {
+        self.0
+    }
 }
 
 fn key(c: [i64; 3]) -> u64 {
@@ -19,7 +40,7 @@ fn key(c: [i64; 3]) -> u64 {
 
 impl Grid {
     pub fn new(cell_m: f64, radius: f64) -> Grid {
-        Grid { cell: cell_m.max(1.0), radius, map: HashMap::new() }
+        Grid { cell: cell_m.max(1.0), radius, map: HashMap::default() }
     }
 
     fn cell_of(&self, x: f64) -> i64 {

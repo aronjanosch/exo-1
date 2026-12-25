@@ -5,8 +5,8 @@
 //! and given the old moisture noise's values, so the biome thresholds keep their meaning.
 use crate::math::*;
 use crate::noise::Noise;
+use crate::planet::{par_map, par_rows};
 use crate::recipe::Fractal;
-use crate::planet::par_rows;
 use crate::recipe::RainSpec;
 
 /// Stored moisture of 1.
@@ -55,8 +55,12 @@ impl RainModel {
         let mut path = Vec::with_capacity(steps + 1);
         let mut p = d;
         for _ in 0..=steps {
-            path.push(high.at(p));
-            p = (p - v3(wind[0].at(p), wind[1].at(p), wind[2].at(p)).normalized() * ds).normalized();
+            // Every grid is read at the same place: its face coordinates are found once.
+            let face = face_of(p);
+            let (a, b) = sphere_to_face_ab(face, p);
+            path.push(high.at_ab(face, a, b));
+            let [x, y, z] = wind.each_ref().map(|g| g.at_ab(face, a, b));
+            p = (p - v3(x, y, z).normalized() * ds).normalized();
         }
         let (gain, loss, fade) = (1.0 - (-s.sea_gain * ds).exp(), (-s.land_loss * ds).exp(), (-ds / s.lift_fade_radii).exp());
         let far = path[steps];
@@ -103,25 +107,23 @@ impl RainModel {
         // Ranked over the land and given the old noise's value of the same rank there, so the
         // biome thresholds keep their shares. Most of a continent gets much the same dry air:
         // there the broad noise decides, not the walk's small differences.
-        let (mut air, mut noise) = (Vec::new(), Vec::new());
-        let broad: Vec<f64> = (0..6 * w * w).map(|k| bilinear(ground, macro_n, vertex_dir(n, k / w, k % w), |g| g.noise as f64)).collect();
+        let broad: Vec<f64> = par_map(6 * w * w, |k| bilinear(ground, macro_n, vertex_dir(n, k / w, k % w), |g| g.noise as f64));
         let value: Vec<f64> = wet.v.iter().zip(&broad).map(|(a, b)| a + self.spec.broad_noise * b).collect();
-        for k in 0..6 * w * w {
-            if sharp(vertex_dir(n, k / w, k % w)) > 0.0 {
-                air.push(value[k]);
-                noise.push(broad[k]);
-            }
-        }
-        air.sort_by(f64::total_cmp);
-        noise.sort_by(f64::total_cmp);
-        let moisture = value
-            .iter()
-            .map(|&v| {
-                let Some(last) = noise.len().checked_sub(1) else { return 0 };
-                let m = noise[air.partition_point(|&x| x < v).min(last)];
-                (m * self.spec.spread * UNIT).round().clamp(i16::MIN as f64, i16::MAX as f64) as i16
-            })
-            .collect();
+        let land: Vec<bool> = par_map(6 * w * w, |k| sharp(vertex_dir(n, k / w, k % w)) > 0.0);
+        let over_land = |v: &[f64]| {
+            let mut out: Vec<f64> = v.iter().zip(&land).filter(|x| *x.1).map(|x| *x.0).collect();
+            out.sort_unstable_by(f64::total_cmp);
+            out
+        };
+        let (air, noise) = std::thread::scope(|s| {
+            let noise = s.spawn(|| over_land(&broad));
+            (over_land(&value), noise.join().unwrap())
+        });
+        let moisture = par_map(6 * w * w, |k| {
+            let Some(last) = noise.len().checked_sub(1) else { return 0 };
+            let m = noise[air.partition_point(|&x| x < value[k]).min(last)];
+            (m * self.spec.spread * UNIT).round().clamp(i16::MIN as f64, i16::MAX as f64) as i16
+        });
         RainGrid { n, moisture }
     }
 
@@ -159,6 +161,10 @@ impl Grid {
 
     fn at(&self, d: V3) -> f64 {
         bilinear(&self.v, self.n, d, |x| *x)
+    }
+
+    fn at_ab(&self, face: usize, a: f64, b: f64) -> f64 {
+        bilinear_ab(&self.v, self.n, face, a, b, |x| *x)
     }
 
     /// Each value averaged with its surroundings, by direction, so it crosses the cube's edges.

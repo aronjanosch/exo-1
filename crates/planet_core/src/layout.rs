@@ -117,16 +117,17 @@ impl Layout {
                 let area = area.min(0.03 * sphere);
                 let reach = (area / std::f64::consts::PI).sqrt();
                 // Seeds from the best suited down.
-                let mut seeds: Vec<(f64, usize)> = (0..total)
-                    .filter(|&v| grid.is_node(v) && !blocked[v])
-                    .filter_map(|v| {
-                        let (ok, _, s) = suits(want.code, &lands[v]);
-                        // A canyon needs a river to follow.
-                        let s = if want.code == Code::Badlands { s + (lands[v].flow / 20e6).min(2.0) } else { s };
-                        (ok && (want.code != Code::Badlands || lands[v].flow > 6e6)).then(|| (s + 0.4 * vnoise(grid.dir(v) * (radius / 3000.0) + v3(salt, round as f64, 0.0)), v))
-                    })
-                    .collect();
-                seeds.sort_by(|a, b| b.0.total_cmp(&a.0).then(a.1.cmp(&b.1)));
+                let scored = crate::planet::par_map(total, |v| {
+                    if !grid.is_node(v) || blocked[v] {
+                        return None;
+                    }
+                    let (ok, _, s) = suits(want.code, &lands[v]);
+                    // A canyon needs a river to follow.
+                    let s = if want.code == Code::Badlands { s + (lands[v].flow / 20e6).min(2.0) } else { s };
+                    (ok && (want.code != Code::Badlands || lands[v].flow > 6e6)).then(|| (s + 0.4 * vnoise(grid.dir(v) * (radius / 3000.0) + v3(salt, round as f64, 0.0)), v))
+                });
+                let mut seeds: Vec<(f64, usize)> = scored.into_iter().flatten().collect();
+                seeds.sort_unstable_by(|a, b| b.0.total_cmp(&a.0).then(a.1.cmp(&b.1)));
                 let mut tried: Vec<V3> = Vec::new();
                 for &(_, start) in &seeds {
                     let from = grid.dir(start);
@@ -186,24 +187,29 @@ impl Layout {
         // Signed distances from each border, both ways.
         let mut id = vec![0u8; total];
         let mut sd = vec![-(REACH_M as i16); total];
-        for k in 0..out.spots.len() {
+        // Each spot's distances are its own: worked out side by side, laid over each other in order.
+        let half = 0.5 * radius * std::f64::consts::FRAC_PI_2 / GRID as f64;
+        let reached = crate::planet::par_map(out.spots.len(), |k| {
             let me = k as u8 + 1;
+            let mut nb = Vec::with_capacity(16);
             let border: Vec<usize> = (0..total)
                 .filter(|&v| {
                     if !grid.is_node(v) || owner[v] != me {
                         return false;
                     }
-                    let mut nb = Vec::with_capacity(16);
                     grid.neighbours(v, &mut nb);
                     nb.iter().any(|&u| owner[u] != me)
                 })
                 .collect();
-            let half = 0.5 * radius * std::f64::consts::FRAC_PI_2 / GRID as f64;
-            for (v, d) in distances(grid, &border, |v| owner[v] == me, DEEP_M) {
+            (distances(grid, &border, |v| owner[v] == me, DEEP_M), distances(grid, &border, |v| owner[v] != me, REACH_M))
+        });
+        for (k, (inside, outside)) in reached.into_iter().enumerate() {
+            let me = k as u8 + 1;
+            for (v, d) in inside {
                 id[v] = me;
                 sd[v] = (d + half) as i16;
             }
-            for (v, d) in distances(grid, &border, |v| owner[v] != me, REACH_M) {
+            for (v, d) in outside {
                 if owner[v] != me && (id[v] == 0 || (sd[v] as f64) < -(d - half)) {
                     id[v] = me;
                     sd[v] = -((d - half) as i16);

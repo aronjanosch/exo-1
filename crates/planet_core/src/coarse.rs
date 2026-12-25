@@ -4,11 +4,12 @@ use crate::math::*;
 use crate::planet::{Lake, River};
 use crate::plates::PlateGrid;
 use crate::rain::RainGrid;
+use crate::site::Piece;
 use std::path::{Path, PathBuf};
 
 /// Bump when the bake's output changes for the same recipe, seed and radius: an old cache is then
 /// ignored and baked again.
-pub const CODE_VERSION: u32 = 6;
+pub const CODE_VERSION: u32 = 7;
 
 pub const UNIT_M: f32 = 0.1;
 /// Stored water level 0 = none; otherwise (level + WATER_OFFSET_M) / UNIT_M.
@@ -22,6 +23,21 @@ pub struct SiteCache {
     pub sites: Vec<(u32, V3, f64, f64)>,
     /// What the placement reported as missed (quotas, places in water).
     pub misses: Vec<String>,
+}
+
+/// What the bake read off the finished ground, point by point: the heights' range and spread
+/// and the biomes' shares of the area.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct GroundCache {
+    /// The ceiling the ground was bent under.
+    pub ceiling_m: f64,
+    pub land_fraction: f64,
+    /// Mean, lowest and highest height above the sea (m).
+    pub mean_m: f64,
+    pub min_m: f64,
+    pub max_m: f64,
+    /// (biome id, share of the area), by id.
+    pub biomes: Vec<(u8, f64)>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -47,6 +63,10 @@ pub struct Coarse {
     /// the planet's axes, and fourth how much the vertex lies at the foot of a cliff (0..100);
     /// empty without the `regions` piece.
     pub slope: Vec<[i8; 4]>,
+    /// The finished ground's statistics, once taken.
+    pub ground: Option<GroundCache>,
+    /// The rock formations, once laid out.
+    pub formations: Option<Vec<Piece>>,
 }
 
 pub const SLOPE_UNIT: f64 = 1.0 / 60.0;
@@ -91,6 +111,7 @@ pub fn cache_path(dir: &Path, key: u64) -> PathBuf {
 }
 
 const MAGIC: &[u8; 4] = b"EXOC";
+const TAIL: &[u8; 8] = b"EXOGROUN";
 
 struct W(Vec<u8>);
 impl W {
@@ -271,6 +292,29 @@ impl Coarse {
             w.u64(self.slope.len() as u64);
             w.0.extend(self.slope.iter().flatten().map(|&c| c as u8));
         }
+        // At the end, after their marks: a layer without them stops above.
+        if let (Some(g), Some(f)) = (&self.ground, &self.formations) {
+            w.0.extend(TAIL);
+            for v in [g.ceiling_m, g.land_fraction, g.mean_m, g.min_m, g.max_m] {
+                w.f64(v);
+            }
+            w.u64(g.biomes.len() as u64);
+            for &(id, share) in &g.biomes {
+                w.u32(id as u32);
+                w.f64(share);
+            }
+            w.u64(f.len() as u64);
+            for p in f {
+                w.u64(p.prop.len() as u64);
+                w.0.extend(p.prop.as_bytes());
+                w.v3(p.pos);
+                p.basis.iter().for_each(|&b| w.v3(b));
+                w.f64(p.scale);
+                p.tint.iter().for_each(|&c| w.u32(c.to_bits()));
+                w.f64(p.ground_m);
+                w.f64(p.sink_m);
+            }
+        }
         let sum = fnv(&w.0, FNV_START);
         w.u64(sum);
         w.0
@@ -342,8 +386,10 @@ impl Coarse {
         } else {
             None
         };
+        // The tail is found from the end of what precedes it, so the optional grids end at it.
+        let tail = |r: &R| body[r.1..].starts_with(TAIL);
         let mut plates = PlateGrid::default();
-        if r.1 < body.len() {
+        if r.1 < body.len() && !tail(&r) {
             plates.n = r.u64()? as usize;
             let len = 6 * (plates.n + 1) * (plates.n + 1);
             let mut grid = || -> Result<Vec<u16>, String> { Ok(r.take(len * 2)?.chunks_exact(2).map(|c| u16::from_le_bytes([c[0], c[1]])).collect()) };
@@ -351,13 +397,13 @@ impl Coarse {
             plates.rift = grid()?;
         }
         let mut rain = RainGrid::default();
-        if r.1 < body.len() {
+        if r.1 < body.len() && !tail(&r) {
             rain.n = r.u64()? as usize;
             let len = 6 * (rain.n + 1) * (rain.n + 1);
             rain.moisture = r.take(len * 2)?.chunks_exact(2).map(|c| i16::from_le_bytes([c[0], c[1]])).collect();
         }
         let mut layout = Layout::default();
-        if r.1 < body.len() {
+        if r.1 < body.len() && !tail(&r) {
             for _ in 0..r.u64()? {
                 let code = Code::from_u32(r.u32()?).ok_or("cache: bad region")?;
                 let (centre, area_m2, mean_m, low_m, towards) = (r.v3()?, r.f64()?, r.f64()?, r.f64()?, r.v3()?);
@@ -372,11 +418,29 @@ impl Coarse {
             layout.sd = r.take(len * 2)?.chunks_exact(2).map(|c| i16::from_le_bytes([c[0], c[1]])).collect();
         }
         let mut slope = Vec::new();
-        if r.1 < body.len() {
+        if r.1 < body.len() && !tail(&r) {
             let len = r.u64()? as usize;
             slope = r.take(len * 4)?.chunks_exact(4).map(|c| [c[0] as i8, c[1] as i8, c[2] as i8, c[3] as i8]).collect();
         }
-        Ok(Coarse { n, sea, carve, water, rivers, lakes, sites, plates, rain, layout, slope })
+        let (mut ground, mut formations) = (None, None);
+        if r.1 < body.len() {
+            r.take(TAIL.len())?;
+            let mut g = GroundCache { ceiling_m: r.f64()?, land_fraction: r.f64()?, mean_m: r.f64()?, min_m: r.f64()?, max_m: r.f64()?, biomes: Vec::new() };
+            for _ in 0..r.u64()? {
+                g.biomes.push((r.u32()? as u8, r.f64()?));
+            }
+            ground = Some(g);
+            let mut list = Vec::new();
+            for _ in 0..r.u64()? {
+                let l = r.u64()? as usize;
+                let prop = String::from_utf8(r.take(l)?.to_vec()).map_err(|_| "cache: text")?;
+                let (pos, basis, scale) = (r.v3()?, [r.v3()?, r.v3()?, r.v3()?], r.f64()?);
+                let tint = [f32::from_bits(r.u32()?), f32::from_bits(r.u32()?), f32::from_bits(r.u32()?)];
+                list.push(Piece { prop, pos, basis, scale, tint, ground_m: r.f64()?, sink_m: r.f64()? });
+            }
+            formations = Some(list);
+        }
+        Ok(Coarse { n, sea, carve, water, rivers, lakes, sites, plates, rain, layout, slope, ground, formations })
     }
 
     /// Loads the layer cached under `key`, or None when there is none or it does not fit.

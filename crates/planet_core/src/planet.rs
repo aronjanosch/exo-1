@@ -268,6 +268,22 @@ pub struct Planet {
 const PATCH_MAX_STEPS: usize = 8;
 const PATCH_SETTLED_M: f64 = 1e-3;
 
+/// What the noise alone says at a vertex of the macro grid: the passes of the coarse bake all
+/// start from it, so it is worked out once.
+#[derive(Clone, Copy)]
+struct Bare {
+    elev: f32,
+    temp: f32,
+    moist: f32,
+    land: f32,
+    weird: f32,
+    erosion: f32,
+    /// The coarse parts of the relief's ridges and of the bands, and the stamps (m).
+    ridge: f64,
+    lo: f64,
+    stamp: f64,
+}
+
 /// The palette of an id no biome row names: magenta, so a gap shows.
 fn missing_palette() -> Palette {
     Palette { ground: [1.0, 0.0, 1.0], rock: [1.0, 0.0, 1.0], strata: 0.0, cap: 0.0 }
@@ -295,6 +311,30 @@ fn settle(rivers: &mut [River]) {
             break;
         }
     }
+}
+
+/// The height up to which the (height, weight) pairs, lowest first, reach `target` weight. Only
+/// the slice of heights where that happens is sorted.
+fn height_at_weight(pairs: &[(f32, f32)], target: f64) -> f64 {
+    let slice = |h: f32| (crate::drainage::key(h) >> 16) as usize;
+    let mut weight = vec![0.0f64; 1 << 16];
+    for p in pairs {
+        weight[slice(p.0)] += p.1 as f64;
+    }
+    let (mut at, mut acc) = (0, 0.0);
+    while at + 1 < weight.len() && acc + weight[at] < target {
+        acc += weight[at];
+        at += 1;
+    }
+    let mut near: Vec<(f32, f32)> = pairs.iter().copied().filter(|p| slice(p.0) == at).collect();
+    near.sort_unstable_by(|a, b| a.0.total_cmp(&b.0));
+    for p in &near {
+        acc += p.1 as f64;
+        if acc >= target {
+            return p.0 as f64;
+        }
+    }
+    pairs.iter().map(|p| p.0).fold(f32::MIN, f32::max) as f64
 }
 
 /// The uphill slope of the ground at every vertex of the macro grid (`Coarse::slope`).
@@ -334,19 +374,22 @@ fn slopes(grid: &crate::drainage::MacroGrid, radius: f64, ground: impl Fn(usize)
     }
     // The foot of a cliff: steeper ground among the neighbours uphill, gentler here.
     let steep = |s: [i8; 4]| (s[0] as f64).hypot(s[1] as f64).hypot(s[2] as f64) * coarse::SLOPE_UNIT;
-    let mut nb = Vec::with_capacity(16);
-    for k in 0..out.len() {
+    let foot: Vec<i8> = par_map(out.len(), |k| {
         if !grid.is_node(k) {
-            continue;
+            return 0;
         }
         let here = steep(out[k]);
         let up = v3(out[k][0] as f64, out[k][1] as f64, out[k][2] as f64);
         if here < 0.08 {
-            continue;
+            return 0;
         }
+        let mut nb = Vec::with_capacity(16);
         grid.neighbours(k, &mut nb);
         let above = nb.iter().filter(|&&u| (grid.dir(u) - grid.dir(k)).dot(up) > 0.0).map(|&u| steep(out[u])).fold(0.0f64, f64::max);
-        out[k][3] = (100.0 * smoothstep(0.55, 1.0, above) * smoothstep(0.05, 0.4, above - here)).round() as i8;
+        (100.0 * smoothstep(0.55, 1.0, above) * smoothstep(0.05, 0.4, above - here)).round() as i8
+    });
+    for (s, f) in out.iter_mut().zip(foot) {
+        s[3] = f;
     }
     for k in 0..out.len() {
         out[k] = out[grid.canon(k)];
@@ -360,19 +403,32 @@ pub(crate) fn par_map<T: Send>(n: usize, f: impl Fn(usize) -> T + Sync) -> Vec<T
     par_rows(n, threads, |r0, r1| (r0..r1).map(&f).collect::<Vec<_>>()).into_iter().flatten().collect()
 }
 
+/// `f` over the rows `0..rows` in blocks, on `threads` threads, the blocks' results in order.
+/// Threads take the next block when they are done, so the dear rows (the regions cluster) and the
+/// slow cores do not hold the others up. The blocks do not depend on the thread count.
 pub(crate) fn par_rows<T: Send, F: Fn(usize, usize) -> T + Sync>(rows: usize, threads: usize, f: F) -> Vec<T> {
-    let threads = threads.max(1);
-    let per = rows.div_ceil(threads);
-    std::thread::scope(|s| {
-        let hs: Vec<_> = (0..threads)
-            .filter(|t| t * per < rows)
-            .map(|t| {
-                let f = &f;
-                s.spawn(move || f(t * per, ((t + 1) * per).min(rows)))
-            })
-            .collect();
-        hs.into_iter().map(|h| h.join().unwrap()).collect()
-    })
+    const BLOCKS: usize = 192;
+    let per = rows.div_ceil(BLOCKS).max(1);
+    let blocks = rows.div_ceil(per);
+    let next = std::sync::atomic::AtomicUsize::new(0);
+    let work = || {
+        let mut done = Vec::new();
+        loop {
+            let b = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            if b >= blocks {
+                break done;
+            }
+            done.push((b, f(b * per, ((b + 1) * per).min(rows))));
+        }
+    };
+    let mut done = std::thread::scope(|s| {
+        let helpers: Vec<_> = (1..threads.min(blocks)).map(|_| s.spawn(work)).collect();
+        let mut done = work();
+        done.extend(helpers.into_iter().flat_map(|h| h.join().unwrap()));
+        done
+    });
+    done.sort_unstable_by_key(|d| d.0);
+    done.into_iter().map(|d| d.1).collect()
 }
 
 impl Planet {
@@ -522,12 +578,16 @@ impl Planet {
 
     /// The fields at `dir` from the noises there.
     pub(crate) fn fields_from(&self, dir: V3, at: Option<(usize, f64, f64)>, [elev, temp, moist, land]: [f64; 4], [weird, erosion]: [f64; 2]) -> Fields {
-        let tm = &self.recipe.macro_.temperature;
         let moist = match &self.rain_model {
             Some(m) if !self.coarse.rain.is_empty() => at.map_or_else(|| self.coarse.rain.at(dir), |(face, a, b)| self.coarse.rain.at_ab(face, a, b)) + m.fine().0 * moist,
             _ => moist,
         };
-        Fields { elev, temp: tm.base - tm.latitude_gain * dir.y.abs() + tm.noise_gain * temp, moist, land, weird, erosion }
+        Fields { elev, temp: self.temperature_noise(dir, temp), moist, land, weird, erosion }
+    }
+
+    fn temperature_noise(&self, dir: V3, noise: f64) -> f64 {
+        let tm = &self.recipe.macro_.temperature;
+        tm.base - tm.latitude_gain * dir.y.abs() + tm.noise_gain * noise
     }
 
     pub(crate) fn index_stamps(&mut self) {
@@ -1103,10 +1163,56 @@ impl Planet {
         let dir = cube_to_sphere(face, a, b);
         let f = self.fields_on(dir, Some((face, a, b)));
         let plates = self.plates_ab(face, a, b);
-        let loc = self.regions.locate(dir);
-        let calm = self.regions.calm(loc, dir, plates.0);
-        let (base, stamp) = (self.shape_offset(&f), self.stamp_height(dir).0);
+        let stamp = self.stamp_height(dir).0;
         let (ridge, lo) = (self.relief_ridge(self.p32(dir), &f, plates, true).0, self.bands_split(self.p32(dir), &f, plates.0, None).0);
+        self.noise_ground(dir, f, plates.0, ridge, lo, stamp)
+    }
+
+    /// `noise_height_ab` from what is kept of the vertex.
+    fn noise_height_bare(&self, face: usize, a: f64, b: f64, bare: &Bare) -> (f64, Fields) {
+        if !self.bare_outlives_rain() {
+            return self.noise_height_ab(face, a, b);
+        }
+        let dir = cube_to_sphere(face, a, b);
+        // (Without the rain grid the moisture is the noise, which is kept.)
+        let moist = match &self.rain_model {
+            Some(_) if !self.coarse.rain.is_empty() => {
+                let [x, y, z] = self.moist_point(self.p32(dir));
+                self.n_moist.get_noise_3d(x, y, z)
+            }
+            _ => bare.moist,
+        };
+        let f = self.fields_from(dir, Some((face, a, b)), [bare.elev, bare.temp, moist, bare.land].map(f64::from), [bare.weird, bare.erosion].map(f64::from));
+        self.noise_ground(dir, f, self.plates_ab(face, a, b).0, bare.ridge, bare.lo, bare.stamp)
+    }
+
+    /// The vertex's `Bare`, before the rain: `fields_at` and the coarse noise terms.
+    fn bare_ab(&self, face: usize, a: f64, b: f64, dir: V3) -> Bare {
+        let p = self.p32(dir);
+        let (broad, shape) = (self.broad_noises(p), self.shape_noises(p));
+        let f = self.fields_from(dir, Some((face, a, b)), broad, shape);
+        // (Each came from an f32: nothing is lost.)
+        let [elev, temp, moist, land] = broad.map(|v| v as f32);
+        let [weird, erosion] = shape.map(|v| v as f32);
+        let plates = self.plates_ab(face, a, b);
+        let (ridge, lo) = (self.relief_ridge(p, &f, plates, true).0, self.bands_split(p, &f, plates.0, None).0);
+        Bare { elev, temp, moist, land, weird, erosion, ridge, lo, stamp: self.stamp_height(dir).0 }
+    }
+
+    /// False if a recipe shapes the ground by moisture: the rain then changes what `Bare` keeps.
+    fn bare_outlives_rain(&self) -> bool {
+        let r = &self.recipe;
+        let wet = |f: FieldName| f == FieldName::Moisture;
+        !(wet(r.shape.offset.field) || wet(r.shape.stretch.field) || wet(r.shape.roughness.field))
+            && r.relief.as_ref().is_none_or(|x| !(wet(x.flatness.field) || wet(x.ridge.field) || wet(x.land_gate.field)))
+            && r.piece_data.plates.as_ref().is_none_or(|x| !wet(x.hills.field))
+    }
+
+    /// The noise ground from its terms: the calm country and the regions' broad shapes.
+    fn noise_ground(&self, dir: V3, f: Fields, chain: f64, ridge: f64, lo: f64, stamp: f64) -> (f64, Fields) {
+        let loc = self.regions.locate(dir);
+        let calm = self.regions.calm(loc, dir, chain);
+        let base = self.shape_offset(&f);
         let g = self.calmed(base + ridge + stamp + lo, base + ridge * (1.0 - 0.92 * calm) + stamp + lo * (1.0 - 0.85 * calm));
         (self.regions.canyon_for_drainage(loc, self.regional(loc, g)), f)
     }
@@ -1172,19 +1278,12 @@ impl Planet {
         let (h, f) = self.height_ab(face, a, b, d);
         let (sh, lf) = self.stamp_height(d);
         let ha = h - self.sea;
-        let up = if d.y.abs() < 0.99 { v3(0.0, 1.0, 0.0) } else { v3(1.0, 0.0, 0.0) };
-        let east = d.cross(up).normalized();
-        let north = east.cross(d);
-        let e = 2.0 / self.radius;
-        let hh = |v: V3| self.height_at(v);
-        let gx = (hh(d + east * e) - hh(d - east * e)) / 4.0;
-        let gy = (hh(d + north * e) - hh(d - north * e)) / 4.0;
         Sample {
             height: h,
             height_above_sea: ha,
             sea: self.sea,
             biome: self.biome_for(ha, &f, lf) as i32,
-            slope_deg: gx.hypot(gy).atan().to_degrees(),
+            slope_deg: self.slope_deg(d),
             water_depth: self.water_depth_ab(face, a, b, h),
             temperature: self.temperature_at(&f, ha),
             moisture: f.moist,
@@ -1193,6 +1292,18 @@ impl Planet {
             macro_elevation: f.elev,
             stamp_height: sh,
         }
+    }
+
+    /// The slope of the ground at the unit direction `d`, from its heights 2 m around.
+    pub(crate) fn slope_deg(&self, d: V3) -> f64 {
+        let up = if d.y.abs() < 0.99 { v3(0.0, 1.0, 0.0) } else { v3(1.0, 0.0, 0.0) };
+        let east = d.cross(up).normalized();
+        let north = east.cross(d);
+        let e = 2.0 / self.radius;
+        let hh = |v: V3| self.height_at(v);
+        let gx = (hh(d + east * e) - hh(d - east * e)) / 4.0;
+        let gy = (hh(d + north * e) - hh(d - north * e)) / 4.0;
+        gx.hypot(gy).atan().to_degrees()
     }
 
     /// Collision patch heights in a tangent frame: for each grid point (x, z) the height y
@@ -1330,16 +1441,13 @@ impl Planet {
 
         let t0 = Instant::now();
         // The placement is the slowest part at a large radius: the cache keeps what it found.
+        // Whether this bake learned something the cache does not hold yet.
+        let fresh = self.coarse.sites.is_none() || self.coarse.formations.is_none() || self.coarse.ground.as_ref().is_none_or(|g| g.ceiling_m.to_bits() != self.ceiling_m.to_bits());
         let (sites, misses) = match self.coarse.sites.clone() {
             Some(c) => (self.restore_sites(&c), c.misses),
             None => {
                 let (sites, misses, generated) = self.place_sites_v2();
                 self.coarse.sites = Some(coarse::SiteCache { sites: generated, misses: misses.clone() });
-                if let Some(d) = cache
-                    && let Err(e) = self.coarse.save(d, key)
-                {
-                    eprintln!("planet_core: coarse layer not cached in {}: {e}", d.display());
-                }
                 (sites, misses)
             }
         };
@@ -1351,73 +1459,26 @@ impl Planet {
         }
         st.sites_ms = t0.elapsed().as_secs_f64() * 1e3;
 
-        let mut hr;
         let t0 = Instant::now();
-        {
-            let this = &*self;
-            let stride = 2usize;
-            #[derive(Default)]
-            struct Acc {
-                w: f64,
-                land: f64,
-                hsum: f64,
-                min: f64,
-                max: f64,
-                biomes: BTreeMap<u8, f64>,
-            }
-            let parts = par_rows(6 * (n / stride + 1), threads, |r0, r1| {
-                let mut acc = Acc { min: f64::MAX, max: f64::MIN, ..Default::default() };
-                let g = n / stride + 1;
-                for row in r0..r1 {
-                    let (face, jj) = (row / g, row % g);
-                    let j = jj * stride;
-                    let b = -1.0 + j as f64 * 2.0 / n as f64;
-                    for ii in 0..g {
-                        let a = -1.0 + (ii * stride) as f64 * 2.0 / n as f64;
-                        let dir = cube_to_sphere(face, a, b);
-                        let (h, f) = this.height_ab(face, a, b, dir);
-                        let ha = h - this.sea;
-                        let wgt = this.area_weight(face, a, b);
-                        let lf = this.stamp_height(dir).1;
-                        acc.w += wgt;
-                        acc.hsum += wgt * ha;
-                        if ha > 0.0 {
-                            acc.land += wgt;
-                        }
-                        acc.min = acc.min.min(ha);
-                        acc.max = acc.max.max(ha);
-                        *acc.biomes.entry(this.biome_for(ha, &f, lf)).or_insert(0.0) += wgt;
-                    }
-                }
-                acc
-            });
-            let mut tot = Acc { min: f64::MAX, max: f64::MIN, ..Default::default() };
-            for p in parts {
-                tot.w += p.w;
-                tot.land += p.land;
-                tot.hsum += p.hsum;
-                tot.min = tot.min.min(p.min);
-                tot.max = tot.max.max(p.max);
-                for (k, v) in p.biomes {
-                    *tot.biomes.entry(k).or_insert(0.0) += v;
-                }
-            }
-            st.land_fraction_full = tot.land / tot.w;
-            st.mean_height_above_sea = tot.hsum / tot.w;
-            st.min_height_above_sea = tot.min;
-            st.max_height_above_sea = tot.max;
-            hr = (tot.min + self.sea, tot.max + self.sea);
-            if !self.regions.is_empty() {
-                hr.1 = hr.1.max(self.regions.top_m());
-            }
-            for row in &self.recipe.biomes {
-                let share = tot.biomes.get(&row.id).copied().unwrap_or(0.0) / tot.w;
-                st.biome_area_share.insert(row.id.to_string(), share);
-                if let Some(min) = row.min_share
-                    && share < min
-                {
-                    st.quota_misses.push(format!("biome row {}: area share {:.2} % below its quota {:.2} %", row.id, share * 100.0, min * 100.0));
-                }
+        if fresh {
+            self.coarse.ground = Some(self.ground_stats(n, threads));
+        }
+        let ground = self.coarse.ground.as_ref().expect("taken above or cached");
+        st.land_fraction_full = ground.land_fraction;
+        st.mean_height_above_sea = ground.mean_m;
+        st.min_height_above_sea = ground.min_m;
+        st.max_height_above_sea = ground.max_m;
+        let mut hr = (ground.min_m + self.sea, ground.max_m + self.sea);
+        if !self.regions.is_empty() {
+            hr.1 = hr.1.max(self.regions.top_m());
+        }
+        for row in &self.recipe.biomes {
+            let share = ground.biomes.iter().find(|b| b.0 == row.id).map_or(0.0, |b| b.1);
+            st.biome_area_share.insert(row.id.to_string(), share);
+            if let Some(min) = row.min_share
+                && share < min
+            {
+                st.quota_misses.push(format!("biome row {}: area share {:.2} % below its quota {:.2} %", row.id, share * 100.0, min * 100.0));
             }
         }
         if !self.badlands.is_empty() {
@@ -1431,9 +1492,78 @@ impl Planet {
         st.stats_ms = t0.elapsed().as_secs_f64() * 1e3;
 
         self.baked = true;
-        self.formations = self.lay_formations();
+        self.formations = match self.coarse.formations.take() {
+            Some(f) if !fresh => f,
+            _ => self.lay_formations(),
+        };
+        self.coarse.formations = Some(self.formations.clone());
+        if fresh
+            && let Some(d) = cache
+            && let Err(e) = self.coarse.save(d, key)
+        {
+            eprintln!("planet_core: coarse layer not cached in {}: {e}", d.display());
+        }
         st.bake_ms = t_all.elapsed().as_secs_f64() * 1e3;
         st
+    }
+
+    /// The finished ground at every second vertex of the macro grid.
+    fn ground_stats(&self, n: usize, threads: usize) -> coarse::GroundCache {
+        let stride = 2usize;
+        #[derive(Default)]
+        struct Acc {
+            w: f64,
+            land: f64,
+            hsum: f64,
+            min: f64,
+            max: f64,
+            biomes: BTreeMap<u8, f64>,
+        }
+        let parts = par_rows(6 * (n / stride + 1), threads, |r0, r1| {
+            let mut acc = Acc { min: f64::MAX, max: f64::MIN, ..Default::default() };
+            let g = n / stride + 1;
+            for row in r0..r1 {
+                let (face, jj) = (row / g, row % g);
+                let j = jj * stride;
+                let b = -1.0 + j as f64 * 2.0 / n as f64;
+                for ii in 0..g {
+                    let a = -1.0 + (ii * stride) as f64 * 2.0 / n as f64;
+                    let dir = cube_to_sphere(face, a, b);
+                    let (h, f) = self.height_ab(face, a, b, dir);
+                    let ha = h - self.sea;
+                    let wgt = self.area_weight(face, a, b);
+                    let lf = self.stamp_height(dir).1;
+                    acc.w += wgt;
+                    acc.hsum += wgt * ha;
+                    if ha > 0.0 {
+                        acc.land += wgt;
+                    }
+                    acc.min = acc.min.min(ha);
+                    acc.max = acc.max.max(ha);
+                    *acc.biomes.entry(self.biome_for(ha, &f, lf)).or_insert(0.0) += wgt;
+                }
+            }
+            acc
+        });
+        let mut tot = Acc { min: f64::MAX, max: f64::MIN, ..Default::default() };
+        for p in parts {
+            tot.w += p.w;
+            tot.land += p.land;
+            tot.hsum += p.hsum;
+            tot.min = tot.min.min(p.min);
+            tot.max = tot.max.max(p.max);
+            for (k, v) in p.biomes {
+                *tot.biomes.entry(k).or_insert(0.0) += v;
+            }
+        }
+        coarse::GroundCache {
+            ceiling_m: self.ceiling_m,
+            land_fraction: tot.land / tot.w,
+            mean_m: tot.hsum / tot.w,
+            min_m: tot.min,
+            max_m: tot.max,
+            biomes: tot.biomes.iter().map(|(&k, &v)| (k, v / tot.w)).collect(),
+        }
     }
 
     /// `bake`, failing when a biome row misses its quota (`min_share`).
@@ -1621,16 +1751,25 @@ impl Planet {
         let mut nb = Vec::with_capacity(16);
         // Canonical node: (depth below the lake's level, level).
         let mut wet = std::collections::HashMap::<usize, (f32, f64)>::new();
+        // A river's vertex is its node's direction to the bit: the first stream that starts at each.
+        let bits = |d: V3| [d.x.to_bits(), d.y.to_bits(), d.z.to_bits()];
+        let mut heads = std::collections::HashMap::<[u64; 3], usize>::new();
+        for (i, r) in self.coarse.rivers.iter().enumerate() {
+            if !fed[i] {
+                heads.entry(bits(r.dir)).or_insert(i);
+            }
+        }
         for k in 0..6 * w * w {
             if !grid.is_node(k) {
                 continue;
             }
             let dir = grid.dir(k);
+            // A stream's first vertex, with no other water at it.
+            // (The dot product also drops the nodes whose stored direction is short of unit length.)
+            let Some(&at) = heads.get(&bits(dir)).filter(|_| dir.dot(dir) > 1.0 - 1e-12) else { continue };
             if self.regions.weight_of(self.regions.locate(dir), crate::layout::Code::Mountains) < 0.9 || taken.iter().any(|&t| self.radius * dir.dot(t).clamp(-1.0, 1.0).acos() < 900.0) {
                 continue;
             }
-            // A stream's first vertex, with no other water at it.
-            let Some(at) = self.coarse.rivers.iter().enumerate().position(|(i, r)| !fed[i] && r.dir.dot(dir) > 1.0 - 1e-12) else { continue };
             let level = self.coarse.rivers[at].level_m;
             taken.push(dir);
             grid.neighbours(k, &mut nb);
@@ -1641,8 +1780,11 @@ impl Planet {
             self.coarse.lakes.push(Lake { level_m: level, area_m2: grid.area_m2(k) * 3.0, depth_m: 7.0, deepest: dir, outlet: Some(dir) });
         }
         // Every entry of a node, on every face.
+        let mut marked = vec![false; 6 * w * w];
+        wet.keys().for_each(|&k| marked[k] = true);
         for e in 0..6 * w * w {
-            if let Some(&(depth, level)) = wet.get(&grid.canon(e)) {
+            if marked[grid.canon(e)] {
+                let (depth, level) = wet[&grid.canon(e)];
                 let h = self.height_at_noise(grid.dir(e)) + self.coarse.carve[e] as f64 * coarse::UNIT_M as f64;
                 self.coarse.carve[e] = self.coarse.carve[e].saturating_add(coarse::quantize_carve((level - depth as f64 - h).min(0.0) as f32));
                 self.coarse.water[e] = coarse::quantize_water(level as f32);
@@ -1655,18 +1797,16 @@ impl Planet {
     fn drop_into_canyons(&mut self) {
         let list = self.rivers();
         // Judged along the drawn course, which leaves the drainage's vertex by up to a cell.
-        let floors: Vec<Option<f64>> = (0..list.len())
-            .map(|i| {
-                [0.0, 0.25, 0.5, 0.75, 1.0]
-                    .iter()
-                    .filter_map(|&t| {
-                        let d = self.river_point(i, t);
-                        let side = Some(self.canyons.cut(d, f64::MAX)).filter(|&z| z < f64::MAX);
-                        [side, self.badlands.floor_at(d)].into_iter().flatten().min_by(f64::total_cmp)
-                    })
-                    .min_by(f64::total_cmp)
-            })
-            .collect();
+        let floors: Vec<Option<f64>> = par_map(list.len(), |i| {
+            [0.0, 0.25, 0.5, 0.75, 1.0]
+                .iter()
+                .filter_map(|&t| {
+                    let d = self.river_point(i, t);
+                    let side = Some(self.canyons.cut(d, f64::MAX)).filter(|&z| z < f64::MAX);
+                    [side, self.badlands.floor_at(d)].into_iter().flatten().min_by(f64::total_cmp)
+                })
+                .min_by(f64::total_cmp)
+        });
         let rivers = if self.canyons.rivers.is_empty() { &mut self.coarse.rivers } else { &mut self.canyons.rivers };
         for (r, floor) in rivers.iter_mut().zip(floors) {
             if let Some(floor) = floor
@@ -1702,45 +1842,34 @@ impl Planet {
                     for i in 0..w {
                         let a = -1.0 + i as f64 * 2.0 / n as f64;
                         let dir = cube_to_sphere(face, a, b);
-                        let f = this.fields_at(dir);
-                        out.push(((this.shape_offset(&f) + this.relief_ridge(this.p32(dir), &f, this.plates_ab(face, a, b), true).0 + this.stamp_height(dir).0) as f32, this.area_weight(face, a, b) as f32));
+                        let bare = this.bare_ab(face, a, b, dir);
+                        let shape = this.shape_offset(&Fields { elev: bare.elev as f64, temp: this.temperature_noise(dir, f64::from(bare.temp)), moist: bare.moist as f64, land: bare.land as f64, weird: bare.weird as f64, erosion: bare.erosion as f64 });
+                        out.push((bare, (shape + bare.ridge + bare.stamp) as f32, this.area_weight(face, a, b) as f32));
                     }
                 }
                 out
             })
         };
-        let mut pairs: Vec<(f32, f32)> = parts.into_iter().flatten().collect();
+        let mut pairs = Vec::with_capacity(6 * w * w);
+        let mut bare = Vec::with_capacity(6 * w * w);
         // The wind needs the ground where it is, and sorting for the sea level loses that.
-        let ground: Vec<Ground> = match &self.rain_model {
-            Some(_) => pairs
-                .iter()
-                .enumerate()
-                .map(|(k, &(height, _))| {
-                    let (row, i) = (k / w, k % w);
-                    let dir = cube_to_sphere(row / w, -1.0 + i as f64 * 2.0 / n as f64, -1.0 + (row % w) as f64 * 2.0 / n as f64);
-                    Ground { height, noise: nz(&self.n_moist, self.p32(dir)) }
-                })
-                .collect(),
-            None => Vec::new(),
-        };
+        let mut ground: Vec<Ground> = Vec::with_capacity(if self.rain_model.is_some() { 6 * w * w } else { 0 });
+        for (vertex, height, weight) in parts.into_iter().flatten() {
+            if self.rain_model.is_some() {
+                ground.push(Ground { height, noise: vertex.moist });
+            }
+            pairs.push((height, weight));
+            bare.push(vertex);
+        }
         st.macro_ms = t0.elapsed().as_secs_f64() * 1e3;
 
         let t0 = Instant::now();
-        pairs.sort_unstable_by(|a, b| a.0.partial_cmp(&b.0).unwrap());
+        // (Sums of `f32` weights in `f64` are exact, whatever their order.)
         let total: f64 = pairs.iter().map(|p| p.1 as f64).sum();
         // (With regions the calm country keeps every bit of land above the sea, and broad shapes
         // add some: less of it is asked for.)
         let asked = self.recipe.piece_data.regions.as_ref().filter(|_| self.recipe.pieces.regions).map_or(self.recipe.sea_level.land_fraction, |r| r.land_fraction);
-        let target = total * (1.0 - asked);
-        let mut acc = 0.0;
-        self.sea = pairs.last().unwrap().0 as f64;
-        for p in &pairs {
-            acc += p.1 as f64;
-            if acc >= target {
-                self.sea = p.0 as f64;
-                break;
-            }
-        }
+        self.sea = height_at_weight(&pairs, total * (1.0 - asked));
         let above: f64 = pairs.iter().filter(|p| p.0 as f64 > self.sea).map(|p| p.1 as f64).sum();
         st.sea_level_m = self.sea;
         st.land_fraction_macro = above / total;
@@ -1758,19 +1887,15 @@ impl Planet {
         if self.recipe.pieces.regions {
             let t0 = Instant::now();
             self.coarse.rain = rain;
-            self.lay_out_regions(threads);
+            self.lay_out_regions(threads, &bare);
             // The wind meets the regions' ground.
             if let Some(model) = &self.rain_model {
-                let ground: Vec<Ground> = ground
-                    .iter()
-                    .enumerate()
-                    .map(|(k, g)| {
-                        let (row, i) = (k / w, k % w);
-                        let dir = cube_to_sphere(row / w, -1.0 + i as f64 * 2.0 / n as f64, -1.0 + (row % w) as f64 * 2.0 / n as f64);
-                        let height = self.regional(self.regions.locate(dir), g.height as f64) as f32;
-                        Ground { height, noise: g.noise }
-                    })
-                    .collect();
+                let ground: Vec<Ground> = par_map(ground.len(), |k| {
+                    let (row, i) = (k / w, k % w);
+                    let dir = cube_to_sphere(row / w, -1.0 + i as f64 * 2.0 / n as f64, -1.0 + (row % w) as f64 * 2.0 / n as f64);
+                    let height = self.regional(self.regions.locate(dir), ground[k].height as f64) as f32;
+                    Ground { height, noise: ground[k].noise }
+                });
                 self.coarse.rain = model.bake(&ground, n, n.min(RAIN_GRID), self.sea, threads);
             }
             rain = std::mem::take(&mut self.coarse.rain);
@@ -1780,13 +1905,13 @@ impl Planet {
         // rivers and lakes: cut into the noise ground before the sites look for space
         let t0 = Instant::now();
         if let Some(spec) = self.recipe.drainage.clone() {
-            self.drain(&spec, threads, st);
+            self.drain(&spec, &bare, threads, st);
         }
         st.drainage_ms = t0.elapsed().as_secs_f64() * 1e3;
     }
 
     /// Chooses where the regions lie, from the ground without them.
-    fn lay_out_regions(&mut self, threads: usize) {
+    fn lay_out_regions(&mut self, threads: usize, bare: &[Bare]) {
         use crate::drainage::{self, Mesh};
         use crate::layout::{Code, Land, Layout, Want, GRID};
         let Some(spec) = self.recipe.piece_data.regions.clone() else { return };
@@ -1809,7 +1934,11 @@ impl Planet {
                         }
                         let a = -1.0 + i as f64 * 2.0 / GRID as f64;
                         let dir = cube_to_sphere(face, a, b);
-                        let (h, f) = this.noise_height_ab(face, a, b);
+                        // Every vertex of this grid is one of the macro grid's, when that is finer by a power of two.
+                        let (h, f) = match this.recipe.macro_.resolution {
+                            n if n.is_power_of_two() && n >= GRID => this.noise_height_bare(face, a, b, &bare[(face * (n + 1) + j * (n / GRID)) * (n + 1) + i * (n / GRID)]),
+                            _ => this.noise_height_ab(face, a, b),
+                        };
                         let (chain, rift) = this.plates_ab(face, a, b);
                         let taken = places.iter().any(|&(d, r)| this.radius * dir.dot(d).clamp(-1.0, 1.0).acos() < r);
                         out.push(Land { h: h - this.sea, chain, rift, moist: f.moist, flow: 0.0, taken });
@@ -1839,7 +1968,7 @@ impl Planet {
         self.regions = crate::regions::Regions::build(&spec, self.coarse.layout.clone(), self.recipe.seed as u64, self.radius, self.sea, self.ceiling_m);
     }
 
-    fn drain(&mut self, spec: &DrainageSpec, threads: usize, st: &mut BakeStats) {
+    fn drain(&mut self, spec: &DrainageSpec, bare: &[Bare], threads: usize, st: &mut BakeStats) {
         use crate::drainage::{self, Mesh, Mouth};
         let n = self.recipe.macro_.resolution;
         let w = n + 1;
@@ -1863,7 +1992,7 @@ impl Planet {
                             continue;
                         }
                         let a = -1.0 + i as f64 * 2.0 / n as f64;
-                        let (hh, f) = this.noise_height_ab(face, a, b);
+                        let (hh, f) = this.noise_height_bare(face, a, b, &bare[k]);
                         h.push(hh as f32);
                         rain.push((grid.area_m2(k) * (spec.rain_base + spec.rain_moisture_gain * f.moist).max(0.0)) as f32);
                     }
@@ -1968,12 +2097,10 @@ impl Planet {
         }
         let n = self.recipe.macro_.resolution;
         let w = n + 1;
-        let chain: Vec<f32> = (0..grid.len())
-            .map(|k| {
-                let (row, i) = (k / w, k % w);
-                self.plates_ab(row / w, -1.0 + i as f64 * 2.0 / n as f64, -1.0 + (row % w) as f64 * 2.0 / n as f64).0 as f32
-            })
-            .collect();
+        let chain: Vec<f32> = par_map(grid.len(), |k| {
+            let (row, i) = (k / w, k % w);
+            self.plates_ab(row / w, -1.0 + i as f64 * 2.0 / n as f64, -1.0 + (row % w) as f64 * 2.0 / n as f64).0 as f32
+        });
         let k = relief.scale_at(self.radius);
         let spec = crate::recipe::ValleySpec { foot_m: spec.foot_m * k, max_step_m: spec.max_step_m * k, ..spec.clone() };
         let mut cut = crate::valleys::grow(grid, h0, &chain, self.sea as f32, &spec);

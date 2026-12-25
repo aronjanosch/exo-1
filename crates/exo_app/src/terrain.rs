@@ -43,9 +43,6 @@ pub fn task_pools() -> bevy::app::TaskPoolOptions {
 /// edge (the parent's grid samples miss the peaks between them).
 const BOUND_PAD_M: f64 = 4.0;
 const BOUND_PAD_EDGE: f64 = 0.05;
-/// A node the camera is this far inside of (share of its split distance) gets no chunk of its
-/// own. TODO(initiator): value; 1 skips every level passed over, 0 none.
-const STONE_FRACTION: f64 = 0.5;
 /// Priority distance factor for chunks behind the camera. TODO(initiator): value.
 const BEHIND_FACTOR: f64 = 3.0;
 const SPLIT_FACTOR: f64 = 1.5;
@@ -55,8 +52,11 @@ const UPLOAD_BUDGET_MS: f64 = 1.5;
 /// Mesh bytes handed to the renderer per frame; the render thread's mesh allocator copies them
 /// (about 100 kB per chunk with its water; u16 indices, a chunk has 35 x 35 vertices). TODO(initiator): value.
 const UPLOAD_BYTES_PER_FRAME: usize = 512 << 10;
-/// Chunk jobs in flight per pool thread, so the nearest chunks are not stuck behind far ones.
+/// Unfinished chunk jobs per pool thread, so the nearest chunks are not stuck behind far ones.
 const JOBS_PER_THREAD: usize = 2;
+/// While a planet is first filled in, hitches matter less than the wait: that many more jobs in
+/// flight and upload per frame. TODO(initiator): value.
+const LOADING_FACTOR: usize = 4;
 /// Seconds the camera is projected along its motion for job priority and children prefetch.
 /// TODO(initiator): value.
 const PREFETCH_S: f64 = 1.5;
@@ -125,8 +125,6 @@ struct Node {
     shown: bool,
     /// The real camera is near enough to split it (not only the projected one).
     split: bool,
-    /// Its ground can be drawn without a hole: by its own chunk, or by its children's.
-    covers: bool,
     alive: bool,
 }
 
@@ -173,7 +171,8 @@ pub struct Terrain {
     pred: DVec3,
     /// Where the camera looks (else moves), planet space; zero = no preference.
     forward: DVec3,
-    stone: f64,
+    /// Until the wanted chunks of this planet were all there once.
+    loading: bool,
     pub visible: usize,
     pub pending: usize,
     /// Geomorphing on (F4 in the window toggles it; `EXO_NO_MORPH` starts it off).
@@ -262,7 +261,7 @@ impl Terrain {
         let node = Node {
             face, a0, b0, size, depth, centre, edge_m,
             horiz: bound, h, mid: centre, bound,
-            children: Vec::new(), entity: None, meshes: None, job: Job::None, shown: false, split: false, covers: false, alive: true,
+            children: Vec::new(), entity: None, meshes: None, job: Job::None, shown: false, split: false, alive: true,
         };
         let i = if let Some(i) = self.free.pop() {
             self.nodes[i] = node;
@@ -323,9 +322,17 @@ impl Terrain {
 
     fn start_jobs(&mut self, planet: &PlanetRes) {
         let pool = AsyncComputeTaskPool::get();
-        let cap = pool.thread_num() * JOBS_PER_THREAD;
-        let running = self.nodes.iter().filter(|n| n.alive && matches!(n.job, Job::Running(_))).count();
-        if running >= cap {
+        let cap = pool.thread_num() * JOBS_PER_THREAD * if self.loading { LOADING_FACTOR } else { 1 };
+        // A finished job no longer holds a thread, only its mesh until the upload budget takes it.
+        let (mut running, mut built) = (0, 0);
+        for n in &self.nodes {
+            match &n.job {
+                Job::Running(task) if n.alive && task.is_finished() => built += 1,
+                Job::Running(_) if n.alive => running += 1,
+                _ => {}
+            }
+        }
+        if running >= cap || running + built >= 2 * cap {
             return;
         }
         let mut queued: Vec<(f64, usize)> = (0..self.nodes.len()).filter(|&i| self.nodes[i].alive && matches!(self.nodes[i].job, Job::Queued)).map(|i| (self.urgency(i), i)).collect();
@@ -446,29 +453,9 @@ impl Terrain {
         }
     }
 
-    /// Asks for the node's own chunk, unless it has or is getting one.
-    fn request(&mut self, i: usize) {
-        if self.nodes[i].entity.is_none() && matches!(self.nodes[i].job, Job::None) {
-            self.want(i);
-        }
-    }
-
-    /// A chunk not yet started is not built after all (a cached one costs nothing and stays).
-    fn unrequest(&mut self, i: usize) {
-        if matches!(self.nodes[i].job, Job::Queued) {
-            self.nodes[i].job = Job::None;
-        }
-    }
-
-    fn discard_children(&mut self, commands: &mut Commands, i: usize) {
-        for c in std::mem::take(&mut self.nodes[i].children) {
-            self.discard(commands, c);
-        }
-    }
-
-    /// Brings the tree under node `i` to what the camera wants. The wanted leaves are asked for
-    /// at once, however many levels down: a chunk needs nothing of its parent's but the height
-    /// range for its bounds.
+    /// Brings the tree under node `i`, whose chunk is built, to what the camera wants. A child
+    /// splits as soon as its own chunk is there, without waiting for its siblings or to be on
+    /// screen. No deeper: only a built chunk has a height range tight enough to split on.
     fn plan(&mut self, commands: &mut Commands, planet: &PlanetRes, i: usize) {
         let n = &self.nodes[i];
         let d_real = (self.cam.distance(n.mid) - n.bound).max(0.0);
@@ -479,84 +466,50 @@ impl Terrain {
         // The children are built (and kept) for the projected camera too, but shown for the real one.
         let want_kids = can_split && d_real.min(d_pred) < limit;
         self.nodes[i].split = want_split;
-        if !want_kids {
-            // A node that was passed over on the way down keeps its finer chunks on screen
-            // until its own is there.
-            if self.nodes[i].entity.is_some() || {
-                self.request(i);
-                !self.hold(commands, i)
-            } {
-                self.discard_children(commands, i);
-            }
-        } else {
-            if self.nodes[i].children.is_empty() {
-                let n = &self.nodes[i];
-                let (face, a0, b0, half, depth, h) = (n.face, n.a0, n.b0, n.size * 0.5, n.depth + 1, n.h);
-                let mut kids = Vec::with_capacity(4);
-                for j in 0..2 {
-                    for k in 0..2 {
-                        kids.push(self.make_node(planet, face, a0 + k as f64 * half, b0 + j as f64 * half, half, depth, h));
-                    }
+        if want_kids && self.nodes[i].children.is_empty() {
+            let n = &self.nodes[i];
+            let (face, a0, b0, half, depth, h) = (n.face, n.a0, n.b0, n.size * 0.5, n.depth + 1, n.h);
+            let mut kids = Vec::with_capacity(4);
+            for j in 0..2 {
+                for k in 0..2 {
+                    let c = self.make_node(planet, face, a0 + k as f64 * half, b0 + j as f64 * half, half, depth, h);
+                    self.want(c);
+                    kids.push(c);
                 }
-                self.nodes[i].children = kids;
             }
-            // Far inside its split distance the children replace it at once: not worth a build.
-            if want_split && d_real < limit * self.stone {
-                self.unrequest(i);
-            } else {
-                self.request(i);
+            self.nodes[i].children = kids;
+        } else if !want_kids && !self.nodes[i].children.is_empty() {
+            for c in std::mem::take(&mut self.nodes[i].children) {
+                self.discard(commands, c);
             }
+        }
+        if want_split {
             for k in 0..4 {
                 let c = self.nodes[i].children[k];
-                if want_split {
+                if self.nodes[c].entity.is_some() {
                     self.plan(commands, planet, c);
-                } else {
-                    self.request(c);
-                    self.nodes[c].split = false;
-                    self.nodes[c].covers = self.nodes[c].entity.is_some();
                 }
             }
         }
-        self.nodes[i].covers = self.nodes[i].entity.is_some() || self.children_cover(i);
-    }
-
-    fn children_cover(&self, i: usize) -> bool {
-        let kids = &self.nodes[i].children;
-        !kids.is_empty() && kids.iter().all(|&c| self.nodes[c].covers)
-    }
-
-    /// Keeps what is built below a node that waits for its own chunk, asking for nothing new;
-    /// true when that covers the node.
-    fn hold(&mut self, commands: &mut Commands, i: usize) -> bool {
-        for k in 0..self.nodes[i].children.len() {
-            let c = self.nodes[i].children[k];
-            self.nodes[c].split = false;
-            let covers = if self.nodes[c].entity.is_some() {
-                self.discard_children(commands, c);
-                true
-            } else {
-                self.unrequest(c);
-                self.hold(commands, c)
-            };
-            self.nodes[c].covers = covers;
-        }
-        self.children_cover(i)
     }
 
     /// Picks what of the planned tree is on screen: no holes, so the children show only once
-    /// they cover their parent.
+    /// all four are built.
     fn show(&mut self, commands: &mut Commands, i: usize) {
         let n = &self.nodes[i];
-        if (n.split || n.entity.is_none()) && self.children_cover(i) {
-            self.set_shown(commands, i, false);
-            for k in 0..4 {
-                let c = self.nodes[i].children[k];
-                self.show(commands, c);
+        if n.split {
+            if n.children.iter().all(|&c| self.nodes[c].entity.is_some()) {
+                self.set_shown(commands, i, false);
+                for k in 0..4 {
+                    let c = self.nodes[i].children[k];
+                    self.show(commands, c);
+                }
+                return;
             }
-            return;
-        }
-        if n.split && self.nadir.is_some_and(|(f, a, b)| f == n.face && a >= n.a0 && a <= n.a0 + n.size && b >= n.b0 && b <= n.b0 + n.size) {
-            self.lod_debt = true;
+            // Children still building: keep this one on screen.
+            if self.nadir.is_some_and(|(f, a, b)| f == n.face && a >= n.a0 && a <= n.a0 + n.size && b >= n.b0 && b <= n.b0 + n.size) {
+                self.lod_debt = true;
+            }
         }
         self.set_shown(commands, i, true);
         self.hide_below(commands, i);
@@ -593,8 +546,7 @@ pub fn build_terrain(
         max_depth: ((face_edge / 37.0).log2().round() as u32).max(1),
         material, water, indices: Arc::new(chunk_indices()), cache: HashMap::new(), cache_stamp: 0,
         cam: DVec3::ZERO, pred: DVec3::ZERO, forward: DVec3::ZERO,
-        stone: std::env::var("EXO_STONE").ok().and_then(|v| v.parse().ok()).unwrap_or(STONE_FRACTION),
-        visible: 0, pending: 0, morph_on: crate::terrain_material::morph_default(), dt: 0.0, started: 0, nadir: None, lod_debt: false, builds: default(), roots_built_here: 0,
+        loading: true, visible: 0, pending: 0, morph_on: crate::terrain_material::morph_default(), dt: 0.0, started: 0, nadir: None, lod_debt: false, builds: default(), roots_built_here: 0,
     };
     // Roots synchronously (or prebuilt on the pool), so there is always a planet.
     let roots = prebuilt.filter(|r| r.len() == 6).unwrap_or_else(|| {
@@ -682,8 +634,9 @@ pub fn update_terrain(
     ready.sort_by(|a, b| a.0.total_cmp(&b.0));
     let mut uploads = 0;
     let mut bytes = 0;
+    let factor = if t.loading { LOADING_FACTOR } else { 1 };
     for (_, i) in ready {
-        if uploads > 0 && (bytes >= UPLOAD_BYTES_PER_FRAME || t_up.elapsed().as_secs_f64() * 1000.0 >= UPLOAD_BUDGET_MS) {
+        if uploads > 0 && (bytes >= factor * UPLOAD_BYTES_PER_FRAME || t_up.elapsed().as_secs_f64() * 1000.0 >= factor as f64 * UPLOAD_BUDGET_MS) {
             break;
         }
         let m = match std::mem::replace(&mut t.nodes[i].job, Job::None) {
@@ -714,6 +667,12 @@ pub fn update_terrain(
     }
     t.start_jobs(&planet);
     t.pending = t.nodes.iter().filter(|n| n.alive && !matches!(n.job, Job::None)).count();
+    if t.loading && t.pending == 0 {
+        t.loading = false;
+        if let Some(launch) = crate::frame_cost::LAUNCH.get() {
+            println!("terrain: filled after {:.2} s, {} chunks", launch.elapsed().as_secs_f64(), t.nodes.iter().filter(|n| n.alive && n.meshes.is_some()).count());
+        }
+    }
     cost.terrain_sys.add(t.started, t_sys);
     cost.lod_debt = t.lod_debt;
     cost.terrain_pending = t.pending as u32;

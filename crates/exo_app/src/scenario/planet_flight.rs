@@ -172,9 +172,10 @@ fn fly(s: &mut Vec<Step>, of: LegOf, table: Arc<Mutex<Vec<String>>>) {
         }
         if c.t >= l.hold {
             c.phase.clear();
+            let (frames, uploads) = (spikes(w).all.len(), spikes(w).all.iter().map(|f| f.cost.terrain_up.n).sum::<u32>());
             spikes(w).reset();
             let after = caught_up.map_or_else(|| "not".to_string(), |t| format!("{t:.2} s"));
-            let line = format!("catch-up: {}: full detail after {after}, {} chunks built", l.name, builds(w).len());
+            let line = format!("catch-up: {}: full detail after {after}, {} chunks built, {uploads} uploaded in {frames} frames", l.name, builds(w).len());
             println!("{line}");
             c.report.push(line);
             return true;

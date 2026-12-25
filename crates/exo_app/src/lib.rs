@@ -550,8 +550,8 @@ pub fn build_app(o: &Options) -> App {
         }
     }
     let home = warp_core::PlanetId(0);
-    let planet = env::PlanetRes::load(home, sys.planet(home));
-    println!("planet: radius {} m, sea {:.2} m, bake {:.0} ms", planet.radius, planet.sea, planet.bake_ms);
+    let (planet, st) = env::PlanetRes::load_with_stats(home, sys.planet(home));
+    println!("planet: radius {} m, sea {:.2} m, bake {:.0} ms (coarse layer {:.0}{}, sites {:.0}, height range {:.0})", planet.radius, planet.sea, planet.bake_ms, st.coarse_ms, if st.coarse_from_cache { " cached" } else { "" }, st.sites_ms, st.stats_ms);
     // Spike 15: `--start=canyon|canyon_rim|chain` begins at a spot searched on the planet.
     let spike = spike_start(o).map(|kind| {
         let found = if kind == "start_chain" { planet.pgen.chain_foot_start(|d| noon_elevation_deg(planet.id, env::from_v3(d)) > 40.0) } else { planet.pgen.spot(kind) };

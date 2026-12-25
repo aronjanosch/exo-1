@@ -315,6 +315,30 @@ fn settle(rivers: &mut [River]) {
     }
 }
 
+/// The height up to which the (height, weight) pairs, lowest first, reach `target` weight. Only
+/// the slice of heights where that happens is sorted.
+fn height_at_weight(pairs: &[(f32, f32)], target: f64) -> f64 {
+    let slice = |h: f32| (crate::drainage::key(h) >> 16) as usize;
+    let mut weight = vec![0.0f64; 1 << 16];
+    for p in pairs {
+        weight[slice(p.0)] += p.1 as f64;
+    }
+    let (mut at, mut acc) = (0, 0.0);
+    while at + 1 < weight.len() && acc + weight[at] < target {
+        acc += weight[at];
+        at += 1;
+    }
+    let mut near: Vec<(f32, f32)> = pairs.iter().copied().filter(|p| slice(p.0) == at).collect();
+    near.sort_unstable_by(|a, b| a.0.total_cmp(&b.0));
+    for p in &near {
+        acc += p.1 as f64;
+        if acc >= target {
+            return p.0 as f64;
+        }
+    }
+    pairs.iter().map(|p| p.0).fold(f32::MIN, f32::max) as f64
+}
+
 /// The uphill slope of the ground at every vertex of the macro grid (`Coarse::slope`).
 fn slopes(grid: &crate::drainage::MacroGrid, radius: f64, ground: impl Fn(usize) -> f32 + Sync, threads: usize) -> Vec<[i8; 4]> {
     use crate::drainage::Mesh;
@@ -352,19 +376,22 @@ fn slopes(grid: &crate::drainage::MacroGrid, radius: f64, ground: impl Fn(usize)
     }
     // The foot of a cliff: steeper ground among the neighbours uphill, gentler here.
     let steep = |s: [i8; 4]| (s[0] as f64).hypot(s[1] as f64).hypot(s[2] as f64) * coarse::SLOPE_UNIT;
-    let mut nb = Vec::with_capacity(16);
-    for k in 0..out.len() {
+    let foot: Vec<i8> = par_map(out.len(), |k| {
         if !grid.is_node(k) {
-            continue;
+            return 0;
         }
         let here = steep(out[k]);
         let up = v3(out[k][0] as f64, out[k][1] as f64, out[k][2] as f64);
         if here < 0.08 {
-            continue;
+            return 0;
         }
+        let mut nb = Vec::with_capacity(16);
         grid.neighbours(k, &mut nb);
         let above = nb.iter().filter(|&&u| (grid.dir(u) - grid.dir(k)).dot(up) > 0.0).map(|&u| steep(out[u])).fold(0.0f64, f64::max);
-        out[k][3] = (100.0 * smoothstep(0.55, 1.0, above) * smoothstep(0.05, 0.4, above - here)).round() as i8;
+        (100.0 * smoothstep(0.55, 1.0, above) * smoothstep(0.05, 0.4, above - here)).round() as i8
+    });
+    for (s, f) in out.iter_mut().zip(foot) {
+        s[3] = f;
     }
     for k in 0..out.len() {
         out[k] = out[grid.canon(k)];
@@ -1721,8 +1748,11 @@ impl Planet {
             self.coarse.lakes.push(Lake { level_m: level, area_m2: grid.area_m2(k) * 3.0, depth_m: 7.0, deepest: dir, outlet: Some(dir) });
         }
         // Every entry of a node, on every face.
+        let mut marked = vec![false; 6 * w * w];
+        wet.keys().for_each(|&k| marked[k] = true);
         for e in 0..6 * w * w {
-            if let Some(&(depth, level)) = wet.get(&grid.canon(e)) {
+            if marked[grid.canon(e)] {
+                let (depth, level) = wet[&grid.canon(e)];
                 let h = self.height_at_noise(grid.dir(e)) + self.coarse.carve[e] as f64 * coarse::UNIT_M as f64;
                 self.coarse.carve[e] = self.coarse.carve[e].saturating_add(coarse::quantize_carve((level - depth as f64 - h).min(0.0) as f32));
                 self.coarse.water[e] = coarse::quantize_water(level as f32);
@@ -1802,21 +1832,12 @@ impl Planet {
         st.macro_ms = t0.elapsed().as_secs_f64() * 1e3;
 
         let t0 = Instant::now();
-        pairs.sort_unstable_by(|a, b| a.0.partial_cmp(&b.0).unwrap());
+        // (Sums of `f32` weights in `f64` are exact, whatever their order.)
         let total: f64 = pairs.iter().map(|p| p.1 as f64).sum();
         // (With regions the calm country keeps every bit of land above the sea, and broad shapes
         // add some: less of it is asked for.)
         let asked = self.recipe.piece_data.regions.as_ref().filter(|_| self.recipe.pieces.regions).map_or(self.recipe.sea_level.land_fraction, |r| r.land_fraction);
-        let target = total * (1.0 - asked);
-        let mut acc = 0.0;
-        self.sea = pairs.last().unwrap().0 as f64;
-        for p in &pairs {
-            acc += p.1 as f64;
-            if acc >= target {
-                self.sea = p.0 as f64;
-                break;
-            }
-        }
+        self.sea = height_at_weight(&pairs, total * (1.0 - asked));
         let above: f64 = pairs.iter().filter(|p| p.0 as f64 > self.sea).map(|p| p.1 as f64).sum();
         st.sea_level_m = self.sea;
         st.land_fraction_macro = above / total;
@@ -1837,16 +1858,12 @@ impl Planet {
             self.lay_out_regions(threads, &bare);
             // The wind meets the regions' ground.
             if let Some(model) = &self.rain_model {
-                let ground: Vec<Ground> = ground
-                    .iter()
-                    .enumerate()
-                    .map(|(k, g)| {
-                        let (row, i) = (k / w, k % w);
-                        let dir = cube_to_sphere(row / w, -1.0 + i as f64 * 2.0 / n as f64, -1.0 + (row % w) as f64 * 2.0 / n as f64);
-                        let height = self.regional(self.regions.locate(dir), g.height as f64) as f32;
-                        Ground { height, noise: g.noise }
-                    })
-                    .collect();
+                let ground: Vec<Ground> = par_map(ground.len(), |k| {
+                    let (row, i) = (k / w, k % w);
+                    let dir = cube_to_sphere(row / w, -1.0 + i as f64 * 2.0 / n as f64, -1.0 + (row % w) as f64 * 2.0 / n as f64);
+                    let height = self.regional(self.regions.locate(dir), ground[k].height as f64) as f32;
+                    Ground { height, noise: ground[k].noise }
+                });
                 self.coarse.rain = model.bake(&ground, n, n.min(RAIN_GRID), self.sea, threads);
             }
             rain = std::mem::take(&mut self.coarse.rain);

@@ -4,7 +4,7 @@
 //! coarse bake, after the sea level and before the drainage. The result is ranked over the land
 //! and given the old moisture noise's values, so the biome thresholds keep their meaning.
 use crate::math::*;
-use crate::planet::par_rows;
+use crate::planet::{par_map, par_rows};
 use crate::recipe::RainSpec;
 use fastnoise_lite::{FastNoiseLite, FractalType, NoiseType};
 
@@ -106,25 +106,23 @@ impl RainModel {
         // Ranked over the land and given the old noise's value of the same rank there, so the
         // biome thresholds keep their shares. Most of a continent gets much the same dry air:
         // there the broad noise decides, not the walk's small differences.
-        let (mut air, mut noise) = (Vec::new(), Vec::new());
-        let broad: Vec<f64> = (0..6 * w * w).map(|k| bilinear(ground, macro_n, vertex_dir(n, k / w, k % w), |g| g.noise as f64)).collect();
+        let broad: Vec<f64> = par_map(6 * w * w, |k| bilinear(ground, macro_n, vertex_dir(n, k / w, k % w), |g| g.noise as f64));
         let value: Vec<f64> = wet.v.iter().zip(&broad).map(|(a, b)| a + self.spec.broad_noise * b).collect();
-        for k in 0..6 * w * w {
-            if sharp(vertex_dir(n, k / w, k % w)) > 0.0 {
-                air.push(value[k]);
-                noise.push(broad[k]);
-            }
-        }
-        air.sort_by(f64::total_cmp);
-        noise.sort_by(f64::total_cmp);
-        let moisture = value
-            .iter()
-            .map(|&v| {
-                let Some(last) = noise.len().checked_sub(1) else { return 0 };
-                let m = noise[air.partition_point(|&x| x < v).min(last)];
-                (m * self.spec.spread * UNIT).round().clamp(i16::MIN as f64, i16::MAX as f64) as i16
-            })
-            .collect();
+        let land: Vec<bool> = par_map(6 * w * w, |k| sharp(vertex_dir(n, k / w, k % w)) > 0.0);
+        let over_land = |v: &[f64]| {
+            let mut out: Vec<f64> = v.iter().zip(&land).filter(|x| *x.1).map(|x| *x.0).collect();
+            out.sort_unstable_by(f64::total_cmp);
+            out
+        };
+        let (air, noise) = std::thread::scope(|s| {
+            let noise = s.spawn(|| over_land(&broad));
+            (over_land(&value), noise.join().unwrap())
+        });
+        let moisture = par_map(6 * w * w, |k| {
+            let Some(last) = noise.len().checked_sub(1) else { return 0 };
+            let m = noise[air.partition_point(|&x| x < value[k]).min(last)];
+            (m * self.spec.spread * UNIT).round().clamp(i16::MIN as f64, i16::MAX as f64) as i16
+        });
         RainGrid { n, moisture }
     }
 

@@ -98,14 +98,6 @@ pub fn fnv(bytes: &[u8], mut h: u64) -> u64 {
 }
 pub const FNV_START: u64 = 0xcbf2_9ce4_8422_2325;
 
-/// FNV-1a over 8-byte words: the whole layer is summed at every start.
-fn checksum(bytes: &[u8]) -> u64 {
-    let words = bytes.chunks_exact(8);
-    let rest = words.remainder();
-    let h = words.fold(FNV_START, |h, w| (h ^ u64::from_le_bytes(w.try_into().unwrap())).wrapping_mul(0x0000_0100_0000_01b3));
-    fnv(rest, h)
-}
-
 pub fn cache_key(recipe_hash: u64, seed: i32, radius: f64, n: usize, places_hash: u64) -> u64 {
     let mut h = recipe_hash;
     for part in [&seed.to_le_bytes()[..], &radius.to_bits().to_le_bytes(), &(n as u64).to_le_bytes(), &CODE_VERSION.to_le_bytes(), &places_hash.to_le_bytes()] {
@@ -323,7 +315,7 @@ impl Coarse {
                 w.f64(p.sink_m);
             }
         }
-        let sum = checksum(&w.0);
+        let sum = fnv(&w.0, FNV_START);
         w.u64(sum);
         w.0
     }
@@ -337,7 +329,7 @@ impl Coarse {
             return Err("cache: too short".into());
         }
         let (body, sum) = bytes.split_at(bytes.len() - 8);
-        if checksum(body) != u64::from_le_bytes(sum.try_into().unwrap()) {
+        if fnv(body, FNV_START) != u64::from_le_bytes(sum.try_into().unwrap()) {
             return Err("cache: checksum".into());
         }
         let mut r = R(body, 0);

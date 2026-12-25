@@ -46,9 +46,14 @@ opt-level = 1
 # Keep source locations in backtraces without full type and variable debug data.
 # Tests inherit this profile, including our own crates.
 debug = "line-tables-only"
+# Rust otherwise optimises a crate across all its parts again after every change (thin-local LTO):
+# one line in exo_app took 40 to 58 s, without it 3 to 12 s. What has to be fast at run time is
+# built in one piece instead (`codegen-units = 1` below): without that the terrain cost 35 % more.
+lto = "off"
 
 [profile.dev.package."*"]
 opt-level = 3
+codegen-units = 1
 # No debug info for other people's crates: their line tables were half of every rlib and two thirds
 # of the Bevy library (0.78 instead of 0.26 GB). Backtraces still name their functions, and a panic
 # prints its own file:line. Working inside Bevy or Avian: `CARGO_PROFILE_DEV_DEBUG` does not reach
@@ -58,10 +63,12 @@ debug = false
 # The mixer synthesises on the audio thread: unoptimised it risks dropouts in `cargo run`.
 [profile.dev.package.sound_core]
 opt-level = 3
+codegen-units = 1
 
 # The ground is worked out while one plays, on the cores the frame needs too.
 [profile.dev.package.planet_core]
 opt-level = 3
+codegen-units = 1
 
 [profile.release]
 opt-level = 3

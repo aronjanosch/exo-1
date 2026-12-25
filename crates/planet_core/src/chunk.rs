@@ -122,7 +122,7 @@ impl Planet {
                 let dir = cube_to_sphere(face, a, b);
                 // The parent keeps the even vertices; its rock detail is its own.
                 let coarser = if i % 2 == 1 && j % 2 == 1 { 2.0 * spacing } else { spacing };
-                let broad = lattice.as_mut().map(|l| l.sample(self, a.clamp(-1.0, 1.0), b.clamp(-1.0, 1.0), dir));
+                let broad = lattice.as_mut().map(|l| l.sample(self, i, a, b, dir));
                 let (h, f, lf, place, up, own) = self.height_spaced(face, a.clamp(-1.0, 1.0), b.clamp(-1.0, 1.0), dir, [spacing, coarser], broad);
                 let k = j * M + i;
                 let (ca, cb) = (a.clamp(-1.0, 1.0), b.clamp(-1.0, 1.0));

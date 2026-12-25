@@ -491,27 +491,34 @@ impl Planet {
     /// `fields_at` where the face coordinates of `dir` are known.
     pub(crate) fn fields_on(&self, dir: V3, at: Option<(usize, f64, f64)>) -> Fields {
         let p = self.p32(dir);
-        let tm = &self.recipe.macro_.temperature;
-        Fields {
-            elev: nz(&self.n_elev, p) as f64,
-            temp: tm.base - tm.latitude_gain * dir.y.abs() + tm.noise_gain * nz(&self.n_temp, p) as f64,
-            moist: self.moisture_at(dir, p, at),
-            land: nz(&self.n_land, p) as f64,
-            weird: nz(&self.n_weird, p) as f64,
-            erosion: self.n_erosion.as_ref().map_or(0.0, |n| nz(n, p) as f64),
-        }
+        self.fields_from(dir, at, self.broad_noises(p), self.shape_noises(p))
     }
 
-    /// The macro moisture: the noise, or with the rain shadow baked its grid plus a little of
-    /// the noise at a finer scale.
-    fn moisture_at(&self, dir: V3, p: [f32; 3], at: Option<(usize, f64, f64)>) -> f64 {
-        match &self.rain_model {
-            Some(m) if !self.coarse.rain.is_empty() => {
-                let (share, scale) = m.fine();
-                at.map_or_else(|| self.coarse.rain.at(dir), |(face, a, b)| self.coarse.rain.at_ab(face, a, b)) + share * nz(&self.n_moist, p.map(|v| v * scale)) as f64
-            }
-            _ => nz(&self.n_moist, p) as f64,
-        }
+    /// The macro noises of elevation, temperature, moisture and landform: waves of kilometres,
+    /// so far chunks read them between grid nodes (`lattice.rs`).
+    pub(crate) fn broad_noises(&self, p: [f32; 3]) -> [f64; 4] {
+        // With the rain shadow baked, only a little moisture noise at a finer scale.
+        let moist = match &self.rain_model {
+            Some(m) if !self.coarse.rain.is_empty() => p.map(|v| v * m.fine().1),
+            _ => p,
+        };
+        [nz(&self.n_elev, p) as f64, nz(&self.n_temp, p) as f64, nz(&self.n_moist, moist) as f64, nz(&self.n_land, p) as f64]
+    }
+
+    /// The noises of weirdness and erosion. The relief's splines are steep in them: between
+    /// grid nodes the far ground would move by centimetres.
+    pub(crate) fn shape_noises(&self, p: [f32; 3]) -> [f64; 2] {
+        [nz(&self.n_weird, p) as f64, self.n_erosion.as_ref().map_or(0.0, |n| nz(n, p) as f64)]
+    }
+
+    /// The fields at `dir` from the noises there.
+    pub(crate) fn fields_from(&self, dir: V3, at: Option<(usize, f64, f64)>, [elev, temp, moist, land]: [f64; 4], [weird, erosion]: [f64; 2]) -> Fields {
+        let tm = &self.recipe.macro_.temperature;
+        let moist = match &self.rain_model {
+            Some(m) if !self.coarse.rain.is_empty() => at.map_or_else(|| self.coarse.rain.at(dir), |(face, a, b)| self.coarse.rain.at_ab(face, a, b)) + m.fine().0 * moist,
+            _ => moist,
+        };
+        Fields { elev, temp: tm.base - tm.latitude_gain * dir.y.abs() + tm.noise_gain * temp, moist, land, weird, erosion }
     }
 
     pub(crate) fn index_stamps(&mut self) {

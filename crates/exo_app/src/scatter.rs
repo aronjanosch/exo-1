@@ -45,6 +45,7 @@ pub struct PropGeom {
     positions: Vec<[f32; 3]>,
     normals: Vec<[f32; 3]>,
     colors: Vec<[f32; 4]>,
+    canopy: Option<Vec<[f32; 2]>>,
     indices: Vec<u32>,
     /// Rock takes the cliffs' relief: marked by vertex alpha 0 (`rock.wesl`).
     rock: bool,
@@ -70,7 +71,7 @@ impl PropGeom {
             Indices::U16(i) => i.iter().map(|&v| v as u32).collect(),
             Indices::U32(i) => i.clone(),
         };
-        Some(PropGeom { positions: pos.clone(), normals, leafy: colors.iter().any(|c| c[3] < 0.9), colors, indices, rock: false })
+        Some(PropGeom { canopy: None, positions: pos.clone(), normals, leafy: colors.iter().any(|c| c[3] < 0.9), colors, indices, rock: false })
     }
 
     /// Stand-in where no glTF loader runs (headless scenarios): about the size of a tree prop.
@@ -192,6 +193,11 @@ impl ScatterView {
                 };
                 let Some(mut g) = PropGeom::from_mesh(mesh) else { return };
                 g.rock = is_rock(id);
+                if matches!(id.trim_end_matches("_far"), "tree_lolly" | "tree_stack" | "shrub_blob")
+                    && let Some(VertexAttributeValues::Float32x2(uv)) = mesh.attribute(Mesh::ATTRIBUTE_UV_0)
+                {
+                    g.canopy = Some(uv.clone());
+                }
                 out.insert(id.clone(), g);
             }
         }
@@ -220,6 +226,7 @@ fn build_cell(geoms: &HashMap<String, PropGeom>, props: &[(String, Option<String
     let (nv, ni) = instances.iter().filter_map(|i| geom(i)).fold((0, 0), |(v, i), g| (v + g.positions.len(), i + g.indices.len()));
     let mut pos: Vec<[f32; 3]> = Vec::with_capacity(nv);
     let mut nrm: Vec<[f32; 3]> = Vec::with_capacity(nv);
+    let mut uv = Vec::with_capacity(nv);
     let mut col: Vec<[f32; 4]> = Vec::with_capacity(nv);
     let mut idx: Vec<u32> = Vec::with_capacity(ni);
     let (mut lo, mut hi) = (Vec3::splat(f32::MAX), Vec3::splat(f32::MIN));
@@ -228,17 +235,34 @@ fn build_cell(geoms: &HashMap<String, PropGeom>, props: &[(String, Option<String
         let base = pos.len() as u32;
         let [x, u, z] = inst.basis.map(Vec3::from_array);
         let at = Vec3::from_array(inst.pos);
-        let tint = plant_tint(inst);
+        let mut tint = plant_tint(inst);
+        let mut spread = 1.0;
+        if let Some(coords) = &g.canopy {
+            uv.extend_from_slice(coords);
+            // Small crowns have more fresh growth. Retain the local biome colour.
+            let young = (1.8 - inst.scale).clamp(0.0, 1.0);
+            // The same size and orientation drive both detail levels.
+            spread = 1.04 - 0.18 * young + 0.16 * x.x;
+            tint[0] *= 1.24 + young * 0.26;
+            tint[1] *= 1.18 + young * 0.12;
+        } else {
+            // A constant sample of the white swatch leaves untextured props intact.
+            uv.resize(uv.len() + g.positions.len(), [0.75, 0.06]);
+        }
         // Wood takes only a little of the leaves' colour.
         let grey = (tint[0] + tint[1] + tint[2]) / 3.0;
         let wood = tint.map(|t| 0.3 * t + 0.35 * grey + 0.12);
         for ((p, nm), c) in g.positions.iter().zip(&g.normals).zip(&g.colors) {
             let p = Vec3::from_array(*p) * inst.scale;
-            let w = at + x * p.x + u * p.y + z * p.z;
+            let w = at + x * (p.x * spread) + u * p.y + z * (p.z * spread);
             lo = lo.min(w);
             hi = hi.max(w);
             pos.push(w.to_array());
-            let n = Vec3::from_array(*nm);
+            let mut n = Vec3::from_array(*nm);
+            if g.canopy.is_some() {
+                n.y *= spread;
+                n = n.normalize_or_zero();
+            }
             nrm.push((x * n.x + u * n.y + z * n.z).to_array());
             let t = if g.rock { inst.tint.map(srgb_to_linear) } else if g.leafy && c[3] > 0.9 { wood } else { tint };
             col.push([c[0] * t[0], c[1] * t[1], c[2] * t[2], if g.rock { 0.0 } else { c[3] }]);
@@ -260,6 +284,7 @@ fn build_cell(geoms: &HashMap<String, PropGeom>, props: &[(String, Option<String
             .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, pos)
             .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, nrm)
             .with_inserted_attribute(Mesh::ATTRIBUTE_COLOR, col)
+            .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, uv)
             .with_inserted_indices(Indices::U32(idx));
         parts.push((mesh, Aabb::from_min_max(lo, hi)));
     }
@@ -303,6 +328,7 @@ pub fn update_scatter(
     mut view: ResMut<ScatterView>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut mats: ResMut<Assets<RockMaterial>>,
+    mut images: Option<ResMut<Assets<Image>>>,
     mut cost: ResMut<crate::frame_cost::FrameCost>,
 ) {
     let t_sys = std::time::Instant::now();
@@ -350,7 +376,14 @@ pub fn update_scatter(
         let out = block_on(future::poll_once(task)).unwrap();
         let mat = view
             .material
-            .get_or_insert_with(|| mats.add(new_rock(Color::WHITE, 0.92, false)))
+            .get_or_insert_with(|| {
+                let mut material = new_rock(Color::WHITE, 0.92, false);
+                if let Some(images) = images.as_mut() {
+                    material.base.base_color_texture = Some(images.add(crate::terrain_material::canopy_image()));
+                    material.base.alpha_mode = AlphaMode::Mask(0.40);
+                }
+                mats.add(material)
+            })
             .clone();
         // The range it was asked for, measured to the mesh's origin (the middle of its bounds).
         let range = view.range_now.get(key.0 as usize).copied().unwrap_or(f64::MAX) as f32;

@@ -52,7 +52,12 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
 @if(VISIBILITY_RANGE_DITHER)
     visibility_range_dither(in.position, in.visibility_range_dither);
 
-    var pbr_input = pbr_input_from_standard_material(in, is_front);
+    // Vertex alpha describes the surface. Only texture alpha cuts the silhouette,
+    // as in the standard shadow pass.
+    var surface = in;
+@if(VERTEX_COLORS)
+    surface.color.a = 1.0;
+    var pbr_input = pbr_input_from_standard_material(surface, is_front);
     let rel = in.world_position.xyz - look.centre.xyz;
     let up = normalize(rel);
     let dist = length(in.world_position.xyz - view.world_position);
@@ -93,7 +98,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         // Light that passed a leaf is yellower than light off its face.
         let sun = look.sky.xyz;
         let through = pow(saturate(dot(-pbr_input.V, sun)), 3.0) * step(0.5, dot(sun, sun));
-        pbr_input.material.base_color = vec4(base * depth * mix(vec3(1.0), vec3(1.35, 1.15, 0.6), 0.6 * through * open), 1.0);
+        pbr_input.material.base_color = vec4(base * depth * mix(vec3(1.0), vec3(1.35, 1.15, 0.6), 0.6 * through * open), pbr_input.material.base_color.a);
         pbr_input.material.diffuse_transmission = mix(0.12, 0.55, open) * (0.55 + 0.45 * through);
         pbr_input.material.perceptual_roughness = 0.78;
         pbr_input.material.reflectance = vec3(0.3);

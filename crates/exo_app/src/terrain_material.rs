@@ -119,6 +119,12 @@ pub struct RockLookUniform {
 }
 
 impl MaterialExtension for RockExt {
+    fn vertex_shader() -> ShaderRef {
+        "shaders/canopy_vertex.wesl".into()
+    }
+    fn prepass_vertex_shader() -> ShaderRef {
+        "shaders/canopy_vertex.wesl".into()
+    }
     fn fragment_shader() -> ShaderRef {
         "shaders/rock.wesl".into()
     }
@@ -160,6 +166,21 @@ fn basalt_image() -> Image {
         mipmap_filter: ImageFilterMode::Linear,
         ..ImageSamplerDescriptor::linear()
     });
+    image
+}
+
+// art/props/props.py stops at 4x4 so the leaf and bark tiles remain separate.
+pub fn canopy_image() -> Image {
+    const DATA: &[u8; 349_504] = include_bytes!("../../../content/props/canopy.rgba");
+    let mut image = Image::new_uninit(
+        Extent3d { width: 256, height: 256, depth_or_array_layers: 1 },
+        TextureDimension::D2,
+        TextureFormat::Rgba8Unorm,
+        RenderAssetUsages::RENDER_WORLD,
+    );
+    image.texture_descriptor.mip_level_count = 7;
+    image.data = Some(DATA.to_vec());
+    image.sampler = ImageSampler::Descriptor(ImageSamplerDescriptor::linear());
     image
 }
 

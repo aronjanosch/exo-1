@@ -154,6 +154,8 @@ class Plant:
         self.col = self.bm.loops.layers.color.new("Col")
         self.nrm = self.bm.verts.layers.float_vector.new("leaf_normal")
         self.crown, self.reach, self.thin = Vector(crown), reach, thin
+        self.cards = seed in ("umbrella-7", "spire-3", "shrub-2")
+        self.uv = self.bm.loops.layers.uv.new("Canopy") if self.cards else None
         self.count = 0
 
     def grow(self, at, direction, length, steps, pull=(0, 0, 0), wobble=0.12):
@@ -184,8 +186,10 @@ class Plant:
             shade = 0.62 + 0.38 * min(1.0, pts[i + 1].z / 1.5)
             for k in range(sides):
                 f = self.bm.faces.new((rings[i][k], rings[i][(k + 1) % sides], rings[i + 1][(k + 1) % sides], rings[i + 1][k]))
-                for loop in f.loops:
-                    loop[self.col] = (*(c * shade for c in rgb), 1.0)
+                for loop, (u, v) in zip(f.loops, ((k, i), (k+1, i), (k+1, i+1), (k, i+1))):
+                    if self.cards:
+                        loop[self.uv].uv = (0.52 + 0.46 * u / sides, 0.02 + 0.79 * v / n)
+                    loop[self.col] = (*(c * shade * (1.6 if self.cards else 1.0) for c in rgb), 1.0)
 
     def blade(self, at, direction, length, width, droop=0.15, tone=1.0, rgb=None, mid=0.42, alpha=None):
         """One leaf: a kite of two triangles, its tip hanging by `droop` of its length."""
@@ -205,10 +209,18 @@ class Plant:
         middle = at + d * length * mid
         tip = at + d * length - UP * droop * length
         pts = [at, middle + side * width / 2, tip, middle - side * width / 2]
+        if self.cards:
+            span = side * max(width * 0.88, length * 0.37)
+            end = tip + d * (0.18 * length)
+            pts = [at - span, at + span, end + span, end - span]
         vs = [self.bm.verts.new(p) for p in pts]
         base = rgb or tuple(min(1.0, tone * jitter * (0.92 + w)) for w in (warm, 0.0, -warm))
         f = self.bm.faces.new(vs)
-        for v, loop, tint in zip(vs, f.loops, (0.62, 0.9, 1.0, 0.9)):
+        if self.cards:
+            for loop, uv in zip(f.loops, ((0, 0), (0.49, 0), (0.49, 1), (0, 1))):
+                loop[self.uv].uv = uv
+        shades = (0.85, 0.85, 1.0, 1.0) if self.cards else (0.62, 0.9, 1.0, 0.9)
+        for v, loop, tint in zip(vs, f.loops, shades):
             out = v.co - self.crown
             open_ = max(0.0, min(1.0, out.length / self.reach + 0.25 * out.z / self.reach))
             v[self.nrm] = (out.normalized() + UP * 0.35 + d * 0.25).normalized()
@@ -232,6 +244,13 @@ class Plant:
         for _ in range(pairs + 1):
             d = (d - UP * droop / (pairs + 1)).normalized()
             pts.append(pts[-1] + d * length / (pairs + 1))
+        if self.cards and self.thin == 1:
+            # A tapered rib connects the hanging sprays to the mast.
+            side = (pts[-1] - pts[0]).cross(UP).normalized() * 0.025
+            verts = [self.bm.verts.new(v) for v in (pts[0]-side, pts[0]+side, pts[-1]+side*0.2, pts[-1]-side*0.2)]
+            for loop in self.bm.faces.new(verts).loops:
+                loop[self.col] = (*BARK, 1.0)
+                loop[self.uv].uv = (0.75, 0.94)
         for i in range(1, pairs + 1):
             along = (pts[i + 1] - pts[i - 1]).normalized()
             side = along.cross(UP).normalized()
@@ -266,23 +285,23 @@ def umbrella(name, thin):
     p = Plant("umbrella-7", (0.5, 0.0, 3.6), 2.9, thin)
     rng = p.rng
     trunk = p.grow((0, 0, -0.2), (0.28, 0.05, 1), 4.3, 6, pull=(-0.25, 0.1, 0.3), wobble=0.16)
-    p.stem(trunk, 0.27, 0.09, 5)
+    p.stem(trunk, 0.21, 0.065, 5)
     for i in range(3):  # roots
         p.stem([trunk[1] + Vector((0, 0, -0.25)), around(i * 2.1 + 0.4, 0.42, 0.0), around(i * 2.1 + 0.5, 0.75, -0.2)], 0.12, 0.03, 3)
     for i in range(8):
         a = i * GOLDEN + 0.6
-        k = 3 + i % 4 if i < 7 else 6
+        k = (3, 4, 3, 5, 4, 5, 6, 6)[i]
         lee = 0.5 + 0.5 * math.cos(a)  # 1 = downwind (+X)
-        limb = p.grow(trunk[k], around(a, 1.0, 0.75), 1.25 + 1.25 * lee + rng.uniform(-0.2, 0.3), 3, pull=(0.55, 0, -0.15), wobble=0.14)
+        limb = p.grow(trunk[k], around(a, 1.0, 0.48 + 0.08 * i), 1.45 + 1.05 * lee + rng.uniform(-0.2, 0.3), 3, pull=(0.55, 0, -0.15), wobble=0.14)
         p.stem(limb, 0.085, 0.025, 3)
         ends = [limb[3], limb[2]]
         for s in (-1, 1):
             d = (limb[2] - limb[1]).normalized()
-            twig = p.grow(limb[2] if s > 0 else limb[1], d + d.cross(UP) * 0.95 * s + UP * 0.15, 0.95, 2, wobble=0.1)
-            p.stem([twig[0], twig[-1]], 0.035, 0.015, 3)
+            twig = p.grow(limb[2] if s > 0 else limb[1], d + d.cross(UP) * 1.15 * s + UP * (0.21 + 0.30 * s), 0.98, 2, wobble=0.1)
+            p.stem([twig[0], twig[-1]], 0.044, 0.012, 3)
             ends.append(twig[-1])
         for e in ends:
-            p.spray(e, UP * 0.35 + Vector((0.5, 0, 0)) + (e - trunk[-1]) * 0.35, 9, 0.70, 0.32, spread=1.65, droop=0.26, trail=0.46)
+            p.spray(e, UP * 0.35 + Vector((0.5, 0, 0)) + (e - trunk[-1]) * 0.35, 9, 0.64, 0.31, spread=1.70, droop=0.26, trail=0.46)
         # Overlapping skirts close the crown around the forks. Keep gaps between limbs.
         p.spray(limb[1], around(a, 0.85, 0.32), 4, 0.85, 0.43, spread=1.1, droop=0.42, tone=0.78)
     return p.finish(name)
@@ -726,6 +745,59 @@ def review(obj, path):
     bpy.data.objects.remove(cam)
 
 
+def canopy_atlas(path):
+    """Linear RGBA8 mip chain. A leafy twig on the left, bark and a white swatch on the right."""
+    rng = random.Random("silverleaf")
+    size = 256
+    pixels = [(219, 231, 179, 0)] * size * size
+    for y in range(size):
+        for x in range(128, size):
+            grain = x + 2 * math.sin(y * 0.07 + x * 0.13) + 4 * math.sin(y * 0.021)
+            groove = abs(math.sin(grain * 0.41) + 0.4 * math.sin(grain * 0.83))
+            v = int(123 + 85 * min(1, groove) + rng.uniform(-18, 18))
+            pixels[y * size + x] = (v, v, v, 255) if y > 40 else (255,) * 4
+
+    def leaf(x, y, dx, dy, width, light):
+        length = math.hypot(dx, dy)
+        for j in range(max(0, int(min(y, y + dy) - width)), min(256, int(max(y, y + dy) + width + 1))):
+            for i in range(max(0, int(min(x, x + dx) - width)), min(126, int(max(x, x + dx) + width + 1))):
+                t = ((i - x) * dx + (j - y) * dy) / length ** 2
+                if not 0 < t < 1:
+                    continue
+                side = ((i - x) * dy - (j - y) * dx) / length
+                if abs(side) < width * math.sin(math.pi * t) ** 0.72:
+                    c = min(255, int(light * (0.64 + 0.28 * t + (0.18 if side > 0 else 0.0) + 0.17 * (abs(side) < 0.75))))
+                    pixels[j * size + i] = (c, c, int(c * 0.83), 255)
+
+    # Stagger short shoots along the stem. The tips break up the silhouette
+    # while overlapping inner leaves preserve cover at a distance.
+    leaf(64, 261, 0, -241, 3.0, 165)
+    for k in range(13):
+        side = (-1) ** k
+        y = 236 - 14 * k
+        dx = side * rng.uniform(29, 38) * min(1, y / 105)
+        dy = -rng.uniform(26, 42)
+        leaf(64, y, dx, dy, 1.8, 170)
+        for j in range(7):
+            t = (j + 1) / 8
+            x0, y0 = 64 + dx * t, y + dy * t
+            angle = rng.uniform(0.55, 1.36) - (1.42 if j % 2 else 0)
+            length = rng.uniform(22, 34)
+            leaf(x0, y0, side * length * math.sin(angle), -length * math.cos(angle),
+                 rng.uniform(5, 8.5), rng.randrange(160, 256))
+    leaf(64, 54, 5, -49, 9, 255)
+    with open(path, "wb") as out:
+        while size >= 4:
+            out.write(bytes(c for p in pixels for c in p))
+            reduced = []
+            for y in range(0, size, 2):
+                for x in range(0, size, 2):
+                    i = y * size + x
+                    samples = (pixels[i], pixels[i+1], pixels[i+size], pixels[i+size+1])
+                    reduced.append(tuple(sum(ch) // 4 for ch in zip(*samples)))
+            pixels, size = reduced, size // 2
+
+
 def main():
     argv = sys.argv[sys.argv.index("--") + 1:] if "--" in sys.argv else []
     ap = argparse.ArgumentParser()
@@ -734,6 +806,8 @@ def main():
     ap.add_argument("--only", help="comma-separated prop ids")
     args = ap.parse_args(argv)
     only = args.only.split(",") if args.only else None
+    if not only or any(k.startswith(("tree_lolly", "tree_stack", "shrub_blob")) for k in only):
+        canopy_atlas(f"{args.out}/canopy.rgba")
     for make in PROPS:
         if only and make.__name__ not in only:
             continue

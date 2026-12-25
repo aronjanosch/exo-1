@@ -270,6 +270,22 @@ pub struct Planet {
 const PATCH_MAX_STEPS: usize = 8;
 const PATCH_SETTLED_M: f64 = 1e-3;
 
+/// What the noise alone says at a vertex of the macro grid: the passes of the coarse bake all
+/// start from it, so it is worked out once.
+#[derive(Clone, Copy)]
+struct Bare {
+    elev: f32,
+    temp: f32,
+    moist: f32,
+    land: f32,
+    weird: f32,
+    erosion: f32,
+    /// The coarse parts of the relief's ridges and of the bands, and the stamps (m).
+    ridge: f64,
+    lo: f64,
+    stamp: f64,
+}
+
 /// The palette of an id no biome row names: magenta, so a gap shows.
 fn missing_palette() -> Palette {
     Palette { ground: [1.0, 0.0, 1.0], rock: [1.0, 0.0, 1.0], strata: 0.0, cap: 0.0 }
@@ -504,15 +520,19 @@ impl Planet {
     /// `fields_at` where the face coordinates of `dir` are known.
     pub(crate) fn fields_on(&self, dir: V3, at: Option<(usize, f64, f64)>) -> Fields {
         let p = self.p32(dir);
-        let tm = &self.recipe.macro_.temperature;
         Fields {
             elev: nz(&self.n_elev, p) as f64,
-            temp: tm.base - tm.latitude_gain * dir.y.abs() + tm.noise_gain * nz(&self.n_temp, p) as f64,
+            temp: self.temperature_noise(dir, nz(&self.n_temp, p)),
             moist: self.moisture_at(dir, p, at),
             land: nz(&self.n_land, p) as f64,
             weird: nz(&self.n_weird, p) as f64,
             erosion: self.n_erosion.as_ref().map_or(0.0, |n| nz(n, p) as f64),
         }
+    }
+
+    fn temperature_noise(&self, dir: V3, noise: f32) -> f64 {
+        let tm = &self.recipe.macro_.temperature;
+        tm.base - tm.latitude_gain * dir.y.abs() + tm.noise_gain * noise as f64
     }
 
     /// The macro moisture: the noise, or with the rain shadow baked its grid plus a little of
@@ -1093,10 +1113,54 @@ impl Planet {
         let dir = cube_to_sphere(face, a, b);
         let f = self.fields_on(dir, Some((face, a, b)));
         let plates = self.plates_ab(face, a, b);
-        let loc = self.regions.locate(dir);
-        let calm = self.regions.calm(loc, dir, plates.0);
-        let (base, stamp) = (self.shape_offset(&f), self.stamp_height(dir).0);
+        let stamp = self.stamp_height(dir).0;
         let (ridge, lo) = (self.relief_ridge(self.p32(dir), &f, plates, true).0, self.bands_split(self.p32(dir), &f, plates.0, None).0);
+        self.noise_ground(dir, f, plates.0, ridge, lo, stamp)
+    }
+
+    /// `noise_height_ab` from what is kept of the vertex.
+    fn noise_height_bare(&self, face: usize, a: f64, b: f64, bare: &Bare) -> (f64, Fields) {
+        if !self.bare_outlives_rain() {
+            return self.noise_height_ab(face, a, b);
+        }
+        let dir = cube_to_sphere(face, a, b);
+        let f = Fields {
+            elev: bare.elev as f64,
+            temp: self.temperature_noise(dir, bare.temp),
+            // (Without the rain grid the moisture is the noise, which is kept.)
+            moist: if self.rain_model.is_some() && !self.coarse.rain.is_empty() { self.moisture_at(dir, self.p32(dir), Some((face, a, b))) } else { bare.moist as f64 },
+            land: bare.land as f64,
+            weird: bare.weird as f64,
+            erosion: bare.erosion as f64,
+        };
+        self.noise_ground(dir, f, self.plates_ab(face, a, b).0, bare.ridge, bare.lo, bare.stamp)
+    }
+
+    /// The vertex's `Bare`, before the rain: `fields_at` and the coarse noise terms.
+    fn bare_ab(&self, face: usize, a: f64, b: f64, dir: V3) -> Bare {
+        let p = self.p32(dir);
+        let [elev, temp, moist, land, weird] = [&self.n_elev, &self.n_temp, &self.n_moist, &self.n_land, &self.n_weird].map(|n| nz(n, p));
+        let erosion = self.n_erosion.as_ref().map_or(0.0, |n| nz(n, p));
+        let f = Fields { elev: elev as f64, temp: self.temperature_noise(dir, temp), moist: moist as f64, land: land as f64, weird: weird as f64, erosion: erosion as f64 };
+        let plates = self.plates_ab(face, a, b);
+        let (ridge, lo) = (self.relief_ridge(p, &f, plates, true).0, self.bands_split(p, &f, plates.0, None).0);
+        Bare { elev, temp, moist, land, weird, erosion, ridge, lo, stamp: self.stamp_height(dir).0 }
+    }
+
+    /// False if a recipe shapes the ground by moisture: the rain then changes what `Bare` keeps.
+    fn bare_outlives_rain(&self) -> bool {
+        let r = &self.recipe;
+        let wet = |f: FieldName| f == FieldName::Moisture;
+        !(wet(r.shape.offset.field) || wet(r.shape.stretch.field) || wet(r.shape.roughness.field))
+            && r.relief.as_ref().is_none_or(|x| !(wet(x.flatness.field) || wet(x.ridge.field) || wet(x.land_gate.field)))
+            && r.piece_data.plates.as_ref().is_none_or(|x| !wet(x.hills.field))
+    }
+
+    /// The noise ground from its terms: the calm country and the regions' broad shapes.
+    fn noise_ground(&self, dir: V3, f: Fields, chain: f64, ridge: f64, lo: f64, stamp: f64) -> (f64, Fields) {
+        let loc = self.regions.locate(dir);
+        let calm = self.regions.calm(loc, dir, chain);
+        let base = self.shape_offset(&f);
         let g = self.calmed(base + ridge + stamp + lo, base + ridge * (1.0 - 0.92 * calm) + stamp + lo * (1.0 - 0.85 * calm));
         (self.regions.canyon_for_drainage(loc, self.regional(loc, g)), f)
     }
@@ -1699,27 +1763,25 @@ impl Planet {
                     for i in 0..w {
                         let a = -1.0 + i as f64 * 2.0 / n as f64;
                         let dir = cube_to_sphere(face, a, b);
-                        let f = this.fields_at(dir);
-                        out.push(((this.shape_offset(&f) + this.relief_ridge(this.p32(dir), &f, this.plates_ab(face, a, b), true).0 + this.stamp_height(dir).0) as f32, this.area_weight(face, a, b) as f32));
+                        let bare = this.bare_ab(face, a, b, dir);
+                        let shape = this.shape_offset(&Fields { elev: bare.elev as f64, temp: this.temperature_noise(dir, bare.temp), moist: bare.moist as f64, land: bare.land as f64, weird: bare.weird as f64, erosion: bare.erosion as f64 });
+                        out.push((bare, (shape + bare.ridge + bare.stamp) as f32, this.area_weight(face, a, b) as f32));
                     }
                 }
                 out
             })
         };
-        let mut pairs: Vec<(f32, f32)> = parts.into_iter().flatten().collect();
+        let mut pairs = Vec::with_capacity(6 * w * w);
+        let mut bare = Vec::with_capacity(6 * w * w);
         // The wind needs the ground where it is, and sorting for the sea level loses that.
-        let ground: Vec<Ground> = match &self.rain_model {
-            Some(_) => pairs
-                .iter()
-                .enumerate()
-                .map(|(k, &(height, _))| {
-                    let (row, i) = (k / w, k % w);
-                    let dir = cube_to_sphere(row / w, -1.0 + i as f64 * 2.0 / n as f64, -1.0 + (row % w) as f64 * 2.0 / n as f64);
-                    Ground { height, noise: nz(&self.n_moist, self.p32(dir)) }
-                })
-                .collect(),
-            None => Vec::new(),
-        };
+        let mut ground: Vec<Ground> = Vec::with_capacity(if self.rain_model.is_some() { 6 * w * w } else { 0 });
+        for (vertex, height, weight) in parts.into_iter().flatten() {
+            if self.rain_model.is_some() {
+                ground.push(Ground { height, noise: vertex.moist });
+            }
+            pairs.push((height, weight));
+            bare.push(vertex);
+        }
         st.macro_ms = t0.elapsed().as_secs_f64() * 1e3;
 
         let t0 = Instant::now();
@@ -1755,7 +1817,7 @@ impl Planet {
         if self.recipe.pieces.regions {
             let t0 = Instant::now();
             self.coarse.rain = rain;
-            self.lay_out_regions(threads);
+            self.lay_out_regions(threads, &bare);
             // The wind meets the regions' ground.
             if let Some(model) = &self.rain_model {
                 let ground: Vec<Ground> = ground
@@ -1777,13 +1839,13 @@ impl Planet {
         // rivers and lakes: cut into the noise ground before the sites look for space
         let t0 = Instant::now();
         if let Some(spec) = self.recipe.drainage.clone() {
-            self.drain(&spec, threads, st);
+            self.drain(&spec, &bare, threads, st);
         }
         st.drainage_ms = t0.elapsed().as_secs_f64() * 1e3;
     }
 
     /// Chooses where the regions lie, from the ground without them.
-    fn lay_out_regions(&mut self, threads: usize) {
+    fn lay_out_regions(&mut self, threads: usize, bare: &[Bare]) {
         use crate::drainage::{self, Mesh};
         use crate::layout::{Code, Land, Layout, Want, GRID};
         let Some(spec) = self.recipe.piece_data.regions.clone() else { return };
@@ -1806,7 +1868,11 @@ impl Planet {
                         }
                         let a = -1.0 + i as f64 * 2.0 / GRID as f64;
                         let dir = cube_to_sphere(face, a, b);
-                        let (h, f) = this.noise_height_ab(face, a, b);
+                        // Every vertex of this grid is one of the macro grid's, when that is finer by a power of two.
+                        let (h, f) = match this.recipe.macro_.resolution {
+                            n if n.is_power_of_two() && n >= GRID => this.noise_height_bare(face, a, b, &bare[(face * (n + 1) + j * (n / GRID)) * (n + 1) + i * (n / GRID)]),
+                            _ => this.noise_height_ab(face, a, b),
+                        };
                         let (chain, rift) = this.plates_ab(face, a, b);
                         let taken = places.iter().any(|&(d, r)| this.radius * dir.dot(d).clamp(-1.0, 1.0).acos() < r);
                         out.push(Land { h: h - this.sea, chain, rift, moist: f.moist, flow: 0.0, taken });
@@ -1836,7 +1902,7 @@ impl Planet {
         self.regions = crate::regions::Regions::build(&spec, self.coarse.layout.clone(), self.recipe.seed as u64, self.radius, self.sea, self.ceiling_m);
     }
 
-    fn drain(&mut self, spec: &DrainageSpec, threads: usize, st: &mut BakeStats) {
+    fn drain(&mut self, spec: &DrainageSpec, bare: &[Bare], threads: usize, st: &mut BakeStats) {
         use crate::drainage::{self, Mesh, Mouth};
         let n = self.recipe.macro_.resolution;
         let w = n + 1;
@@ -1860,7 +1926,7 @@ impl Planet {
                             continue;
                         }
                         let a = -1.0 + i as f64 * 2.0 / n as f64;
-                        let (hh, f) = this.noise_height_ab(face, a, b);
+                        let (hh, f) = this.noise_height_bare(face, a, b, &bare[k]);
                         h.push(hh as f32);
                         rain.push((grid.area_m2(k) * (spec.rain_base + spec.rain_moisture_gain * f.moist).max(0.0)) as f32);
                     }
@@ -1965,12 +2031,10 @@ impl Planet {
         }
         let n = self.recipe.macro_.resolution;
         let w = n + 1;
-        let chain: Vec<f32> = (0..grid.len())
-            .map(|k| {
-                let (row, i) = (k / w, k % w);
-                self.plates_ab(row / w, -1.0 + i as f64 * 2.0 / n as f64, -1.0 + (row % w) as f64 * 2.0 / n as f64).0 as f32
-            })
-            .collect();
+        let chain: Vec<f32> = par_map(grid.len(), |k| {
+            let (row, i) = (k / w, k % w);
+            self.plates_ab(row / w, -1.0 + i as f64 * 2.0 / n as f64, -1.0 + (row % w) as f64 * 2.0 / n as f64).0 as f32
+        });
         let k = relief.scale_at(self.radius);
         let spec = crate::recipe::ValleySpec { foot_m: spec.foot_m * k, max_step_m: spec.max_step_m * k, ..spec.clone() };
         let mut cut = crate::valleys::grow(grid, h0, &chain, self.sea as f32, &spec);

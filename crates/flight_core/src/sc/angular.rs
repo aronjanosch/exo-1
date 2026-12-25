@@ -18,6 +18,16 @@ pub struct PitchYaw {
     pub yaw: f64,
 }
 
+/// How far the nose may run ahead of the flight path in a coupled turn.
+#[derive(Deserialize, Clone, Copy, Debug, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct Lead {
+    /// deg between nose and path at which the turn waits for the path.
+    pub max_slip_deg: f64,
+    /// Turn budget beyond the thrust that bends the path, as a share of that thrust.
+    pub share: f64,
+}
+
 /// `sc_angular.json`.
 #[derive(Deserialize, Clone, Debug, PartialEq)]
 #[serde(deny_unknown_fields)]
@@ -52,6 +62,9 @@ pub struct AngularTuning {
     pub down_level_below: f64,
     /// 1/s: the same as `brake_level_gain` for that, softer: the crew stands in the hold.
     pub down_level_gain: f64,
+    /// Without it the nose turns only as fast as the path follows.
+    #[serde(default)]
+    pub lead: Option<Lead>,
 }
 
 impl AngularTuning {
@@ -93,7 +106,24 @@ impl AngularTuning {
         if !(self.down_level_gain > 0.0 && self.down_level_gain.is_finite()) {
             return Err(format!("down_level_gain {} out of range", self.down_level_gain));
         }
+        if let Some(l) = &self.lead
+            && !(l.max_slip_deg > 0.0 && l.max_slip_deg < 90.0 && l.share >= 0.0 && l.share.is_finite())
+        {
+            return Err(format!("lead {l:?} out of range"));
+        }
         self.g_limit.validate("g_limit")
+    }
+
+    /// The turn's thrust box with the lead: more budget towards a side while the nose is not yet far
+    /// ahead of the path on it. `lift` is what the air could give there (m/s²).
+    pub(super) fn led(&self, b: Dirs, lv: DVec3, lift: &Dirs) -> Dirs {
+        let Some(l) = &self.lead else { return b };
+        let forward = (-lv.z).max(0.0);
+        let room = |across: f64| 1.0 - smoothstep(0.5 * l.max_slip_deg, l.max_slip_deg, across.max(0.0).atan2(forward.max(1e-6)).to_degrees());
+        // The base is below zero where the air pushes harder than the thrusters: no share of that.
+        let more = |base: f64, lift: f64, across: f64| base + (base.max(0.0) * l.share + lift) * room(across);
+        // Turning up needs the push up; the nose is ahead of the path when the path lies below it.
+        Dirs { up: more(b.up, lift.up, -lv.y), down: more(b.down, lift.down, lv.y), right: more(b.right, lift.right, -lv.x), left: more(b.left, lift.left, lv.x), ..b }
     }
 }
 
@@ -116,6 +146,7 @@ impl Default for AngularTuning {
             brake_level_gain: 2.0,
             down_level_below: 200.0,
             down_level_gain: 1.0,
+            lead: None,
         }
     }
 }
@@ -130,6 +161,8 @@ pub struct Env {
     pub cap: f64,
     /// m/s² available after translation's G-safe and strafe taper.
     pub thrust_box: Dirs,
+    /// `LinearTuning::per_axis`.
+    pub per_axis: bool,
     /// m/s², ship space: feasible compensation for gravity and air.
     pub linear_hold: DVec3,
     /// Already allocated correction thrust. Turning replaces its ongoing curve share,
@@ -244,7 +277,7 @@ pub fn step(s: &mut AngularState, f: &StepState, input: &FlightInput, m: &Modes,
     let mut rate_capped = false;
     if m.coupling > 0.0 {
         let g = if m.g_safe { e.thrust_box.min(&t.g_limit.scaled(G0)) } else { e.thrust_box };
-        let budget = Budget { axes: g, g_safe: m.g_safe };
+        let budget = Budget { axes: g, g_safe: m.g_safe, per_axis: e.per_axis };
         let hold = budget.limit(e.linear_hold);
         let wanted = DVec3::new(req.x, req.y, 0.0);
         let mut allowed = wanted * budget.share(hold, wanted.cross(f.lv));

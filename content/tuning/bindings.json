@@ -50,6 +50,7 @@
   "turn_cap": ["F8"],
   "camera_fx": ["F9"],
   "old_landing_look": ["F12"],
+  "heavy_ship": ["Comma"],
   "master_mode": ["KeyB"],
   "comstab": ["KeyU"],
   "proximity_assist": ["KeyP"],

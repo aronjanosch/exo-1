@@ -146,7 +146,7 @@ pub struct Options {
     pub living_ship: Option<living_ship::LivingShipMode>,
     /// `--airborne`: the starter-ship trial starts hovering with the player in the seat.
     pub airborne: bool,
-    /// `--handling=stock|freighter`: the starter-ship trial's handling profile (#381, A/B).
+    /// `--handling=stock|freighter|heavy`: the starter-ship trial's handling profile (#381, A/B).
     pub handling: starter_ship::handling::Handling,
     /// `--delivery`: the starter-ship trial's opt-in delivery variant (#384).
     pub delivery: bool,
@@ -252,7 +252,7 @@ impl Options {
                     o.trial = Some(v.to_string());
                 }
                 "--airborne" => o.airborne = true,
-                "--handling" => o.handling = starter_ship::handling::Handling::parse(v).unwrap_or_else(|| panic!("--handling: stock or freighter, not '{v}'")),
+                "--handling" => o.handling = starter_ship::handling::Handling::parse(v).unwrap_or_else(|| panic!("--handling: stock, freighter or heavy, not '{v}'")),
                 "--delivery" => o.delivery = true,
                 "--cold-start" => o.cold_start = true,
                 "--perf-baseline" => o.perf.get_or_insert_default().baseline = PathBuf::from(v),

@@ -1,0 +1,28 @@
+{
+  "_comment": "Starter-ship trial with --handling=heavy. Fields as in kackfass_1/sc_ship.json. 60 t is our guess from the density of comparable ships; the inertia comes from the hull's boxes (radius of gyration 8.0, 8.2, 3.3 m). Thrust at 60 t: 3.5 g forward and up, 2.5 g back, 1.5 g to the sides and down; about 60 % of it in thick air. weak_lift_gain: on batteries the lift gets this many times the share the batteries give, so the ship sinks about as fast as the light one. TODO(initiator): every value, by feel.",
+  "mass": 60000.0,
+  "inertia": {
+    "pitch": 3852000.0,
+    "yaw": 4038000.0,
+    "roll": 642000.0
+  },
+  "thrust": {
+    "forward": 2060100,
+    "backward": 1471500,
+    "left": 882900,
+    "right": 882900,
+    "up": 2060100,
+    "down": 882900
+  },
+  "torque": {
+    "pitch": 4622400,
+    "yaw": 4038000,
+    "roll": 1605000
+  },
+  "weak_lift_gain": 1.3,
+  "cargo_point": [
+    0.0,
+    -1.8,
+    2.0
+  ]
+}

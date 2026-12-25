@@ -66,6 +66,10 @@ pub struct AirTuning {
     pub turbulence_linear: f64,
     /// Hz: the time scale of the turbulence noise.
     pub turbulence_rate: f64,
+    /// The hull as plates in the air, on top of the per-axis values above (a file with a hull sets
+    /// those to 0). Without it the flight is as before.
+    #[serde(default)]
+    pub hull: Option<super::hull::HullAir>,
 }
 
 impl AirTuning {
@@ -124,6 +128,9 @@ impl AirTuning {
         if self.lift_curve[0][0] < 0.0 {
             return Err("lift_curve starts below 0 deg".into());
         }
+        if let Some(h) = &self.hull {
+            h.validate()?;
+        }
         Ok(())
     }
 
@@ -167,6 +174,7 @@ impl Default for AirTuning {
             turbulence_angular: 0.25,
             turbulence_linear: 0.5,
             turbulence_rate: 2.0,
+            hull: None,
         }
     }
 }

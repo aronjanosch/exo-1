@@ -9,6 +9,7 @@ pub mod air;
 pub mod angular;
 mod budget;
 pub mod drive;
+pub mod hull;
 pub mod linear;
 pub mod modes;
 pub mod tuning;
@@ -103,6 +104,9 @@ pub struct ScStatus {
     /// step. Gravity, drag and stick input refused at the speed cap do not count.
     pub effort: f64,
 }
+
+/// Share of the G limits up to which the flight computer plans with the hull's air.
+const MAX_CARRIED: f64 = 0.9;
 
 impl Default for ScStatus {
     fn default() -> Self {
@@ -263,6 +267,11 @@ impl ScShip {
         Rot { pitch: s.torque.pitch / i.pitch, yaw: s.torque.yaw / i.yaw, roll: s.torque.roll / i.roll }
     }
 
+    /// Share of the upward thrust the supply gives: `power`, with lift first the ship's own share more.
+    fn lift_power(&self) -> f64 {
+        if self.lift_first { (self.power * self.tuning.ship.weak_lift_gain).min(1.0) } else { self.power }
+    }
+
     /// With weak power little is left over the weight, and less of it near the ground, where the
     /// air is thick and the pull strongest: a descent planned with the brake of up here hits hard.
     /// At full power there is plenty, and the plan stays as it always was.
@@ -272,7 +281,7 @@ impl ScShip {
         }
         let at_ground = self.tuning.air.thrust_share.min(thrust_scale) / thrust_scale.max(1e-6);
         Some(linear::WeakLift {
-            lift: thrust_box.support(f.inv * f.up) * at_ground * self.power,
+            lift: thrust_box.support(f.inv * f.up) * at_ground * self.lift_power(),
             given: if self.lift_first { 1.0 } else { self.power },
             gravity: env.gravity_at(f.pos - f.up * f.clearance.max(0.0)).length().max(f.gravity.length()),
         })
@@ -283,9 +292,34 @@ impl ScShip {
         self.modes.update(cmds, &self.tuning.modes, dt);
         let braking = input.piloted && input.brake;
         let boost = drive::begin(&mut self.drive, input.boost, braking, &self.tuning.drive, dt);
-        let air = air::step(&mut self.air, &f, &self.modes, &self.tuning.air);
+        let mut air = air::step(&mut self.air, &f, &self.modes, &self.tuning.air);
         let thrust_box = self.thrust_box(air.thrust_scale, if braking { 1.0 } else { boost });
-        let linear_env = linear::Env { thrust_box, weak: self.weak_lift(&f, &thrust_box, air.thrust_scale, env), boost, braking, air_accel: air.accel, passive_drag: air.passive_drag, cap_scale: air.cap_scale, drift: if self.modes.wind_comp { DVec3::ZERO } else { air.wind } };
+        let hull = self.tuning.air.hull.as_ref().map(|h| hull::step(h, &f, air.wind, self.modes.wind_comp, self.mass(), &self.inertia()));
+        // What the hull's air adds to the thrusters (ship space): the coupled flight computer plans with
+        // both, so lift that bends the path is used, not cancelled.
+        let mut carried = DVec3::ZERO;
+        let mut lift_room = Dirs::splat(0.0);
+        if let (Some(o), Some(h)) = (hull, &self.tuning.air.hull) {
+            // Inside the G limits, so the box the computer plans with never turns inside out.
+            carried = self.tuning.linear.g_limit.scaled(MAX_CARRIED * G0).clamp(o.known) * if braking { 1.0 } else { self.modes.coupling };
+            let world = f.rot * o.known;
+            air.accel += world;
+            // Decoupled, the air slows the ship; only its part along gravity counts as carried.
+            air.passive_drag += world - f.up * world.dot(f.up);
+            air.push += f.rot * o.push;
+            // Coupled, the computer holds the attitude against the air: it steers rates, so a torque left
+            // over tipped the ship over slowly on a straight climb.
+            air.angular += o.turn_felt * (1.0 - self.modes.coupling);
+            air.angular_hold += o.turn_hold + o.turn_felt * self.modes.coupling;
+            air.turbulence = air.turbulence.max(o.buffet);
+            lift_room = h.best_lift(f.inv * (f.v - air.wind), f.density, self.mass());
+        }
+        let plan_box = Dirs {
+            right: thrust_box.right + carried.x, left: thrust_box.left - carried.x,
+            up: thrust_box.up + carried.y, down: thrust_box.down - carried.y,
+            backward: thrust_box.backward + carried.z, forward: thrust_box.forward - carried.z,
+        };
+        let linear_env = linear::Env { thrust_box: plan_box, weak: self.weak_lift(&f, &thrust_box, air.thrust_scale, env), boost, braking, air_accel: air.accel - f.rot * carried, passive_drag: air.passive_drag, cap_scale: air.cap_scale, drift: if self.modes.wind_comp { DVec3::ZERO } else { air.wind } };
         let mut lin = linear::step(&mut self.linear, &f, input, &self.modes, &linear_env, &self.tuning.linear);
         let turn_box = linear::motion_box(&f, &self.modes, &linear_env, &self.tuning.linear);
         let torque_box = self.torque_box();
@@ -302,11 +336,11 @@ impl ScShip {
             angular_modes.g_safe = false;
         }
         let shared = self.modes.coupled && !braking;
-        let ang = angular::step(&mut self.angular, &f, input, &angular_modes, &angular::Env { accel_box: torque_box, boost, cap: lin.cap, thrust_box: turn_box, linear_hold: lin.hold,
+        let ang = angular::step(&mut self.angular, &f, input, &angular_modes, &angular::Env { accel_box: torque_box, boost, cap: lin.cap, thrust_box: self.tuning.angular.led(turn_box, f.lv, &lift_room), per_axis: self.tuning.linear.per_axis, linear_hold: lin.hold,
             priority: shared.then_some(lin.priority), air_hold: air.angular_hold, level }, &self.tuning.angular);
         let shaped_angular = drive::shape_angular(&mut self.drive, ang.accel, &self.tuning.drive, dt);
         if shared {
-            let budget = budget::Budget { axes: turn_box, g_safe: angular_modes.g_safe };
+            let budget = budget::Budget { axes: turn_box, g_safe: angular_modes.g_safe, per_axis: self.tuning.linear.per_axis };
             let current = DVec3::new(f.w_local.x, f.w_local.y, 0.0);
             // Budget the turn this tick's torque can actually deliver, not an
             // instantaneous jump to the pilot's target rate.
@@ -316,6 +350,10 @@ impl ScShip {
             let priority = budget.limit(requested);
             lin.accel = budget.add(priority, lin.secondary);
             lin.saturated |= (requested + lin.secondary - lin.accel).length() > 1e-6;
+        }
+        if carried != DVec3::ZERO {
+            lin.accel = thrust_box.clamp(lin.accel - carried);
+            lin.hold -= carried;
         }
         let stick = if braking { DVec3::ZERO } else { limit_length(input.thrust, 1.0) };
         let linear = drive::shape_linear(&mut self.drive, &drive::Asked { linear: lin.accel, angular: ang.accel, boost, thrust_box, velocity: f.lv, stick }, &self.tuning.drive, dt);
@@ -348,7 +386,7 @@ impl ScShip {
                 lift = lift.max(hold + push);
             }
             if lift > 0.0 {
-                shaped.linear += up * (lift.min(thrust_box.support(up) * self.power) - asked.dot(up) * self.power).max(0.0);
+                shaped.linear += up * (lift.min(thrust_box.support(up) * self.lift_power()) - asked.dot(up) * self.power).max(0.0);
             }
         }
 

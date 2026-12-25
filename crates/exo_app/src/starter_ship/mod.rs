@@ -85,7 +85,7 @@ impl Plugin for StarterShipPlugin {
         println!("starter_ship: geometry '{}' with {} boxes, {} volumes, {} anchors", geo.source, geo.boxes.len(), geo.volumes.len(), geo.anchors.len());
         app.insert_resource(StarterShip { geo, airborne: self.airborne, ship: None, heading_deg: self.heading_deg, park: None });
         app.add_systems(Startup, (spawn, enter_trial));
-        app.add_plugins(helm::plugin);
+        app.add_plugins((helm::plugin, handling::plugin));
         app.add_plugins(landing_aid::plugin);
         app.add_plugins(terrain_table::plugin);
         cargo::plugin(app);

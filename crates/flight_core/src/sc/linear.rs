@@ -55,6 +55,10 @@ pub struct LinearTuning {
     pub refuse_thrust: bool,
     /// Anti-drift: serve cross-goal correction before additional along-goal acceleration.
     pub anti_drift: bool,
+    /// Each thruster direction serves its own part of a push. Off, one direction at its limit holds the
+    /// whole push back: a heavy ship in a steep bank, its side thrusters full with the weight, could not turn.
+    #[serde(default)]
+    pub per_axis: bool,
     /// Share of the lateral and vertical thrust over forward speed / cruise cap, unboosted.
     pub strafe_taper: Curve,
     /// The same, boosted (tapers across the run up to the boost cap).
@@ -129,6 +133,7 @@ impl Default for LinearTuning {
             decay: 3.0,
             refuse_thrust: true,
             anti_drift: true,
+            per_axis: false,
             strafe_taper: curve(&[(0.0, 1.0), (1.0, 1.0), (1.5, 0.5)]),
             strafe_taper_boost: curve(&[(0.0, 1.0), (1.0, 0.6), (1.7, 0.35)]),
             g_limit: Dirs::splat(G_SAFE_MAX_G),
@@ -367,7 +372,7 @@ pub fn step(s: &mut LinearState, f: &StepState, input: &FlightInput, m: &Modes, 
 
     let motion_l = f.inv * ((goal - f.v) * t.decay + descent);
     let hold_l = f.inv * hold;
-    let budget = Budget { axes: b, g_safe: m.g_safe && !(t.boost_disables_g_safe && e.boost > 0.0) };
+    let budget = Budget { axes: b, g_safe: m.g_safe && !(t.boost_disables_g_safe && e.boost > 0.0), per_axis: t.per_axis };
     let hold_l = budget.limit(hold_l);
     let automatic_braking = stick.length_squared() < 1e-18;
     // Releasing translation requests zero speed, not zero direction authority.

@@ -126,6 +126,7 @@ pub enum Tap {
     DevBackslash,
     /// The 16th dev command (`'`, #396).
     DevQuote,
+    HeavyShip,
     /// Sound takes A or B (starter-ship trial, dev builds, #396): F4..F7 and `;` (F11 is taken by macOS).
     TakeSlam,
     TakeLatch,
@@ -203,7 +204,7 @@ impl Button {
 }
 
 impl Tap {
-    pub const ALL: [Tap; 67] = [
+    pub const ALL: [Tap; 68] = [
         Tap::Help,
         Tap::DevMenu,
         Tap::Dev1,
@@ -222,6 +223,7 @@ impl Tap {
         Tap::DevBracketRight,
         Tap::DevBackslash,
         Tap::DevQuote,
+        Tap::HeavyShip,
         Tap::TakeSlam,
         Tap::TakeLatch,
         Tap::TakeEngines,
@@ -310,6 +312,7 @@ impl Tap {
             Tap::DevBracketRight => "dev_bracket_right",
             Tap::DevBackslash => "dev_backslash",
             Tap::DevQuote => "dev_quote",
+            Tap::HeavyShip => "heavy_ship",
             Tap::TakeSlam => "take_slam",
             Tap::TakeLatch => "take_latch",
             Tap::TakeEngines => "take_engines",
@@ -555,6 +558,7 @@ impl Bindings {
                 (Tap::DevBracketRight, None) => Ok(vec![Input::Key(KeyCode::BracketRight)]),
                 (Tap::DevBackslash, None) => Ok(vec![Input::Key(KeyCode::Backslash)]),
                 (Tap::DevQuote, None) => Ok(vec![Input::Key(KeyCode::Quote)]),
+                (Tap::HeavyShip, None) => Ok(vec![Input::Key(KeyCode::Comma)]),
                 (Tap::TakeSlam, None) => Ok(vec![Input::Key(KeyCode::F4)]),
                 (Tap::TakeLatch, None) => Ok(vec![Input::Key(KeyCode::F5)]),
                 (Tap::TakeEngines, None) => Ok(vec![Input::Key(KeyCode::F6)]),

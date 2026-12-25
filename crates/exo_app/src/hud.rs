@@ -375,6 +375,7 @@ pub fn update_readout(
     mut out: ResMut<HudReadout>,
     time: Res<Time>,
     mut toaster: Local<Toaster>,
+    handling: Option<Res<crate::starter_ship::handling::Handling>>,
 ) {
     let (Ok(pl), Ok((ship, sp, sv, sr, walkable))) = (players.single(), ships.single()) else { return };
     let landing = if pl.seated { landing_word(ship.sc.modes.landing) } else { "" };
@@ -419,12 +420,16 @@ pub fn update_readout(
         }
     };
     let mut new = readout(&HudIn { mode, panel: panel.clone(), speed: v.length(), altitude, boost, landing });
+    let heavy = handling.is_some_and(|h| *h == crate::starter_ship::handling::Handling::Heavy);
     if pl.seated {
-        new.texts[0].push_str(&format!("  {}", ship.model.name));
+        new.texts[0].push_str(&format!("  {}{}", ship.model.name, if heavy { " (60 t)" } else { "" }));
     }
     // Notices are the pilot's. On foot there are no badges, which is no switch going off: start afresh.
     if pl.seated {
-        new.toast = toaster.step(&new.badges, time.delta_secs_f64(), tuning.hud.toast_time);
+        // The badge row is full: the flight profile only toasts its change.
+        let mut switches = new.badges.clone();
+        switches.push(Badge::new("HEAVY SHIP", "HEAVY SHIP", heavy));
+        new.toast = toaster.step(&switches, time.delta_secs_f64(), tuning.hud.toast_time);
     } else {
         *toaster = Toaster::default();
     }

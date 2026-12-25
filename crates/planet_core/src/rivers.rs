@@ -1,7 +1,7 @@
 use crate::drainage::Mouth;
 use crate::math::*;
 use crate::planet::River;
-use std::collections::HashMap;
+use crate::grid::{key, CellMap};
 
 /// Reach of a river's valley, in half widths: the cross-section's parabola is cut that far, and the
 /// fine relief of the ground comes back between one and this many half widths.
@@ -40,8 +40,9 @@ pub struct RiverIndex {
     /// Per river vertex with `shaped`: the meander's swing (m), how much it braids (0..1) and
     /// whether its bed drops in a fall.
     course: Vec<(f64, f64, bool)>,
-    /// Pieces near each cell: river index * CURVE_STEPS + piece.
-    map: HashMap<u64, Vec<u32>>,
+    /// The stretch of `list` holding the pieces near each cell.
+    map: CellMap<(u32, u32)>,
+    list: Vec<Near>,
     /// Each river vertex's point on the curve (metres from the centre), smoothed and meandered.
     pts: Vec<V3>,
     /// The ends of each curve piece, by the same code as in `map`: computed once.
@@ -51,6 +52,16 @@ pub struct RiverIndex {
     /// The curve pieces by the cube face and face coordinates of their middle, `BINS` x `BINS`
     /// per face: what a chunk's water ribbon is built from.
     bins: Vec<Vec<(u32, f64, f64)>>,
+}
+
+/// A curve piece near a cell, with a ball no point outside of which it changes: most pieces of
+/// a cell are passed over without being built.
+#[derive(Copy, Clone)]
+struct Near {
+    mid: V3,
+    reach2: f64,
+    /// River index * CURVE_STEPS + piece.
+    code: u32,
 }
 
 #[derive(Copy, Clone, Debug)]
@@ -63,11 +74,6 @@ pub struct Carved {
     pub level: Option<f64>,
     /// How much the point lies on a bed without its water (0..1).
     pub gravel: f64,
-}
-
-fn key(c: [i64; 3]) -> u64 {
-    let k = |v: i64| ((v + (1 << 20)) & 0x1F_FFFF) as u64;
-    k(c[0]) | k(c[1]) << 21 | k(c[2]) << 42
 }
 
 /// A straight piece of a river's curve: its ends (metres from the centre) and the values at both.
@@ -175,7 +181,7 @@ impl RiverIndex {
         } else {
             Vec::new()
         };
-        let mut idx = RiverIndex { shaped, course, banks: false, cell: 0.0, fill, map: HashMap::new(), ends: Vec::new(), pts, up, bins: Vec::new() };
+        let mut idx = RiverIndex { shaped, course, banks: false, cell: 0.0, fill, map: CellMap::default(), list: Vec::new(), ends: Vec::new(), pts, up, bins: Vec::new() };
         idx.ends = crate::planet::par_map(n * CURVE_STEPS, |code| {
             let (i, k) = (code / CURVE_STEPS, code % CURVE_STEPS);
             [k, k + 1].map(|k| idx.curve_point(rivers, radius, i, k as f64 / CURVE_STEPS as f64))
@@ -190,7 +196,7 @@ impl RiverIndex {
         let hw_max = rivers.iter().map(|r| r.half_width_m).fold(0.0, f64::max);
         let cell = (2.0 * spacing_m).max(REACH_HALF_WIDTHS * hw_max).max(1.0);
         idx.cell = cell;
-        let mut map: HashMap<u64, Vec<u32>> = HashMap::new();
+        let mut map: CellMap<Vec<u32>> = CellMap::default();
         // Which cells each curve piece reaches: found in parallel, filled in order.
         let spans = crate::planet::par_map(n * CURVE_STEPS, |code| {
             let s = idx.seg(rivers, code / CURVE_STEPS, code % CURVE_STEPS);
@@ -211,7 +217,28 @@ impl RiverIndex {
                 }
             }
         }
-        idx.map = map;
+        // (In cell order: the list is the same on every build.)
+        let mut cells: Vec<(u64, Vec<u32>)> = map.into_iter().collect();
+        cells.sort_unstable_by_key(|c| c.0);
+        let balls: Vec<Near> = (0..n * CURVE_STEPS)
+            .map(|code| {
+                let i = code / CURVE_STEPS;
+                let next = match rivers[i].next {
+                    Mouth::River(j) => &rivers[j as usize],
+                    _ => &rivers[i],
+                };
+                let [a, b] = idx.ends[code];
+                // The widest the piece gets: `width_at` at its most.
+                let widen = if shaped { 1.35 * (1.0 + 1.6 * idx.course[i].1) } else { 1.0 };
+                let reach = (b - a).length() * 0.5 + REACH_HALF_WIDTHS * rivers[i].half_width_m.max(next.half_width_m).max(1e-3) * widen + 0.01;
+                Near { mid: (a + b) * 0.5, reach2: reach * reach, code: code as u32 }
+            })
+            .collect();
+        for (cell, codes) in cells {
+            let from = idx.list.len() as u32;
+            idx.list.extend(codes.iter().map(|&c| balls[c as usize]));
+            idx.map.insert(cell, (from, idx.list.len() as u32));
+        }
         idx
     }
 
@@ -327,12 +354,16 @@ impl RiverIndex {
 
     /// The factor on a shaped river's half width near `p`: it varies along the way, and braids
     /// spread out.
-    fn width_at(&self, i: usize, p: V3) -> f64 {
-        Self::spread(self.course[i].1, p)
+    fn spread(braid: f64, p: V3) -> f64 {
+        Self::widened(Self::width_noise(p), braid)
     }
 
-    fn spread(braid: f64, p: V3) -> f64 {
-        (1.0 + 0.35 * vnoise(p * (1.0 / 150.0))) * (1.0 + 1.6 * braid)
+    fn width_noise(p: V3) -> f64 {
+        vnoise(p * (1.0 / 150.0))
+    }
+
+    fn widened(noise: f64, braid: f64) -> f64 {
+        (1.0 + 0.35 * noise) * (1.0 + 1.6 * braid)
     }
 
     pub fn is_empty(&self) -> bool {
@@ -344,8 +375,9 @@ impl RiverIndex {
         self.bucket(p).is_some()
     }
 
-    fn bucket(&self, p: V3) -> Option<&Vec<u32>> {
-        self.map.get(&key([(p.x / self.cell).floor() as i64, (p.y / self.cell).floor() as i64, (p.z / self.cell).floor() as i64]))
+    fn bucket(&self, p: V3) -> Option<&[Near]> {
+        let cell = [(p.x / self.cell).floor() as i64, (p.y / self.cell).floor() as i64, (p.z / self.cell).floor() as i64];
+        self.map.get(&key(cell)).map(|&(from, to)| &self.list[from as usize..to as usize])
     }
 
     /// The rivers' cross-sections applied to the ground `g` at the point `p` (on the sphere of the
@@ -361,7 +393,14 @@ impl RiverIndex {
         let (mut cut, mut covered, mut rim_of, mut empty) = (g, (f64::MAX, 0.0), (f64::MAX, f64::MAX), f64::MAX);
         let mut banks = [(0.0f64, 0.0f64, 0.0f64); BANKS];
         let mut count = 0;
-        for &code in list {
+        // Noise at `p`, the same for every piece: worked out for the first that needs it.
+        let (mut wide, mut ragged, mut gravel_bars) = (None, None, None);
+        for near in list {
+            let off = p - near.mid;
+            if off.dot(off) > near.reach2 {
+                continue;
+            }
+            let code = near.code;
             let s = self.seg(rivers, code as usize / CURVE_STEPS, code as usize % CURVE_STEPS);
             let ab = s.b - s.a;
             let len2 = ab.dot(ab);
@@ -372,19 +411,19 @@ impl RiverIndex {
             let mut bars = 0.0;
             if self.shaped {
                 let i = code as usize / CURVE_STEPS;
-                hw *= self.width_at(i, p);
+                hw *= Self::widened(*wide.get_or_insert_with(|| Self::width_noise(p)), self.course[i].1);
                 if d > REACH_HALF_WIDTHS * hw {
                     continue;
                 }
                 // Ragged banks: coves and spits of some metres.
-                d *= 1.0 + 0.32 * vnoise(p * (1.0 / 27.0)) + 0.16 * vnoise(p * (1.0 / 8.0));
+                d *= *ragged.get_or_insert_with(|| 1.0 + 0.32 * vnoise(p * (1.0 / 27.0)) + 0.16 * vnoise(p * (1.0 / 8.0)));
                 // Gravel bars between the braids, out of the water: none in one thread that winds
                 // from side to side, or they dam the river into ponds.
                 if self.course[i].1 > 0.0 && d < hw {
                     let at = s.a + ab * t;
                     let across = (p - at).dot(at.cross(ab).normalized()) / hw;
                     let thread = smoothstep(0.16, 0.34, (across - 0.55 * vnoise(at * (1.0 / 90.0))).abs());
-                    bars = depth * 1.3 * self.course[i].1 * smoothstep(0.05, 0.35, vnoise(p * (1.0 / 24.0))) * (1.0 - d / hw) * thread;
+                    bars = depth * 1.3 * self.course[i].1 * smoothstep(0.05, 0.35, *gravel_bars.get_or_insert_with(|| vnoise(p * (1.0 / 24.0)))) * (1.0 - d / hw) * thread;
                 }
             }
             if d > REACH_HALF_WIDTHS * hw {
@@ -434,11 +473,12 @@ impl RiverIndex {
             // other rim stands in it. Elsewhere a bank reaches up to the rim and slopes down to
             // the ground over at least a half width, further the higher it stands. A bed without
             // water stays as it is.
-            let bank = |from: f64| {
+            let mut lie_noise = None;
+            let mut bank = |from: f64| {
                 banks[..count].iter().fold(from, |ground, &(rim, d, hw)| {
                     let height = (rim - from).max(0.0);
                     // Steep cut banks here, long slip-off slopes there.
-                    let lie = if self.shaped { 3.0 + 2.2 * vnoise(p * (1.0 / 70.0)) } else { 2.0 };
+                    let lie = if self.shaped { *lie_noise.get_or_insert_with(|| 3.0 + 2.2 * vnoise(p * (1.0 / 70.0))) } else { 2.0 };
                     let run = (lie * height).clamp(hw, (REACH_HALF_WIDTHS - 1.0) * hw);
                     ground.max(from + height * (1.0 - smoothstep(hw, hw + run, d)))
                 })
@@ -465,8 +505,9 @@ impl RiverIndex {
         for x in x0..=x1 {
             for y in y0..=y1 {
                 for z in z0..=z1 {
-                    let Some(list) = self.map.get(&key([x, y, z])) else { continue };
-                    for &code in list {
+                    let Some(&(from, to)) = self.map.get(&key([x, y, z])) else { continue };
+                    for near in &self.list[from as usize..to as usize] {
+                        let code = near.code;
                         let s = self.seg(rivers, code as usize / CURVE_STEPS, code as usize % CURVE_STEPS);
                         let ab = s.b - s.a;
                         let len2 = ab.dot(ab);

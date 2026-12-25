@@ -3,6 +3,9 @@ use crate::math::*;
 use crate::planet::*;
 use crate::recipe::*;
 
+/// How far a hand-placed place that would stand in water is raised above its surface (m).
+const WET_PLACE_CLEAR_M: f64 = 1.5;
+
 pub(crate) enum EditRt {
     FlattenDisc { r: f64, roll: f64, dish: f64 },
     FlattenRect { hx: f64, hy: f64, roll: f64, dish: f64 },
@@ -244,10 +247,13 @@ impl Planet {
         let mut place_misses = Vec::new();
         for pl in &self.places {
             let smp = self.sample(pl.dir());
+            let mut level = smp.height;
             if smp.water_depth > 0.0 {
-                place_misses.push(format!("place {}: stands in water ({:.1} m deep)", pl.id, smp.water_depth));
+                // The place is fixed and the terrain is not: its levelled ground becomes an island.
+                level += smp.water_depth + WET_PLACE_CLEAR_M;
+                place_misses.push(format!("place {}: stands in water ({:.1} m deep), raised above it", pl.id, smp.water_depth));
             }
-            placed.push(pl.site(smp.height, self.radius));
+            placed.push(pl.site(level, self.radius));
         }
         // Sites by place. A kind's separation, a budget radius or a hand-placed place's clearance
         // never exceeds the widest of them, which is the grid's cell.

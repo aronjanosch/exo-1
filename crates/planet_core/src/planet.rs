@@ -1033,7 +1033,6 @@ impl Planet {
                 }
             }
         }
-        f.coast = self.coast_cover(face, a, b, dir);
         let h = self.on_pad(loc, dir, g);
         let own = if own != 0.0 && h != g { h - self.on_pad(loc, dir, g - own) } else { own };
         // (A landing spot is level at every spacing.)
@@ -1151,7 +1150,9 @@ impl Planet {
         let hi = hi * (1.0 - 0.75 * calm);
         let base = self.shape_offset(&f);
         let g = self.calmed(base + ridge_lo + stamp_m + lo, base + ridge_lo * (1.0 - 0.92 * calm) + stamp_m + lo * (1.0 - 0.85 * calm));
-        let (g, keep, side) = self.shore_ground(face, a, b, dir, loc, self.regional(loc, g));
+        let (g, keep, side, shore) = self.shore_ground(face, a, b, dir, loc, plates.0, self.regional(loc, g));
+        let mut f = f;
+        f.coast = shore.map_or_else(|| self.coast_cover(face, a, b, dir), |x| Some(Self::cover_of(x.0, &x.1)));
         let hi = hi * keep;
         let g = g + self.carve_ab(face, a, b, 0.5 * massif);
         let (fine, floor) = self.regions.fine(loc, dir, g);
@@ -1177,24 +1178,37 @@ impl Planet {
     /// The coasts' part of the ground: `g` bent to the shore, how much of the fine relief stays,
     /// and the distance to the shore with the coasts' share here. Regions keep their own shape to
     /// the water (the basalt wall at the sea).
-    fn shore_ground(&self, face: usize, a: f64, b: f64, dir: V3, loc: Option<crate::regions::Loc>, g: f64) -> (f64, f64, Option<(f64, f64)>) {
+    fn shore_ground(&self, face: usize, a: f64, b: f64, dir: V3, loc: Option<crate::regions::Loc>, chain: f64, g: f64) -> (f64, f64, Option<(f64, f64)>, Option<(f64, crate::coast::Shore)>) {
         if self.coarse.shore.is_empty() {
-            return (g, 1.0, None);
+            return (g, 1.0, None, None);
         }
         use crate::layout::Code;
         let own: f64 = if loc.is_some() { [Code::Mountains, Code::Needles, Code::Basalt, Code::Badlands].map(|c| self.regions.weight_of(loc, c)).iter().sum() } else { 0.0 };
         let share = 1.0 - own.min(1.0);
         if share <= 0.0 {
-            return (g, 1.0, None);
+            return (g, 1.0, None, None);
         }
-        let dist = self.coarse.shore.dist_at(face, a, b);
-        let dist = crate::coast::ragged(dist, dir * self.radius);
-        // (The types matter near the shore only.)
-        let near = 1.0 - smoothstep(400.0, 600.0, dist.abs());
-        let cliff = if near > 0.0 { near * self.coarse.shore.at(face, a, b).cliff } else { 0.0 };
+        let (dist, s) = self.shore_at(face, a, b, dir);
+        let w = share * crate::coast::clean_share(g, self.sea, chain);
+        let cliff = s.cliff;
         let bent = crate::coast::bend(g, self.sea, dist, cliff);
         let keep = crate::coast::keep(dist, cliff);
-        (g + (bent - g) * share, 1.0 + (keep - 1.0) * share, Some((dist, share)))
+        let at = g + (bent - g) * w;
+        let at = at + (crate::coast::island(at, self.sea, dist, s.island_m, dir * self.radius) - at) * share;
+        (at, 1.0 + (keep - 1.0) * w, Some((dist, w)), Some((dist, s)))
+    }
+
+    /// The shore field at a point, its distance with the outline's detail. Far from any shore
+    /// one lookup, and the field's other values are zero.
+    fn shore_at(&self, face: usize, a: f64, b: f64, dir: V3) -> (f64, crate::coast::Shore) {
+        let smooth = self.coarse.shore.dist_at(face, a, b);
+        if smooth.abs() >= 900.0 {
+            // (A large island's middle lies farther in than that.)
+            let island_m = if smooth > 0.0 { self.coarse.shore.island_at(face, a, b) } else { 0.0 };
+            return (smooth, crate::coast::Shore { island_m, ..Default::default() });
+        }
+        let s = self.coarse.shore.at(face, a, b);
+        (crate::coast::outline(self.coarse.shore.smooth_at(face, a, b), dir * self.radius, s.beach, s.cliff), s)
     }
 
     /// `Fields::coast` at a point.
@@ -1204,14 +1218,17 @@ impl Planet {
         }
         // (Most points are far from any shore and pay the one lookup.)
         let far = self.coarse.shore.dist_at(face, a, b);
-        if far.abs() > 160.0 {
+        if far.abs() > 700.0 {
             return Some((0.0, 0.0));
         }
-        let s = self.coarse.shore.at(face, a, b);
-        let dist = crate::coast::ragged(s.dist_m, dir * self.radius);
+        let (dist, s) = self.shore_at(face, a, b, dir);
+        Some(Self::cover_of(dist, &s))
+    }
+
+    fn cover_of(dist: f64, s: &crate::coast::Shore) -> (f64, f64) {
         let beach = s.beach * (1.0 - smoothstep(crate::coast::BEACH_WIDTH_M - 30.0, crate::coast::BEACH_WIDTH_M + 10.0, dist));
         let foot = s.cliff * (1.0 - smoothstep(20.0, 70.0, dist.abs()));
-        Some((beach, foot))
+        (beach, foot)
     }
 
     /// The noise ground alone (shape, stamps, bands) and the regions' broad shapes: what the
@@ -1780,7 +1797,7 @@ impl Planet {
     fn height_at_noise(&self, dir: V3) -> f64 {
         let face = face_of(dir);
         let (a, b) = sphere_to_face_ab(face, dir);
-        self.shore_ground(face, a, b, dir, self.regions.locate(dir), self.noise_height_ab(face, a, b).0).0
+        self.shore_ground(face, a, b, dir, self.regions.locate(dir), self.plates_ab(face, a, b).0, self.noise_height_ab(face, a, b).0).0
     }
 
     /// A river starts at the first grid node past its lake, so nothing would cut what rises
@@ -2176,7 +2193,7 @@ impl Planet {
             let (face, j, i) = (k / (w * w), (k / w) % w, k % w);
             let (a, b) = (-1.0 + i as f64 * 2.0 / n as f64, -1.0 + j as f64 * 2.0 / n as f64);
             let dir = cube_to_sphere(face, a, b);
-            self.shore_ground(face, a, b, dir, self.regions.locate(dir), f64::from(h0[k])).0 as f32
+            self.shore_ground(face, a, b, dir, self.regions.locate(dir), self.plates_ab(face, a, b).0, f64::from(h0[k])).0 as f32
         });
         st.drainage_phases_ms.insert("1 coasts".into(), t0.elapsed().as_secs_f64() * 1e3);
         bent

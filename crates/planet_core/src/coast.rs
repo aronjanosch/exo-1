@@ -21,8 +21,21 @@ const MIN_SEA_M2: f64 = 4.0e6;
 const ARCHIPELAGOS: usize = 2;
 const ARCH_RADIUS_M: f64 = 4500.0;
 const ARCH_GAP_M: f64 = 18000.0;
-/// Ragged edge added at full resolution: (wavelength, amplitude), m.
-const RAGGED: [(f64, f64); 2] = [(190.0, 24.0), (55.0, 7.0)];
+/// Outline detail added at full resolution, from 2 km down to 80 m: (wavelength, amplitude on
+/// low shore, at cliffs, at beaches), m. Beaches keep long calm arcs.
+const OUTLINE: [[f64; 4]; 5] = [[2000.0, 220.0, 280.0, 170.0], [850.0, 150.0, 230.0, 60.0], [360.0, 70.0, 140.0, 0.0], [170.0, 34.0, 70.0, 0.0], [80.0, 13.0, 28.0, 0.0]];
+/// The cleaning moves ground this close to sea level fully, and ground farther off not at all
+/// (m): peaks stay as they are, pits under the sea may be filled from deeper.
+const CLEAN_UP_M: (f64, f64) = (25.0, 60.0);
+const CLEAN_DOWN_M: (f64, f64) = (80.0, 160.0);
+/// Nor where a mountain chain is strong (the plates' mask).
+const CLEAN_CHAIN: (f64, f64) = (0.15, 0.5);
+/// Land smaller than this is an island and gets a back (m²), rising this high by its size (m).
+const ISLAND_M2: f64 = 3.0e7;
+const ISLAND_BACK_M: (f64, f64) = (15.0, 120.0);
+/// Water this far from any shore, in a piece at least this large (m, m²), is an inlet that stays.
+const INLET_M: f64 = 180.0;
+const INLET_M2: f64 = 1.0e6;
 /// Shares of the shore's length. The rest is low shore.
 const BEACH_SHARE: f64 = 0.24;
 const CLIFF_SHARE: f64 = 0.18;
@@ -53,6 +66,8 @@ pub struct Shore {
     pub exposure: f64,
     /// The highest land within `BEHIND_M` of the shore here (m over the sea).
     pub behind_m: f64,
+    /// How high the island's back rises here (m), 0 away from islands.
+    pub island_m: f64,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -62,8 +77,8 @@ pub struct ShoreGrid {
     /// Per vertex: metres to the shore, positive inland.
     pub dist: Vec<i16>,
     /// Per vertex, of the nearest shore: beach, cliff, fjord, exposure (bytes of 0..1) and the
-    /// height behind in steps of 4 m.
-    pub kind: Vec<[u8; 5]>,
+    /// height behind in steps of 4 m; then, on and around an island, how high its back rises (m).
+    pub kind: Vec<[u8; 6]>,
 }
 
 impl ShoreGrid {
@@ -72,7 +87,7 @@ impl ShoreGrid {
     }
 
     pub fn bytes(&self) -> usize {
-        self.dist.len() * 7
+        self.dist.len() * 8
     }
 
     fn cell(&self, face: usize, a: f64, b: f64) -> ([usize; 4], f64, f64) {
@@ -96,6 +111,40 @@ impl ShoreGrid {
         Self::mix(k, fu, fv, |k| f64::from(self.dist[k]))
     }
 
+    /// The distance, smooth across cells (cubic B-spline): bilinear shows the grid as square
+    /// facets and stair steps wherever the ground follows it. Past a face's edge the values run
+    /// on in a straight line, so both faces agree on the edge itself.
+    pub fn smooth_at(&self, face: usize, a: f64, b: f64) -> f64 {
+        let (n, w) = (self.n as isize, self.n + 1);
+        let u = ((a + 1.0) * 0.5 * n as f64).clamp(0.0, n as f64);
+        let v = ((b + 1.0) * 0.5 * n as f64).clamp(0.0, n as f64);
+        let (i, j) = ((u as isize).min(n - 1), (v as isize).min(n - 1));
+        let weights = |t: f64| {
+            let (t2, t3, s) = (t * t, t * t * t, 1.0 - t);
+            [s * s * s / 6.0, (3.0 * t3 - 6.0 * t2 + 4.0) / 6.0, (-3.0 * t3 + 3.0 * t2 + 3.0 * t + 1.0) / 6.0, t3 / 6.0]
+        };
+        let (wu, wv) = (weights(u - i as f64), weights(v - j as f64));
+        let base = face * w * w;
+        let raw = |i: isize, j: isize| f64::from(self.dist[base + j as usize * w + i as usize]);
+        let row = |i: isize, j: isize| match i {
+            _ if i < 0 => 2.0 * raw(0, j) - raw(1, j),
+            _ if i > n => 2.0 * raw(n, j) - raw(n - 1, j),
+            _ => raw(i, j),
+        };
+        let at = |i: isize, j: isize| match j {
+            _ if j < 0 => 2.0 * row(i, 0) - row(i, 1),
+            _ if j > n => 2.0 * row(i, n) - row(i, n - 1),
+            _ => row(i, j),
+        };
+        (0..4).map(|y| wv[y] * (0..4).map(|x| wu[x] * at(i + x as isize - 1, j + y as isize - 1)).sum::<f64>()).sum()
+    }
+
+    /// The island's back alone, for points far inland.
+    pub fn island_at(&self, face: usize, a: f64, b: f64) -> f64 {
+        let (k, fu, fv) = self.cell(face, a, b);
+        Self::mix(k, fu, fv, |k| f64::from(self.kind[k][5]))
+    }
+
     pub fn at(&self, face: usize, a: f64, b: f64) -> Shore {
         let (k, fu, fv) = self.cell(face, a, b);
         let part = |c: usize| Self::mix(k, fu, fv, |k| f64::from(self.kind[k][c]) / 255.0);
@@ -106,17 +155,57 @@ impl ShoreGrid {
             fjord: part(2),
             exposure: part(3),
             behind_m: part(4) * 255.0 * 4.0,
+            island_m: part(5) * 255.0,
         }
     }
 }
 
-/// The distance with the small ragged edge of the full resolution. `p`: metres from the centre.
-pub fn ragged(dist_m: f64, p: V3) -> f64 {
-    let near = 1.0 - smoothstep(150.0, 400.0, dist_m.abs());
-    if near <= 0.0 {
-        return dist_m;
+/// The distance with the outline's detail. `p`: metres from the centre.
+pub fn outline(dist_m: f64, p: V3, beach: f64, cliff: f64) -> f64 {
+    let d = dist_m.abs();
+    let low = (1.0 - beach - cliff).max(0.0);
+    let mut swing = 0.0;
+    for [wave, a, b, c] in OUTLINE {
+        // An octave reaches as far as it can move the waterline: the fine ones cost nothing
+        // away from the shore.
+        let reach = a.max(b);
+        let near = 1.0 - smoothstep(1.3 * reach, 2.2 * reach, d);
+        let amp = (a * low + b * cliff + c * beach) * near;
+        if amp > 0.0 {
+            // (Value noise seldom nears its ends: stretched. Cliffs take it folded, which
+            // makes sharp heads and round coves.)
+            let n = vnoise(p * (1.0 / wave) + v3(wave, 7.0, 3.0));
+            let folded = 1.0 - 2.5 * n.abs();
+            swing += amp * (n * 1.8 + (folded - n * 1.8) * cliff).clamp(-1.0, 1.0);
+        }
     }
-    dist_m + near * RAGGED.iter().map(|&(wave, amp)| amp * vnoise(p * (1.0 / wave))).sum::<f64>()
+    dist_m + swing
+}
+
+/// How much the cleaning may move ground `h` (m above the base radius) where the mountain
+/// chain's mask is `chain`: all of it near sea level, none of high ground or of a strong chain.
+pub fn clean_share(h: f64, sea: f64, chain: f64) -> f64 {
+    let (from, to) = if h > sea { CLEAN_UP_M } else { CLEAN_DOWN_M };
+    (1.0 - smoothstep(from, to, (h - sea).abs())) * (1.0 - smoothstep(CLEAN_CHAIN.0, CLEAN_CHAIN.1, chain))
+}
+
+/// The ground `h` with an island's form in it: a back that rises from the shore towards the
+/// middle, and a shelf around it that follows the outline. Only ever raises.
+pub fn island(h: f64, sea: f64, dist_m: f64, back_m: f64, p: V3) -> f64 {
+    let is = smoothstep(2.0, 14.0, back_m);
+    if is <= 0.0 {
+        return h;
+    }
+    if dist_m >= 0.0 {
+        // Crests and saddles along the back.
+        let crest = 1.0 - vnoise(p * (1.0 / 420.0) + v3(5.0, 1.0, 9.0)).abs() * 1.5;
+        let rise = (0.3 * dist_m).min(back_m * (0.55 + 0.45 * crest.max(0.0)));
+        let rough = 4.0 * vnoise(p * (1.0 / 90.0)) * smoothstep(20.0, 120.0, dist_m);
+        h.max(h + (sea + rise + rough + 1.0 - h) * is * smoothstep(0.0, 25.0, dist_m))
+    } else {
+        let shelf = sea - 1.0 - 0.18 * -dist_m * (1.0 + 0.5 * vnoise(p * (1.0 / 260.0)));
+        h + (shelf - h).max(0.0) * is * (1.0 - smoothstep(250.0, 550.0, -dist_m))
+    }
 }
 
 /// The ground `h` (m above the base radius) bent to the shore: land above the sea and water
@@ -279,6 +368,71 @@ fn cut_for(list: &mut [(f32, f32)], share: f64) -> f32 {
     f32::MAX
 }
 
+/// Large inlets of the raw map that the smoothing closed come back, with the way to the open
+/// sea they had. `raw` is the ground over the sea, `d0` its distance to the shore.
+fn keep_inlets(grid: &MacroGrid, raw: &[f32], d0: &[f32], s: &mut [f32]) {
+    let n = grid.len();
+    let ocean = |of: &[f32]| {
+        let (comp, size) = areas(grid, of, false);
+        let largest = size.iter().enumerate().max_by(|a, b| a.1.total_cmp(b.1)).map(|(i, _)| i as u32);
+        (0..n).map(|v| comp[v] != u32::MAX && Some(comp[v]) == largest).collect::<Vec<bool>>()
+    };
+    let (was, is) = (ocean(raw), ocean(s));
+    // Broad water of the raw ocean that is land or cut off now.
+    let lost: Vec<f32> = (0..n).map(|v| if was[v] && !is[v] && d0[v] < -(INLET_M as f32) { -1.0 } else { 1.0 }).collect();
+    let (comp, size) = areas(grid, &lost, false);
+    // The shortest way through the raw ocean from the sea as it is now.
+    let mut from = vec![usize::MAX; n];
+    let mut queue = std::collections::VecDeque::new();
+    for v in (0..n).filter(|&v| grid.is_node(v) && is[v]) {
+        from[v] = v;
+        queue.push_back(v);
+    }
+    let mut order = Vec::new();
+    let mut nb = Vec::with_capacity(16);
+    while let Some(v) = queue.pop_front() {
+        order.push(v);
+        grid.neighbours(v, &mut nb);
+        for &u in &nb {
+            if was[u] && from[u] == usize::MAX {
+                from[u] = v;
+                queue.push_back(u);
+            }
+        }
+    }
+    let mut done = vec![false; size.len()];
+    let mut open = Vec::new();
+    for &v in &order {
+        let c = comp[v] as usize;
+        if comp[v] != u32::MAX && size[c] >= INLET_M2 && !done[c] {
+            done[c] = true;
+            open.push(v);
+        }
+    }
+    let mut wet = Vec::new();
+    for mut v in open {
+        while !is[v] {
+            wet.push(v);
+            v = from[v];
+        }
+    }
+    wet.extend((0..n).filter(|&v| comp[v] != u32::MAX && done[comp[v] as usize]));
+    // With the water around them up to where the raw shore was.
+    for _ in 0..2 {
+        let mut more = Vec::new();
+        for &v in &wet {
+            grid.neighbours(v, &mut nb);
+            more.extend(nb.iter().copied().filter(|&u| was[u]));
+        }
+        wet.extend(more);
+        wet.sort_unstable();
+        wet.dedup();
+    }
+    for v in wet {
+        s[v] = s[v].min(d0[v].min(-60.0));
+    }
+}
+
 /// Lays the coasts on the ground `h` (m above the base radius, per node of `grid`).
 pub fn lay(grid: &MacroGrid, h: &[f32], sea: f64, radius: f64, seed: i32, land: &impl Land) -> ShoreGrid {
     let n = grid.len();
@@ -310,6 +464,16 @@ pub fn lay(grid: &MacroGrid, h: &[f32], sea: f64, radius: f64, seed: i32, land: 
             }
         }
     }
+    // Each archipelago's islands are drawn out along the chain that drowned there.
+    let along: Vec<V3> = arch
+        .iter()
+        .map(|&c| {
+            let (e, n) = crate::look::tangent_frame(c);
+            let chain = |t: V3, m: f64| land.chain_hard_fjord((c + t * (m / radius)).normalized(), 0.0).0;
+            let grad = e * (chain(e, 1500.0) - chain(e, -1500.0)) + n * (chain(n, 1500.0) - chain(n, -1500.0));
+            if grad.length() > 1e-6 { c.cross(grad).normalized() } else { e }
+        })
+        .collect();
     let in_arch = |d: V3| arch.iter().map(|&c| 1.0 - smoothstep(0.7 * ARCH_RADIUS_M, ARCH_RADIUS_M, radius * d.dot(c).clamp(-1.0, 1.0).acos())).fold(0.0, f64::max);
 
     // Bays and capes, and the archipelagos' islands.
@@ -320,7 +484,10 @@ pub fn lay(grid: &MacroGrid, h: &[f32], sea: f64, radius: f64, seed: i32, land: 
             let mut out = own + BAYS.iter().map(|&(wave, amp)| amp * vnoise(p * (1.0 / wave) + v3(seed, 11.0, 3.0))).sum::<f64>();
             let w = in_arch(grid.dir(v));
             if w > 0.0 && out < 0.0 && out > -2600.0 {
-                let blob = vnoise(p * (1.0 / 750.0) + v3(3.0, seed, 19.0)) + 0.4 * vnoise(p * (1.0 / 320.0) + v3(29.0, 7.0, seed));
+                let d = grid.dir(v);
+                let t = along.iter().zip(&arch).max_by(|a, b| d.dot(*a.1).total_cmp(&d.dot(*b.1))).map_or(v3(1.0, 0.0, 0.0), |x| *x.0);
+                let q = p - t * (p.dot(t) * 0.65);
+                let blob = vnoise(q * (1.0 / 520.0) + v3(3.0, seed, 19.0)) + 0.4 * vnoise(p * (1.0 / 320.0) + v3(29.0, 7.0, seed));
                 let island = (blob - 0.38) * 520.0;
                 out = out.max(out + (island - out) * w * f64::from(u8::from(island > 0.0)));
             }
@@ -351,11 +518,41 @@ pub fn lay(grid: &MacroGrid, h: &[f32], sea: f64, radius: f64, seed: i32, land: 
             s[v] = 40.0;
         }
     }
+    keep_inlets(grid, &raw, &d0, &mut s);
     for v in 0..n {
         s[v] = s[grid.canon(v)];
     }
 
-    let (dist, from) = distance(grid, &s);
+    let (mut dist, from) = distance(grid, &s);
+    // Away from the waterline the grid's own metric shows as straight contours: rounded off.
+    let mut soft: Vec<[f32; 1]> = dist.iter().map(|&d| [d]).collect();
+    for _ in 0..8 {
+        soften(grid, &mut soft, |v| dist[v].abs() > 150.0);
+    }
+    for (d, x) in dist.iter_mut().zip(&soft) {
+        *d = x[0];
+    }
+
+    // Islands: how high each one's back rises, spread a little over the water around it.
+    let (comp, size) = areas(grid, &s, true);
+    let mut back = vec![0.0f32; n];
+    for &v in &nodes {
+        if comp[v] != u32::MAX && size[comp[v] as usize] < ISLAND_M2 {
+            let across = size[comp[v] as usize].sqrt();
+            back[v] = (ISLAND_BACK_M.0 + (ISLAND_BACK_M.1 - ISLAND_BACK_M.0) * smoothstep(300.0, 3200.0, across)) as f32;
+        }
+    }
+    let mut nb = Vec::with_capacity(16);
+    for _ in 0..7 {
+        let mut next = back.clone();
+        for &v in &nodes {
+            if back[v] == 0.0 && s[v] <= 0.0 {
+                grid.neighbours(v, &mut nb);
+                next[v] = nb.iter().map(|&u| back[u]).fold(0.0, f32::max);
+            }
+        }
+        back = next;
+    }
 
     // What each shore node is like.
     let shore: Vec<usize> = nodes.iter().copied().filter(|&v| from[v] == v as u32).collect();
@@ -367,7 +564,6 @@ pub fn lay(grid: &MacroGrid, h: &[f32], sea: f64, radius: f64, seed: i32, land: 
     };
     let mut kind = vec![[0.0f32; 5]; n];
     let mut scores = Vec::with_capacity(shore.len());
-    let mut nb = Vec::with_capacity(16);
     for &v in &shore {
         let d = grid.dir(v);
         // Open sea upwind.
@@ -418,14 +614,15 @@ pub fn lay(grid: &MacroGrid, h: &[f32], sea: f64, radius: f64, seed: i32, land: 
     }
 
     let w = cells + 1;
-    let mut out = ShoreGrid { n: cells, dist: vec![0; 6 * w * w], kind: vec![[0; 5]; 6 * w * w] };
+    let mut out = ShoreGrid { n: cells, dist: vec![0; 6 * w * w], kind: vec![[0; 6]; 6 * w * w] };
     for k in 0..6 * w * w {
         let c = grid.canon(k);
         out.dist[k] = f64::from(dist[c]).round().clamp(-REACH_M, REACH_M) as i16;
+        out.kind[k][5] = back[c].round() as u8;
         if from[c] != u32::MAX {
             let [beach, cliff, fjord, open, behind] = kind[from[c] as usize];
             let byte = |x: f32| (x.clamp(0.0, 1.0) * 255.0).round() as u8;
-            out.kind[k] = [byte(beach), byte(cliff), byte(fjord), byte(open), (behind / 4.0).clamp(0.0, 255.0) as u8];
+            out.kind[k] = [byte(beach), byte(cliff), byte(fjord), byte(open), (behind / 4.0).clamp(0.0, 255.0) as u8, out.kind[k][5]];
         }
     }
     out

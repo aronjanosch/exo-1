@@ -439,7 +439,7 @@ impl Coarse {
             shore.n = r.u64()? as usize;
             let len = 6 * (shore.n + 1) * (shore.n + 1);
             shore.dist = r.take(len * 2)?.chunks_exact(2).map(|c| i16::from_le_bytes([c[0], c[1]])).collect();
-            shore.kind = r.take(len * 5)?.chunks_exact(5).map(|c| [c[0], c[1], c[2], c[3], c[4]]).collect();
+            shore.kind = r.take(len * 6)?.chunks_exact(6).map(|c| [c[0], c[1], c[2], c[3], c[4], c[5]]).collect();
         }
         let (mut ground, mut formations) = (None, None);
         if r.1 < body.len() {

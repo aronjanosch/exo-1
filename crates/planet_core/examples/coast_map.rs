@@ -146,6 +146,11 @@ fn main() {
             }
         }
     }
+    let tallest = |within: f64| (0..W * H).filter(|&k| !px[k].sea && dist[k] <= within).map(|k| px[k].above).fold(0.0, f64::max);
+    println!("tallest over the sea: {:.0} m within 2 km of it, {:.0} m anywhere", tallest(2000.0), tallest(f64::MAX));
+    std::fs::create_dir_all(&out).unwrap();
+    std::fs::write(out.join("heights.f32"), px.iter().flat_map(|q| (q.above as f32).to_le_bytes()).collect::<Vec<_>>()).unwrap();
+    std::fs::write(out.join("dist.f32"), dist.iter().flat_map(|&d| (d as f32).to_le_bytes()).collect::<Vec<_>>()).unwrap();
     let beach: f64 = (0..W * H).filter(|&k| !px[k].sea && px[k].biome == 4).map(area).sum();
     for m in [100.0, 300.0, 1000.0] {
         let far: f64 = (0..W * H).filter(|&k| !px[k].sea && px[k].biome == 4 && dist[k] > m).map(area).sum();

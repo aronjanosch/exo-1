@@ -73,7 +73,7 @@ Scenarios (`--scenario=<name>`), reports and screenshots go to `--out=<dir>` (de
 | `slope-landing` | A ship set down on a slope stays where it touched down and lies on the slope. |
 | `reload` | Edited tuning copies while running (dev builds): a changed value takes effect, a broken file is refused. |
 | `warp` | Quantum drive between the two planets: refused starts, unknown planet id, cancel, flight, landing, emergency exit. |
-| `planet-flight` | A repeatable flight on a big planet for frame spikes; reports p99 and worst frame and LOD debt, and ends with a table per leg (frames, chunk build times, lattice share) and the first playable frame. `--flight-regions` adds legs through badlands, needles and a massif (needs those terrain pieces). |
+| `planet-flight` | A repeatable flight on a big planet for frame spikes, headless in real time with the game's task pools; reports p99 and worst frame, LOD debt, the catch-up after each jump to a leg's start, and ends with a table per leg (frames, chunk build times, lattice share) and the first playable frame. `--flight-regions` adds legs through badlands, needles and a massif (needs those terrain pieces). |
 | `lod-morph` | A slow descent on a big planet with geomorphing, to check the LOD morph and its frame goal. |
 | `swap` | Three planet swaps by warp and an emergency drop; the departed planet leaves nothing behind and the swap frame builds its root chunks. |
 | `crate-ride` | A crate on the cabin floor through take-off, flight, warp and landing stays put; a pushed crate keeps the ship velocity. |

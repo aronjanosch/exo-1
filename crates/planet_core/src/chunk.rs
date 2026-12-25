@@ -521,13 +521,17 @@ fn morph_targets(out: &mut ChunkOut, pos: &[V3], dirs: &[V3], centre: V3, skirt_
         let n = du.cross(dv).normalized();
         if n.dot(dirs[at((i, j))]) < 0.0 { -n } else { n }
     };
+    // The coarse vertices are the odd grid indices, each asked for by its neighbours too.
+    const C: usize = GRID / 2 + 1;
+    let even: Vec<V3> = (0..C * C).map(|n| coarse_n(2 * (n % C) + 1, 2 * (n / C) + 1)).collect();
+    let normal = |(i, j): (usize, usize)| even[j / 2 * C + i / 2];
     let mut tp = vec![V3::default(); M * M];
     let mut tn = vec![V3::default(); M * M];
     for j in 1..M - 1 {
         for i in 1..M - 1 {
             let [a, b] = coarse_pattern(i, j);
             tp[at((i, j))] = (pos[at(a)] + pos[at(b)]) * 0.5;
-            let (na, nb) = (coarse_n(a.0, a.1), coarse_n(b.0, b.1));
+            let (na, nb) = (normal(a), normal(b));
             tn[at((i, j))] = if a == b { na } else { (na + nb).normalized() };
         }
     }

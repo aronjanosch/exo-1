@@ -174,11 +174,11 @@ impl Planet {
         let p = dir * (self.radius / 5200.0);
         let seed = (self.recipe.seed % 1000) as f64;
         // Age: old cores, a few kilometres wide. Volcanism: rarer and smaller.
-        let age = vnoise(p + v3(seed, 3.1, 7.7));
-        let fire = vnoise(p * 1.8 + v3(5.3, seed, 1.9));
         let uplift = smooth(0.05, 0.3, chain);
-        let slate = uplift * (1.0 - 0.85 * smooth(0.25, 0.5, age));
-        let basalt = smooth(0.05, 0.35, rift).max(smooth(0.45, 0.62, fire)) * (1.0 - uplift);
+        // (Each noise only where it can still change something.)
+        let slate = if uplift > 0.0 { uplift * (1.0 - 0.85 * smooth(0.25, 0.5, vnoise(p + v3(seed, 3.1, 7.7)))) } else { 0.0 };
+        let rifted = smooth(0.05, 0.35, rift);
+        let basalt = if rifted < 1.0 && uplift < 1.0 { rifted.max(smooth(0.45, 0.62, vnoise(p * 1.8 + v3(5.3, seed, 1.9)))) * (1.0 - uplift) } else { rifted * (1.0 - uplift) };
         let rest = 1.0 - slate - basalt;
         // Sediment lies where nothing lifted it away.
         let sediment = rest * smooth(0.1, -0.25, fields.moist).max(smooth(0.05, -0.3, fields.land)) * (1.0 - uplift);

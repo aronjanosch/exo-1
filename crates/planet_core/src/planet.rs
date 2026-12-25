@@ -1133,6 +1133,10 @@ impl Planet {
                 if let Some(r) = r {
                     let x = r.distance(v);
                     d += x * x;
+                    // It only grows: out of the two nearest is out.
+                    if d >= second.0 {
+                        break;
+                    }
                 }
             }
             if d < best.0 {
@@ -1227,6 +1231,9 @@ impl Planet {
         };
         let [lo, hi] = l.chain_rock_height_m.map(|m| m as f64 * self.biome_scale);
         let w = (smooth(0.08, 0.35, chain) * smooth(lo, hi, h_above_sea)) as f32;
+        if w == 0.0 {
+            return (a, b);
+        }
         for p in [&mut a, &mut b] {
             p.ground = crate::look::lerp3(p.ground, l.chain_rock, w);
             p.rock = crate::look::lerp3(p.rock, l.chain_rock, w);

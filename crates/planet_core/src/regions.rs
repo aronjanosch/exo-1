@@ -463,12 +463,12 @@ impl Regions {
         match f.code {
             Code::Needles => {
                 let rise = self.towers(f, at, l.sd);
-                let roll = noise(at, 420.0, f.seed + 31.0) * 7.0 + noise(at, 110.0, f.seed + 37.0) * 3.0 + noise(at, 30.0, f.seed + 39.0);
+                let roll = if l.weight > 0.0 { noise(at, 420.0, f.seed + 31.0) * 7.0 + noise(at, 110.0, f.seed + 37.0) * 3.0 + noise(at, 30.0, f.seed + 39.0) } else { 0.0 };
                 // Low granite outcrops on the hills around.
                 let band = smoothstep(-2300.0, -700.0, l.sd) * (1.0 - smoothstep(200.0, 900.0, l.sd));
                 let lumps = if band > 0.0 {
                     let q = (noise(at, 210.0, f.seed + 44.0) - 0.22).max(0.0);
-                    band * smoothstep(0.0, 0.16, q) * (14.0 + 50.0 * q + (noise(at, 31.0, f.seed + 45.0).abs() - 0.3) * 16.0)
+                    if q > 0.0 { band * smoothstep(0.0, 0.16, q) * (14.0 + 50.0 * q + (noise(at, 31.0, f.seed + 45.0).abs() - 0.3) * 16.0) } else { 0.0 }
                 } else {
                     0.0
                 };
@@ -491,16 +491,18 @@ impl Regions {
                 let faces = if high > 0.0 { buttress(230.0, 4.0) * 120.0 + buttress(90.0, 1.0) * 45.0 + gully(28.0, 2.0) * 14.0 + gully(10.0, 3.0) * 4.0 } else { 0.0 };
                 // Moraines and hummocks on the floors and slopes under them.
                 let low = 1.0 - high;
-                let ground = noise(at, 170.0, f.seed + 87.0) * 12.0 + (noise(at, 48.0, f.seed + 89.0).abs() - 0.3) * 9.0 - (noise(at, 260.0, f.seed + 90.0).abs() - 0.06).min(0.0) * 140.0;
+                let ground = if low > 0.0 { noise(at, 170.0, f.seed + 87.0) * 12.0 + (noise(at, 48.0, f.seed + 89.0).abs() - 0.3) * 9.0 - (noise(at, 260.0, f.seed + 90.0).abs() - 0.06).min(0.0) * 140.0 } else { 0.0 };
                 // Ledges up the faces and blocks on the floors: something to measure a wall by.
-                let ledges = if high > 0.0 {
+                let ledged = if high > 0.0 { smoothstep(-0.1, 0.4, noise(at, 240.0, f.seed + 92.0)) } else { 0.0 };
+                let ledges = if ledged > 0.0 {
                     let v = g / 7.5 + noise(at, 90.0, f.seed + 91.0) * 1.6;
                     let t = v - v.floor();
-                    (smoothstep(0.55, 0.9, t) - t) * 7.5 * smoothstep(-0.1, 0.4, noise(at, 240.0, f.seed + 92.0))
+                    (smoothstep(0.55, 0.9, t) - t) * 7.5 * ledged
                 } else {
                     0.0
                 };
-                let strewn = blocks(at, 11.0, f.seed, 0.12) * smoothstep(0.0, 0.35, noise(at, 130.0, f.seed + 93.0));
+                let littered = smoothstep(0.0, 0.35, noise(at, 130.0, f.seed + 93.0));
+                let strewn = if littered > 0.0 { blocks(at, 11.0, f.seed, 0.12) * littered } else { 0.0 };
                 (((faces + ledges) * high + ground * low + strewn) * m, low)
             }
             Code::Basalt => {
@@ -517,7 +519,8 @@ impl Regions {
                 let ((i, j), off, d1, d2) = cells(at, 150.0, salt);
                 let k = |n: u32| cell_hash(i, j, salt ^ n) - 0.5;
                 let block = (k(1) * 16.0 + off[0] * k(2) * 0.22 + off[1] * k(3) * 0.22) * smoothstep(0.0, 14.0, d2 - d1);
-                let crack = -9.0 * (1.0 - smoothstep(0.0, 7.0, d2 - d1)) * smoothstep(0.0, 0.3, noise(at, 420.0, f.seed + 105.0));
+                let gap = 1.0 - smoothstep(0.0, 7.0, d2 - d1);
+                let crack = if gap > 0.0 { -9.0 * gap * smoothstep(0.0, 0.3, noise(at, 420.0, f.seed + 105.0)) } else { 0.0 };
                 // Broken columns along the fronts.
                 let front = smoothstep(0.68, 0.8, t) * (1.0 - smoothstep(0.93, 0.99, t)) * strength;
                 let columns = if front > 0.0 {
@@ -527,14 +530,27 @@ impl Regions {
                     0.0
                 };
                 // At a walker's scale: pressure ridges that split along their crests, and clinker.
-                let crest = noise(at, 46.0, f.seed + 106.0);
-                let ridge = (1.0 - crest.abs() * 4.0).max(0.0).powi(2) * 3.6 - 2.2 * (1.0 - smoothstep(0.0, 0.035, crest.abs()));
-                let ((i, j), _, c1, c2) = cells(at, 7.0, salt ^ 0x31);
-                let clinker = (cell_hash(i, j, salt ^ 5) - 0.5) * 2.0 * smoothstep(0.0, 1.0, c2 - c1) - 0.6 * (1.0 - smoothstep(0.0, 0.8, c2 - c1));
-                let rough = (ridge * smoothstep(-0.1, 0.3, noise(at, 190.0, f.seed + 107.0)) + clinker * smoothstep(-0.25, 0.25, noise(at, 90.0, f.seed + 108.0))) * (1.0 - front);
+                let ridged = smoothstep(-0.1, 0.3, noise(at, 190.0, f.seed + 107.0));
+                let ridge = if ridged > 0.0 {
+                    let crest = noise(at, 46.0, f.seed + 106.0);
+                    ((1.0 - crest.abs() * 4.0).max(0.0).powi(2) * 3.6 - 2.2 * (1.0 - smoothstep(0.0, 0.035, crest.abs()))) * ridged
+                } else {
+                    0.0
+                };
+                let clinkered = smoothstep(-0.25, 0.25, noise(at, 90.0, f.seed + 108.0));
+                let clinker = if clinkered > 0.0 {
+                    let ((i, j), _, c1, c2) = cells(at, 7.0, salt ^ 0x31);
+                    ((cell_hash(i, j, salt ^ 5) - 0.5) * 2.0 * smoothstep(0.0, 1.0, c2 - c1) - 0.6 * (1.0 - smoothstep(0.0, 0.8, c2 - c1))) * clinkered
+                } else {
+                    0.0
+                };
+                let rough = (ridge + clinker) * (1.0 - front);
                 ((step * strength + block + crack + columns + rough) * l.weight, 0.0)
             }
-            Code::Badlands => (self.plateau_top(f, at) * smoothstep(0.55, 0.95, l.weight), 0.0),
+            Code::Badlands => {
+                let on = smoothstep(0.55, 0.95, l.weight);
+                (if on > 0.0 { self.plateau_top(f, at) * on } else { 0.0 }, 0.0)
+            }
         }
     }
 

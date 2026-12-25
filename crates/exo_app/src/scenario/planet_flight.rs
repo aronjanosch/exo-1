@@ -21,7 +21,49 @@ fn region_leg(planet: &PlanetRes, name: &'static str, code: Code) -> Option<Leg>
     let back = -0.5 * REGION_SPEED * REGION_SECS / planet.radius;
     let start = centre * back.cos() + east * back.sin();
     let heading = east * back.cos() - centre * back.sin();
-    Some(Leg { name, hold: 8.0, secs: REGION_SECS, start, heading, speed: REGION_SPEED, agl: |_, _| 120.0 })
+    Some(Leg { name, hold: 8.0, secs: REGION_SECS, start, heading, speed: REGION_SPEED, agl: |_, _| 120.0, level: None })
+}
+
+/// A level run into the steepest wall any region has: the point that stands highest over the
+/// ground 60 to 300 m before it, approached from as far above that ground as its top allows.
+fn face_leg(planet: &PlanetRes, name: &'static str, speed: f64, back: f64) -> Option<Leg> {
+    let at = |d: DVec3, side: DVec3, m: f64| (d * (m / planet.radius).cos() + side * (m / planet.radius).sin()).normalize();
+    let mut tops: Vec<(f64, DVec3)> = Vec::new();
+    for code in [Code::Needles, Code::Badlands, Code::Mountains, Code::Basalt] {
+        let Some((_, centre, _)) = planet.pgen.regions.spots(code).max_by(|a, b| a.2.total_cmp(&b.2)) else { continue };
+        let centre = crate::env::from_v3(centre);
+        let east = DVec3::Y.cross(centre).normalize();
+        let north = centre.cross(east);
+        let mut here: Vec<(f64, DVec3)> = (-75..=75)
+            .flat_map(|i| (-75..=75).map(move |j| (i, j)))
+            .map(|(i, j)| {
+                let d = (centre + (east * f64::from(i) + north * f64::from(j)) * (8.0 / planet.radius)).normalize();
+                (planet.surface(d), d)
+            })
+            .collect();
+        here.sort_by(|a, b| b.0.total_cmp(&a.0));
+        tops.extend(here.into_iter().step_by(20).take(300));
+    }
+    // (rise over the approach, the approach's highest ground, top, side the run comes from)
+    let mut best = (f64::MIN, 0.0, DVec3::Y, DVec3::X);
+    for &(h, top) in &tops {
+        let e = DVec3::Y.cross(top).normalize();
+        let n = top.cross(e);
+        for k in 0..16 {
+            let a = f64::from(k) * std::f64::consts::PI / 8.0;
+            let side = e * a.cos() + n * a.sin();
+            let highest = (3..=15).map(|i| planet.surface(at(top, side, f64::from(i) * 20.0))).fold(f64::MIN, f64::max);
+            if h - highest > best.0 {
+                best = (h - highest, highest, top, side);
+            }
+        }
+    }
+    let (rise, ground, top, side) = best;
+    let level = ground + (rise - 10.0).min(130.0);
+    let start = at(top, side, back);
+    let heading = (top - start * start.dot(top)).normalize();
+    println!("face: top {rise:.0} m over the highest ground 60 to 300 m before it, run {:.0} m over that ground", level - ground);
+    Some(Leg { name, hold: 4.0, secs: 2.0 * back / speed, start, heading, speed, agl: |_, _| 0.0, level: Some(level) })
 }
 
 /// One line of the closing table: the leg's frames and the chunks built during it.
@@ -40,26 +82,30 @@ fn row(name: &str, frames: &[FrameRec], builds: &[(f32, u32)]) -> String {
     )
 }
 
-/// Frames of a leg without collision ground under the ship, a quarter and half a second ahead
-/// of it (counted while the ground is within the ring's reach).
+/// Heights over the ground (m) from which a point needs collision ground: close, and the ring's
+/// own reach.
+const NEAR_M: [f64; 2] = [60.0, 100.0];
+
+/// Frames of a leg without collision ground where one is needed: under the ship, a quarter and
+/// half a second ahead of it. One count per threshold.
 #[derive(Default)]
 struct Missing {
-    near: u32,
-    under: u32,
-    ahead: [u32; 2],
+    near: [u32; 2],
+    under: [u32; 2],
+    ahead: [[u32; 2]; 2],
 }
 
 impl Missing {
     fn look(&mut self, w: &World, pl: &PlanetRes, pos: DVec3, vel: DVec3) {
         let ring = w.resource::<Ring>();
-        let has = |p: DVec3| pl.above_ground(pl.centre + p) > ring.ring_radius || ring.has_patch_near(pl.centre + p);
-        if pl.above_ground(pl.centre + pos) > ring.ring_radius {
-            return;
+        for (k, m) in NEAR_M.into_iter().enumerate() {
+            let near = |p: DVec3| pl.above_ground(pl.centre + p) < m;
+            let gap = |p: DVec3| u32::from(near(p) && !ring.has_patch_near(pl.centre + p));
+            self.near[k] += u32::from(near(pos));
+            self.under[k] += gap(pos);
+            self.ahead[k][0] += gap(pos + vel * 0.25);
+            self.ahead[k][1] += gap(pos + vel * 0.5);
         }
-        self.near += 1;
-        self.under += u32::from(!has(pos));
-        self.ahead[0] += u32::from(!has(pos + vel * 0.25));
-        self.ahead[1] += u32::from(!has(pos + vel * 0.5));
     }
 }
 
@@ -83,9 +129,12 @@ fn job_rows(name: &str, secs: f64, log: &crate::stream::Log, miss: &Missing) -> 
         ));
     }
     out.push(format!(
-        "jobs: {name:<32} | pool {:>3.0} % of {threads} threads | terrain held {} | upload wait {} | {} dropped | ground missing under {} ahead {} / {} of {} frames",
-        busy / 1e3 / secs / threads as f64 * 100.0, q(log.held.clone()), q(log.upload.clone()), log.dropped, miss.under, miss.ahead[0], miss.ahead[1], miss.near
+        "jobs: {name:<32} | pool {:>3.0} % of {threads} threads | terrain held {} | upload wait {} | {} dropped",
+        busy / 1e3 / secs / threads as f64 * 100.0, q(log.held.clone()), q(log.upload.clone()), log.dropped
     ));
+    for (k, m) in NEAR_M.into_iter().enumerate() {
+        out.push(format!("jobs: {name:<32} | within {m:>3} m | ground missing under {} ahead {} / {} of {} frames", miss.under[k], miss.ahead[k][0], miss.ahead[k][1], miss.near[k]));
+    }
     out
 }
 
@@ -102,6 +151,8 @@ struct Leg {
     /// Height above the ground at time t (s into the leg); `None` = follow nothing, height above
     /// the base radius from `orbit_height`.
     agl: fn(f64, f64) -> f64,
+    /// Fly level at this radius from the planet centre instead, whatever the ground does.
+    level: Option<f64>,
 }
 
 /// Direction from the planet centre at `t` s into a leg.
@@ -122,7 +173,7 @@ fn leg_ground(planet: &PlanetRes, leg: &Leg) -> HeightPath {
 /// Pose at `t` s into a leg: position (planet space) and the velocity that leads to the next
 /// tick's position, where the physics step takes the ship.
 fn leg_pose(planet: &PlanetRes, leg: &Leg, ground: &HeightPath, atmosphere: f64, t: f64) -> (DVec3, DVec3) {
-    let at = |t: f64| leg_dir(planet, leg, t) * (ground.at(t) + (leg.agl)(t, atmosphere));
+    let at = |t: f64| leg_dir(planet, leg, t) * leg.level.unwrap_or_else(|| ground.at(t) + (leg.agl)(t, atmosphere));
     let p = at(t);
     (p, (at(t + STEP) - p) / STEP)
 }
@@ -297,7 +348,7 @@ pub(super) fn planet_flight_steps(s: &mut Vec<Step>, out_dir: &std::path::Path) 
     let a = DVec3::new(0.3, 1.0, 0.2).normalize();
     let east = |d: DVec3| DVec3::Y.cross(d).normalize();
     let legs = vec![
-        Leg { name: "low NAV 800 m/s, 300 m", hold: 8.0, secs: 30.0, start: a, heading: east(a), speed: 800.0, agl: |_, _| 300.0 },
+        Leg { name: "low NAV 800 m/s, 300 m", hold: 8.0, secs: 30.0, start: a, heading: east(a), speed: 800.0, agl: |_, _| 300.0, level: None },
         Leg {
             name: "approach from orbit at 800 m/s",
             hold: 6.0,
@@ -310,8 +361,9 @@ pub(super) fn planet_flight_steps(s: &mut Vec<Step>, out_dir: &std::path::Path) 
                 let ease = 1.0 - (1.0 - k) * (1.0 - k);
                 2.0 * atm + (300.0 - 2.0 * atm) * ease
             },
+            level: None,
         },
-        Leg { name: "low SCM 350 m/s, 40 m", hold: 6.0, secs: 20.0, start: DVec3::new(0.5, 0.8, -0.3).normalize(), heading: east(DVec3::new(0.5, 0.8, -0.3).normalize()), speed: 350.0, agl: |_, _| 40.0 },
+        Leg { name: "low SCM 350 m/s, 40 m", hold: 6.0, secs: 20.0, start: DVec3::new(0.5, 0.8, -0.3).normalize(), heading: east(DVec3::new(0.5, 0.8, -0.3).normalize()), speed: 350.0, agl: |_, _| 40.0, level: None },
     ];
     let table: Arc<Mutex<Vec<String>>> = Arc::default();
     s.push(Box::new(|w, c| {
@@ -344,6 +396,9 @@ pub(super) fn planet_flight_steps(s: &mut Vec<Step>, out_dir: &std::path::Path) 
         for (name, code) in [("badlands 150 m/s, 120 m", Code::Badlands), ("needles 150 m/s, 120 m", Code::Needles), ("massif 150 m/s, 120 m", Code::Mountains)] {
             fly(s, Box::new(move |w| w.contains_resource::<FlightRegions>().then(|| region_leg(&planet(w), name, code)).flatten()), table.clone());
         }
+        for (name, speed, back) in [("wall 150 m/s", 150.0, 400.0), ("wall 350 m/s", 350.0, 700.0)] {
+            fly(s, Box::new(move |w| w.contains_resource::<FlightRegions>().then(|| face_leg(&planet(w), name, speed, back)).flatten()), table.clone());
+        }
     }
     s.push(Box::new(move |_, c| {
         let head = format!("table: {:<32} | {:>6} | {:>6} | {:>6} | {:>5} | {:>6} | {:>6} | {:>6} | {:>4} | {:>4}", "leg (frames ms, debt %, chunk ms)", "p50", "p99", "worst", "debt", "chunks", "median", "p99", "lat", "node%");
@@ -369,7 +424,7 @@ pub(super) fn lod_morph_steps(s: &mut Vec<Step>, out_dir: &std::path::Path, wind
     }));
     s.extend(sit());
     let a = DVec3::new(0.3, 1.0, 0.2).normalize();
-    let leg = std::sync::Arc::new(Leg { name: "slow descent 30 m/s, 700 to 80 m", hold: 8.0, secs: 21.0, start: a, heading: DVec3::Y.cross(a).normalize(), speed: 30.0, agl: |t, _| 700.0 - 620.0 * (t / 21.0).clamp(0.0, 1.0) });
+    let leg = std::sync::Arc::new(Leg { name: "slow descent 30 m/s, 700 to 80 m", hold: 8.0, secs: 21.0, start: a, heading: DVec3::Y.cross(a).normalize(), speed: 30.0, agl: |t, _| 700.0 - 620.0 * (t / 21.0).clamp(0.0, 1.0), level: None });
     let ground: Arc<std::sync::OnceLock<HeightPath>> = Arc::default();
     let (l, g) = (leg.clone(), ground.clone());
     s.push(Box::new(move |w, c| {

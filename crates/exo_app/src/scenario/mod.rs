@@ -61,6 +61,8 @@ mod jobs_helpers;
 mod licence;
 mod mapview;
 mod net;
+mod flight_path;
+mod flight_probe;
 mod planet_flight;
 pub use planet_flight::FlightRegions;
 mod home_run_flight;
@@ -116,6 +118,9 @@ pub fn plugin(name: &str, headless: bool) -> impl Plugin {
         if name == "foreign" {
             // The remote ship is placed before the controllers read it, after net_pre.
             app.add_systems(FixedUpdate, net::foreign_drive.run_if(resource_exists::<ForeignDriver>).after(crate::net_live::net_pre).in_set(crate::phases::Fx::Input));
+        }
+        if (name == "planet-flight" || name == "home_run_flight") && std::env::var("EXO_FLIGHT_PROBE").as_deref() == Ok("1") {
+            app.add_plugins(flight_probe::plugin);
         }
         if (name == "planet-flight" || name == "home_run_flight") && headless {
             app.add_systems(Update, swap::headless_view.in_set(crate::phases::Frame::Camera));

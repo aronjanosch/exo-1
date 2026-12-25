@@ -4,6 +4,7 @@
 //! `--trial=home_run` and with a plain `--start=drip_rock`. Asserts only finiteness and no rescues;
 //! timings are reported, never judged (the NAS is not a perf machine).
 use crate::precision::Wide;
+use super::flight_path::{HeightPath, STEP};
 use super::planet_flight::{leg_report, write_csv};
 use super::*;
 use crate::frame_cost::{summary, FrameRec, FrameSpikes};
@@ -54,50 +55,56 @@ fn sample(w: &mut World) -> Sample {
     }
 }
 
-/// A route between two ground points over the planet: pose at `t` s into the leg.
+/// There, the hover and back as one flight: `t` runs from leaving the port, so the height joins up
+/// from leg to leg.
 #[derive(Clone)]
 struct Route {
     from: DVec3,
     to: DVec3,
-    /// Arc length (m) and duration (s).
+    /// Arc length (m) and duration (s) of one way.
     len: f64,
     secs: f64,
+    /// The height flown (radius from the planet centre), planned before the legs.
+    height: Arc<HeightPath>,
 }
 
 impl Route {
     fn new(pl: &PlanetRes, from: DVec3, to: DVec3) -> Route {
-        let ang = from.angle_between(to);
-        let len = ang * pl.radius;
-        Route { from, to, len, secs: len / SPEED }
+        let len = from.angle_between(to) * pl.radius;
+        let mut r = Route { from, to, len, secs: len / SPEED, height: Arc::default() };
+        let height = HeightPath::plan(2.0 * r.secs + HOVER, 0.0, |t| pl.surface(r.dir(t)) + r.agl(t));
+        r.height = Arc::new(height);
+        r
     }
 
-    fn dir(&self, s: f64) -> DVec3 {
-        let ang = self.from.angle_between(self.to).max(1e-9);
-        let k = (s / self.len.max(1e-9)).clamp(0.0, 1.0) * ang;
+    /// Seconds of flight from the port: up on the way there, down on the way back.
+    fn out(&self, t: f64) -> f64 {
+        t.min(2.0 * self.secs + HOVER - t).clamp(0.0, self.secs)
+    }
+
+    fn dir(&self, t: f64) -> DVec3 {
         // Great circle: rotate `from` towards `to` about their common normal.
         let axis = self.from.cross(self.to).try_normalize().unwrap_or(DVec3::Y);
-        (DQuat::from_axis_angle(axis, k) * self.from).normalize()
+        let ang = self.from.angle_between(self.to) * self.out(t) / self.secs.max(1e-9);
+        (DQuat::from_axis_angle(axis, ang) * self.from).normalize()
     }
 
     fn agl(&self, t: f64) -> f64 {
-        let up = (t / RAMP).clamp(0.0, 1.0);
-        let down = ((self.secs - t) / RAMP).clamp(0.0, 1.0);
-        HOVER_AGL + (CRUISE_AGL - HOVER_AGL) * up.min(down)
+        let out = self.out(t);
+        HOVER_AGL + (CRUISE_AGL - HOVER_AGL) * (out / RAMP).min((self.secs - out) / RAMP).clamp(0.0, 1.0)
     }
 
     /// Position (planet space, from the centre) at `t`.
-    fn at(&self, pl: &PlanetRes, t: f64) -> DVec3 {
-        let s = SPEED * t;
-        // Terrain following: the higher ground of here and 1.5 s ahead.
-        let ground = pl.surface(self.dir(s)).max(pl.surface(self.dir(s + SPEED * 1.5)));
-        self.dir(s) * (ground + self.agl(t))
+    fn at(&self, t: f64) -> DVec3 {
+        self.dir(t) * self.height.at(t)
     }
 }
 
 fn pose(w: &mut World, pos: DVec3, vel: DVec3, fwd_hint: DVec3) {
     let pl = planet(w);
     let up = pos.normalize();
-    let fwd = (vel - up * vel.dot(up)).try_normalize().unwrap_or_else(|| (fwd_hint - up * fwd_hint.dot(up)).try_normalize().unwrap_or_else(|| up.any_orthonormal_vector()));
+    // Straight up or down there is no heading in the velocity, only rounding.
+    let fwd = (vel - up * vel.dot(up)).try_normalize().filter(|_| vel.cross(up).length() > 0.1).unwrap_or_else(|| (fwd_hint - up * fwd_hint.dot(up)).try_normalize().unwrap_or_else(|| up.any_orthonormal_vector()));
     let rot = DQuat::from_mat3(&bevy::math::DMat3::from_cols(fwd.cross(up), up, -fwd));
     teleport_ship(w, pl.centre + pos, rot);
     let e = ship_e(w);
@@ -162,13 +169,15 @@ pub(super) fn home_run_flight_steps(s: &mut Vec<Step>, out_dir: &std::path::Path
             r.get_or_insert(cur);
         })));
     }
-    let make_flight = |rev: bool, route: Arc<Mutex<Option<Route>>>| -> Pose {
+    // `from` is when on the route the leg starts, given the seconds of one way.
+    let make_flight = |from: fn(f64) -> f64| -> Pose {
+        let route = route_out.clone();
         Arc::new(move |w, t| {
-            let pl = planet(w);
             let r = route.lock().unwrap().clone().expect("route");
-            let r = if rev { Route::new(&pl, r.to, r.from) } else { r };
-            let (p, p2) = (r.at(&pl, t), r.at(&pl, t + 0.05));
-            pose(w, p, (p2 - p) / 0.05, DVec3::ZERO);
+            let t = from(r.secs) + t;
+            let p = r.at(t);
+            // Hovering, the nose keeps the course flown there.
+            pose(w, p, (r.at(t + STEP) - p) / STEP, r.at(r.secs) - r.at(r.secs - 0.05));
         })
     };
     // Route is built once the world exists (first leg step); the flight legs read its duration then.
@@ -180,18 +189,9 @@ pub(super) fn home_run_flight_steps(s: &mut Vec<Step>, out_dir: &std::path::Path
         println!("route: {:.0} m, {:.1} s at {SPEED} m/s", r.len, r.secs);
         true
     }));
-    legs.push(("outbound Drip Rock -> Ridge Relay", -1.0, make_flight(false, route_out.clone())));
-    {
-        let route = route_out.clone();
-        legs.push(("hover at Ridge Relay", HOVER, Arc::new(move |w, _| {
-            let pl = planet(w);
-            let r = route.lock().unwrap().clone().expect("route");
-            let end = r.at(&pl, r.secs);
-            let ahead = r.at(&pl, r.secs - 0.05);
-            pose(w, end, DVec3::ZERO, end - ahead);
-        })));
-    }
-    legs.push(("return Ridge Relay -> Drip Rock", -1.0, make_flight(true, route_out.clone())));
+    legs.push(("outbound Drip Rock -> Ridge Relay", -1.0, make_flight(|_| 0.0)));
+    legs.push(("hover at Ridge Relay", HOVER, make_flight(|secs| secs)));
+    legs.push(("return Ridge Relay -> Drip Rock", -1.0, make_flight(|secs| secs + HOVER)));
     {
         let rest = rest.clone();
         legs.push(("idle at Drip Rock (end)", IDLE, Arc::new(move |w, _| {
@@ -238,6 +238,7 @@ pub(super) fn home_run_flight_steps(s: &mut Vec<Step>, out_dir: &std::path::Path
     let (dir, rows) = (out_dir.to_path_buf(), rows);
     s.push(Box::new(move |w, c| {
         write_csv(&dir, &c.frames, "frames-home-run-flight.csv");
+        flight_probe::write(w, &dir);
         table(&rows.lock().unwrap(), c);
         let rescues = w.resource::<WalkStats>().rescues;
         check(c, rescues == 0, format!("no rescues ({rescues})"));

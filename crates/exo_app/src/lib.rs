@@ -512,7 +512,8 @@ pub fn build_app(o: &Options) -> App {
             ..default()
         });
         if o.offscreen {
-            app.add_plugins(plugins.disable::<bevy::winit::WinitPlugin>()).add_plugins(offscreen::plugin);
+            app.add_plugins(plugins.disable::<bevy::winit::WinitPlugin>());
+            offscreen::plugin(&mut app, o.no_vsync);
         } else {
             app.add_plugins(plugins);
         }

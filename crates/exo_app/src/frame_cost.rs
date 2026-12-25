@@ -295,6 +295,11 @@ fn frame_begin(
 
 /// With `EXO_GPU_DIAG`: the GPU time of the top-level render passes into the frame's cost.
 fn gpu_time(store: Option<Res<bevy::diagnostic::DiagnosticsStore>>, mut cost: ResMut<FrameCost>) {
+    let waited = crate::offscreen::gpu_ms();
+    if waited > 0.0 {
+        cost.gpu_ms = waited;
+        return;
+    }
     let Some(store) = store else { return };
     cost.gpu_ms = store
         .iter()

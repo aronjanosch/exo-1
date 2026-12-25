@@ -156,6 +156,8 @@ Other options: `--radius=<m>` (first planet, overrides the file), `--start=<plac
 
 ### Performance (`--perf`)
 
+`--offscreen` draws the whole picture without a window. With `--no-vsync` it measures: unpaced frames that each wait for the GPU, whose time lands in `gpu_ms` of the flight CSV, e.g. `cargo dev --offscreen --no-vsync --mute --scenario=planet-flight --radius=30000 --atmosphere=10000 --flight-regions --terrain-pieces=…`. `EXO_WINDOW=1470x920` sets the logical size, drawn at twice that.
+
 `cargo dev --headless --scenario=full --perf` writes `<out>/perf-full.json`: per scenario phase the simulation step time (p50, p95, max; FixedFirst to FixedLast, physics included), the terrain patch build times, the resident memory (Linux) and, in a window, the frame time (vsync off, screenshot frames left out). Headless runs give step times only; render times need a desktop run with a window.
 
 If a baseline exists, every phase whose step p95 exceeds the baseline's by more than the tolerance fails the scenario (default 50 % plus 0.5 ms, `--perf-tolerance=<share>`). The baseline belongs to one machine: by default it is `target/perf/baseline-<scenario>-<headless|window>.json`, `--perf-baseline=<file>` picks another. To refresh it, run on an idle machine with `--perf-save-baseline` (same command otherwise). `--perf-slow=<ms>` makes every step sleep that long (the test that a slow step fails).

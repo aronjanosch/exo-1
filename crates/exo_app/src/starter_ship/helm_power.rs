@@ -14,6 +14,8 @@ const HOP_S: f32 = 0.18;
 const WEAK: f32 = 0.12;
 /// The cabin's share of light on batteries, as in `machines_view.rs`.
 const CABIN_ON_BATTERIES: f32 = 0.10;
+/// And with its power switched off at the junction box: the helm's screens and the hand lamp are left.
+const CABIN_DARK: f32 = 0.03;
 
 #[derive(Resource)]
 pub struct HelmPower {
@@ -45,7 +47,7 @@ pub fn window_plugin(app: &mut App) {
     app.add_systems(Update, follow.in_set(crate::phases::Frame::World).before(super::terrain_table::draw_field));
 }
 
-pub(super) fn follow(time: Res<Time>, machines: Option<Res<ShipMachines>>, seen: Res<BoxSeen>, trial: Res<super::StarterShip>, ships: Query<&crate::ship::Ship>, mut power: ResMut<HelmPower>, mut interior: ResMut<crate::interior::Interior>) {
+pub(super) fn follow(time: Res<Time>, machines: Option<Res<ShipMachines>>, (seen, junction): (Res<BoxSeen>, Option<Res<super::junction_box::JunctionBox>>), trial: Res<super::StarterShip>, ships: Query<&crate::ship::Ship>, mut power: ResMut<HelmPower>, mut interior: ResMut<crate::interior::Interior>) {
     let Some(machines) = machines else { return };
     let (dt, now, r) = (time.delta_secs(), time.elapsed_secs(), &machines.reactor);
     let first = power.stops.is_none();
@@ -80,5 +82,5 @@ pub(super) fn follow(time: Res<Time>, machines: Option<Res<ShipMachines>>, seen:
     let engines = if released { r.glow as f32 * gets } else { 0.0 };
     power.engines += (engines - power.engines) * k;
     power.drop = 1.0 - ((power.since_stop - DEAD_S) / CLIMB_S).clamp(0.0, 1.0);
-    interior.lamps = CABIN_ON_BATTERIES + (1.0 - CABIN_ON_BATTERIES) * power.mains;
+    interior.lamps = if junction.is_some_and(|j| !j.cabin_on) { CABIN_DARK } else { CABIN_ON_BATTERIES + (1.0 - CABIN_ON_BATTERIES) * power.mains };
 }

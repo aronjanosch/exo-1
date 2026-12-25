@@ -179,8 +179,9 @@ def build_junction_box(coll):
         b.box(YELLOW, (DOOR_W - 0.12, 0.025, 0.035), (0, -0.05, dz0 + 0.07 + k * 0.07))
     for x in (-0.18, 0.18):
         b.box(DARK, (0.16, 0.10, 0.12), (x, -0.07, dz1 - 0.09))
-    lettering(b, CREAM, 'ENGINES', 0.06, frame((-0.24, -d - 0.010, 0.47)))
-    b.box(DARK, (0.14, 0.014, 0.19), (-0.24, -d - 0.004, 0.62))
+    for x, text, h in ((-0.24, 'ENGINES', 0.06), (0.24, 'CABIN', 0.07)):
+        lettering(b, CREAM, text, h, frame((x, -d - 0.010, 0.47)))
+        b.box(DARK, (0.14, 0.014, 0.19), (x, -d - 0.004, 0.62))
     b.cyl(DARK, 0.065, 0.03, (0, -d - 0.008, 0.68), axis='Y', seg=14)
     # The cable foot, down where a case slides: a squat cabinet under the box with three fat glands
     # that run into the deck. It belongs to the box and is what a loose case hits.
@@ -193,11 +194,6 @@ def build_junction_box(coll):
         b.cyl(RUBBER, 0.052, 0.06, (x, -0.155, 0.025), seg=8)
     # What is left of a guard: one thin bent bracket.
     tube(b, YELLOW, [(-0.45, -0.02, 1.30), (-0.52, -0.22, 1.27), (-0.53, -0.27, 0.92), (-0.46, -0.20, 0.62), (-0.45, -0.02, 0.60)], 0.012, n=5)
-    # The unused group: a blank plate, taped on.
-    m = frame((0.24, -d - 0.020, 0.63)) @ Matrix.Rotation(math.radians(5), 4, 'Y')
-    b.box(CREAM, (0.25, 0.014, 0.37), (0, 0, 0), m=m)
-    for x, z, roll in ((-0.10, 0.16, 42.0), (0.11, 0.15, -37.0), (-0.11, -0.16, -48.0), (0.10, -0.15, 33.0)):
-        b.box(STEEL, (0.15, 0.008, 0.042), (0, 0, 0), m=m @ Matrix.Translation((x, -0.012, z)) @ Matrix.Rotation(math.radians(roll), 4, 'Y'))
     b.finish('junction_box_body', coll)
 
     door = Mesh()      # built in the hinge's frame: runs along +X from the hinge on its left edge
@@ -209,21 +205,17 @@ def build_junction_box(coll):
     door.box(YELLOW, (0.07, 0.008, 0.07), (DOOR_W - 0.13, -0.033, 0.20))
     door.finish('door', coll, Matrix.Translation((-DOOR_W / 2, -d, dz0)))
 
-    t = Mesh()
-    t.cyl(STEEL, 0.018, 0.10, (0, -0.05, 0), axis='Y', seg=8)
-    t.cyl(RUBBER, 0.030, 0.045, (0, -0.10, 0), axis='Y', seg=10)
-    # Rest pose OFF: tipped 25 degrees down; ON is -50 from rest.
-    t.finish('toggle_1', coll, frame((-0.24, -d - 0.012, 0.58)) @ Matrix.Rotation(math.radians(25), 4, 'X'))
-    material('lamp_group_1', 'lamp_off')
-    lamp = Mesh()
-    lamp.cyl('lamp_group_1', 0.034, 0.035, (0, -0.017, 0), axis='Y', seg=12)
-    lamp.finish('lamp_group_1', coll, frame((-0.24, -d - 0.01, 0.76)))
-    # The unused group keeps its nodes, empty, behind the blank plate.
-    for name, at, rx in (('toggle_2', (0.24, -d - 0.012, 0.58), 25.0), ('lamp_group_2', (0.24, -d - 0.01, 0.76), 0.0)):
-        empty = bpy.data.objects.new(name, None)
-        empty.empty_display_size = 0.04
-        empty.matrix_basis = frame(at) @ Matrix.Rotation(math.radians(rx), 4, 'X')
-        coll.objects.link(empty)
+    # Group 1 the engines, group 2 the cabin's power.
+    for n, x in ((1, -0.24), (2, 0.24)):
+        t = Mesh()
+        t.cyl(STEEL, 0.018, 0.10, (0, -0.05, 0), axis='Y', seg=8)
+        t.cyl(RUBBER, 0.030, 0.045, (0, -0.10, 0), axis='Y', seg=10)
+        # Rest pose OFF: tipped 25 degrees down; ON is -50 from rest.
+        t.finish(f'toggle_{n}', coll, frame((x, -d - 0.012, 0.58)) @ Matrix.Rotation(math.radians(25), 4, 'X'))
+        material(f'lamp_group_{n}', 'lamp_off')
+        lamp = Mesh()
+        lamp.cyl(f'lamp_group_{n}', 0.034, 0.035, (0, -0.017, 0), axis='Y', seg=12)
+        lamp.finish(f'lamp_group_{n}', coll, frame((x, -d - 0.01, 0.76)))
     material('lamp_fault', 'lamp_off')
     lamp = Mesh()
     lamp.cyl('lamp_fault', 0.045, 0.045, (0, -0.022, 0), axis='Y', seg=14)

@@ -20,6 +20,8 @@ pub struct AboardTuning {
     /// Share of the flight's thrust the batteries give at the moment the mains fail, and at last.
     pub battery_thrust_first: f64,
     pub battery_thrust_last: f64,
+    /// What the same thrust gains while the crew has the cabin's power switched off.
+    pub battery_shed_gain: f64,
     /// Seconds in the air from the first to the last.
     pub battery_sag_s: f64,
     /// Seconds with the mains on until the batteries are as good as before.
@@ -38,6 +40,9 @@ impl AboardTuning {
         let s = &t.startup;
         if !share(t.battery_thrust_first) || !share(t.battery_thrust_last) || t.battery_thrust_last > t.battery_thrust_first {
             return Err("ship_machines.json: battery_thrust: 0..1, last at most first".into());
+        }
+        if !share(t.battery_shed_gain) || t.battery_thrust_first + t.battery_shed_gain > 1.0 {
+            return Err("ship_machines.json: battery_shed_gain: 0..1, with battery_thrust_first at most 1".into());
         }
         if ![t.battery_sag_s, t.battery_recover_s, t.thrust_return_s, t.cover_open_s, s.prime_s, s.prime_kw, s.shutdown_s, s.run_up_boost].into_iter().all(time) {
             return Err("ship_machines.json: times, prime_kw and run_up_boost must be positive".into());
@@ -180,6 +185,8 @@ pub struct ShipReactor {
     /// 0 just lit .. 1 full thrust.
     back: f64,
     stops: u32,
+    /// The cabin's power is off: the batteries have only the engines to feed.
+    shed: bool,
 }
 
 impl ShipReactor {
@@ -199,7 +206,7 @@ impl ShipReactor {
             room.warm_start();
         }
         let (stand, sag, back) = if cold { (Stand::cold(), 1.0, 0.0) } else { (Stand::warm(), 0.0, 1.0) };
-        ShipReactor { room, t, stand, cover_s: 0.0, sag, back, stops: 0 }
+        ShipReactor { room, t, stand, cover_s: 0.0, sag, back, stops: 0, shed: false }
     }
 
     /// New values for the running reactor (a saved tuning file).
@@ -212,6 +219,11 @@ impl ShipReactor {
         self.t
     }
 
+    /// The cabin's power switched off (`true`) or on.
+    pub fn set_shed(&mut self, off: bool) {
+        self.shed = off;
+    }
+
     pub fn room(&self) -> &EngineRoom {
         &self.room
     }
@@ -222,7 +234,7 @@ impl ShipReactor {
 
     /// Share of the thrust the flight gets, 0..1. Exactly 1 while the reactor runs.
     pub fn thrust(&self) -> f64 {
-        let battery = self.t.battery_thrust_first + (self.t.battery_thrust_last - self.t.battery_thrust_first) * self.sag;
+        let battery = self.t.battery_thrust_first + (self.t.battery_thrust_last - self.t.battery_thrust_first) * self.sag + if self.shed { self.t.battery_shed_gain } else { 0.0 };
         if self.lit() { if self.back >= 1.0 { 1.0 } else { battery + (1.0 - battery) * self.back } } else { battery }
     }
 
@@ -407,6 +419,19 @@ mod tests {
         assert_eq!(r.ask(Want::LiftCover), Ok(()));
         assert_eq!(r.ask(Want::LiftCover), Ok(()));
         assert!(r.view().cover);
+    }
+
+    #[test]
+    fn the_cabins_power_goes_to_the_lift_on_batteries_only() {
+        let mut r = ship(false);
+        r.set_shed(true);
+        assert_eq!(r.thrust(), 1.0);
+        r.ask(Want::LiftCover).unwrap();
+        r.ask(Want::Stop).unwrap();
+        run(&mut r, 60.0, 1.0);
+        let dark = r.thrust();
+        r.set_shed(false);
+        assert!(dark > r.thrust() && r.thrust() == r.tuning().battery_thrust_last, "{dark} against {}", r.thrust());
     }
 
     #[test]

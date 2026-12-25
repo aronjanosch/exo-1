@@ -1,4 +1,5 @@
 //! `planet-flight`: a repeatable flight for frame spikes on a big planet.
+use super::flight_path::{HeightPath, STEP};
 use super::*;
 use crate::frame_cost::{summary, FrameRec, FrameSpikes};
 use planet_core::layout::Code;
@@ -54,19 +55,27 @@ struct Leg {
     agl: fn(f64, f64) -> f64,
 }
 
-/// Pose at `t` s into a leg: position (planet space) and velocity.
-fn leg_pose(planet: &PlanetRes, leg: &Leg, atmosphere: f64, t: f64) -> (DVec3, DVec3) {
-    let r = planet.radius;
-    let at = |t: f64| {
-        let ang = leg.speed * t / r;
-        let dir = leg.start * ang.cos() + leg.heading * ang.sin();
-        // Terrain following: the higher ground of here and 1.5 s ahead.
-        let ahead = leg.start * (ang + leg.speed * 1.5 / r).cos() + leg.heading * (ang + leg.speed * 1.5 / r).sin();
-        let ground = planet.surface(dir).max(planet.surface(ahead));
-        dir * (ground + (leg.agl)(t, atmosphere))
-    };
+/// Direction from the planet centre at `t` s into a leg.
+fn leg_dir(planet: &PlanetRes, leg: &Leg, t: f64) -> DVec3 {
+    let ang = leg.speed * t / planet.radius;
+    leg.start * ang.cos() + leg.heading * ang.sin()
+}
+
+/// The ground a leg flies over, as a path the ship can follow (radius from the planet centre).
+fn leg_ground(planet: &PlanetRes, leg: &Leg) -> HeightPath {
+    let t0 = std::time::Instant::now();
+    // Peaks may come up to half the leg's lowest height above ground (its end; no leg climbs).
+    let path = HeightPath::plan(leg.secs, 0.5 * (leg.agl)(leg.secs, 0.0), |t| planet.surface(leg_dir(planet, leg, t)));
+    println!("path: {}: at most {:.1} m/s² up or down, planned in {:.0} ms", leg.name, path.peak_accel(), t0.elapsed().as_secs_f64() * 1e3);
+    path
+}
+
+/// Pose at `t` s into a leg: position (planet space) and the velocity that leads to the next
+/// tick's position, where the physics step takes the ship.
+fn leg_pose(planet: &PlanetRes, leg: &Leg, ground: &HeightPath, atmosphere: f64, t: f64) -> (DVec3, DVec3) {
+    let at = |t: f64| leg_dir(planet, leg, t) * (ground.at(t) + (leg.agl)(t, atmosphere));
     let p = at(t);
-    (p, (at(t + 0.05) - p) / 0.05)
+    (p, (at(t + STEP) - p) / STEP)
 }
 
 fn pose_ship(w: &mut World, pos: DVec3, vel: DVec3) {
@@ -150,11 +159,16 @@ fn leg_of(leg: Leg) -> LegOf {
 
 /// Holds at the leg's start, flies it and reports it.
 fn fly(s: &mut Vec<Step>, of: LegOf, table: Arc<Mutex<Vec<String>>>) {
-    let chosen: Arc<Mutex<Option<Option<Arc<Leg>>>>> = Arc::default();
+    let chosen: Arc<Mutex<Option<Option<Arc<(Leg, HeightPath)>>>>> = Arc::default();
     let pick = chosen.clone();
     s.push(Box::new(move |w, c| {
-        let l = pick.lock().unwrap().get_or_insert_with(|| of(w).map(Arc::new)).clone();
+        // The path is planned here, in the hold: the measured frames only read it.
+        let l = pick.lock().unwrap().get_or_insert_with(|| of(w).map(|l| {
+            let ground = leg_ground(&planet(w), &l);
+            Arc::new((l, ground))
+        })).clone();
         let Some(l) = l else { return true };
+        let (l, ground) = &*l;
         if c.t == 0.0 {
             begin(w, c, &format!("hold before {}", l.name));
         }
@@ -162,7 +176,7 @@ fn fly(s: &mut Vec<Step>, of: LegOf, table: Arc<Mutex<Vec<String>>>) {
         let pl = planet(w);
         // Held at the start but already with the leg's velocity: what first shows in flight
         // (engine effects, their pipelines) warms up here, not in the measured frames.
-        let (p, v) = leg_pose(&pl, &l, atm, 0.0);
+        let (p, v) = leg_pose(&pl, l, ground, atm, 0.0);
         pose_ship(w, p, v);
         if c.t >= l.hold {
             c.phase.clear();
@@ -174,12 +188,13 @@ fn fly(s: &mut Vec<Step>, of: LegOf, table: Arc<Mutex<Vec<String>>>) {
     }));
     s.push(Box::new(move |w, c| {
         let Some(l) = chosen.lock().unwrap().clone().flatten() else { return true };
+        let (l, ground) = &*l;
         if c.t == 0.0 {
             begin(w, c, l.name);
         }
         let atm = w.resource::<SystemRes>().0.planet(w.resource::<PlanetRes>().id).atmosphere_height;
         let pl = planet(w);
-        let (p, v) = leg_pose(&pl, &l, atm, c.t);
+        let (p, v) = leg_pose(&pl, l, ground, atm, c.t);
         pose_ship(w, p, v);
         if c.t < l.secs {
             return false;
@@ -267,8 +282,9 @@ pub(super) fn planet_flight_steps(s: &mut Vec<Step>, out_dir: &std::path::Path) 
         true
     }));
     let dir = out_dir.to_path_buf();
-    s.push(Box::new(move |_, c| {
+    s.push(Box::new(move |w, c| {
         write_csv(&dir, &c.frames, "frames-planet-flight.csv");
+        flight_probe::write(w, &dir);
         true
     }));
 }
@@ -282,10 +298,11 @@ pub(super) fn lod_morph_steps(s: &mut Vec<Step>, out_dir: &std::path::Path, wind
     s.extend(sit());
     let a = DVec3::new(0.3, 1.0, 0.2).normalize();
     let leg = std::sync::Arc::new(Leg { name: "slow descent 30 m/s, 700 to 80 m", hold: 8.0, secs: 21.0, start: a, heading: DVec3::Y.cross(a).normalize(), speed: 30.0, agl: |t, _| 700.0 - 620.0 * (t / 21.0).clamp(0.0, 1.0) });
-    let l = leg.clone();
+    let ground: Arc<std::sync::OnceLock<HeightPath>> = Arc::default();
+    let (l, g) = (leg.clone(), ground.clone());
     s.push(Box::new(move |w, c| {
         let pl = planet(w);
-        let (p, _) = leg_pose(&pl, &l, 0.0, 0.0);
+        let (p, _) = leg_pose(&pl, &l, g.get_or_init(|| leg_ground(&pl, &l)), 0.0, 0.0);
         pose_ship(w, p, DVec3::ZERO);
         c.t >= l.hold
     }));
@@ -296,7 +313,7 @@ pub(super) fn lod_morph_steps(s: &mut Vec<Step>, out_dir: &std::path::Path, wind
             c.v.insert("next", 0.0);
         }
         let pl = planet(w);
-        let (p, v) = leg_pose(&pl, &leg, 0.0, c.t);
+        let (p, v) = leg_pose(&pl, &leg, ground.get().expect("planned in the hold"), 0.0, c.t);
         pose_ship(w, p, v);
         if c.t >= c.v["next"] {
             shot(w, c, &dir, windowed, &format!("t{:04}", (c.t * 100.0).round() as u32));

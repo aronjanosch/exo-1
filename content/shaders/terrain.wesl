@@ -512,10 +512,10 @@ fn fragment(in: VertexOutput, @if(!PREPASS_PIPELINE) @location(8) rocks: vec4<f3
         out.color = vec4(mix(out.color.rgb, haze * radiance, path * 0.48 * (1.0 - badlands.shape.z)), out.color.a);
         if badlands.shape.z > 0.5 {
             // Dust in the valleys: dark away from the light, glowing gold towards it.
-            let low = 1.0 - smoothstep(20.0, 520.0, above_sea);
+            let low = 1.0 - smoothstep(40.0, 1500.0, above_sea);
             let thick = (1.0 - exp(-dist / mix(8000.0, 1700.0, low))) * (1.0 - smoothstep(400.0, 4000.0, eye_height));
-            let lit = 0.02 + 0.80 * pow(forward, 6.0) + 0.14 * forward * forward;
-            let gold = lights.directional_lights[0].color.rgb * view.exposure * 0.16 * lit + lights.ambient_color.rgb * view.exposure * 0.10;
+            let lit = 0.05 + 0.80 * pow(forward, 6.0) + 0.14 * forward * forward;
+            let gold = lights.directional_lights[0].color.rgb * view.exposure * 0.16 * lit + lights.ambient_color.rgb * vec3(1.35, 0.92, 0.62) * view.exposure * 0.20;
             out.color = vec4(mix(out.color.rgb, gold, thick * 0.8), out.color.a);
         }
     }

@@ -74,7 +74,7 @@ pub(crate) struct Astra {
 pub(crate) fn astra_numbers() -> Astra {
     static N: std::sync::OnceLock<Astra> = std::sync::OnceLock::new();
     *N.get_or_init(|| {
-        let mut n = [9.3, 9000.0, 0.45, 0.10, 0.12];
+        let mut n = [9.3, 9000.0, 0.80, 0.10, 0.12];
         for (slot, v) in n.iter_mut().zip(std::env::var("EXO_ASTRA").unwrap_or_default().split(',')) {
             *slot = v.trim().parse().unwrap_or(*slot);
         }

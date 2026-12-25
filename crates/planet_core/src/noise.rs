@@ -1,13 +1,34 @@
 //! 3D OpenSimplex2S with fBm and ridged fractals, bit for bit what `fastnoise-lite` 1.1.1 gives.
-//! Ported from it: MIT licence, Copyright (c) 2023 Jordan Peck (jordan.me2@gmail.com) and
-//! contributors, https://github.com/Auburn/FastNoiseLite. Permission is hereby granted, free of
-//! charge, to any person obtaining a copy of this software to deal in it without restriction,
-//! provided this notice is included in all copies; the software is provided "as is", without
-//! warranty of any kind.
+//! Ported from it (https://github.com/Auburn/FastNoiseLite); its licence stands below.
 //!
 //! Two shapes of one kernel: `single` takes early outs for one point, `lanes` works out every
 //! candidate lattice point of several points without branches so the compiler vectorises it. Both
 //! add the contributions in the same order, so their results have the same bits.
+
+// The original's licence, for the ported parts of this file:
+//
+// MIT License
+//
+// Copyright(c) 2023 Jordan Peck (jordan.me2@gmail.com)
+// Copyright(c) 2023 Contributors
+//
+// Permission is hereby granted, free of charge, to any person obtaining a copy
+// of this software and associated documentation files(the "Software"), to deal
+// in the Software without restriction, including without limitation the rights
+// to use, copy, modify, merge, publish, distribute, sublicense, and / or sell
+// copies of the Software, and to permit persons to whom the Software is
+// furnished to do so, subject to the following conditions :
+//
+// The above copyright notice and this permission notice shall be included in all
+// copies or substantial portions of the Software.
+//
+// THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+// IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+// FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT.IN NO EVENT SHALL THE
+// AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+// LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+// OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+// SOFTWARE.
 
 use crate::recipe::Fractal;
 

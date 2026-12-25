@@ -52,7 +52,10 @@ fn cloud_bank(dir: vec3<f32>, p: vec3<f32>, delta: vec3<f32>) -> vec4<f32> {
     let dusk = 1.0 - smoothstep(0.0, 0.38, height);
     let light = mix(vec3(1.0, 0.97, 0.93), vec3(1.0, 0.56, 0.32), dusk);
     let shade = vec3(0.15, 0.21, 0.33) * (1.0 - 0.46 * d);
-    let base = look.color.rgb * (vec3(0.009) + day * (shade + light * (0.78 * lit + rim)));
+    // Scattered night light reaches the upper edges of a bank.
+    let night = mix(vec3(0.013, 0.023, 0.052), vec3(0.052, 0.021, 0.037), look.shell.y);
+    let fill = mix(night * (1.2 - 0.72 * d), vec3(0.009), day);
+    let base = look.color.rgb * (fill + day * (shade + light * (0.78 * lit + rim)));
     let last_light = smoothstep(-0.12, 0.18, height) * smoothstep(-0.15, 0.12, elevation);
     let silver = pow(1.0 - d, 2.0) * (0.32 + back);
     let ember = vec3(1.0, 0.33, 0.105) * (0.34 * lit + silver) * last_light;

@@ -1,4 +1,4 @@
-//! `--look-light=...,astra` (#404): the sky behind the air. A black hole with a glowing disc takes
+//! Cinematic star field behind the atmosphere (#404). In astra a black hole with a glowing disc takes
 //! the sun's place, so the one shadow-casting light, the haze and the water agree with it.
 use crate::look_light::LookLight;
 use crate::view::MainCamera;
@@ -71,19 +71,32 @@ fn update(
     mut mats: ResMut<Assets<DeepSkyMaterial>>,
     shells: Query<(Entity, &MeshMaterial3d<DeepSkyMaterial>), With<DeepSky>>,
 ) {
-    let want = uniform(sun.dir.as_vec3(), (origin.view - planet.centre).normalize_or(bevy::math::DVec3::Y).as_vec3());
+    let eye = origin.view - planet.centre;
+    let up = eye.normalize_or(bevy::math::DVec3::Y).as_vec3();
+    let enabled = look.astra() || look.cinematic();
+    let want = if look.astra() {
+        uniform(sun.dir.as_vec3(), up)
+    } else {
+        // In ordinary skies the disc slots carry the planet-relative eye and
+        // the atmosphere. Keep the star directions fixed in world space.
+        DeepSkyUniform {
+            hole: sun.dir.as_vec3().extend(0.0),
+            axis: up.extend(eye.length() as f32),
+            light: Vec4::new(0.0, crate::sky::warmth(&planet), planet.field.atmosphere_height as f32, (planet.radius + planet.sea) as f32),
+        }
+    };
     let Ok((e, mat)) = shells.single() else {
-        if look.astra() {
+        if enabled {
             let mat = mats.add(DeepSkyMaterial { look: want });
             commands.spawn((DeepSky, Mesh3d(meshes.add(Sphere::new(1.0).mesh().ico(4).expect("ico sphere"))), MeshMaterial3d(mat), Transform::from_scale(Vec3::splat(SHELL_M)), NoFrustumCulling, NotShadowCaster, NotShadowReceiver));
         }
         return;
     };
-    if !look.astra() {
+    if !enabled {
         commands.entity(e).despawn();
         return;
     }
-    if mats.get(&mat.0).is_some_and(|m| (m.look.hole - want.hole).abs().max_element() > 1e-4 || (m.look.axis - want.axis).abs().max_element() > 1e-4)
+    if mats.get(&mat.0).is_some_and(|m| (m.look.hole - want.hole).abs().max_element() > 1e-4 || (m.look.axis - want.axis).abs().max_element() > 1e-4 || m.look.light != want.light)
         && let Some(mut m) = mats.get_mut(&mat.0)
     {
         m.look = want;

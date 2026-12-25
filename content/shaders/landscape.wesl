@@ -39,5 +39,10 @@ fn low_air(rgb: vec3<f32>, eye: vec3<f32>, point: vec3<f32>, sea: f32, air: f32,
     let evening = twilight(dot(normalize(eye), sky.xyz));
     let scatter = mix(vec3(0.058, 0.078, 0.15), vec3(0.57, 0.185, 0.084), pow(forward, 6.0));
     let depth = path * smoothstep(35.0, 600.0, d) * local;
-    return mix(base, scatter, evening * sky.w * depth * 0.27);
+    let sunset = mix(base, scatter, evening * sky.w * depth * 0.27);
+    let night = 1.0 - smoothstep(-0.24, -0.045, dot(normalize(eye), sky.xyz));
+    // Keep distant silhouettes separated using the planet's night palette.
+    let fill = lights.ambient_color.rgb;
+    let tint_night = fill / max(max(fill.r, fill.g), max(fill.b, 0.0001));
+    return mix(sunset, tint_night * vec3(0.038, 0.045, 0.078), night * sky.w * depth * 0.48);
 }

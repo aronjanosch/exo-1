@@ -93,10 +93,52 @@ fn disc(p: vec3<f32>, dir: vec3<f32>, u: vec3<f32>, w: vec3<f32>, footprint: f32
     return vec4(c * (0.05 + 6.0 * heat * heat * heat) * look.light.x, cover);
 }
 
+// Broken dust lanes follow a fixed galactic plane independently of the
+// nearest planet. Fade only the fine structure as pixels get wider.
+fn galaxy(d: vec3<f32>, px: f32) -> vec3<f32> {
+    let latitude = dot(d, normalize(vec3(0.42, 0.55, -0.72)));
+    let broad = exp(-latitude * latitude * 14.0);
+    if broad < 0.003 { return vec3(0.0); }
+    let knots = value_noise(d * 8.0) - 0.5;
+    let dust = value_noise(d * 25.7 + 4.0) - 0.5;
+    let veil = latitude + 0.16 * knots + 0.065 * dust;
+    let flecks = (value_noise(d * 102.0) - 0.5) * (1.0 - smoothstep(0.003, 0.01, px));
+    let lane = exp(-veil * veil * 670.0);
+    let core = exp(-veil * veil * 60.0) * (1.0 - 0.86 * lane);
+    let clump = smoothstep(-0.32, 0.48, knots + dust * 0.8 + flecks * 0.48);
+    return (vec3(0.016, 0.028, 0.066) * broad + vec3(0.13, 0.086, 0.075) * core) * (0.18 + 1.5 * clump);
+}
+
+fn night_sky(d: vec3<f32>, px: f32) -> vec3<f32> {
+    let up = look.axis.xyz;
+    let radius = look.light.w;
+    let air = max(look.light.z, 1.0);
+    let height = max(look.axis.w - radius, 0.0);
+    let space = smoothstep(0.06, 0.94, height / air);
+    let night = 1.0 - smoothstep(-0.24, 0.02, dot(up, look.hole.xyz));
+    let visible = mix(night, 1.0, space);
+    if visible < 0.001 { discard; }
+    let elevation = dot(d, up);
+    // The horizon dips below the local horizontal as the observer climbs.
+    // Use the angular separation near the surface, then the closest approach
+    // of the ray from space so the glow shrinks with the planet.
+    let ratio = saturate(radius / max(look.axis.w, 1.0));
+    let dip = sqrt(max(0.0, 1.0 - ratio * ratio));
+    let tangent = look.axis.w * sqrt(max(0.0, 1.0 - elevation * elevation));
+    let closest = select(height, tangent - radius, elevation < 0.0);
+    let limb = exp(-abs(closest / air - 0.065) * 11.0);
+    let horizon = mix(exp(-abs(elevation + dip) * 7.0), limb, space);
+    let haze = mix(vec3(0.016, 0.052, 0.115), vec3(0.105, 0.028, 0.045), look.light.y) * horizon * night;
+    let stars = star_layer(d, 38.0, px, 0.88) * 0.82 + star_layer(d.zxy, 94.0, px, 0.95) * 0.27;
+    let light = (stars + galaxy(d, px) * 0.84) * (1.0 - 0.84 * horizon);
+    return visible * (haze + light + vec3(0.0016, 0.0024, 0.006));
+}
+
 @fragment
 fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     let d = normalize(in.world_position.xyz - view.world_position);
     let px = max(length(dpdx(d)), length(dpdy(d)));
+    if look.hole.w == 0.0 { return vec4(night_sky(d, px), 1.0); }
     let far = look.hole.w;
     let outer = look.axis.w;
     var pos = -look.hole.xyz * far;

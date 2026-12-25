@@ -175,6 +175,11 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
             let glow = afterglow(dot(ray, up), dot(ray, star), water.evening.w);
             sky = mix(sky, glow * 0.56, evening * 0.72);
         }
+        if dot(star, star) > 0.5 {
+            let night = 1.0 - smoothstep(-0.24, -0.045, dot(star, up));
+            let airglow = mix(vec3(0.016, 0.052, 0.115), vec3(0.105, 0.028, 0.045), water.evening.w);
+            sky = mix(sky, airglow * exp(-abs(dot(ray, up)) * 5.0), 0.58 * night);
+        }
         // Waves smear the fine edges. Reflect only the broad cloud banks,
         // leaving the direct glint to the shadowed specular lobe.
         if water.clouds.x > length(rel) && dot(ray, up) > 0.0 {

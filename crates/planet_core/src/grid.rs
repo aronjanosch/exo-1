@@ -5,11 +5,30 @@
 //! scan over all of them (the results are identical, not just close).
 use crate::math::*;
 use std::collections::HashMap;
+use std::hash::{BuildHasherDefault, Hasher};
 
 pub struct Grid {
     cell: f64,
     radius: f64,
-    map: HashMap<u64, Vec<u32>>,
+    map: HashMap<u64, Vec<u32>, BuildHasherDefault<KeyHasher>>,
+}
+
+/// Every height asks for a cell, and the keys are the planet's own: one mixing step instead of
+/// SipHash.
+#[derive(Default)]
+struct KeyHasher(u64);
+
+impl Hasher for KeyHasher {
+    fn finish(&self) -> u64 {
+        self.0
+    }
+    fn write(&mut self, bytes: &[u8]) {
+        bytes.iter().for_each(|&b| self.write_u64(u64::from(b)));
+    }
+    fn write_u64(&mut self, v: u64) {
+        let x = (self.0 ^ v).wrapping_mul(0x9E37_79B9_7F4A_7C15);
+        self.0 = x ^ (x >> 32);
+    }
 }
 
 fn key(c: [i64; 3]) -> u64 {
@@ -19,7 +38,7 @@ fn key(c: [i64; 3]) -> u64 {
 
 impl Grid {
     pub fn new(cell_m: f64, radius: f64) -> Grid {
-        Grid { cell: cell_m.max(1.0), radius, map: HashMap::new() }
+        Grid { cell: cell_m.max(1.0), radius, map: HashMap::default() }
     }
 
     fn cell_of(&self, x: f64) -> i64 {

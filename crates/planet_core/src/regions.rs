@@ -9,6 +9,7 @@ use crate::look::{tangent_frame, walk};
 use crate::math::*;
 use crate::recipe::RegionsSpec;
 use crate::rivers::vnoise;
+use std::sync::OnceLock;
 
 /// A region's rock, as the terrain shader knows it (`terrain.wesl`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -50,6 +51,45 @@ const PAD_FLAT_M: f64 = 58.0;
 const PAD_EDGE_M: f64 = 105.0;
 const PAD_CELL_M: f64 = 1350.0;
 
+/// Tower lattice cells are kept in square blocks of this many a side.
+const BLOCK: i64 = 8;
+
+/// What of one lattice cell's tower or fin is the same from wherever it is looked at.
+#[derive(Debug, Clone, Copy, Default)]
+struct Tower {
+    centre: [f64; 2],
+    long: f64,
+    short: f64,
+    /// It stands where `h0 <= dense * odds`, `dense` the asking point's share of towers.
+    h0: f64,
+    odds: f64,
+    sin: f64,
+    cos: f64,
+    tall: f64,
+    stump: f64,
+    wall: f64,
+    ledge: f64,
+    /// False where no point can see it: in a lane, or never dense enough.
+    stands: bool,
+}
+
+/// The towers of one needle region, worked out block by block as they are asked for. Each is a
+/// function of its cell alone, so it does not matter which thread fills it.
+#[derive(Debug, Clone, Default)]
+struct Towers {
+    first: i64,
+    side: i64,
+    blocks: Vec<OnceLock<Box<[Tower; (BLOCK * BLOCK) as usize]>>>,
+}
+
+impl Towers {
+    fn covering(half_m: f64, spacing_m: f64) -> Self {
+        let reach = (half_m / (spacing_m * BLOCK as f64)).ceil() as i64;
+        let side = 2 * reach;
+        Towers { first: -reach, side, blocks: (0..side * side).map(|_| OnceLock::new()).collect() }
+    }
+}
+
 /// A region's own flat coordinates and numbers.
 #[derive(Debug, Clone)]
 struct Frame {
@@ -64,6 +104,7 @@ struct Frame {
     towards: [f64; 2],
     /// Badlands: the river the canyon follows: flat place and floor.
     path: Vec<([f64; 2], f64)>,
+    towers: Towers,
     seed: f64,
 }
 
@@ -116,19 +157,21 @@ fn cell_hash(i: i64, j: i64, salt: u32) -> f64 {
 /// The nearest and second nearest point of a jittered lattice: (cell, offset, distances).
 fn cells(at: [f64; 2], size: f64, salt: u32) -> ((i64, i64), [f64; 2], f64, f64) {
     let (ci, cj) = ((at[0] / size).floor() as i64, (at[1] / size).floor() as i64);
-    let (mut best, mut second, mut cell, mut off) = (f64::MAX, f64::MAX, (0, 0), [0.0; 2]);
+    // Squares to compare: the roots are taken for the two that are kept.
+    let (mut best, mut second, mut cell, mut off, mut other) = (f64::MAX, f64::MAX, (0, 0), [0.0; 2], [0.0; 2]);
     for i in ci - 1..=ci + 1 {
         for j in cj - 1..=cj + 1 {
             let p = [(i as f64 + 0.15 + 0.7 * cell_hash(i, j, salt)) * size, (j as f64 + 0.15 + 0.7 * cell_hash(i, j, salt ^ 0x55)) * size];
-            let d = (at[0] - p[0]).hypot(at[1] - p[1]);
+            let v = [at[0] - p[0], at[1] - p[1]];
+            let d = v[0] * v[0] + v[1] * v[1];
             if d < best {
-                (second, best, cell, off) = (best, d, (i, j), [at[0] - p[0], at[1] - p[1]]);
+                (second, other, best, cell, off) = (best, off, d, (i, j), v);
             } else if d < second {
-                second = d;
+                (second, other) = (d, v);
             }
         }
     }
-    (cell, off, best, second)
+    (cell, off, off[0].hypot(off[1]), other[0].hypot(other[1]))
 }
 
 /// Clusters of towers are cells of this size (m); the lanes between them are their borders.
@@ -191,7 +234,10 @@ impl Regions {
                 Code::Badlands => base,
             }
             .min(if ceiling.is_finite() { ceiling * 0.95 } else { f64::MAX });
-            let mut f = Frame { code, centre, e, n, radius_m, base, top_m, towards: [0.0; 2], path: Vec::new(), seed: (seed % 977) as f64 * 0.517 + (k as f64 + 1.0) * 13.0 };
+            let mut f = Frame { code, centre, e, n, radius_m, base, top_m, towards: [0.0; 2], path: Vec::new(), towers: Towers::default(), seed: (seed % 977) as f64 * 0.517 + (k as f64 + 1.0) * 13.0 };
+            if code == Code::Needles {
+                f.towers = Towers::covering(3.0 * radius_m, spec.needles.spacing_m);
+            }
             f.towards = [towards.dot(e), towards.dot(n)];
             f.path = path.iter().map(|&(d, h)| (f.local(d, planet_radius), sea + h)).collect();
             out.frames.push(f);
@@ -417,12 +463,12 @@ impl Regions {
         match f.code {
             Code::Needles => {
                 let rise = self.towers(f, at, l.sd);
-                let roll = noise(at, 420.0, f.seed + 31.0) * 7.0 + noise(at, 110.0, f.seed + 37.0) * 3.0 + noise(at, 30.0, f.seed + 39.0);
+                let roll = if l.weight > 0.0 { noise(at, 420.0, f.seed + 31.0) * 7.0 + noise(at, 110.0, f.seed + 37.0) * 3.0 + noise(at, 30.0, f.seed + 39.0) } else { 0.0 };
                 // Low granite outcrops on the hills around.
                 let band = smoothstep(-2300.0, -700.0, l.sd) * (1.0 - smoothstep(200.0, 900.0, l.sd));
                 let lumps = if band > 0.0 {
                     let q = (noise(at, 210.0, f.seed + 44.0) - 0.22).max(0.0);
-                    band * smoothstep(0.0, 0.16, q) * (14.0 + 50.0 * q + (noise(at, 31.0, f.seed + 45.0).abs() - 0.3) * 16.0)
+                    if q > 0.0 { band * smoothstep(0.0, 0.16, q) * (14.0 + 50.0 * q + (noise(at, 31.0, f.seed + 45.0).abs() - 0.3) * 16.0) } else { 0.0 }
                 } else {
                     0.0
                 };
@@ -445,16 +491,18 @@ impl Regions {
                 let faces = if high > 0.0 { buttress(230.0, 4.0) * 120.0 + buttress(90.0, 1.0) * 45.0 + gully(28.0, 2.0) * 14.0 + gully(10.0, 3.0) * 4.0 } else { 0.0 };
                 // Moraines and hummocks on the floors and slopes under them.
                 let low = 1.0 - high;
-                let ground = noise(at, 170.0, f.seed + 87.0) * 12.0 + (noise(at, 48.0, f.seed + 89.0).abs() - 0.3) * 9.0 - (noise(at, 260.0, f.seed + 90.0).abs() - 0.06).min(0.0) * 140.0;
+                let ground = if low > 0.0 { noise(at, 170.0, f.seed + 87.0) * 12.0 + (noise(at, 48.0, f.seed + 89.0).abs() - 0.3) * 9.0 - (noise(at, 260.0, f.seed + 90.0).abs() - 0.06).min(0.0) * 140.0 } else { 0.0 };
                 // Ledges up the faces and blocks on the floors: something to measure a wall by.
-                let ledges = if high > 0.0 {
+                let ledged = if high > 0.0 { smoothstep(-0.1, 0.4, noise(at, 240.0, f.seed + 92.0)) } else { 0.0 };
+                let ledges = if ledged > 0.0 {
                     let v = g / 7.5 + noise(at, 90.0, f.seed + 91.0) * 1.6;
                     let t = v - v.floor();
-                    (smoothstep(0.55, 0.9, t) - t) * 7.5 * smoothstep(-0.1, 0.4, noise(at, 240.0, f.seed + 92.0))
+                    (smoothstep(0.55, 0.9, t) - t) * 7.5 * ledged
                 } else {
                     0.0
                 };
-                let strewn = blocks(at, 11.0, f.seed, 0.12) * smoothstep(0.0, 0.35, noise(at, 130.0, f.seed + 93.0));
+                let littered = smoothstep(0.0, 0.35, noise(at, 130.0, f.seed + 93.0));
+                let strewn = if littered > 0.0 { blocks(at, 11.0, f.seed, 0.12) * littered } else { 0.0 };
                 (((faces + ledges) * high + ground * low + strewn) * m, low)
             }
             Code::Basalt => {
@@ -471,7 +519,8 @@ impl Regions {
                 let ((i, j), off, d1, d2) = cells(at, 150.0, salt);
                 let k = |n: u32| cell_hash(i, j, salt ^ n) - 0.5;
                 let block = (k(1) * 16.0 + off[0] * k(2) * 0.22 + off[1] * k(3) * 0.22) * smoothstep(0.0, 14.0, d2 - d1);
-                let crack = -9.0 * (1.0 - smoothstep(0.0, 7.0, d2 - d1)) * smoothstep(0.0, 0.3, noise(at, 420.0, f.seed + 105.0));
+                let gap = 1.0 - smoothstep(0.0, 7.0, d2 - d1);
+                let crack = if gap > 0.0 { -9.0 * gap * smoothstep(0.0, 0.3, noise(at, 420.0, f.seed + 105.0)) } else { 0.0 };
                 // Broken columns along the fronts.
                 let front = smoothstep(0.68, 0.8, t) * (1.0 - smoothstep(0.93, 0.99, t)) * strength;
                 let columns = if front > 0.0 {
@@ -481,15 +530,76 @@ impl Regions {
                     0.0
                 };
                 // At a walker's scale: pressure ridges that split along their crests, and clinker.
-                let crest = noise(at, 46.0, f.seed + 106.0);
-                let ridge = (1.0 - crest.abs() * 4.0).max(0.0).powi(2) * 3.6 - 2.2 * (1.0 - smoothstep(0.0, 0.035, crest.abs()));
-                let ((i, j), _, c1, c2) = cells(at, 7.0, salt ^ 0x31);
-                let clinker = (cell_hash(i, j, salt ^ 5) - 0.5) * 2.0 * smoothstep(0.0, 1.0, c2 - c1) - 0.6 * (1.0 - smoothstep(0.0, 0.8, c2 - c1));
-                let rough = (ridge * smoothstep(-0.1, 0.3, noise(at, 190.0, f.seed + 107.0)) + clinker * smoothstep(-0.25, 0.25, noise(at, 90.0, f.seed + 108.0))) * (1.0 - front);
+                let ridged = smoothstep(-0.1, 0.3, noise(at, 190.0, f.seed + 107.0));
+                let ridge = if ridged > 0.0 {
+                    let crest = noise(at, 46.0, f.seed + 106.0);
+                    ((1.0 - crest.abs() * 4.0).max(0.0).powi(2) * 3.6 - 2.2 * (1.0 - smoothstep(0.0, 0.035, crest.abs()))) * ridged
+                } else {
+                    0.0
+                };
+                let clinkered = smoothstep(-0.25, 0.25, noise(at, 90.0, f.seed + 108.0));
+                let clinker = if clinkered > 0.0 {
+                    let ((i, j), _, c1, c2) = cells(at, 7.0, salt ^ 0x31);
+                    ((cell_hash(i, j, salt ^ 5) - 0.5) * 2.0 * smoothstep(0.0, 1.0, c2 - c1) - 0.6 * (1.0 - smoothstep(0.0, 0.8, c2 - c1))) * clinkered
+                } else {
+                    0.0
+                };
+                let rough = (ridge + clinker) * (1.0 - front);
                 ((step * strength + block + crack + columns + rough) * l.weight, 0.0)
             }
-            Code::Badlands => (self.plateau_top(f, at) * smoothstep(0.55, 0.95, l.weight), 0.0),
+            Code::Badlands => {
+                let on = smoothstep(0.55, 0.95, l.weight);
+                (if on > 0.0 { self.plateau_top(f, at) * on } else { 0.0 }, 0.0)
+            }
         }
+    }
+
+    /// One lattice cell's tower.
+    fn tower_cell(&self, f: &Frame, i: i64, j: i64) -> Tower {
+        let s = self.spacing_m;
+        let salt = (f.seed * 977.0) as u32;
+        let h = |k: u32| cell_hash(i, j, salt.wrapping_add(k));
+        let centre = [(i as f64 + 0.15 + 0.7 * h(1)) * s, (j as f64 + 0.15 + 0.7 * h(2)) * s];
+        let (long, short) = (0.1 * s + 0.3 * s * h(3) * h(3), 0.075 * s + 0.09 * s * h(4));
+        let joint = |p: [f64; 2], turn: f64, wave: f64, salt: f64| {
+            let (sin, cos) = turn.sin_cos();
+            let x = (p[0] * cos + p[1] * sin + noise(p, 700.0, salt) * 130.0) / wave;
+            ((x - x.floor() - 0.5).abs() * 2.0).powi(2)
+        };
+        let first = cell_hash(0, 0, salt) * std::f64::consts::PI;
+        // Clusters, lines along two sets of joints, and clearings between.
+        let cluster = noise(centre, 750.0, f.seed + 17.0);
+        let line = joint(centre, first, 430.0, f.seed + 18.0).max(joint(centre, first + 1.15, 610.0, f.seed + 20.0));
+        let mut t = Tower { centre, long, short, h0: h(0), odds: 0.0, sin: 0.0, cos: 0.0, tall: 0.0, stump: 0.0, wall: 0.0, ledge: 0.0, stands: false };
+        t.odds = (0.4 + 0.9 * line) * (1.0 + 1.2 * cluster);
+        if t.h0 > t.odds.max(0.0) {
+            return t;
+        }
+        // A lane wide enough to fly runs between the clusters.
+        let (lane, half) = lane_at(f, centre);
+        if lane < half + 0.6 * long + 14.0 {
+            return t;
+        }
+        // Fins of a neighbourhood run the same way.
+        let turn = noise(centre, 1300.0, f.seed + 19.0) * 2.5 + (h(5) - 0.5) * 0.7;
+        (t.sin, t.cos) = turn.sin_cos();
+        t.tall = (h(6) * 0.75 + (cluster + 0.4).clamp(0.0, 0.8) * 0.45).clamp(0.0, 1.0);
+        (t.stump, t.wall, t.ledge, t.stands) = (h(9), h(7), h(8), true);
+        t
+    }
+
+    /// `tower_cell`, kept.
+    fn tower(&self, f: &Frame, i: i64, j: i64) -> Tower {
+        let (bi, bj) = (i.div_euclid(BLOCK) - f.towers.first, j.div_euclid(BLOCK) - f.towers.first);
+        let side = f.towers.side;
+        if bi < 0 || bj < 0 || bi >= side || bj >= side {
+            return self.tower_cell(f, i, j);
+        }
+        let block = f.towers.blocks[(bj * side + bi) as usize].get_or_init(|| {
+            let (i0, j0) = (i.div_euclid(BLOCK) * BLOCK, j.div_euclid(BLOCK) * BLOCK);
+            Box::new(std::array::from_fn(|n| self.tower_cell(f, i0 + n as i64 % BLOCK, j0 + n as i64 / BLOCK)))
+        });
+        block[(j.rem_euclid(BLOCK) * BLOCK + i.rem_euclid(BLOCK)) as usize]
     }
 
     /// The towers' rise over the ground at `at`: one tower or fin per lattice cell, or none.
@@ -500,59 +610,59 @@ impl Regions {
             return 0.0;
         }
         let s = self.spacing_m;
-        // Flutes and cracks: the walls' distance wanders.
-        let wobble = noise(at, 55.0, f.seed + 11.0) * 9.0 + (noise(at, 19.0, f.seed + 13.0).abs() - 0.3) * 11.0 + (noise(at, 7.0, f.seed + 14.0).abs() - 0.3) * 4.5 + (noise(at, 3.2, f.seed + 15.0).abs() - 0.3) * 1.6;
         let (ci, cj) = ((at[0] / s).floor() as i64, (at[1] / s).floor() as i64);
         let salt = (f.seed * 977.0) as u32;
-        let joint = |p: [f64; 2], turn: f64, wave: f64, salt: f64| {
-            let (sin, cos) = turn.sin_cos();
-            let x = (p[0] * cos + p[1] * sin + noise(p, 700.0, salt) * 130.0) / wave;
-            ((x - x.floor() - 0.5).abs() * 2.0).powi(2)
+        // How far the walls wander and how a prism breaks off: asked for once a tower is near.
+        let walls = || {
+            // Flutes and cracks: the walls' distance wanders.
+            let wobble = noise(at, 55.0, f.seed + 11.0) * 9.0 + (noise(at, 19.0, f.seed + 13.0).abs() - 0.3) * 11.0 + (noise(at, 7.0, f.seed + 14.0).abs() - 0.3) * 4.5 + (noise(at, 3.2, f.seed + 15.0).abs() - 0.3) * 1.6;
+            // Granite breaks along upright joints into prisms some metres across: the faces step
+            // in and out, slots run down them, and each prism breaks off at its own heights.
+            let bent = [at[0] + noise(at, 33.0, f.seed + 24.0) * 7.0, at[1] + noise(at, 33.0, f.seed + 25.0) * 7.0];
+            let ((pi, pj), _, near, next) = cells(bent, 13.0, salt ^ 0x6a);
+            let prism = cell_hash(pi, pj, salt ^ 0x6b) - 0.5;
+            (wobble + prism * 5.0 + 4.0 * (1.0 - smoothstep(0.2, 1.8, next - near)), prism)
         };
-        let first = cell_hash(0, 0, salt) * std::f64::consts::PI;
-        // Granite breaks along upright joints into prisms some metres across: the faces step in
-        // and out, slots run down them, and each prism breaks off at its own heights.
-        let bent = [at[0] + noise(at, 33.0, f.seed + 24.0) * 7.0, at[1] + noise(at, 33.0, f.seed + 25.0) * 7.0];
-        let ((pi, pj), _, near, next) = cells(bent, 13.0, salt ^ 0x6a);
-        let prism = cell_hash(pi, pj, salt ^ 0x6b) - 0.5;
-        let wobble = wobble + prism * 5.0 + 4.0 * (1.0 - smoothstep(0.2, 1.8, next - near));
+        /// Below anything `wobble` can be.
+        const WOBBLE_MIN: f64 = -17.0;
+        let mut drawn: Option<(f64, f64)> = None;
         let mut top = 0.0f64;
         for i in ci - 1..=ci + 1 {
             for j in cj - 1..=cj + 1 {
-                let h = |k: u32| cell_hash(i, j, salt.wrapping_add(k));
-                let centre = [(i as f64 + 0.15 + 0.7 * h(1)) * s, (j as f64 + 0.15 + 0.7 * h(2)) * s];
-                let (long, short) = (0.1 * s + 0.3 * s * h(3) * h(3), 0.075 * s + 0.09 * s * h(4));
-                let p = [at[0] - centre[0], at[1] - centre[1]];
+                let t = self.tower(f, i, j);
+                if !t.stands || t.h0 > dense * t.odds {
+                    continue;
+                }
+                let (long, short) = (t.long, t.short);
+                let p = [at[0] - t.centre[0], at[1] - t.centre[1]];
                 // Too far to matter: before the costlier questions.
                 if p[0].abs().max(p[1].abs()) > long + 55.0 {
                     continue;
                 }
-                // Clusters, lines along two sets of joints, and clearings between.
-                let cluster = noise(centre, 750.0, f.seed + 17.0);
-                let line = joint(centre, first, 430.0, f.seed + 18.0).max(joint(centre, first + 1.15, 610.0, f.seed + 20.0));
-                if h(0) > dense * (0.4 + 0.9 * line) * (1.0 + 1.2 * cluster) {
+                let q = [(p[0] * t.cos + p[1] * t.sin) / long.max(short), (p[1] * t.cos - p[0] * t.sin) / short];
+                // The outline lies outside the box of its two halves.
+                let boxed = (q[0].abs().max(q[1].abs()) - 1.0) * short;
+                if boxed + WOBBLE_MIN > 46.0 {
                     continue;
                 }
-                // A lane wide enough to fly runs between the clusters.
-                let (lane, half) = lane_at(f, centre);
-                if lane < half + 0.6 * long + 14.0 {
+                let (wobble, prism) = *drawn.get_or_insert_with(walls);
+                if boxed + wobble > 46.0 + 1e-6 {
                     continue;
                 }
-                // Fins of a neighbourhood run the same way.
-                let turn = noise(centre, 1300.0, f.seed + 19.0) * 2.5 + (h(5) - 0.5) * 0.7;
-                let (sin, cos) = turn.sin_cos();
-                let q = [(p[0] * cos + p[1] * sin) / long.max(short), (p[1] * cos - p[0] * sin) / short];
+                let [lo, hi] = self.height_m;
+                // Stumps at the thin end.
+                let height = (lo + (hi - lo) * t.tall) * (0.22 + 0.78 * smoothstep(0.0, 1300.0, sd + (t.stump - 0.5) * 900.0));
+                // No higher than what stands here already, crown and all.
+                if height + 13.0 <= top {
+                    continue;
+                }
                 let m = (q[0].abs().powf(2.6) + q[1].abs().powf(2.6)).powf(1.0 / 2.6);
                 let d = (m - 1.0) * short + wobble;
                 if d > 46.0 {
                     continue;
                 }
-                let [lo, hi] = self.height_m;
-                let tall = (h(6) * 0.75 + (cluster + 0.4).clamp(0.0, 0.8) * 0.45).clamp(0.0, 1.0);
-                // Stumps at the thin end.
-                let height = (lo + (hi - lo) * tall) * (0.22 + 0.78 * smoothstep(0.0, 1300.0, sd + (h(9) - 0.5) * 900.0));
                 // From the top down: a wall, a ledge, a wall, a ledge, the foot, talus.
-                let (a, b) = (0.55 + 0.2 * h(7) + 0.22 * prism, 0.22 + 0.14 * h(8) - 0.16 * prism);
+                let (a, b) = (0.55 + 0.2 * t.wall + 0.22 * prism, 0.22 + 0.14 * t.ledge - 0.16 * prism);
                 let share = if d <= 0.0 {
                     1.0 - 0.05 * smoothstep(-9.0, 0.0, d)
                 } else if d < 6.0 {

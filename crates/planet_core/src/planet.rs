@@ -486,28 +486,47 @@ impl Planet {
     /// `fields_at` where the face coordinates of `dir` are known.
     pub(crate) fn fields_on(&self, dir: V3, at: Option<(usize, f64, f64)>) -> Fields {
         let p = self.p32(dir);
-        let tm = &self.recipe.macro_.temperature;
-        // The moisture noise is read at a finer scale over the baked rain grid.
-        let rain = self.rain_model.as_ref().filter(|_| !self.coarse.rain.is_empty()).map(|m| m.fine());
-        let pm = rain.map_or(p, |(_, scale)| p.map(|v| v * scale));
         let erosion = self.n_erosion.as_ref();
         // Without erosion its lane reads the temperature noise again and is dropped.
-        let [elev, temp, moist, land, weird, eroded] = Noise::each(
+        let v = Noise::each(
             [&self.n_elev, &self.n_temp, &self.n_moist, &self.n_land, &self.n_weird, erosion.unwrap_or(&self.n_temp)],
-            [p, p, pm, p, p, p],
+            [p, p, self.moist_point(p), p, p, p],
         );
-        let moist = match rain {
-            Some((share, _)) => at.map_or_else(|| self.coarse.rain.at(dir), |(face, a, b)| self.coarse.rain.at_ab(face, a, b)) + share * moist as f64,
-            None => moist as f64,
-        };
-        Fields {
-            elev: elev as f64,
-            temp: tm.base - tm.latitude_gain * dir.y.abs() + tm.noise_gain * temp as f64,
-            moist,
-            land: land as f64,
-            weird: weird as f64,
-            erosion: erosion.map_or(0.0, |_| eroded as f64),
+        let [elev, temp, moist, land, weird, eroded] = v.map(f64::from);
+        self.fields_from(dir, at, [elev, temp, moist, land], [weird, erosion.map_or(0.0, |_| eroded)])
+    }
+
+    /// Where the moisture noise is read: with the rain shadow baked, at a finer scale.
+    fn moist_point(&self, p: [f32; 3]) -> [f32; 3] {
+        match &self.rain_model {
+            Some(m) if !self.coarse.rain.is_empty() => p.map(|v| v * m.fine().1),
+            _ => p,
         }
+    }
+
+    /// The macro noises of elevation, temperature, moisture and landform: waves of kilometres,
+    /// so far chunks read them between grid nodes (`lattice.rs`).
+    pub(crate) fn broad_noises(&self, p: [f32; 3]) -> [f64; 4] {
+        Noise::each([&self.n_elev, &self.n_temp, &self.n_moist, &self.n_land], [p, p, self.moist_point(p), p]).map(f64::from)
+    }
+
+    /// The noises of weirdness and erosion. The relief's splines are steep in them: between
+    /// grid nodes the far ground would move by centimetres.
+    pub(crate) fn shape_noises(&self, p: [f32; 3]) -> [f64; 2] {
+        match &self.n_erosion {
+            Some(n) => Noise::each([&self.n_weird, n], [p, p]).map(f64::from),
+            None => [nz(&self.n_weird, p) as f64, 0.0],
+        }
+    }
+
+    /// The fields at `dir` from the noises there.
+    pub(crate) fn fields_from(&self, dir: V3, at: Option<(usize, f64, f64)>, [elev, temp, moist, land]: [f64; 4], [weird, erosion]: [f64; 2]) -> Fields {
+        let tm = &self.recipe.macro_.temperature;
+        let moist = match &self.rain_model {
+            Some(m) if !self.coarse.rain.is_empty() => at.map_or_else(|| self.coarse.rain.at(dir), |(face, a, b)| self.coarse.rain.at_ab(face, a, b)) + m.fine().0 * moist,
+            _ => moist,
+        };
+        Fields { elev, temp: tm.base - tm.latitude_gain * dir.y.abs() + tm.noise_gain * temp, moist, land, weird, erosion }
     }
 
     pub(crate) fn index_stamps(&mut self) {
@@ -1115,6 +1134,10 @@ impl Planet {
                 if let Some(r) = r {
                     let x = r.distance(v);
                     d += x * x;
+                    // It only grows: out of the two nearest is out.
+                    if d >= second.0 {
+                        break;
+                    }
                 }
             }
             if d < best.0 {
@@ -1209,6 +1232,9 @@ impl Planet {
         };
         let [lo, hi] = l.chain_rock_height_m.map(|m| m as f64 * self.biome_scale);
         let w = (smooth(0.08, 0.35, chain) * smooth(lo, hi, h_above_sea)) as f32;
+        if w == 0.0 {
+            return (a, b);
+        }
         for p in [&mut a, &mut b] {
             p.ground = crate::look::lerp3(p.ground, l.chain_rock, w);
             p.rock = crate::look::lerp3(p.rock, l.chain_rock, w);

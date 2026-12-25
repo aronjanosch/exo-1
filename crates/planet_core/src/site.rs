@@ -42,6 +42,7 @@ pub struct Piece {
     pub sink_m: f64,
 }
 
+#[derive(Clone)]
 struct Rng(u64);
 impl Rng {
     fn new(seed: u64) -> Rng {
@@ -53,6 +54,57 @@ impl Rng {
         self.0 ^= self.0 << 17;
         (self.0 >> 11) as f64 / (1u64 << 53) as f64
     }
+}
+
+/// Runs `body` with a function that maps `f` over a batch on all cores, in order. The threads
+/// live as long as `body`: it asks for many small batches.
+fn with_workers<I: Copy + Send + Sync, O: Send, R>(f: impl Fn(I) -> O + Sync, body: impl FnOnce(&mut dyn FnMut(&[I]) -> Vec<O>) -> R) -> R {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::{mpsc, Arc};
+    type Batch<I> = Arc<(Vec<I>, AtomicUsize)>;
+    let f = &f;
+    let work = |batch: &Batch<I>| {
+        let mut out = Vec::new();
+        loop {
+            let i = batch.1.fetch_add(1, Ordering::Relaxed);
+            let Some(&x) = batch.0.get(i) else { break out };
+            out.push((i, f(x)));
+        }
+    };
+    let helpers = std::thread::available_parallelism().map_or(1, |t| t.get()) - 1;
+    std::thread::scope(|s| {
+        let (done, results) = mpsc::channel();
+        let jobs: Vec<mpsc::Sender<Batch<I>>> = (0..helpers)
+            .map(|_| {
+                let (send, receive) = mpsc::channel::<Batch<I>>();
+                let done = done.clone();
+                s.spawn(move || {
+                    for batch in receive {
+                        if done.send(work(&batch)).is_err() {
+                            break;
+                        }
+                    }
+                });
+                send
+            })
+            .collect();
+        drop(done);
+        // (`jobs` goes with this closure, which ends the workers before the scope joins them.)
+        let mut map = move |items: &[I]| {
+            let batch: Batch<I> = Arc::new((items.to_vec(), AtomicUsize::new(0)));
+            let woken = jobs.len().min(items.len().saturating_sub(1));
+            for job in &jobs[..woken] {
+                job.send(batch.clone()).expect("a site worker died");
+            }
+            let mut out: Vec<Option<O>> = items.iter().map(|_| None).collect();
+            let mine = work(&batch);
+            for (i, x) in mine.into_iter().chain((0..woken).flat_map(|_| results.recv().expect("a site worker died"))) {
+                out[i] = Some(x);
+            }
+            out.into_iter().map(|x| x.expect("every item judged")).collect()
+        };
+        body(&mut map)
+    })
 }
 
 pub(crate) fn edit_rt(e: &Edit) -> (EditRt, f64) {
@@ -136,6 +188,33 @@ impl Planet {
             && self.recipe.biomes.iter().find(|r| r.id == biome).is_none_or(|r| r.sites.as_ref().is_none_or(|l| l.contains(&k.id)))
     }
 
+    /// What the ground at `d` says to kind `ki`, whatever stands there already: its height above
+    /// the sea and height, or `None` where the kind cannot stand. The dear checks come last.
+    fn site_ground(&self, ki: usize, reach_k: f64, d: V3) -> Option<(f64, f64)> {
+        let k = &self.recipe.sites.kinds[ki];
+        // No lake or river within the edits' reach, so they do not dam one; no site on a canyon's
+        // floor or wall: its edits would fill it.
+        if self.water_within(d, reach_k) || self.canyons.touches(d, reach_k) {
+            return None;
+        }
+        let d1 = d.normalized();
+        let face = face_of(d1);
+        let (a, b) = sphere_to_face_ab(face, d1);
+        let (h, f) = self.height_ab(face, a, b, d1);
+        let ha = h - self.sea;
+        if ha < k.height_above_sea_m[0] || ha > k.height_above_sea_m[1] || self.water_depth_ab(face, a, b, h) > 0.0 {
+            return None;
+        }
+        if !self.kind_allowed_in(k, self.biome_for(ha, &f, self.stamp_height(d1).1)) {
+            return None;
+        }
+        let slope = self.slope_deg(d1);
+        if slope < k.slope_deg[0] || slope > k.slope_deg[1] || k.plain.as_ref().is_some_and(|pl| self.plain_rise_m(d, pl.radius_m) > pl.max_rise_m) {
+            return None;
+        }
+        Some((ha, h))
+    }
+
     /// The global pass: landmarks first (highest candidate), then the site kinds in turns,
     /// each new site the candidate farthest from all sites so far. Returns the sites and the kinds
     /// that missed their minimum count.
@@ -174,7 +253,17 @@ impl Planet {
         let mut order: Vec<usize> = (0..kinds.len()).filter(|&i| kinds[i].prefer_high).collect();
         order.extend((0..kinds.len()).filter(|&i| !kinds[i].prefer_high));
         let scaled_candidates = ((rule.candidates as f64) * (want.iter().sum::<u32>() as f64 / 30.0).max(1.0)) as u32;
-        loop {
+        // Share of each kind's candidates the ground takes, as seen so far: how far to look ahead.
+        let mut takes = vec![(1.0, 2.0); kinds.len()];
+        let reach: Vec<f64> = kinds.iter().map(|k| k.edits.iter().map(|e| edit_rt(e).1).fold(k.footprint_m, f64::max)).collect();
+        let draw = |rng: &mut Rng| {
+            let z = rng.next() * 2.0 - 1.0;
+            let phi = rng.next() * std::f64::consts::TAU;
+            let rr = (1.0 - z * z).sqrt();
+            v3(rr * phi.cos(), z, rr * phi.sin())
+        };
+        let ground = |(ki, d): (usize, V3)| self.site_ground(ki, reach[ki], d);
+        with_workers(ground, |eval| loop {
             let mut any = false;
             for &ki in &order {
                 let k = &kinds[ki];
@@ -182,84 +271,80 @@ impl Planet {
                     continue;
                 }
                 any = true;
-                let reach_k = k.edits.iter().map(|e| edit_rt(e).1).fold(k.footprint_m, f64::max);
+                let reach_k = reach[ki];
+                let best_of = rule.best_of.max(1);
                 let mut best: Option<(f64, V3, f64)> = None;
                 let mut found = 0;
-                while found < rule.best_of.max(1) && tries[ki] < scaled_candidates {
-                    tries[ki] += 1;
-                    let z = rng.next() * 2.0 - 1.0;
-                    let phi = rng.next() * std::f64::consts::TAU;
-                    let rr = (1.0 - z * z).sqrt();
-                    let d = v3(rr * phi.cos(), z, rr * phi.sin());
-                    let too_close = near.any_near(d, widest, |i| {
-                        let s = &placed[i as usize];
-                        let sep = match s.kind {
-                            Some(sk) if sk == ki => k.min_separation_m.max(k.min_separation_all_m),
-                            Some(sk) => k.min_separation_all_m.max(kinds[sk].min_separation_all_m),
-                            // A hand-placed place: clear of its reach plus this kind's footprint.
-                            None => k.min_separation_all_m.max(s.reach_m + reach_k),
-                        };
-                        dist(s.dir, d) < sep
-                    });
-                    if too_close {
-                        continue;
-                    }
-                    // Never under a stamp (the stamps' grid holds their reach plus the widest footprint).
-                    if self.stamp_grid.at(d).iter().any(|&i| {
-                        let s = &self.stamps[i as usize];
-                        dist(s.c, d) < s.reach_m + k.footprint_m
-                    }) {
-                        continue;
-                    }
-                    if rule.budgets.iter().any(|b| {
-                        let mut n = 0u32;
-                        b.category == k.category
-                            && near.any_near(d, b.radius_m, |i| {
-                                let s = &placed[i as usize];
-                                n += (s.category == b.category && dist(s.dir, d) < b.radius_m) as u32;
-                                n >= b.max
-                            })
-                    }) {
-                        continue;
-                    }
-                    // No site on a canyon's floor or wall: its edits would fill it.
-                    if self.canyons.touches(d, reach_k) {
-                        continue;
-                    }
-                    let smp = self.sample(d);
-                    let ha = smp.height_above_sea;
-                    if ha < k.height_above_sea_m[0] || ha > k.height_above_sea_m[1] || smp.slope_deg < k.slope_deg[0] || smp.slope_deg > k.slope_deg[1] || smp.water_depth > 0.0 {
-                        continue;
-                    }
-                    if !self.kind_allowed_in(k, smp.biome as u8) {
-                        continue;
-                    }
-                    if k.plain.as_ref().is_some_and(|pl| self.plain_rise_m(d, pl.radius_m) > pl.max_rise_m) {
-                        continue;
-                    }
-                    // No lake or river within the edits' reach, so they do not dam one.
-                    if self.water_within(d, reach_k) {
-                        continue;
-                    }
-                    found += 1;
-                    let score = if k.prefer_high {
-                        ha
-                    } else {
-                        // Distance to the nearest site: exact up to three cells, beyond that "far".
-                        let mut nearest = f64::MAX;
-                        for within in [widest, 3.0 * widest] {
-                            near.any_near(d, within, |i| {
-                                nearest = nearest.min(dist(placed[i as usize].dir, d));
-                                false
-                            });
-                            if nearest <= within {
-                                break;
-                            }
+                while found < best_of && tries[ki] < scaled_candidates {
+                    // The next candidates of the sequence, looked at ahead of their turn: those
+                    // the sites so far leave room for are judged on all cores, then all are taken
+                    // in order. What the look ahead drew and did not reach is drawn again.
+                    let ahead = ((best_of - found) as f64 * takes[ki].1 / takes[ki].0).ceil().max(1.0) as usize;
+                    let mut peek = rng.clone();
+                    let mut window = Vec::new();
+                    let mut free = Vec::with_capacity(ahead);
+                    while free.len() < ahead && window.len() < (scaled_candidates - tries[ki]) as usize {
+                        let d = draw(&mut peek);
+                        let open = !near.any_near(d, widest, |i| {
+                            let s = &placed[i as usize];
+                            let sep = match s.kind {
+                                Some(sk) if sk == ki => k.min_separation_m.max(k.min_separation_all_m),
+                                Some(sk) => k.min_separation_all_m.max(kinds[sk].min_separation_all_m),
+                                // A hand-placed place: clear of its reach plus this kind's footprint.
+                                None => k.min_separation_all_m.max(s.reach_m + reach_k),
+                            };
+                            dist(s.dir, d) < sep
+                        })
+                        // Never under a stamp (the stamps' grid holds their reach plus the widest footprint).
+                        && !self.stamp_grid.at(d).iter().any(|&i| {
+                            let s = &self.stamps[i as usize];
+                            dist(s.c, d) < s.reach_m + k.footprint_m
+                        })
+                        && !rule.budgets.iter().any(|b| {
+                            let mut n = 0u32;
+                            b.category == k.category
+                                && near.any_near(d, b.radius_m, |i| {
+                                    let s = &placed[i as usize];
+                                    n += (s.category == b.category && dist(s.dir, d) < b.radius_m) as u32;
+                                    n >= b.max
+                                })
+                        });
+                        if open {
+                            free.push((ki, d));
                         }
-                        nearest
-                    };
-                    if best.is_none_or(|b| score > b.0) {
-                        best = Some((score, d, smp.height));
+                        window.push(open.then_some(d));
+                    }
+                    let mut judged = eval(&free).into_iter();
+                    for candidate in window {
+                        tries[ki] += 1;
+                        draw(&mut rng);
+                        let Some(d) = candidate else { continue };
+                        takes[ki].1 += 1.0;
+                        let Some((ha, height)) = judged.next().flatten() else { continue };
+                        takes[ki].0 += 1.0;
+                        found += 1;
+                        let score = if k.prefer_high {
+                            ha
+                        } else {
+                            // Distance to the nearest site: exact up to three cells, beyond that "far".
+                            let mut nearest = f64::MAX;
+                            for within in [widest, 3.0 * widest] {
+                                near.any_near(d, within, |i| {
+                                    nearest = nearest.min(dist(placed[i as usize].dir, d));
+                                    false
+                                });
+                                if nearest <= within {
+                                    break;
+                                }
+                            }
+                            nearest
+                        };
+                        if best.is_none_or(|b| score > b.0) {
+                            best = Some((score, d, height));
+                        }
+                        if found == best_of {
+                            break;
+                        }
                     }
                 }
                 if let Some((_, d, ground)) = best {
@@ -273,7 +358,7 @@ impl Planet {
             if !any {
                 break;
             }
-        }
+        });
         let mut misses: Vec<String> = kinds
             .iter()
             .enumerate()

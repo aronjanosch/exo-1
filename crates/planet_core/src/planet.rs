@@ -1145,19 +1145,12 @@ impl Planet {
         let (h, f) = self.height_ab(face, a, b, d);
         let (sh, lf) = self.stamp_height(d);
         let ha = h - self.sea;
-        let up = if d.y.abs() < 0.99 { v3(0.0, 1.0, 0.0) } else { v3(1.0, 0.0, 0.0) };
-        let east = d.cross(up).normalized();
-        let north = east.cross(d);
-        let e = 2.0 / self.radius;
-        let hh = |v: V3| self.height_at(v);
-        let gx = (hh(d + east * e) - hh(d - east * e)) / 4.0;
-        let gy = (hh(d + north * e) - hh(d - north * e)) / 4.0;
         Sample {
             height: h,
             height_above_sea: ha,
             sea: self.sea,
             biome: self.biome_for(ha, &f, lf) as i32,
-            slope_deg: gx.hypot(gy).atan().to_degrees(),
+            slope_deg: self.slope_deg(d),
             water_depth: self.water_depth_ab(face, a, b, h),
             temperature: self.temperature_at(&f, ha),
             moisture: f.moist,
@@ -1166,6 +1159,18 @@ impl Planet {
             macro_elevation: f.elev,
             stamp_height: sh,
         }
+    }
+
+    /// The slope of the ground at the unit direction `d`, from its heights 2 m around.
+    pub(crate) fn slope_deg(&self, d: V3) -> f64 {
+        let up = if d.y.abs() < 0.99 { v3(0.0, 1.0, 0.0) } else { v3(1.0, 0.0, 0.0) };
+        let east = d.cross(up).normalized();
+        let north = east.cross(d);
+        let e = 2.0 / self.radius;
+        let hh = |v: V3| self.height_at(v);
+        let gx = (hh(d + east * e) - hh(d - east * e)) / 4.0;
+        let gy = (hh(d + north * e) - hh(d - north * e)) / 4.0;
+        gx.hypot(gy).atan().to_degrees()
     }
 
     /// Collision patch heights in a tangent frame: for each grid point (x, z) the height y

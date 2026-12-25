@@ -1,0 +1,19 @@
+#!/usr/bin/env bash
+# Plays everything new at once: starter ship with the delivery, heavy flight, new terrain and look.
+#   scripts/play [cinematic|astra|plain] [more game options, e.g. --frame-meter --cold-start]
+# cinematic (default): warm light over Hearth; astra: the volcanic look; plain: no new look or terrain.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+look="cinematic"
+case "${1:-}" in cinematic | astra | plain) look="$1"; shift ;; esac
+args=(--trial=starter_ship --delivery --handling=heavy)
+if [ "$look" != plain ]; then
+    export EXO_BASALT=1
+    args+=(--radius=30000 --atmosphere=10000
+        --terrain-pieces=relief,plates,rain,valleys,alpine,canyons,badlands,regions,farmap
+        "--look-light=shadows,sky,bloom,haze,$look")
+fi
+# An older shell may still carry the per-checkout target dir from before mr-boxington: drop it.
+run=(env -u CARGO_TARGET_DIR cargo dev)
+command -v mise >/dev/null 2>&1 && run=(mise exec -- "${run[@]}")
+exec "${run[@]}" "${args[@]}" "$@"

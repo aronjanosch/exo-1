@@ -21,6 +21,9 @@ const MAX_TASKS: usize = 8;
 /// A cell fades in (dithered, by the camera's distance to its centre) over the outer share of its
 /// storey's range, so a cell that appears at the edge does not pop. TODO(initiator): value.
 const FADE_FROM: f32 = 0.9;
+/// With the `regions` piece the outer third thins out cell by cell, so there is no ring where
+/// the forest stops. TODO(initiator): value.
+const FADE_FROM_REGIONS: f32 = 0.65;
 const WALK_MOVE_M: f64 = 6.0;
 /// A cell is dropped only beyond this share of its range (no flicker at the edge).
 const KEEP_FACTOR: f64 = 1.15;
@@ -94,6 +97,7 @@ pub struct ScatterView {
     /// Entry index -> (plain, rare) prop.
     props: Arc<Vec<(String, Option<String>)>>,
     placeholder: bool,
+    fade_from: f32,
     pub instances: usize,
     pub shown_cells: usize,
     pub entities: usize,
@@ -127,6 +131,7 @@ impl ScatterView {
         self.geoms = None;
         self.sources.clear();
         self.for_planet = Some(planet.id);
+        self.fade_from = if planet.pgen.recipe.pieces.regions { FADE_FROM_REGIONS } else { FADE_FROM };
         self.storeys = planet
             .pgen
             .storeys()
@@ -321,7 +326,7 @@ pub fn update_scatter(
             .clone();
         // The range it was asked for, measured to the mesh's origin (the middle of its bounds).
         let range = view.range_now.get(key.0 as usize).copied().unwrap_or(f64::MAX) as f32;
-        let fade = VisibilityRange { start_margin: 0.0..0.0, end_margin: range * FADE_FROM..range, use_aabb: false };
+        let fade = VisibilityRange { start_margin: 0.0..0.0, end_margin: range * view.fade_from..range, use_aabb: false };
         let mut entities = Vec::with_capacity(out.parts.len());
         for (mesh, aabb) in out.parts {
             entities.push(

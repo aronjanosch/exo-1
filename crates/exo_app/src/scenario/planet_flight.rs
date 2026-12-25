@@ -1,6 +1,43 @@
 //! `planet-flight`: a repeatable flight for frame spikes on a big planet.
 use super::*;
 use crate::frame_cost::{summary, FrameRec, FrameSpikes};
+use planet_core::layout::Code;
+use std::sync::{Arc, Mutex};
+
+/// Set by `--flight-regions`: legs through the badlands, the needles and a massif follow.
+#[derive(Resource)]
+pub struct FlightRegions;
+
+/// Metres the leg through a region covers, and its height over the ground.
+const REGION_SPEED: f64 = 150.0;
+const REGION_SECS: f64 = 20.0;
+
+/// A leg across the middle of the largest region of this kind, if the planet has one.
+fn region_leg(planet: &PlanetRes, name: &'static str, code: Code) -> Option<Leg> {
+    let (_, centre, _) = planet.pgen.regions.spots(code).max_by(|a, b| a.2.total_cmp(&b.2))?;
+    let centre = crate::env::from_v3(centre);
+    let east = DVec3::Y.cross(centre).normalize();
+    let back = -0.5 * REGION_SPEED * REGION_SECS / planet.radius;
+    let start = centre * back.cos() + east * back.sin();
+    let heading = east * back.cos() - centre * back.sin();
+    Some(Leg { name, hold: 8.0, secs: REGION_SECS, start, heading, speed: REGION_SPEED, agl: |_, _| 120.0 })
+}
+
+/// One line of the closing table: the leg's frames and the chunks built during it.
+fn row(name: &str, frames: &[FrameRec], builds: &[(f32, u32)]) -> String {
+    let dt: Vec<f64> = frames.iter().map(|f| f.dt_ms).collect();
+    let (p50, p99, worst, _) = summary(&dt, TARGET_MAX);
+    let debt = frames.iter().filter(|f| f.cost.lod_debt).count() as f64 / frames.len().max(1) as f64 * 100.0;
+    let ms: Vec<f64> = builds.iter().map(|b| f64::from(b.0)).collect();
+    let (b50, b99, _, _) = summary(&ms, TARGET_MAX);
+    let latticed: Vec<u32> = builds.iter().map(|b| b.1).filter(|&n| n > 0).collect();
+    // Nodes worked out against the vertices they served.
+    let share = latticed.iter().map(|&n| f64::from(n)).sum::<f64>() / (latticed.len().max(1) * planet_core::chunk::M * planet_core::chunk::M) as f64;
+    format!(
+        "table: {name:<32} | {p50:>6.1} | {p99:>6.1} | {worst:>6.1} | {debt:>5.1} | {:>6} | {b50:>6.1} | {b99:>6.1} | {:>4} | {:>4.0}",
+        builds.len(), latticed.len(), share * 100.0
+    )
+}
 
 /// One leg: name, hold before it (s), duration (s), and the path: time -> (direction from the
 /// planet centre, height above the ground or the base radius, speed along the ground).
@@ -103,6 +140,67 @@ pub(super) fn write_csv(dir: &std::path::Path, frames: &[FrameRec], file: &str) 
     println!("frames: {}", path.display());
 }
 
+/// Which leg to fly, asked when the planet is there; `None` = leave it out.
+type LegOf = Box<dyn Fn(&mut World) -> Option<Leg> + Send + Sync>;
+
+fn leg_of(leg: Leg) -> LegOf {
+    let leg = Mutex::new(Some(leg));
+    Box::new(move |_| leg.lock().unwrap().take())
+}
+
+/// Holds at the leg's start, flies it and reports it.
+fn fly(s: &mut Vec<Step>, of: LegOf, table: Arc<Mutex<Vec<String>>>) {
+    let chosen: Arc<Mutex<Option<Option<Arc<Leg>>>>> = Arc::default();
+    let pick = chosen.clone();
+    s.push(Box::new(move |w, c| {
+        let l = pick.lock().unwrap().get_or_insert_with(|| of(w).map(Arc::new)).clone();
+        let Some(l) = l else { return true };
+        if c.t == 0.0 {
+            begin(w, c, &format!("hold before {}", l.name));
+        }
+        let atm = w.resource::<SystemRes>().0.planet(w.resource::<PlanetRes>().id).atmosphere_height;
+        let pl = planet(w);
+        // Held at the start but already with the leg's velocity: what first shows in flight
+        // (engine effects, their pipelines) warms up here, not in the measured frames.
+        let (p, v) = leg_pose(&pl, &l, atm, 0.0);
+        pose_ship(w, p, v);
+        if c.t >= l.hold {
+            c.phase.clear();
+            spikes(w).reset();
+            builds(w);
+            return true;
+        }
+        false
+    }));
+    s.push(Box::new(move |w, c| {
+        let Some(l) = chosen.lock().unwrap().clone().flatten() else { return true };
+        if c.t == 0.0 {
+            begin(w, c, l.name);
+        }
+        let atm = w.resource::<SystemRes>().0.planet(w.resource::<PlanetRes>().id).atmosphere_height;
+        let pl = planet(w);
+        let (p, v) = leg_pose(&pl, &l, atm, c.t);
+        pose_ship(w, p, v);
+        if c.t < l.secs {
+            return false;
+        }
+        let frames = std::mem::take(&mut spikes(w).all);
+        let threshold = spikes(w).threshold_ms;
+        leg_report(c, l.name, &frames, threshold);
+        table.lock().unwrap().push(row(l.name, &frames, &builds(w)));
+        let mut all = std::mem::take(&mut c.frames);
+        all.extend(frames);
+        c.frames = all;
+        c.phase.clear();
+        true
+    }));
+}
+
+/// The chunk builds since the last call.
+fn builds(w: &mut World) -> Vec<(f32, u32)> {
+    w.get_resource::<crate::terrain::Terrain>().and_then(|t| t.builds.lock().ok().map(|mut l| std::mem::take(&mut *l))).unwrap_or_default()
+}
+
 pub(super) fn planet_flight_steps(s: &mut Vec<Step>, out_dir: &std::path::Path) {
     s.push(Box::new(|w, _| {
         put_at_seat(w);
@@ -129,48 +227,37 @@ pub(super) fn planet_flight_steps(s: &mut Vec<Step>, out_dir: &std::path::Path) 
         },
         Leg { name: "low SCM 350 m/s, 40 m", hold: 6.0, secs: 20.0, start: DVec3::new(0.5, 0.8, -0.3).normalize(), heading: east(DVec3::new(0.5, 0.8, -0.3).normalize()), speed: 350.0, agl: |_, _| 40.0 },
     ];
-    let legs: Vec<std::sync::Arc<Leg>> = legs.into_iter().map(std::sync::Arc::new).collect();
+    let table: Arc<Mutex<Vec<String>>> = Arc::default();
+    s.push(Box::new(|w, c| {
+        // Playable: the ground around the ship is built.
+        if c.t == 0.0 {
+            begin(w, c, "waiting for the ground");
+        }
+        if spikes(w).all.last().is_none_or(|f| f.cost.terrain_pending > 0) {
+            return false;
+        }
+        if let Some(launch) = crate::frame_cost::LAUNCH.get() {
+            let line = format!("first playable frame: {:.1} s after launch", launch.elapsed().as_secs_f64());
+            println!("{line}");
+            c.report.push(line);
+        }
+        c.phase.clear();
+        true
+    }));
     for leg in legs {
-        let l = leg.clone();
-        s.push(Box::new(move |w, c| {
-            if c.t == 0.0 {
-                begin(w, c, &format!("hold before {}", l.name));
-            }
-            let atm = w.resource::<SystemRes>().0.planet(w.resource::<PlanetRes>().id).atmosphere_height;
-            let pl = planet(w);
-            // Held at the start but already with the leg's velocity: what first shows in flight
-            // (engine effects, their pipelines) warms up here, not in the measured frames.
-            let (p, v) = leg_pose(&pl, &l, atm, 0.0);
-            pose_ship(w, p, v);
-            if c.t >= l.hold {
-                c.phase.clear();
-                spikes(w).reset();
-                return true;
-            }
-            false
-        }));
-        let l = leg.clone();
-        s.push(Box::new(move |w, c| {
-            if c.t == 0.0 {
-                begin(w, c, l.name);
-            }
-            let atm = w.resource::<SystemRes>().0.planet(w.resource::<PlanetRes>().id).atmosphere_height;
-            let pl = planet(w);
-            let (p, v) = leg_pose(&pl, &l, atm, c.t);
-            pose_ship(w, p, v);
-            if c.t < l.secs {
-                return false;
-            }
-            let frames = std::mem::take(&mut spikes(w).all);
-            let threshold = spikes(w).threshold_ms;
-            leg_report(c, l.name, &frames, threshold);
-            let mut all = std::mem::take(&mut c.frames);
-            all.extend(frames);
-            c.frames = all;
-            c.phase.clear();
-            true
-        }));
+        fly(s, leg_of(leg), table.clone());
     }
+    for (name, code) in [("badlands 150 m/s, 120 m", Code::Badlands), ("needles 150 m/s, 120 m", Code::Needles), ("massif 150 m/s, 120 m", Code::Mountains)] {
+        fly(s, Box::new(move |w| w.contains_resource::<FlightRegions>().then(|| region_leg(&planet(w), name, code)).flatten()), table.clone());
+    }
+    s.push(Box::new(move |_, c| {
+        let head = format!("table: {:<32} | {:>6} | {:>6} | {:>6} | {:>5} | {:>6} | {:>6} | {:>6} | {:>4} | {:>4}", "leg (frames ms, debt %, chunk ms)", "p50", "p99", "worst", "debt", "chunks", "median", "p99", "lat", "node%");
+        for line in std::iter::once(&head).chain(table.lock().unwrap().iter()) {
+            println!("{line}");
+            c.report.push(line.clone());
+        }
+        true
+    }));
     let dir = out_dir.to_path_buf();
     s.push(Box::new(move |_, c| {
         write_csv(&dir, &c.frames, "frames-planet-flight.csv");

@@ -62,6 +62,7 @@ mod licence;
 mod mapview;
 mod net;
 mod planet_flight;
+pub use planet_flight::FlightRegions;
 mod home_run_flight;
 mod reload;
 mod restraint;

@@ -189,7 +189,7 @@ impl Canyons {
     }
 
     /// Chooses the courses. `avoid` is ground that must stay as it is: (dir, radius in m).
-    pub fn build(spec: &CanyonSpec, rivers: &[River], idx: &RiverIndex, radius: f64, sea: f64, land: &impl Land, avoid: &[(V3, f64)]) -> Canyons {
+    pub fn build(spec: &CanyonSpec, rivers: &[River], idx: &RiverIndex, radius: f64, sea: f64, land: &(impl Land + Sync), avoid: &[(V3, f64)]) -> Canyons {
         let n = rivers.len();
         let mut up: Vec<Option<usize>> = vec![None; n];
         let mut into: Vec<Vec<usize>> = vec![Vec::new(); n];
@@ -204,16 +204,14 @@ impl Canyons {
         }
         let pts: Vec<V3> = (0..n).map(|i| idx.curve_point(rivers, radius, i, 0.0)).collect();
         // The rim is the lower of the two sides: a canyon needs both its walls.
-        let nodes: Vec<Node> = (0..n)
-            .map(|i| {
+        let nodes: Vec<Node> = crate::planet::par_map(n, |i| {
                 let d = pts[i].normalized();
                 let to = up[i].map_or(rivers[i].to * radius, |u| pts[u]);
                 let side = d.cross((to - pts[i]).normalized()).normalized();
                 let at = |s: f64| land.ground((pts[i] + side * s).normalized());
                 let dry = (land.moisture(d) < spec.dry_moisture) as u8 as f64;
                 Node { rim: at(RIM_AT_M).min(at(-RIM_AT_M)), dry, rift: land.rift(d) }
-            })
-            .collect();
+        });
         let kept = |i: usize| avoid.iter().any(|&(d, r)| radius * pts[i].normalized().dot(d).clamp(-1.0, 1.0).acos() < r + spec.depth_m[1] / spec.wall_slope + spec.floor_m[1]);
 
         let [min_len, max_len] = spec.length_m;

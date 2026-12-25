@@ -2,13 +2,14 @@
 //! for ground the mesh is too coarse to show. View only: geometry and collision never read them.
 //! The faces and their orientation are the GPU's own cube map layout with an equal-angle warp, so
 //! a texel is about the same size everywhere and the hardware filters across the face edges.
+use crate::surface::{convexity, SurfaceAt};
 use crate::coarse::{fnv, FNV_START};
 use crate::math::*;
 use crate::planet::{par_rows, Fields, Planet};
 use std::path::Path;
 
 /// Bump when the maps' content changes without a change of the recipe.
-const VERSION: u32 = 3;
+const VERSION: u32 = 4;
 const MAGIC: &[u8; 4] = b"XFAR";
 
 /// Level 0 of both maps, faces +x, -x, +y, -y, +z, -z one after another, rows of RGBA8.
@@ -18,6 +19,8 @@ pub struct FarMaps {
     pub color: Vec<u8>,
     /// Ground normal in planet space (0.5 = 0); alpha the sky the point sees (1 = open).
     pub normal: Vec<u8>,
+    /// `surface.rs` per texel, one plane per word, each plane the six faces: 16 bytes a texel.
+    pub surface: Vec<u8>,
 }
 
 /// Direction of a face coordinate (`u`, `v` in -1..1; beyond that it lands on a neighbour face).
@@ -57,15 +60,21 @@ struct Sample {
     fields: Fields,
     forced_landform: Option<f64>,
     chain: f64,
+    rift: f64,
+    place: crate::badlands::Place,
+    water: Option<f64>,
 }
 
 impl Planet {
     fn far_sample(&self, d: V3) -> Sample {
         let face = face_of(d);
         let (a, b) = sphere_to_face_ab(face, d);
-        let (h, fields, forced_landform, _) = self.height_lf_ab(face, a, b, d);
-        let wet = self.water_level_ab(face, a, b).map_or(self.sea - h, |l| (self.sea - h).max(l - h));
-        Sample { dir: d, h, wet, fields, forced_landform, chain: self.plates_ab(face, a, b).0 }
+        // (A far texel is far too wide for any rock detail.)
+        let (h, fields, forced_landform, place, _, _) = self.height_spaced(face, a, b, d, [1000.0; 2], None);
+        let water = self.water_level_ab(face, a, b);
+        let wet = water.map_or(self.sea - h, |l| (self.sea - h).max(l - h));
+        let (chain, rift) = self.plates_ab(face, a, b);
+        Sample { dir: d, h, wet, fields, forced_landform, chain, rift, place, water }
     }
 
     /// The ground colour as the terrain shader draws it from far away: the two biomes, rock on
@@ -101,7 +110,7 @@ impl Planet {
         }
         // A region's own ground, rock and snow, or it would turn planet brown with distance.
         if let Some(g) = self.recipe.piece_data.regions.as_ref().filter(|_| !self.regions.is_empty())
-            && let (_, Some(p)) = self.regions.apply(s.dir, s.h)
+            && let Some(p) = self.regions.place_at(s.dir, s.h)
         {
             let spec = match p.kind {
                 crate::regions::Kind::Needles => &g.needles.rock,
@@ -109,10 +118,11 @@ impl Planet {
                 crate::regions::Kind::Mountains => &g.mountains.rock,
             };
             let steep = smooth(27.0, 40.0, slope);
-            let snow = self.regions.list.iter().find(|r| r.kind == p.kind && r.kind == crate::regions::Kind::Mountains).map_or(0.0, |r| ((s.h - r.base - 420.0) / 160.0).clamp(0.0, 1.0) as f32);
+            let snow = self.regions.snow(p, s.h) / (p.weight as f32).max(1e-3);
             for c in 0..3 {
                 let ground = spec.ground[c] + (spec.floor[c] - spec.ground[c]) * p.floor as f32;
                 let ground = mix(to_linear(ground), to_linear(m.cap_color[c]), snow);
+                // (`out` carries the general cap; a massif's own snow takes its place.)
                 let rock = mix(to_linear(spec.color[c]), to_linear(spec.dark[c]), 0.2);
                 out[c] = mix(out[c], mix(ground, rock, steep), p.weight as f32);
             }
@@ -143,6 +153,7 @@ impl Planet {
         let water_fade = crate::look::ORBIT_SHORE_M * self.look_scale();
         let mut color = Vec::with_capacity(6 * n * n * 4);
         let mut normal = Vec::with_capacity(6 * n * n * 4);
+        let mut surface: [Vec<u8>; 4] = Default::default();
         for face in 0..6 {
             let dir = |i: usize, j: usize| {
                 let at = |k: usize| (k as f64 - g as f64 + 0.5) * 2.0 / n as f64 - 1.0;
@@ -182,20 +193,41 @@ impl Planet {
                         let dry = (0.5 - samples[k].wet / water_fade.max(step)).clamp(0.0, 1.0);
                         let open = 1.0 - ((low[k] - ground[k]) / depth).clamp(0.0, 1.0);
                         let byte = |v: f64| (v.clamp(0.0, 1.0) * 255.0).round() as u8;
+                        // The same function as the chunks', at the texel's own scale.
+                        let s = &samples[k];
+                        let around = [samples[k - 1].h, samples[k + 1].h, samples[k - w].h, samples[k + w].h];
+                        let across = (at(i + 1, j) - at(i - 1, j)).length() * 0.5;
+                        let ground_data = self
+                            .surface(&SurfaceAt {
+                                dir: s.dir,
+                                h: s.h,
+                                fields: &s.fields,
+                                pair: self.biome_pair(s.h - self.sea, &s.fields, s.forced_landform),
+                                plates: (s.chain, s.rift),
+                                place: s.place,
+                                water: s.water,
+                                slope_deg: slope,
+                                convexity: convexity(s.h, around, across),
+                            })
+                            .pack();
                         out.push((
                             [to_srgb_u8(c[0]), to_srgb_u8(c[1]), to_srgb_u8(c[2]), byte(dry)],
                             [byte(nrm.x * 0.5 + 0.5), byte(nrm.y * 0.5 + 0.5), byte(nrm.z * 0.5 + 0.5), byte(open)],
+                            ground_data,
                         ));
                     }
                 }
                 out
             });
-            for (c, nm) in rows.into_iter().flatten() {
+            for (c, nm, words) in rows.into_iter().flatten() {
                 color.extend(c);
                 normal.extend(nm);
+                for (plane, word) in surface.iter_mut().zip(words) {
+                    plane.extend(word.to_le_bytes());
+                }
             }
         }
-        FarMaps { n, color, normal }
+        FarMaps { n, color, normal, surface: surface.concat() }
     }
 
     /// The maps' cache key: the coarse layer's key and content, and the ceiling (which the
@@ -233,12 +265,13 @@ impl Planet {
 
 impl FarMaps {
     pub fn encode(&self, key: u64) -> Vec<u8> {
-        let mut out = Vec::with_capacity(self.color.len() + self.normal.len() + 32);
+        let mut out = Vec::with_capacity(self.color.len() + self.normal.len() + self.surface.len() + 32);
         out.extend(MAGIC);
         out.extend(key.to_le_bytes());
         out.extend((self.n as u64).to_le_bytes());
         out.extend(&self.color);
         out.extend(&self.normal);
+        out.extend(&self.surface);
         out.extend(fnv(&out, FNV_START).to_le_bytes());
         out
     }
@@ -250,10 +283,10 @@ impl FarMaps {
         }
         let n = u64::from_le_bytes(body[12..20].try_into().ok()?) as usize;
         let len = 6 * n * n * 4;
-        if body.len() != 20 + 2 * len {
+        if body.len() != 20 + 6 * len {
             return None;
         }
-        Some(FarMaps { n, color: body[20..20 + len].to_vec(), normal: body[20 + len..].to_vec() })
+        Some(FarMaps { n, color: body[20..20 + len].to_vec(), normal: body[20 + len..20 + 2 * len].to_vec(), surface: body[20 + 2 * len..].to_vec() })
     }
 }
 
@@ -280,4 +313,25 @@ pub fn with_mips(level0: &[u8], n: usize) -> (Vec<u8>, u32) {
         }
     }
     (out, levels)
+}
+
+/// `with_mips` for bytes that must not be averaged (packed ids): each level takes every
+/// second texel.
+pub fn with_mips_picked(level0: &[u8], n: usize) -> Vec<u8> {
+    let mut out = Vec::with_capacity(level0.len() * 4 / 3 + 64);
+    for face in level0.chunks_exact(n * n * 4) {
+        let mut size = n;
+        out.extend(face);
+        while size > 1 {
+            size /= 2;
+            let step = n / size;
+            for y in 0..size {
+                for x in 0..size {
+                    let k = (y * step * n + x * step) * 4;
+                    out.extend(&face[k..k + 4]);
+                }
+            }
+        }
+    }
+    out
 }

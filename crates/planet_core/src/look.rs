@@ -36,6 +36,11 @@ pub struct Viewpoint {
     /// This viewpoint's sun elevation instead of the file's.
     #[serde(default)]
     pub sun_elevation_deg: Option<f64>,
+    /// A ship for scale this far ahead of the spot, `ship_up_m` over the ground there.
+    #[serde(default)]
+    pub ship_m: Option<f64>,
+    #[serde(default)]
+    pub ship_up_m: f64,
 }
 
 #[derive(Deserialize, Clone, Debug)]
@@ -72,9 +77,10 @@ pub struct TimeShot {
 impl Viewpoints {
     pub fn from_json(s: &str) -> Result<Viewpoints, String> {
         let v: Viewpoints = serde_json::from_str(s).map_err(|e| e.to_string())?;
-        let known = ["orbit", "basin", "rim", "plateau", "crater", "canyon", "mesa", "spire", "caldera", "signature", "site", "forest_edge", "coast", "river", "lake", "plain", "valley", "gorge", "gorge_rim", "gorge_bank", "drygorge", "drygorge_rim", "drygorge_bank", "badlands_rim", "badlands_narrow", "badlands_bowl", "badlands_fly", "badlands_side", "needles_floor", "needles_high", "needles_fly", "needles_far", "mountains_floor", "mountains_high", "mountains_fly", "mountains_far", "mountains_tarn", "form_arch", "form_overhang", "form_balanced", "form_stack", "regions_pair", "basalt_floor", "basalt_high", "basalt_fly", "basalt_far"];
+        let known = ["orbit", "basin", "rim", "plateau", "crater", "canyon", "mesa", "spire", "caldera", "signature", "site", "forest_edge", "coast", "river", "lake", "plain", "valley", "gorge", "gorge_rim", "gorge_bank", "drygorge", "drygorge_rim", "drygorge_bank", "badlands_rim", "badlands_narrow", "badlands_bowl", "badlands_fly", "badlands_side", "needles_floor", "needles_high", "needles_fly", "needles_far", "needles_pad", "mountains_pad", "basalt_pad", "plateau_pad", "mountains_floor", "mountains_high", "mountains_fly", "mountains_far", "mountains_tarn", "form_arch", "form_overhang", "form_balanced", "form_stack", "regions_pair", "basalt_floor", "basalt_high", "basalt_fly", "basalt_far", "river_source", "river_middle", "river_mouth"];
         for p in &v.viewpoints {
-            if !known.contains(&p.spot.as_str()) && !p.spot.starts_with("site:") && p.spot != "landmark" {
+            let region = ["needles", "mountains", "basalt", "plateau"].iter().any(|r| p.spot.starts_with(r));
+            if !region && !known.contains(&p.spot.as_str()) && !p.spot.starts_with("site:") && !p.spot.starts_with("pin:") && p.spot != "landmark" {
                 return Err(format!("viewpoint {}: unknown spot {}", p.id, p.spot));
             }
             if p.spot == "orbit" && p.from.is_none() {
@@ -575,6 +581,39 @@ impl Planet {
         Some(Spot { dir: stand, facing: (aim - stand * stand.dot(aim)).normalized() })
     }
 
+    /// Where to see the longest river: its source, its middle or its mouth.
+    fn river_spot(&self, kind: &str) -> Option<Spot> {
+        use crate::drainage::Mouth;
+        let rivers = self.rivers();
+        let mut run = vec![0usize; rivers.len()];
+        let mut best: Vec<usize> = Vec::new();
+        for start in 0..rivers.len() {
+            run[start] += 1;
+            if let Mouth::River(j) = rivers[start].next {
+                run[j as usize] = 0;
+            }
+        }
+        for start in 0..rivers.len() {
+            let mut line = vec![start];
+            while let Mouth::River(j) = rivers[line[line.len() - 1]].next {
+                line.push(j as usize);
+                if line.len() > 4000 {
+                    break;
+                }
+            }
+            if rivers[line[line.len() - 1]].next == Mouth::Sea && line.len() > best.len() {
+                best = line;
+            }
+        }
+        let i = *match kind {
+            "river_source" => best.get(3),
+            "river_middle" => best.get(best.len() / 2),
+            _ => best.get(best.len().saturating_sub(5)),
+        }?;
+        let (dir, ahead) = (self.river_point(i, 0.0), self.river_point(i, 0.9));
+        Some(Spot { dir, facing: (ahead - dir * dir.dot(ahead)).normalized() })
+    }
+
     /// Between the closest two regions, facing one of them.
     fn pair_spot(&self) -> Option<Spot> {
         let mut centres: Vec<V3> = self.regions.list.iter().map(|r| r.centre).collect();
@@ -648,6 +687,15 @@ impl Planet {
                 }
                 None
             }
+            // Fixed coordinates, direction then facing: the same ground whatever terrain moves.
+            _ if kind.starts_with("pin:") => {
+                let v: Vec<f64> = kind["pin:".len()..].split(',').filter_map(|x| x.trim().parse().ok()).collect();
+                (v.len() == 6).then(|| {
+                    // Squared up: rounded coordinates are a hair off a right angle.
+                    let (d, f) = (v3(v[0], v[1], v[2]).normalized(), v3(v[3], v[4], v[5]));
+                    Spot { dir: d, facing: (f - d * d.dot(f)).normalized() }
+                })
+            }
             // Spike 15: a mountain valley, looking up it. `valley:x,y,z,x,y,z` pins the dir and
             // facing, so runs with other pieces stand on the same spot.
             _ if kind == "valley" || kind.starts_with("valley:") => {
@@ -663,7 +711,18 @@ impl Planet {
             // across it.
             // The `badlands` piece: on the brink looking in, on the floor in a narrow and in a
             // bowl, and the start of the low flight through. Without the piece, the gorge.
-            "needles_floor" | "needles_high" | "needles_fly" | "needles_far" | "mountains_floor" | "mountains_high" | "mountains_fly" | "mountains_far" | "mountains_tarn" | "basalt_floor" | "basalt_high" | "basalt_fly" | "basalt_far" => match self.regions.view(kind, |d| self.height_at(d)) {
+            // The longest river at its source, half way and at its mouth, looking downstream.
+            "river_source" | "river_middle" | "river_mouth" => match self.river_spot(kind) {
+                Some(s) => Some(s),
+                None => return self.spot("river"),
+            },
+            k if ["needles", "mountains", "basalt", "plateau"].iter().any(|r| k.starts_with(r)) && k.contains('_') => // (River and lake water counts as sea, so no walk starts in it.)
+            match self.regions.view(kind, |d| {
+                let h = self.height_at(d);
+                let face = crate::math::face_of(d);
+                let (a, b) = crate::math::sphere_to_face_ab(face, d);
+                if self.water_level_ab(face, a, b).is_some_and(|w| w > h) { self.sea } else { h }
+            }) {
                 Some((dir, facing)) => Some(Spot { dir, facing }),
                 None => return self.spot("river"),
             },
@@ -708,6 +767,18 @@ impl Planet {
             // Spike 15, where a flight begins (`--start`): ground flat and dry enough for the
             // ship and the player, beside the signature canyon's mouth, on its rim, or at the foot
             // of a chain. `facing` points at what there is to see.
+            // Beside a region's landing spot (the `regions` piece): on its level square.
+            "start_needles" | "start_massif" | "start_basalt" => {
+                let region = match kind {
+                    "start_needles" => "needles_pad",
+                    "start_massif" => "mountains_pad",
+                    _ => "basalt_pad",
+                };
+                let (dir, facing) = self.regions.view(region, |d| self.height_at(d))?;
+                // (The view's camera stands 32 m short of the spot's middle.)
+                let at = walk(dir, facing, 32.0, self.radius);
+                Some(Spot { dir: at, facing: (facing - at * at.dot(facing)).normalized() })
+            }
             "start_canyon" => self.canyon_mouth_start(),
             "start_canyon_rim" => self.canyon_rim_start(),
             // `site`: the first site proper; `site:<kind>`: the first of a kind; `landmark`: the

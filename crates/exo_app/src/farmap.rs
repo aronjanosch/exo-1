@@ -28,6 +28,9 @@ pub struct Loaded {
     pub color: Handle<Image>,
     pub normal: Handle<Image>,
     pub uniform: FarUniform,
+    /// The surface data (`planet_core::surface`): a cube array, one cube per word. For the
+    /// renderer to come; the look does not bind it.
+    pub surface: Handle<Image>,
 }
 
 #[derive(Resource, Default)]
@@ -49,6 +52,20 @@ fn cube_image(level0: &[u8], n: usize, format: TextureFormat) -> Image {
     img.texture_descriptor.mip_level_count = levels;
     img.data = Some(data);
     img.texture_view_descriptor = Some(TextureViewDescriptor { dimension: Some(TextureViewDimension::Cube), ..default() });
+    img.sampler = ImageSampler::Descriptor(ImageSamplerDescriptor { mipmap_filter: ImageFilterMode::Linear, ..ImageSamplerDescriptor::linear() });
+    img
+}
+
+/// Four cubes of packed words. The first three hold weights and filter; the last holds ids and
+/// takes every second texel per mip.
+fn surface_image(planes: &[u8], n: usize) -> Image {
+    let ids = planes.len() / 4 * 3;
+    let (mut data, levels) = with_mips(&planes[..ids], n);
+    data.extend(planet_core::farmap::with_mips_picked(&planes[ids..], n));
+    let mut img = Image::new_uninit(Extent3d { width: n as u32, height: n as u32, depth_or_array_layers: 24 }, TextureDimension::D2, TextureFormat::Rgba8Unorm, RenderAssetUsages::RENDER_WORLD);
+    img.texture_descriptor.mip_level_count = levels;
+    img.data = Some(data);
+    img.texture_view_descriptor = Some(TextureViewDescriptor { dimension: Some(TextureViewDimension::CubeArray), ..default() });
     img.sampler = ImageSampler::Descriptor(ImageSamplerDescriptor { mipmap_filter: ImageFilterMode::Linear, ..ImageSamplerDescriptor::linear() });
     img
 }
@@ -84,13 +101,15 @@ fn update_farmap(
         let water = &planet.pgen.recipe.water;
         let color = cube_image(&maps.color, maps.n, TextureFormat::Rgba8UnormSrgb);
         let normal = cube_image(&maps.normal, maps.n, TextureFormat::Rgba8Unorm);
+        let surface = surface_image(&maps.surface, maps.n);
         let gpu = color.data.as_ref().map_or(0, Vec::len) + normal.data.as_ref().map_or(0, Vec::len);
+        let surface_gpu = surface.data.as_ref().map_or(0, Vec::len);
         println!(
             "farmap: {} x {} per face, {} in {ms:.0} ms, {gpu} bytes of textures, {} bytes on disk, fade {:.0}..{:.0} m",
             maps.n,
             maps.n,
             if cached { "loaded" } else { "baked" },
-            maps.color.len() + maps.normal.len(),
+            maps.color.len() + maps.normal.len() + maps.surface.len(),
             spec.fade_texels[0] * texel,
             spec.fade_texels[1] * texel,
         );
@@ -99,7 +118,8 @@ fn update_farmap(
             surface: crate::terrain_material::lin_pub(water.surface).truncate().extend(water.alpha),
             deep: crate::terrain_material::lin_pub(water.deep),
         };
-        state.loaded = Some(Loaded { color: images.add(color), normal: images.add(normal), uniform });
+        println!("farmap: {surface_gpu} bytes of surface data textures");
+        state.loaded = Some(Loaded { color: images.add(color), normal: images.add(normal), surface: images.add(surface), uniform });
     }
     let Some(far) = state.loaded.clone() else { return };
     // The materials are made anew on a planet swap and the impostor's when its own map is ready:

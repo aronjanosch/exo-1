@@ -40,6 +40,8 @@ pub enum Mouth {
     River(u32),
     Lake(u32),
     Sea,
+    /// A dry sink: a basin whose evaporation takes what flows in.
+    Sink(u32),
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -65,6 +67,8 @@ pub struct LakeOut {
     pub deepest: u32,
     /// Where the water leaves: the first node past the lake (NONE without one).
     pub outlet: u32,
+    /// The last lake nodes on the way there, the nearest last (NONE where there is none).
+    pub spill: [u32; 3],
     pub nodes: u32,
 }
 
@@ -366,7 +370,7 @@ pub fn drain(mesh: &impl Mesh, h0: &[f32], rain: &[f32], sea_level: f32, s: &Dra
                 lake_of[v] = id;
                 outlets.push((v as u32, level));
             }
-            lakes.push(LakeOut { level_m: level, area_m2: area, depth_m: depth, deepest: low[0] as u32, outlet: NONE, nodes: k as u32 });
+            lakes.push(LakeOut { level_m: level, area_m2: area, depth_m: depth, deepest: low[0] as u32, outlet: NONE, spill: [NONE; 3], nodes: k as u32 });
         } else {
             outlets.push((low[0] as u32, h[low[0]]));
         }
@@ -399,11 +403,13 @@ pub fn drain(mesh: &impl Mesh, h0: &[f32], rain: &[f32], sea_level: f32, s: &Dra
             lake_of[v] = id;
         }
         let mut o = c.deepest;
+        let mut spill = [NONE; 3];
         while lake_of[o] == id && r.rcv[o] != NONE {
+            spill = [spill[1], spill[2], o as u32];
             o = r.rcv[o] as usize;
         }
         let outlet = if lake_of[o] == id { NONE } else { o as u32 };
-        lakes.push(LakeOut { level_m: c.level, area_m2: c.area, depth_m: depth, deepest: c.deepest as u32, outlet, nodes: c.members.len() as u32 });
+        lakes.push(LakeOut { level_m: c.level, area_m2: c.area, depth_m: depth, deepest: c.deepest as u32, outlet, spill, nodes: c.members.len() as u32 });
     }
     let mut nb = Vec::with_capacity(16);
 
@@ -442,10 +448,15 @@ pub fn drain(mesh: &impl Mesh, h0: &[f32], rain: &[f32], sea_level: f32, s: &Dra
             rivers[j as usize].level_m = rivers[j as usize].level_m.min(rivers[i as usize].level_m);
         }
     }
+    // Dry sinks in node order: a river's `Sink` counts into this.
+    let mut dry: Vec<u32> = outlets.iter().map(|o| o.0).filter(|&v| lake_of[v as usize] == NONE).collect();
+    dry.sort_unstable();
     for rv in rivers.iter_mut() {
         let d = r.rcv[rv.node as usize];
         rv.next = if d != NONE && lake_of[d as usize] != NONE {
             Mouth::Lake(lake_of[d as usize])
+        } else if d != NONE && r.sink[d as usize] && !sea[d as usize] {
+            Mouth::Sink(dry.binary_search(&d).unwrap_or(0) as u32)
         } else if d == NONE || r.sink[d as usize] {
             Mouth::Sea
         } else {
@@ -574,7 +585,7 @@ pub fn drain(mesh: &impl Mesh, h0: &[f32], rain: &[f32], sea_level: f32, s: &Dra
                     way[i] = mesh.dist_m(v, o as usize) + way[river_of[o as usize] as usize];
                 }
             }
-            Mouth::Sea => {}
+            Mouth::Sea | Mouth::Sink(_) => {}
         }
     }
     let longest_river_m = run.iter().copied().fold(0.0, f64::max);
@@ -903,7 +914,7 @@ mod tests {
                         lake += 1;
                         break;
                     }
-                    Mouth::Sea => {
+                    Mouth::Sea | Mouth::Sink(_) => {
                         sea += 1;
                         break;
                     }
@@ -932,7 +943,7 @@ mod tests {
                     assert!(d.rivers[n as usize].bed_m <= d.rivers[at].bed_m);
                     at = n as usize;
                 }
-                Mouth::Sea => break,
+                Mouth::Sea | Mouth::Sink(_) => break,
                 Mouth::Lake(_) => panic!("no lake here"),
             }
         }

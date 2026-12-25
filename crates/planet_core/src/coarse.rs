@@ -1,4 +1,5 @@
 use crate::drainage::Mouth;
+use crate::layout::{Code, Layout, Spot};
 use crate::math::*;
 use crate::planet::{Lake, River};
 use crate::plates::PlateGrid;
@@ -7,7 +8,7 @@ use std::path::{Path, PathBuf};
 
 /// Bump when the bake's output changes for the same recipe, seed and radius: an old cache is then
 /// ignored and baked again.
-pub const CODE_VERSION: u32 = 3;
+pub const CODE_VERSION: u32 = 6;
 
 pub const UNIT_M: f32 = 0.1;
 /// Stored water level 0 = none; otherwise (level + WATER_OFFSET_M) / UNIT_M.
@@ -40,7 +41,15 @@ pub struct Coarse {
     pub plates: PlateGrid,
     /// The rain shadow's moisture; empty without the piece.
     pub rain: RainGrid,
+    /// Where the regions lie; empty without the piece.
+    pub layout: Layout,
+    /// The coarse ground's uphill slope per vertex, `SLOPE_UNIT` rise per metre per step, on
+    /// the planet's axes, and fourth how much the vertex lies at the foot of a cliff (0..100);
+    /// empty without the `regions` piece.
+    pub slope: Vec<[i8; 4]>,
 }
+
+pub const SLOPE_UNIT: f64 = 1.0 / 60.0;
 
 pub fn quantize_carve(m: f32) -> i16 {
     (m / UNIT_M).round().clamp(i16::MIN as f32, i16::MAX as f32) as i16
@@ -136,6 +145,10 @@ fn put_mouth(w: &mut W, m: Mouth) {
             w.u32(2);
             w.u32(0);
         }
+        Mouth::Sink(i) => {
+            w.u32(3);
+            w.u32(i);
+        }
     }
 }
 
@@ -145,6 +158,7 @@ fn get_mouth(r: &mut R) -> Result<Mouth, String> {
         0 => Ok(Mouth::River(i)),
         1 => Ok(Mouth::Lake(i)),
         2 => Ok(Mouth::Sea),
+        3 => Ok(Mouth::Sink(i)),
         _ => Err("cache: bad river mouth".into()),
     }
 }
@@ -229,6 +243,33 @@ impl Coarse {
             for &m in &self.rain.moisture {
                 w.0.extend(m.to_le_bytes());
             }
+        }
+        // After the rain, which the piece needs.
+        if !self.layout.id.is_empty() {
+            w.u64(self.layout.spots.len() as u64);
+            for s in &self.layout.spots {
+                w.u32(s.code as u32);
+                w.v3(s.centre);
+                w.f64(s.area_m2);
+                w.f64(s.mean_m);
+                w.f64(s.low_m);
+                w.v3(s.towards);
+                w.u64(s.path.len() as u64);
+                for &(d, h) in &s.path {
+                    w.v3(d);
+                    w.f64(h);
+                }
+            }
+            w.u64(self.layout.id.len() as u64);
+            w.0.extend_from_slice(&self.layout.id);
+            for &d in &self.layout.sd {
+                w.0.extend(d.to_le_bytes());
+            }
+        }
+        // Last, with the layout.
+        if !self.slope.is_empty() {
+            w.u64(self.slope.len() as u64);
+            w.0.extend(self.slope.iter().flatten().map(|&c| c as u8));
         }
         let sum = fnv(&w.0, FNV_START);
         w.u64(sum);
@@ -315,7 +356,27 @@ impl Coarse {
             let len = 6 * (rain.n + 1) * (rain.n + 1);
             rain.moisture = r.take(len * 2)?.chunks_exact(2).map(|c| i16::from_le_bytes([c[0], c[1]])).collect();
         }
-        Ok(Coarse { n, sea, carve, water, rivers, lakes, sites, plates, rain })
+        let mut layout = Layout::default();
+        if r.1 < body.len() {
+            for _ in 0..r.u64()? {
+                let code = Code::from_u32(r.u32()?).ok_or("cache: bad region")?;
+                let (centre, area_m2, mean_m, low_m, towards) = (r.v3()?, r.f64()?, r.f64()?, r.f64()?, r.v3()?);
+                let mut path = Vec::new();
+                for _ in 0..r.u64()? {
+                    path.push((r.v3()?, r.f64()?));
+                }
+                layout.spots.push(Spot { code, centre, area_m2, mean_m, low_m, towards, path });
+            }
+            let len = r.u64()? as usize;
+            layout.id = r.take(len)?.to_vec();
+            layout.sd = r.take(len * 2)?.chunks_exact(2).map(|c| i16::from_le_bytes([c[0], c[1]])).collect();
+        }
+        let mut slope = Vec::new();
+        if r.1 < body.len() {
+            let len = r.u64()? as usize;
+            slope = r.take(len * 4)?.chunks_exact(4).map(|c| [c[0] as i8, c[1] as i8, c[2] as i8, c[3] as i8]).collect();
+        }
+        Ok(Coarse { n, sea, carve, water, rivers, lakes, sites, plates, rain, layout, slope })
     }
 
     /// Loads the layer cached under `key`, or None when there is none or it does not fit.

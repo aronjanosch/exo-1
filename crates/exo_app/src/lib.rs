@@ -69,6 +69,7 @@ pub mod terrain;
 pub mod terrain_material;
 pub mod ship_showcase;
 pub mod starter_ship;
+pub mod stream;
 pub mod town;
 pub mod tuning;
 pub mod ui_theme;

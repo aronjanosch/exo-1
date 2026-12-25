@@ -4,6 +4,7 @@ use avian3d::prelude::*;
 use bevy::math::{DMat3, DQuat, DVec3};
 use bevy::prelude::*;
 use bevy::tasks::{block_on, futures_lite::future, AsyncComputeTaskPool, Task};
+use crate::stream::{self, Kind};
 use planet_core::cube_to_sphere;
 use std::collections::HashMap;
 
@@ -16,8 +17,8 @@ const PATCH_SAMPLES: usize = 32; // 1 m spacing, 31 m wide
 /// 39 m and there are a third as many: the narrowest overlap is still 3.6 m.
 const WIDE_CELL_M: f64 = 32.0;
 const WIDE_SAMPLES: usize = 40;
-/// Patch jobs in flight per pool thread. More would queue ahead of the chunk jobs, and patches
-/// the anchor has left behind would be built all the same.
+/// Patch jobs in flight per pool thread. They pass the gate (`stream.rs`) before every other
+/// kind; more would only be patches the anchor has left behind by the time they start.
 const JOBS_PER_THREAD: usize = 4;
 const UPDATE_INTERVAL: f64 = 0.2;
 const MAX_ADDS_PER_FRAME: usize = 16;
@@ -96,7 +97,7 @@ impl Ring {
             let Some((key, spec)) = self.queue.pop() else { break };
             let pgen = planet.pgen.clone();
             let n = self.samples;
-            self.pending.insert(key, pool.spawn(async move { build_patch(&pgen, key.0 as usize, spec, n) }));
+            self.pending.insert(key, stream::spawn(Kind::Collision, async move { build_patch(&pgen, key.0 as usize, spec, n) }));
             started += 1;
         }
         started

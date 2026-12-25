@@ -15,7 +15,7 @@ use bevy::pbr::{MaterialPipeline, MaterialPipelineKey};
 use bevy::prelude::*;
 use bevy::render::render_resource::{AsBindGroup, Extent3d, RenderPipelineDescriptor, ShaderType, SpecializedMeshPipelineError, TextureDimension, TextureFormat};
 use bevy::shader::ShaderRef;
-use bevy::tasks::{block_on, futures_lite::future, AsyncComputeTaskPool, Task};
+use bevy::tasks::{block_on, futures_lite::future, Task};
 
 pub type WaterMaterial = ExtendedMaterial<StandardMaterial, WaterExt>;
 
@@ -241,7 +241,7 @@ pub fn update_impostor_map(
     if state.for_planet != Some(planet.id) {
         state.for_planet = Some(planet.id);
         let pgen = planet.pgen.clone();
-        state.task = Some(AsyncComputeTaskPool::get().spawn(async move { pgen.orbit_map(MAP_WIDTH, 2) }));
+        state.task = Some(crate::stream::spawn(crate::stream::Kind::Other, async move { pgen.orbit_map(MAP_WIDTH, 2) }));
     }
     let Some(task) = state.task.as_mut() else { return };
     let Some(rgba) = block_on(future::poll_once(task)) else { return };

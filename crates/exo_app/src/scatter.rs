@@ -12,7 +12,8 @@ use bevy::camera::visibility::VisibilityRange;
 use bevy::math::DVec3;
 use bevy::mesh::{Indices, PrimitiveTopology, VertexAttributeValues};
 use bevy::prelude::*;
-use bevy::tasks::{block_on, futures_lite::future, AsyncComputeTaskPool, Task};
+use bevy::tasks::{block_on, futures_lite::future, Task};
+use crate::stream;
 use planet_core::{cube_to_sphere, Instance};
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -328,7 +329,7 @@ pub fn update_scatter(
             let props = view.props.clone();
             let geoms = geoms.clone();
             let (storey, far) = (key.0 as usize, key.4);
-            let task = AsyncComputeTaskPool::get().spawn(async move {
+            let task = stream::spawn(stream::Kind::Plants, async move {
                 let out = pgen.build_scatter(face, a0, b0, size, storey);
                 build_cell(&geoms, &props, out.center, &out.instances, far)
             });

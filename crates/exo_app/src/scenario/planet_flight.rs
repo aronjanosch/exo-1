@@ -40,6 +40,55 @@ fn row(name: &str, frames: &[FrameRec], builds: &[(f32, u32)]) -> String {
     )
 }
 
+/// Frames of a leg without collision ground under the ship, a quarter and half a second ahead
+/// of it (counted while the ground is within the ring's reach).
+#[derive(Default)]
+struct Missing {
+    near: u32,
+    under: u32,
+    ahead: [u32; 2],
+}
+
+impl Missing {
+    fn look(&mut self, w: &World, pl: &PlanetRes, pos: DVec3, vel: DVec3) {
+        let ring = w.resource::<Ring>();
+        let has = |p: DVec3| pl.above_ground(pl.centre + p) > ring.ring_radius || ring.has_patch_near(pl.centre + p);
+        if pl.above_ground(pl.centre + pos) > ring.ring_radius {
+            return;
+        }
+        self.near += 1;
+        self.under += u32::from(!has(pos));
+        self.ahead[0] += u32::from(!has(pos + vel * 0.25));
+        self.ahead[1] += u32::from(!has(pos + vel * 0.5));
+    }
+}
+
+/// The closing table's lines about the streaming jobs of one leg.
+fn job_rows(name: &str, secs: f64, log: &crate::stream::Log, miss: &Missing) -> Vec<String> {
+    let q = |v: Vec<f32>| {
+        let v: Vec<f64> = v.into_iter().map(f64::from).collect();
+        let (p50, p99, _, _) = summary(&v, TARGET_MAX);
+        format!("{p50:>7.1} {p99:>7.1}")
+    };
+    let threads = bevy::tasks::AsyncComputeTaskPool::get().thread_num();
+    let mut out = Vec::new();
+    let mut busy = 0.0;
+    for (kind, label) in crate::stream::KINDS {
+        let jobs = &log.jobs[kind as usize];
+        let work: f64 = jobs.iter().map(|j| f64::from(j.1)).sum();
+        busy += work;
+        out.push(format!(
+            "jobs: {name:<32} | {label:<9} | {:>5} | {:>6.1} /s | pool wait {} | work {} | {:>5.2} threads",
+            jobs.len(), jobs.len() as f64 / secs, q(jobs.iter().map(|j| j.0).collect()), q(jobs.iter().map(|j| j.1).collect()), work / 1e3 / secs
+        ));
+    }
+    out.push(format!(
+        "jobs: {name:<32} | pool {:>3.0} % of {threads} threads | terrain held {} | upload wait {} | {} dropped | ground missing under {} ahead {} / {} of {} frames",
+        busy / 1e3 / secs / threads as f64 * 100.0, q(log.held.clone()), q(log.upload.clone()), log.dropped, miss.under, miss.ahead[0], miss.ahead[1], miss.near
+    ));
+    out
+}
+
 /// One leg: name, hold before it (s), duration (s), and the path: time -> (direction from the
 /// planet centre, height above the ground or the base radius, speed along the ground).
 struct Leg {
@@ -203,23 +252,28 @@ fn fly(s: &mut Vec<Step>, of: LegOf, table: Arc<Mutex<Vec<String>>>) {
         }
         false
     }));
+    let missing: Mutex<Missing> = Mutex::default();
     s.push(Box::new(move |w, c| {
         let Some(l) = chosen.lock().unwrap().clone().flatten() else { return true };
         let (l, ground) = &*l;
         if c.t == 0.0 {
             begin(w, c, l.name);
+            crate::stream::take();
         }
         let atm = w.resource::<SystemRes>().0.planet(w.resource::<PlanetRes>().id).atmosphere_height;
         let pl = planet(w);
         let (p, v) = leg_pose(&pl, l, ground, atm, c.t);
         pose_ship(w, p, v);
+        missing.lock().unwrap().look(w, &pl, p, v);
         if c.t < l.secs {
             return false;
         }
         let frames = std::mem::take(&mut spikes(w).all);
         let threshold = spikes(w).threshold_ms;
         leg_report(c, l.name, &frames, threshold);
-        table.lock().unwrap().push(row(l.name, &frames, &builds(w)));
+        let mut table = table.lock().unwrap();
+        table.push(row(l.name, &frames, &builds(w)));
+        table.extend(job_rows(l.name, l.secs, &crate::stream::take(), &std::mem::take(&mut *missing.lock().unwrap())));
         let mut all = std::mem::take(&mut c.frames);
         all.extend(frames);
         c.frames = all;

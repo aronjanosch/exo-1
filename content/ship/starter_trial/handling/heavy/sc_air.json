@@ -1,0 +1,183 @@
+{
+  "_comment": "--handling=heavy. Fields as in kackfass_1/sc_air.json; drag, lift_k and weathervane are 0 because the hull's plates do that. hull (flight_core::sc::hull::HullAir): flat plates, each with its middle (m, ship space), its normal and its area (m2, measured from geometry.json: belly 249, side 178). lift: per radian of angle to the air; face_drag: of a plate square to the air; base_drag_area m2: always there; stall_deg, post_stall: beyond this angle the lift falls to this share; felt_turn: share of the air's turning the ship follows while decoupled, the flight computer holds the rest; max_lift_g: the lift levels off towards this at high speed; buffet: shaking in a stall. Goal: without engines about 4 m forward per metre of height. TODO(initiator): every value, by feel.",
+  "thrust_share": 0.6,
+  "cap_share": 0.6,
+  "drag": {
+    "x": 0.0,
+    "y": 0.0,
+    "z": 0.0
+  },
+  "lift_k": 0.0,
+  "lift_curve": [
+    [
+      0.0,
+      0.0
+    ],
+    [
+      5.0,
+      0.5
+    ],
+    [
+      10.0,
+      0.9
+    ],
+    [
+      15.0,
+      1.2
+    ],
+    [
+      25.0,
+      0.6
+    ],
+    [
+      45.0,
+      0.2
+    ]
+  ],
+  "weathervane": {
+    "x": 0.0,
+    "y": 0.0,
+    "z": 0.0
+  },
+  "weathervane_ref_speed": 100.0,
+  "weathervane_damp": 0.0,
+  "wind_dir_deg": 90.0,
+  "wind_speed": 10.0,
+  "gust_speed": 4.0,
+  "gust_period": 6.0,
+  "turbulence_height": 25.0,
+  "turbulence_speed_min": 0.0,
+  "turbulence_speed_max": 50.0,
+  "turbulence_angular": 0.175,
+  "turbulence_linear": 0.5,
+  "turbulence_rate": 2.0,
+  "hull": {
+    "centre_of_mass": [
+      0.0,
+      3.26,
+      -1.87
+    ],
+    "lift": 2.5,
+    "face_drag": 1.2,
+    "base_drag_area": 17.0,
+    "stall_deg": 22.0,
+    "post_stall": 0.35,
+    "felt_turn": 0.25,
+    "max_lift_g": 4.0,
+    "buffet": 0.6,
+    "plates": [
+      {
+        "name": "belly front",
+        "at": [
+          0.0,
+          3.0,
+          -9.0
+        ],
+        "normal": [
+          0,
+          1,
+          0
+        ],
+        "area": 70.0
+      },
+      {
+        "name": "belly middle",
+        "at": [
+          0.0,
+          3.0,
+          0.0
+        ],
+        "normal": [
+          0,
+          1,
+          0
+        ],
+        "area": 95.0
+      },
+      {
+        "name": "belly rear",
+        "at": [
+          0.0,
+          3.0,
+          8.0
+        ],
+        "normal": [
+          0,
+          1,
+          0
+        ],
+        "area": 50.0
+      },
+      {
+        "name": "nacelle left",
+        "at": [
+          -7.0,
+          3.0,
+          3.0
+        ],
+        "normal": [
+          0,
+          1,
+          0
+        ],
+        "area": 17.0
+      },
+      {
+        "name": "nacelle right",
+        "at": [
+          7.0,
+          3.0,
+          3.0
+        ],
+        "normal": [
+          0,
+          1,
+          0
+        ],
+        "area": 17.0
+      },
+      {
+        "name": "side front",
+        "at": [
+          0.0,
+          4.0,
+          -9.0
+        ],
+        "normal": [
+          1,
+          0,
+          0
+        ],
+        "area": 55.0
+      },
+      {
+        "name": "side middle",
+        "at": [
+          0.0,
+          4.0,
+          2.0
+        ],
+        "normal": [
+          1,
+          0,
+          0
+        ],
+        "area": 63.0
+      },
+      {
+        "name": "side rear",
+        "at": [
+          0.0,
+          4.0,
+          9.0
+        ],
+        "normal": [
+          1,
+          0,
+          0
+        ],
+        "area": 60.0
+      }
+    ]
+  }
+}

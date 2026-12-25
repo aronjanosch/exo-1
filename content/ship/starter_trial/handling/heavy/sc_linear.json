@@ -1,0 +1,70 @@
+{
+  "_comment": "--handling=heavy. Fields as in kackfass_1/sc_linear.json. TODO(initiator): every value, by feel.",
+  "scm": {
+    "cruise": 150.0,
+    "boost_forward": 337.0,
+    "boost_backward": 174.0
+  },
+  "nav": {
+    "cruise": 796.0,
+    "boost_forward": 796.0,
+    "boost_backward": 796.0
+  },
+  "decay": 6.0,
+  "refuse_thrust": true,
+  "anti_drift": true,
+  "per_axis": true,
+  "strafe_taper": {
+    "interp": "linear",
+    "points": [
+      [
+        0.0,
+        1.0
+      ],
+      [
+        1.0,
+        1.0
+      ],
+      [
+        1.5,
+        0.5
+      ]
+    ]
+  },
+  "strafe_taper_boost": {
+    "interp": "linear",
+    "points": [
+      [
+        0.0,
+        1.0
+      ],
+      [
+        1.0,
+        0.6
+      ],
+      [
+        1.7,
+        0.35
+      ]
+    ]
+  },
+  "g_limit": {
+    "forward": 4.0,
+    "backward": 4.0,
+    "left": 4.0,
+    "right": 4.0,
+    "up": 4.0,
+    "down": 4.0
+  },
+  "boost_disables_g_safe": false,
+  "brake_ease_speed": 3.0,
+  "comstab_off_lag": 3.0,
+  "descent_reserve": 0.6,
+  "proximity_time": 1.5,
+  "landing": {
+    "full_below": 5.0,
+    "off_above": 60.0,
+    "speed": 20.0,
+    "landing_share": 0.2
+  }
+}

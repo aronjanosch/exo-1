@@ -17,6 +17,19 @@ pub fn tuning() -> ScTuning {
     .unwrap().flight
 }
 
+/// The starter ship as `--handling=heavy` flies it.
+pub fn heavy() -> ScTuning {
+    ScTuning::from_json([
+        include_str!("../../../../content/ship/starter_trial/handling/heavy/sc_ship.json"),
+        include_str!("../../../../content/ship/kackfass_1/sc_modes.json"),
+        include_str!("../../../../content/ship/starter_trial/handling/heavy/sc_linear.json"),
+        include_str!("../../../../content/ship/starter_trial/handling/heavy/sc_angular.json"),
+        include_str!("../../../../content/ship/starter_trial/handling/heavy/sc_drive.json"),
+        include_str!("../../../../content/ship/starter_trial/handling/heavy/sc_air.json"),
+    ])
+    .unwrap()
+}
+
 pub fn instant() -> flight_core::sc::ScTuning {
     let mut t = tuning();
     let d = &mut t.drive;

@@ -53,6 +53,7 @@
   "look_around": ["AltLeft"],
   "gear": ["KeyG"],
   "drive_start": ["KeyR"],
+  "heavy_ship": ["Comma"],
   "master_mode": ["KeyB"],
   "comstab": ["KeyU"],
   "proximity_assist": ["KeyP"],

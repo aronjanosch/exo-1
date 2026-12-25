@@ -18,12 +18,23 @@ pub struct ShipBody {
     /// m, ship space: where cargo locked on the cabin floor weighs (its centre), for the inertia
     /// it adds.
     pub cargo_point: [f64; 3],
+    /// With lift first (`ScShip::set_lift_first`): the lift gets this many times the supply's share. A
+    /// heavy ship has less thrust to spare per weight and would drop like a stone on batteries.
+    #[serde(default = "one")]
+    pub weak_lift_gain: f64,
+}
+
+fn one() -> f64 {
+    1.0
 }
 
 impl ShipBody {
     pub fn validate(&self) -> Result<(), String> {
         if !(self.mass > 0.0 && self.mass.is_finite()) {
             return Err(format!("mass {} out of range", self.mass));
+        }
+        if !(self.weak_lift_gain >= 1.0 && self.weak_lift_gain.is_finite()) {
+            return Err(format!("weak_lift_gain {} out of range", self.weak_lift_gain));
         }
         self.inertia.validate("inertia")?;
         self.thrust.validate("thrust")?;
@@ -46,6 +57,7 @@ impl Default for ShipBody {
             thrust: Dirs { forward: 60.0 * m, backward: 40.0 * m, left: 24.0 * m, right: 24.0 * m, up: 50.0 * m, down: 30.0 * m },
             torque: Rot { pitch: 8.0 * inertia.pitch, yaw: 8.0 * inertia.yaw, roll: 14.0 * inertia.roll },
             cargo_point: [0.0, -1.2, 0.0],
+            weak_lift_gain: 1.0,
         }
     }
 }

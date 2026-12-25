@@ -538,7 +538,8 @@ fn authority_after_reseat() -> Step {
         w.resource_mut::<Controls>().pad_axes.clear();
         end(w, c, format!("at rest {v0:.3} m/s, idle turn {:.3} deg/s, W 1 s: {dv:+.2} m/s, stick 0.5 s: {:.1} deg/s", w_idle.to_degrees(), rate.to_degrees()));
         check(c, v0 < 0.1 && w_idle < 0.01, format!("reseat: no motion from old input ({v0:.3} m/s, {:.3} deg/s)", w_idle.to_degrees()));
-        check(c, dv > 1.0 && rate > 0.2, format!("reseat: the ship answers W ({dv:+.2} m/s) and the stick ({:.1} deg/s)", rate.to_degrees()));
+        // Any clear answer counts, also a heavy ship's slow one.
+        check(c, dv > 1.0 && rate > 0.1, format!("reseat: the ship answers W ({dv:+.2} m/s) and the stick ({:.1} deg/s)", rate.to_degrees()));
         true
     })
 }
@@ -721,6 +722,37 @@ pub(super) fn steps(s: &mut Vec<Step>) {
     s.push(cargo_where("cargo before the loaded hop"));
     hop_steps(s, "loaded");
     s.push(cargo_where("cargo after the loaded hop"));
+
+    // The profile key on the ground and in the air: the other flight profile and back.
+    for (lift, what) in [(None, "on the ground"), (Some(AIR_ALT), "in the air")] {
+        s.push(Box::new(move |w, c| {
+            if !trial(w) {
+                return true;
+            }
+            if c.t == 0.0 {
+                if let Some(lift) = lift {
+                    put_ship(w, lift);
+                }
+                c.v.insert("mass_before", with_ship(w, |s| s.sc.mass()));
+                tap(w, KeyCode::Comma);
+                c.v.insert("mass_other", 0.0);
+            }
+            watch_finite(w, c);
+            if c.t > 1.0 && c.v["mass_other"] == 0.0 {
+                let m = with_ship(w, |s| s.sc.mass());
+                c.v.insert("mass_other", m);
+                tap(w, KeyCode::Comma);
+            }
+            if c.t < 2.0 {
+                return false;
+            }
+            let (before, other, now) = (c.v["mass_before"], c.v["mass_other"], with_ship(w, |s| s.sc.mass()));
+            let heavy = |m: f64| m > 30_000.0;
+            let speed = ship_vel(w).length();
+            check(c, heavy(before) != heavy(other) && heavy(other) != heavy(now) && speed < 1.0, format!("profile key {what}: {before:.0} kg, {other:.0} kg, {now:.0} kg, {speed:.2} m/s"));
+            true
+        }));
+    }
 
     s.push(Box::new(|_, c| {
         let n = c.v.get("nonfinite").copied().unwrap_or(0.0);

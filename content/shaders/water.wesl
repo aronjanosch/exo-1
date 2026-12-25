@@ -59,7 +59,10 @@ fn waves(p: vec3<f32>, t: f32) -> f32 {
 // at any place on the planet, each bent by slow noise. Straight wave trains read as a comb.
 // Filter the projected wavelengths before they flicker at grazing angles.
 fn wave_slope(p: vec3<f32>, t: f32, px: f32) -> vec3<f32> {
-    let bend = vec3(value_noise(p * 0.19), value_noise(p * 0.23 + 17.0), value_noise(p * 0.71 + 5.0)) * vec3(9.0, 9.0, 3.5);
+    // Turned against each other, or the grid of the noise shows as a lattice in the glitter.
+    let q = vec3(0.80 * p.x - 0.60 * p.z, p.y, 0.60 * p.x + 0.80 * p.z);
+    let r = vec3(q.x, 0.60 * q.y - 0.80 * q.z, 0.80 * q.y + 0.60 * q.z);
+    let bend = vec3(value_noise(q * 0.17), value_noise(r * 0.23 + 17.0), value_noise(r.zxy * 0.61 + 5.0)) * vec3(11.0, 10.0, 5.0);
     var slope = vec3(0.0);
     var k = 1.3;
     for (var i = 0; i < 7; i++) {
@@ -67,7 +70,7 @@ fn wave_slope(p: vec3<f32>, t: f32, px: f32) -> vec3<f32> {
         let z = 1.0 - (2.0 * f32(i) + 1.0) / 7.0;
         let a = 2.39996 * f32(i) + 0.7;
         let d = vec3(sqrt(1.0 - z * z) * vec2(cos(a), sin(a)), z);
-        let phase = dot(d, p) * k + dot(bend, vec3(1.0, f32(i & 1) * 2.0 - 1.0, 1.0)) + t * 2.6 * sqrt(k);
+        let phase = dot(d, p) * k + dot(bend, cos(vec3(2.1, 3.7, 5.3) * f32(i) + vec3(0.3, 1.1, 2.0))) + t * 2.6 * sqrt(k);
         slope += d * sin(phase) * 0.036 * (1.0 - smoothstep(0.5, 2.6, px * k));
         k *= 1.39;
     }

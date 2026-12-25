@@ -6,7 +6,7 @@
 import bevy_pbr::render::{
     pbr_fragment::pbr_input_from_standard_material,
     pbr_functions::alpha_discard,
-    mesh_view_bindings::{lights, view},
+    mesh_view_bindings::{globals, lights, view},
 };
 @if(PREPASS_PIPELINE)
 import bevy_pbr::{
@@ -274,6 +274,28 @@ fn cliff_surface(rel: vec3<f32>, n: vec3<f32>, dx: vec3<f32>, dy: vec3<f32>, dis
     return cliff;
 }
 
+// Lava in cracks of the ash plains (the astra look): x how much of it is molten, y its heat,
+// z the scorched rim. The crack is a contour of bent noise; a dark crust drifts on top.
+fn lava(rel: vec3<f32>, px: f32) -> vec3<f32> {
+    let field = smoothstep(0.50, 0.66, value_noise(rel / 2100.0 + 41.0));
+    if field <= 0.0 {
+        return vec3(0.0);
+    }
+    let q = rel + 90.0 * vec3(value_noise(rel / 130.0), value_noise(rel / 130.0 + 9.0), value_noise(rel / 130.0 + 23.0))
+        + 14.0 * vec3(value_noise(rel / 21.0 + 3.0), value_noise(rel / 21.0 + 13.0), value_noise(rel / 21.0 + 29.0));
+    let river = abs(value_noise(q / 520.0 + 7.0) - 0.5);
+    let crack = abs(value_noise(q / 150.0 + 31.0) - 0.5);
+    // Half widths in noise units, never thinner than the pixel.
+    let wide = 0.030 * field;
+    let thin = 0.022 * field * field;
+    let body = max(1.0 - smoothstep(wide * 0.6, wide + px / 700.0, river), 0.8 * (1.0 - smoothstep(thin * 0.4, thin + px / 220.0, crack)));
+    let rim = max(1.0 - smoothstep(wide, wide * 3.5 + 0.01, river), 1.0 - smoothstep(thin, thin * 4.0 + 0.01, crack));
+    let drift = globals.time * 0.05;
+    let crust = value_noise(q / 5.0 + drift) * 0.6 + value_noise(q / 1.7 - drift) * 0.4;
+    let open = mix(smoothstep(0.62, 0.36, crust), 0.45, smoothstep(0.8, 4.0, px));
+    return vec3(body, body * (0.10 + 0.90 * open), rim * field);
+}
+
 @fragment
 fn fragment(in: VertexOutput, @if(!PREPASS_PIPELINE) @location(8) rocks: vec4<f32>,
     @if(!PREPASS_PIPELINE) @location(9) exposure: vec4<f32>, @builtin(front_facing) is_front: bool) -> FragmentOutput {
@@ -419,6 +441,12 @@ fn fragment(in: VertexOutput, @if(!PREPASS_PIPELINE) @location(8) rocks: vec4<f3
         col = mix(col, look.shore.rgb, 0.085 * wash * damp);
     }
 
+    var molten = vec3(0.0);
+    @if(!PREPASS_PIPELINE)
+    if badlands.shape.z > 0.5 {
+        let px = max(length(dpdx(rel)), length(dpdy(rel)));
+        molten = lava(rel, px) * smoothstep(1.0, 6.0, above_sea) * (1.0 - smoothstep(16.0, 30.0, slope)) * (1.0 - inland);
+    }
     @if(!PREPASS_PIPELINE)
     if badlands.shape.y > 0.5 {
         let dx = dpdx(rel);
@@ -491,6 +519,7 @@ fn fragment(in: VertexOutput, @if(!PREPASS_PIPELINE) @location(8) rocks: vec4<f3
         }
         pbr_input.diffuse_occlusion *= mix(vec3(1.0), tone, sky.w);
     }
+    col *= 1.0 - 0.75 * molten.z;
     pbr_input.material.base_color = vec4(col, 1.0);
     pbr_input.material.base_color = alpha_discard(pbr_input.material.flags, pbr_input.material.alpha_cutoff, pbr_input.material.base_color);
 
@@ -499,6 +528,9 @@ fn fragment(in: VertexOutput, @if(!PREPASS_PIPELINE) @location(8) rocks: vec4<f3
     out = deferred_output(in, pbr_input);
 } @else {
     out.color = apply_pbr_lighting(pbr_input);
+    // Already exposed, as the disc is: red crust, yellow where it lies open. The rim takes its glow.
+    out.color = vec4(out.color.rgb + mix(vec3(0.55, 0.035, 0.003), vec3(5.5, 1.35, 0.14), molten.y * molten.y) * molten.x
+        + vec3(0.10, 0.014, 0.002) * molten.z, out.color.a);
     if badlands.shape.y > 0.5 {
         // A shallow layer of air separates overlapping ridges. Fade out when
         // the eye leaves the atmosphere and let Bevy take over at distance.

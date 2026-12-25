@@ -37,11 +37,49 @@ fn thickness(p: vec3<f32>) -> f32 {
     return smoothstep(t, t + 0.16, n);
 }
 
+// Keep several weather systems visible on small worlds. Sample the same
+// field upwind of the sun for broad shadows and break only the edges into wisps.
+fn bank(p: vec3<f32>) -> f32 {
+    return value_noise(p) * 0.52 + value_noise(p.yzx * 2.13 + 7.1) * 0.30
+        + value_noise(p.zxy * 4.61 + 13.7) * 0.18;
+}
+
+fn cloud_bank(dir: vec3<f32>, p: vec3<f32>, delta: vec3<f32>) -> vec4<f32> {
+    let dist = length(delta);
+    let ray = delta / max(dist, 0.001);
+    let sun = look.sun.xyz;
+    let height = dot(dir, sun);
+    let day = smoothstep(-0.14, 0.27, height);
+    let toward = sun - dir * height;
+    let back = pow(saturate(dot(ray, sun)), 5.0);
+    let q = p * 6.7;
+    let footprint = max(length(dpdx(q)), length(dpdy(q)));
+    let body = bank(q);
+    let edge = (value_noise(q * 10.7) - 0.5) * 0.17 * (1.0 - smoothstep(0.035, 0.1, footprint))
+        + (value_noise(q.zxy * 26.3) - 0.5) * 0.085 * (1.0 - smoothstep(0.012, 0.046, footprint));
+    let threshold = 0.61 - 0.32 * look.color.w;
+    let d = smoothstep(threshold - 0.07, threshold + 0.16, body + edge);
+    if d < 0.004 { discard; }
+    let shadow = bank(q + toward * 0.23);
+    let lit = smoothstep(-0.13, 0.16, body + edge - shadow);
+    let rim = (1.0 - d) * (0.35 + back);
+    let dusk = 1.0 - smoothstep(0.0, 0.38, height);
+    let light = mix(vec3(1.0, 0.97, 0.93), vec3(1.0, 0.56, 0.32), dusk);
+    let shade = vec3(0.15, 0.21, 0.33) * (1.0 - 0.46 * d);
+    let col = look.color.rgb * (vec3(0.009) + day * (shade + light * (0.78 * lit + rim)));
+    let facing = smoothstep(0.02, 0.55, abs(dot(ray, dir)));
+    let near = smoothstep(look.misc.y, look.misc.y + look.misc.z, dist);
+    return vec4(col, near * d * mix(0.16, 0.84, facing) * smoothstep(0.0, 0.3, look.color.w));
+}
+
 @fragment
 fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     let dir = normalize(in.world_normal);
     let drift = vec3(globals.time * look.misc.x, 0.0, globals.time * look.misc.x * 0.6);
     let p = dir * look.sun.w + drift;
+    if look.misc.w == 1.0 {
+        return cloud_bank(dir, p, in.world_position.xyz - view.world_position);
+    }
     let d = thickness(p);
     if d < 0.01 { discard; }
 

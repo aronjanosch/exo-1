@@ -27,7 +27,9 @@ fn low_air(rgb: vec3<f32>, eye: vec3<f32>, point: vec3<f32>, sea: f32, air: f32,
     let warm = pow(forward, 4.0) * (1.0 - smoothstep(0.10, 0.65, sun));
     let tint = mix(vec3(0.52, 0.70, 1.0), vec3(1.85, 1.04, 0.54), warm);
     let radiance = lights.ambient_color.rgb * view.exposure * tint * 0.35;
-    let path = 1.0 - exp(-mean * d / 1550.0);
+    // A shallow layer settles in valleys and leaves high ridges clear.
+    let valley = dot(density * density * density, vec3(1.0, 4.0, 1.0) / 6.0);
+    let path = 1.0 - exp(-(mean + 1.1 * valley) * d / 1550.0);
     let local = (1.0 - smoothstep(0.22, 0.7, height.x / air)) * (1.0 - smoothstep(4000.0, 10000.0, d));
     return mix(rgb, radiance, 0.52 * path * local * daylight * sky.w);
 }

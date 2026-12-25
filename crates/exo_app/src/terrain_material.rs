@@ -84,6 +84,7 @@ pub struct RockUniform {
     pub east: Vec4,
     pub north: Vec4,
     pub faults: [Vec4; 2],
+    /// x planet radius in metres, y enables the experimental basalt material.
     pub shape: Vec4,
     /// With the `regions` piece, the faces of granite, basalt and slate: light colour (w 1),
     /// dark colour.
@@ -93,6 +94,7 @@ pub struct RockUniform {
 fn rock_uniform(planet: &PlanetRes) -> RockUniform {
     let mut out = RockUniform::default();
     if let Some(g) = planet.pgen.recipe.piece_data.regions.as_ref().filter(|_| planet.pgen.recipe.pieces.regions) {
+        out.shape.y = f32::from(std::env::var("EXO_BASALT").as_deref() == Ok("1"));
         for (i, rock) in [&g.needles.rock, &g.basalt.rock, &g.mountains.rock].into_iter().enumerate() {
             out.paint[i * 2] = lin(rock.color);
             out.paint[i * 2 + 1] = lin(rock.dark);
@@ -108,7 +110,7 @@ fn rock_uniform(planet: &PlanetRes) -> RockUniform {
     out.east = crate::env::from_v3(east).as_vec3().extend(region.tilt[0] as f32);
     out.north = crate::env::from_v3(north).as_vec3().extend(region.tilt[1] as f32);
     out.faults = region.faults.map(|f| Vec4::new(f[0] as f32, f[1] as f32, f[2] as f32, f[3] as f32));
-    out.shape = Vec4::new(planet.radius as f32, 0.0, 0.0, 0.0);
+    out.shape.x = planet.radius as f32;
     out
 }
 

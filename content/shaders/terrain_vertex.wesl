@@ -36,6 +36,8 @@ struct Out {
     @location(7) @interpolate(flat) visibility_range_dither: i32,
     // sediment, granite, basalt, slate
     @location(8) rocks: vec4<f32>,
+    // Bare rock, scree, wetness. Unpack before interpolation (Surface::pack).
+    @location(9) exposure: vec3<f32>,
 }
 
 struct MorphParams {
@@ -106,6 +108,8 @@ fn vertex(v: TerrainVertex) -> Out {
     out.world_tangent = v.ground_b;
     @if(!PREPASS_PIPELINE)
     out.rocks = unpack4x8unorm(v.surface.x);
+    @if(!PREPASS_PIPELINE)
+    out.exposure = vec3(unpack4x8unorm(v.surface.y).xy, unpack4x8unorm(v.surface.z).z);
     @if(VERTEX_NORMALS && PREPASS_PIPELINE && NORMAL_PREPASS_OR_DEFERRED_PREPASS)
     out.world_normal = mesh_functions::mesh_normal_local_to_world(normalize(mix(v.normal, v.morph_normal.xyz, m)), v.instance_index);
     @if(VERTEX_NORMALS && !PREPASS_PIPELINE)

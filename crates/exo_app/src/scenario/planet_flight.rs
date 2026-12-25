@@ -244,11 +244,19 @@ pub(super) fn planet_flight_steps(s: &mut Vec<Step>, out_dir: &std::path::Path) 
         c.phase.clear();
         true
     }));
-    for leg in legs {
-        fly(s, leg_of(leg), table.clone());
-    }
-    for (name, code) in [("badlands 150 m/s, 120 m", Code::Badlands), ("needles 150 m/s, 120 m", Code::Needles), ("massif 150 m/s, 120 m", Code::Mountains)] {
-        fly(s, Box::new(move |w| w.contains_resource::<FlightRegions>().then(|| region_leg(&planet(w), name, code)).flatten()), table.clone());
+    if std::env::var("EXO_BASALT_FLIGHT").as_deref() == Ok("1") {
+        let basalt: LegOf = Box::new(|w| {
+            let leg = region_leg(&planet(w), "basalt 150 m/s, 120 m", Code::Basalt);
+            Some(leg.expect("EXO_BASALT_FLIGHT needs a planet with a basalt region"))
+        });
+        fly(s, basalt, table.clone());
+    } else {
+        for leg in legs {
+            fly(s, leg_of(leg), table.clone());
+        }
+        for (name, code) in [("badlands 150 m/s, 120 m", Code::Badlands), ("needles 150 m/s, 120 m", Code::Needles), ("massif 150 m/s, 120 m", Code::Mountains)] {
+            fly(s, Box::new(move |w| w.contains_resource::<FlightRegions>().then(|| region_leg(&planet(w), name, code)).flatten()), table.clone());
+        }
     }
     s.push(Box::new(move |_, c| {
         let head = format!("table: {:<32} | {:>6} | {:>6} | {:>6} | {:>5} | {:>6} | {:>6} | {:>6} | {:>4} | {:>4}", "leg (frames ms, debt %, chunk ms)", "p50", "p99", "worst", "debt", "chunks", "median", "p99", "lat", "node%");

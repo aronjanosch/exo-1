@@ -56,7 +56,7 @@ struct Rock {
     north: vec4<f32>,
     // two faults: normal (east, north), distance along it, step (m)
     faults: array<vec4<f32>, 2>,
-    // x the planet's radius (m)
+    // x the planet's radius (m), y enables the basalt experiment
     shape: vec4<f32>,
     // per painted rock (granite, basalt, slate): rgb light, w 1 to paint; rgb dark
     paint: array<vec4<f32>, 6>,
@@ -225,8 +225,36 @@ fn noise_slope(p: vec3<f32>) -> vec3<f32> {
     return vec3(value_noise(p + vec3(0.35, 0.0, 0.0)), value_noise(p + vec3(0.0, 0.35, 0.0)), value_noise(p + vec3(0.0, 0.0, 0.35))) - vec3(n);
 }
 
+// Each tetrahedron interpolates four random heights linearly. The zero crossing
+// cuts a straight joint through the facet, bending where it meets the next one.
+fn basalt_joint(p: vec3<f32>, footprint: f32) -> vec4<f32> {
+    if footprint >= 0.32 { return vec4(0.0); }
+    let skew = p + vec3(dot(p, vec3(1.0 / 3.0)));
+    let i = floor(skew);
+    let f = fract(skew);
+    // Order the axes by fractional part, resolving ties in x, y, z order.
+    let xy = step(f.y, f.x);
+    let xz = step(f.z, f.x);
+    let yz = step(f.z, f.y);
+    let rank = vec3(xy + xz, 1.0 - xy + yz, 2.0 - xz - yz);
+    let first = step(vec3(1.5), rank);
+    let last = 1.0 - step(vec3(0.5), rank);
+    let a = hash3(i);
+    let b = hash3(i + first);
+    let c = hash3(i + 1.0 - last);
+    let d = hash3(i + 1.0);
+    let g = (b - a) * first + (c - b) * (1.0 - first - last) + (d - c) * last;
+    let gradient = g + vec3((d - a) / 3.0);
+    let v = a + dot(g, f) - 0.5;
+    let width = 0.028 + 0.45 * footprint;
+    let joint = 1.0 - smoothstep(0.0, width, abs(v));
+    let lip = (0.19 + joint) * clamp(v * 2.5 / width, -1.0, 1.0);
+    return vec4(gradient * lip, joint) * (1.0 - smoothstep(0.022, 0.32, footprint));
+}
+
 @fragment
-fn fragment(in: VertexOutput, @if(!PREPASS_PIPELINE) @location(8) rocks: vec4<f32>, @builtin(front_facing) is_front: bool) -> FragmentOutput {
+fn fragment(in: VertexOutput, @if(!PREPASS_PIPELINE) @location(8) rocks: vec4<f32>,
+    @if(!PREPASS_PIPELINE) @location(9) exposure: vec3<f32>, @builtin(front_facing) is_front: bool) -> FragmentOutput {
     var pbr_input = pbr_input_from_standard_material(in, is_front);
 
     let rel = in.world_position.xyz - look.centre.xyz;
@@ -322,8 +350,13 @@ fn fragment(in: VertexOutput, @if(!PREPASS_PIPELINE) @location(8) rocks: vec4<f3
             }
         }
         let dist = length(in.world_position.xyz - view.world_position);
-        let rough = steep * min(painted, 1.0) * (noise_slope(rel * 0.13) * 0.45 * (1.0 - smoothstep(250.0, 900.0, dist)) + noise_slope(rel * 0.47) * 0.3 * (1.0 - smoothstep(60.0, 220.0, dist)));
-        pbr_input.N = normalize(pbr_input.N + rough - pbr_input.N * dot(rough, pbr_input.N));
+        // Exposed basalt replaces the generic rock normals rather than stacking both.
+        let basalt = badlands.shape.y * rocks.z * clamp(exposure.x + 0.65 * exposure.y, 0.0, 1.0)
+            * smoothstep(0.0, 0.25, h - look.shape.x) * (1.0 - inland);
+        if basalt < 0.999 && steep * painted > 0.0 {
+            let rough = steep * min(painted, 1.0) * (1.0 - basalt) * (noise_slope(rel * 0.13) * 0.45 * (1.0 - smoothstep(250.0, 900.0, dist)) + noise_slope(rel * 0.47) * 0.3 * (1.0 - smoothstep(60.0, 220.0, dist)));
+            pbr_input.N = normalize(pbr_input.N + rough - pbr_input.N * dot(rough, pbr_input.N));
+        }
     }
 
     // Cap high up, kept off the steepest faces.
@@ -348,6 +381,40 @@ fn fragment(in: VertexOutput, @if(!PREPASS_PIPELINE) @location(8) rocks: vec4<f3
     col = mix(col, look.water.rgb, smoothstep(0.0, max(look.water.w, 0.1), depth) * (1.0 - inland));
     let shore_t = 1.0 - smoothstep(0.0, max(look.shore.w, 0.01), abs(above_sea - look.shore.w * 0.5));
     col = mix(col, look.shore.rgb, shore_t * 0.6 * (1.0 - inland));
+
+    @if(!PREPASS_PIPELINE)
+    if badlands.shape.y > 0.5 {
+        // Planet space keeps the joints fixed across chunk boundaries and origin shifts.
+        // Take derivatives before the varying cover branch, including at grazing angles.
+        let px = max(length(dpdx(rel)), length(dpdy(rel)));
+        let cover = clamp(exposure.x + 0.65 * exposure.y, 0.0, 1.0);
+        let exposed = smoothstep(0.0, 0.25, above_sea) * (1.0 - inland);
+        let share = rocks.z * cover * (1.0 - cap_t) * exposed * (1.0 - smoothstep(1200.0, 2300.0, dist));
+        if share > 0.001 {
+            // Compress the radial component to stretch the major breaks upwards.
+            // Offset the smaller joints with the existing coarse mineral field.
+            let column = rel - up * (0.74 * h);
+            let blocks = basalt_joint(column * 0.137, px * 0.137);
+            let plates = basalt_joint(column * 0.52 + vec3(2.1, -3.4, 0.7) * blotch, px * 0.52);
+            let chips = basalt_joint(rel * 2.8 + 9.3, px * 2.8);
+            let seams = blocks * (0.42 + 0.34 * grain) + plates * (0.65 - 0.52 * grain);
+            let vertical = seams.xyz - up * (0.74 * dot(seams.xyz, up));
+            let fracture = vec4(vertical, seams.w) + chips * 0.27;
+            let base = pbr_input.N;
+            let tilt = fracture.xyz - base * dot(base, fracture.xyz);
+            pbr_input.N = normalize(base - tilt * share);
+
+            let wetness = exposure.z;
+            let mineral = smoothstep(-0.28, 0.28, blotch);
+            let stone = mix(badlands.paint[3].rgb, badlands.paint[2].rgb, 0.15 + 0.85 * mineral);
+            let tint = mix(vec3(0.42, 0.57, 0.78), vec3(0.75, 0.87, 1.03), mineral);
+            let joint = min(fracture.w, 1.0);
+            let albedo = mix(stone, col, 0.12) * tint * (1.0 - 0.48 * joint) * (1.0 - 0.35 * wetness);
+            col = mix(col, albedo, share);
+            let roughness = mix(0.90 - 0.14 * mineral, 0.51, wetness) + 0.09 * joint;
+            pbr_input.material.perceptual_roughness = mix(pbr_input.material.perceptual_roughness, roughness, share);
+        }
+    }
 
     // Where the mesh is coarser than the far maps, they take over colour, normal and water edge,
     // by the pixel's distance, so there is no step between chunks.

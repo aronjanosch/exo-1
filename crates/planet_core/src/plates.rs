@@ -99,9 +99,11 @@ impl PlateModel {
     }
 
     fn warped(&self, d: V3) -> V3 {
-        let at = |n: &Noise, o: f64| n.get_noise_3d((d.x + o) as f32, d.y as f32, d.z as f32) as f64;
-        let w = v3(at(&self.warp, 0.0), at(&self.warp, 11.3), at(&self.warp, 23.9)) * self.spec.warp;
-        let f = v3(at(&self.warp_fine, 0.0), at(&self.warp_fine, 11.3), at(&self.warp_fine, 23.9)) * self.spec.warp_fine;
+        let at = |o: f64| [(d.x + o) as f32, d.y as f32, d.z as f32];
+        let points = [at(0.0), at(11.3), at(23.9)];
+        let (n, fine) = (&self.warp, &self.warp_fine);
+        let [a, b, c, x, y, z] = Noise::each([n, n, n, fine, fine, fine], [points[0], points[1], points[2], points[0], points[1], points[2]]).map(f64::from);
+        let (w, f) = (v3(a, b, c) * self.spec.warp, v3(x, y, z) * self.spec.warp_fine);
         (d + w + f).normalized()
     }
 

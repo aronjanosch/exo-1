@@ -14,7 +14,7 @@ use crate::recipe::Fractal;
 const PRIME: [i32; 3] = [501125321, 1136930381, 1720413743];
 const HASH_MUL: i32 = 0x27d4eb2d;
 const SEED2: i32 = 1293373;
-const SCALE: f32 = 9.046026385208288;
+const SCALE: f32 = 9.046026;
 
 const GRADIENTS: [[f32; 3]; 64] = [
     [0., 1., 1.], [0., -1., 1.], [0., 1., -1.], [0., -1., -1.],
@@ -224,6 +224,7 @@ fn share(a: f32, seed: i32, p: [i32; 3], d: [f32; 3]) -> f32 {
 
 /// One octave at rotated coordinates: two offset cube grids, at most four points of each.
 #[inline(always)]
+#[allow(clippy::needless_range_loop)] // The axis number picks the flips.
 fn single(seed: i32, x: f32, y: f32, z: f32) -> f32 {
     let at = [x, y, z];
     let base = at.map(floor);
@@ -362,7 +363,7 @@ fn shares<const N: usize>(a: F<N>, h: I<N>, d: [F<N>; 3]) -> F<N> {
 #[inline(never)]
 fn lanes<const N: usize>(seed: I<N>, x: F<N>, y: F<N>, z: F<N>) -> F<N> {
     let at = [x, y, z];
-    let base: [I<N>; 3] = at.map(|a| zip(map(a, |f| f as i32), map(a, |f| -((!(f >= 0.0)) as i32)), |i, m| i.wrapping_add(m)));
+    let base: [I<N>; 3] = at.map(|a| zip(map(a, |f| f as i32), map(a, |f| (f >= 0.0) as i32 - 1), |i, m| i.wrapping_add(m)));
     let t: [F<N>; 3] = std::array::from_fn(|k| zip(at[k], base[k], |a, b| a - b as f32));
     let base: [I<N>; 3] = std::array::from_fn(|k| map(base[k], |b| b.wrapping_mul(PRIME[k])));
     let n: [I<N>; 3] = t.map(|t| map(t, |t| (-0.5 - t) as i32));

@@ -1,5 +1,5 @@
 //! Cost of one 3D noise: `noise_bench <mode> [octaves]`, run under `/usr/bin/time -l` for the
-//! instructions. Modes: empty, crate, scalar, batch4.
+//! instructions. Modes: empty, crate (fastnoise-lite), point (`get_noise_3d`), batch4 (`many`).
 use fastnoise_lite::{FastNoiseLite, FractalType, NoiseType};
 use planet_core::noise::Noise;
 use planet_core::recipe::Fractal;
@@ -32,7 +32,7 @@ fn main() {
         let (x, y, z) = (black_box(&x), black_box(&y), black_box(&z));
         match mode {
             "crate" => (0..POINTS).for_each(|i| sum += old.get_noise_3d(x[i], y[i], z[i])),
-            "scalar" => (0..POINTS).for_each(|i| sum += new.get_noise_3d(x[i], y[i], z[i])),
+            "point" => (0..POINTS).for_each(|i| sum += new.get_noise_3d(x[i], y[i], z[i])),
             "batch4" => (0..POINTS).step_by(4).for_each(|i| {
                 let at = |v: &[f32]| -> [f32; 4] { v[i..i + 4].try_into().unwrap() };
                 new.many(&at(x), &at(y), &at(z)).iter().for_each(|v| sum += v);

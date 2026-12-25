@@ -277,7 +277,7 @@ impl Planet {
         let d = dir.normalized();
         let face = face_of(d);
         let (a, b) = sphere_to_face_ab(face, d);
-        let (h, fields, forced, place, _, own) = self.height_spaced(face, a, b, d, [0.0; 2], None);
+        let (h, fields, forced, place, _, own) = self.height_spaced(face, a, b, d, [0.0; 2], None, &mut None);
         let h = h - own;
         let (e, n) = crate::look::tangent_frame(d);
         let around = [(e, 1.0), (e, -1.0), (n, 1.0), (n, -1.0)].map(|(t, s)| self.height_at(crate::look::walk(d, t * s, SURFACE_STEP_M, self.radius)));

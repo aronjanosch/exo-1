@@ -8,6 +8,7 @@ use std::time::Instant;
 use crate::coarse::{self, Coarse};
 use crate::plates::{PlateGrid, PlateModel};
 use crate::rain::{Ground, RainModel};
+use crate::rivers::Carved;
 
 pub fn make_noise(spec: &NoiseSpec, seed: i32) -> Noise {
     Noise::new(seed + spec.seed_offset, spec.frequency, spec.fractal, spec.octaves)
@@ -806,26 +807,38 @@ impl Planet {
     /// Water surface at face coordinates (m above the base radius), lakes and rivers only;
     /// None where no surface is defined. Wet where it lies above the ground.
     pub fn water_level_ab(&self, face: usize, a: f64, b: f64) -> Option<f64> {
+        self.water_ab(face, a, b, None).0
+    }
+
+    /// `water_level_ab` and the lakes' share of it. `known` is the rivers' carve at this very
+    /// point where the caller has it: the water does not depend on the ground it was given.
+    pub(crate) fn water_ab(&self, face: usize, a: f64, b: f64, known: Option<Carved>) -> (Option<f64>, Option<f64>) {
+        if self.coarse.water.is_empty() {
+            return (None, None);
+        }
         let dir = cube_to_sphere(face, a, b);
-        // (With the `regions` piece the badlands' canyon has a river.)
-        if self.coarse.water.is_empty() || !self.badlands.outlined && self.badlands.covers(dir) {
-            return None;
-        }
-        let lake = self.lake_level_ab(face, a, b);
-        if self.river_idx.is_empty() {
-            return lake;
-        }
-        match (lake, self.river_idx.carve(self.rivers(), dir * self.radius, 0.0).level) {
+        let lake = self.lake_at(face, a, b, dir);
+        let river = if self.river_idx.is_empty() { None } else { known.unwrap_or_else(|| self.river_idx.carve(self.rivers(), dir * self.radius, 0.0)).level };
+        let level = match (lake, river) {
             (Some(x), Some(y)) => Some(x.max(y)),
             (x, y) => x.or(y),
+        };
+        // (With the `regions` piece the badlands' canyon has a river.)
+        if level.is_some() && !self.badlands.outlined && self.badlands.covers(dir) {
+            return (None, lake);
         }
+        (level, lake)
     }
 
     /// The lakes' share of `water_level_ab`: the coarse water grid.
     pub(crate) fn lake_level_ab(&self, face: usize, a: f64, b: f64) -> Option<f64> {
-        if self.coarse.water.is_empty() || self.badlands.covers(cube_to_sphere(face, a, b)) {
+        if self.coarse.water.is_empty() {
             return None;
         }
+        self.lake_at(face, a, b, cube_to_sphere(face, a, b))
+    }
+
+    fn lake_at(&self, face: usize, a: f64, b: f64, dir: V3) -> Option<f64> {
         let w = &self.coarse.water;
         let cell = self.macro_cell(face, a, b);
         let l = cell.bil(|k| coarse::dequantize_water(w[k]) as f64);
@@ -833,7 +846,7 @@ impl Planet {
         // down: a level far under the wet corners is no level. (Gated: the planet without the
         // piece stays as it was.)
         let torn = self.recipe.pieces.regions && cell.k.iter().any(|&k| w[k] != coarse::NO_WATER_RAW && l < coarse::dequantize_water(w[k]) as f64 - 5.0) && cell.k.iter().any(|&k| w[k] == coarse::NO_WATER_RAW);
-        (l > crate::drainage::DRY_BELOW && !torn).then_some(l)
+        (l > crate::drainage::DRY_BELOW && !torn && !self.badlands.covers(dir)).then_some(l)
     }
 
     /// The surface of a river's water at `dir` (m above the base radius), `None` outside every
@@ -908,7 +921,7 @@ impl Planet {
 
     /// `height_ab` with the stamps' forced landform too (the stamps are summed once).
     pub(crate) fn height_lf_ab(&self, face: usize, a: f64, b: f64, dir: V3) -> (f64, Fields, Option<f64>, crate::badlands::Place) {
-        let (h, f, lf, place, _, _) = self.height_spaced(face, a, b, dir, [0.0; 2], None);
+        let (h, f, lf, place, _, _) = self.height_spaced(face, a, b, dir, [0.0; 2], None, &mut None);
         (h, f, lf, place)
     }
 
@@ -916,7 +929,7 @@ impl Planet {
     /// with `spacing[1]` would (rock detail fades with the spacing; 0 is all of it); and how
     /// much of the height is rock detail, which climate, biome and surface data look past so
     /// they are the same at every spacing.
-    pub(crate) fn height_spaced(&self, face: usize, a: f64, b: f64, dir: V3, spacing: [f64; 2], broad: Option<crate::lattice::Broad>) -> (f64, Fields, Option<f64>, crate::badlands::Place, f64, f64) {
+    pub(crate) fn height_spaced(&self, face: usize, a: f64, b: f64, dir: V3, spacing: [f64; 2], broad: Option<crate::lattice::Broad>, river: &mut Option<Carved>) -> (f64, Fields, Option<f64>, crate::badlands::Place, f64, f64) {
         let loc = match &broad {
             Some(b) => b.loc,
             None => self.regions.locate(dir),
@@ -925,14 +938,14 @@ impl Planet {
         let replaced = if self.badlands.is_empty() { None } else { self.badlands.replaces(dir) };
         let (g, mut f, lf, floor, parent, own) = match replaced {
             Some(top) => (top, self.fields_on(dir, Some((face, a, b))), None, 1.0, 0.0, 0.0),
-            None => self.ground_ab(face, a, b, dir, loc, spacing, broad.as_ref()),
+            None => self.ground_ab(face, a, b, dir, loc, spacing, broad.as_ref(), river),
         };
         let mut place = crate::badlands::Place::default();
         let mut g = g;
         if !self.badlands.is_empty() {
             let outline = self.regions.weight_of(loc, crate::layout::Code::Badlands);
-            let p = dir * self.radius;
-            let dry = if outline > 0.0 && self.river_idx.near(p) { self.river_idx.carve(self.rivers(), p, g).relief } else { 1.0 };
+            // (The rivers' `relief` there, from the carve of the ground.)
+            let dry = if outline > 0.0 { river.map_or(1.0, |c| c.relief) } else { 1.0 };
             (g, place) = self.badlands.apply(dir, g, outline, dry);
             place.weight = place.weight.max(self.regions.remnant(loc));
         }
@@ -995,12 +1008,13 @@ impl Planet {
 
     /// The ground without the badlands: the noise, the regions, the edits and the canyons; and
     /// how much it is a region's floor.
-    fn ground_ab(&self, face: usize, a: f64, b: f64, dir: V3, loc: Option<crate::regions::Loc>, spacing: [f64; 2], broad: Option<&crate::lattice::Broad>) -> (f64, Fields, Option<f64>, f64, f64, f64) {
+    fn ground_ab(&self, face: usize, a: f64, b: f64, dir: V3, loc: Option<crate::regions::Loc>, spacing: [f64; 2], broad: Option<&crate::lattice::Broad>, river: &mut Option<Carved>) -> (f64, Fields, Option<f64>, f64, f64, f64) {
         let (sh, lf) = self.stamp_height(dir);
-        let (h, mut f, floor, relief) = self.base_height_with(face, a, b, dir, sh, loc, broad);
+        let (h, mut f, floor, relief) = self.base_height_with(face, a, b, dir, sh, loc, broad, river);
         let [mine, up] = if self.coarse.slope.is_empty() { [0.0; 2] } else { self.detail_at(face, a, b, dir, loc, &f, h, relief, spacing) };
         // What the detail is worth after the ground's edits and canyons.
-        let finish = |g: f64| self.canyons.cut(dir, self.soft_ceiling(self.apply_edits(dir, g)));
+        let under = self.canyons.floor_under(dir);
+        let finish = |g: f64| self.soft_ceiling(self.apply_edits(dir, g)).min(under);
         let whole = finish(h + mine);
         let own = if mine == 0.0 { 0.0 } else { whole - finish(h) };
         // Through the same edits and ceiling: under a ceiling that bends the ground, the bare
@@ -1057,11 +1071,11 @@ impl Planet {
     }
 
     pub fn base_height_ab(&self, face: usize, a: f64, b: f64, dir: V3) -> (f64, Fields) {
-        let (h, f, _, _) = self.base_height_with(face, a, b, dir, self.stamp_height(dir).0, self.regions.locate(dir), None);
+        let (h, f, _, _) = self.base_height_with(face, a, b, dir, self.stamp_height(dir).0, self.regions.locate(dir), None, &mut None);
         (h, f)
     }
 
-    fn base_height_with(&self, face: usize, a: f64, b: f64, dir: V3, stamp_m: f64, loc: Option<crate::regions::Loc>, broad: Option<&crate::lattice::Broad>) -> (f64, Fields, f64, f64) {
+    fn base_height_with(&self, face: usize, a: f64, b: f64, dir: V3, stamp_m: f64, loc: Option<crate::regions::Loc>, broad: Option<&crate::lattice::Broad>, river: &mut Option<Carved>) -> (f64, Fields, f64, f64) {
         let f = broad.map_or_else(|| self.fields_on(dir, Some((face, a, b))), |x| x.f);
         let plates = self.plates_ab(face, a, b);
         let (lo, hi) = self.bands_split(self.p32(dir), &f, plates.0, broad.map(|x| x.band_warp));
@@ -1079,6 +1093,7 @@ impl Planet {
             return (g + hi + fine, f, floor, 1.0);
         }
         let c = self.river_idx.carve(self.rivers(), dir * self.radius, g);
+        *river = Some(c);
         (c.ground + (hi + fine) * c.relief, f, floor, c.relief)
     }
 

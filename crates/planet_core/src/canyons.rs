@@ -102,10 +102,16 @@ impl Canyons {
 
     /// The ground at `dir` after the canyons: `g` itself away from them.
     pub fn cut(&self, dir: V3, g: f64) -> f64 {
-        let Some(grid) = &self.grid else { return g };
+        g.min(self.floor_under(dir))
+    }
+
+    /// The most ground the canyons leave at `dir`, `f64::MAX` away from them: for a caller
+    /// with several grounds at one place.
+    pub fn floor_under(&self, dir: V3) -> f64 {
+        let Some(grid) = &self.grid else { return f64::MAX };
         let near = grid.at(dir);
         if near.is_empty() {
-            return g;
+            return f64::MAX;
         }
         let p = dir * self.radius;
         let reach = self.reach_u();
@@ -156,7 +162,7 @@ impl Canyons {
             let f = k - k.floor();
             bottom = bottom.min((self.step_m * (k.floor() + smoothstep(0.45, 1.0, f))).max(wall.1));
         }
-        g.min(bottom)
+        bottom
     }
 
     /// How much `dir` belongs to a dry canyon (0..1): its floor and walls, fading out above.

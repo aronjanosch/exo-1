@@ -123,11 +123,14 @@ impl Planet {
                 // The parent keeps the even vertices; its rock detail is its own.
                 let coarser = if i % 2 == 1 && j % 2 == 1 { 2.0 * spacing } else { spacing };
                 let broad = lattice.as_mut().map(|l| l.sample(self, i, a, b, dir));
-                let (h, f, lf, place, up, own) = self.height_spaced(face, a.clamp(-1.0, 1.0), b.clamp(-1.0, 1.0), dir, [spacing, coarser], broad);
+                let mut river = None;
+                let (h, f, lf, place, up, own) = self.height_spaced(face, a.clamp(-1.0, 1.0), b.clamp(-1.0, 1.0), dir, [spacing, coarser], broad, &mut river);
                 let k = j * M + i;
                 let (ca, cb) = (a.clamp(-1.0, 1.0), b.clamp(-1.0, 1.0));
-                levels[k] = self.water_level_ab(face, ca, cb).unwrap_or(f64::NAN);
-                lakes[k] = self.lake_level_ab(face, ca, cb).unwrap_or(f64::NAN);
+                // (Off the face's edge the height was read at `dir`, the water is not.)
+                let (level, lake) = self.water_ab(face, ca, cb, river.filter(|_| ca == a && cb == b));
+                levels[k] = level.unwrap_or(f64::NAN);
+                lakes[k] = lake.unwrap_or(f64::NAN);
                 pos[k] = dir * (r + h);
                 parent[k] = dir * (r + h + up);
                 dirs[k] = dir;
@@ -428,8 +431,8 @@ impl Planet {
                     let half = wa + (wb - wa) * t;
                     let (fa, fb) = sphere_to_face_ab(face, p);
                     // Just inside the ends, so a joint takes this piece's level.
-                    let level = self.water_level_ab(face, fa.clamp(-1.0, 1.0), fb.clamp(-1.0, 1.0))?;
-                    let lake = self.lake_level_ab(face, fa.clamp(-1.0, 1.0), fb.clamp(-1.0, 1.0));
+                    let (level, lake) = self.water_ab(face, fa.clamp(-1.0, 1.0), fb.clamp(-1.0, 1.0), None);
+                    let level = level?;
                     if level <= self.sea + 0.01 || lake.is_some_and(|l| l >= level - 0.05) {
                         return None;
                     }

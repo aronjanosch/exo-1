@@ -7,38 +7,40 @@ use crate::math::*;
 use std::collections::HashMap;
 use std::hash::{BuildHasherDefault, Hasher};
 
-pub struct Grid {
-    cell: f64,
-    radius: f64,
-    map: HashMap<u64, Vec<u32>, BuildHasherDefault<KeyHasher>>,
-}
+/// One multiplication instead of SipHash: a lookup happens for every vertex, and nothing
+/// reads a cell map's order.
+#[derive(Default, Clone, Copy)]
+pub(crate) struct CellHasher(u64);
 
-/// Every height asks for a cell, and the keys are the planet's own: one mixing step instead of
-/// SipHash.
-#[derive(Default)]
-struct KeyHasher(u64);
-
-impl Hasher for KeyHasher {
+impl Hasher for CellHasher {
+    fn write(&mut self, bytes: &[u8]) {
+        bytes.iter().for_each(|&b| self.write_u64(self.0 ^ u64::from(b)));
+    }
+    fn write_u64(&mut self, k: u64) {
+        let x = k.wrapping_mul(0x9E37_79B9_7F4A_7C15);
+        self.0 = x ^ (x >> 32);
+    }
     fn finish(&self) -> u64 {
         self.0
     }
-    fn write(&mut self, bytes: &[u8]) {
-        bytes.iter().for_each(|&b| self.write_u64(u64::from(b)));
-    }
-    fn write_u64(&mut self, v: u64) {
-        let x = (self.0 ^ v).wrapping_mul(0x9E37_79B9_7F4A_7C15);
-        self.0 = x ^ (x >> 32);
-    }
 }
 
-fn key(c: [i64; 3]) -> u64 {
+pub(crate) type CellMap<V> = HashMap<u64, V, BuildHasherDefault<CellHasher>>;
+
+pub struct Grid {
+    cell: f64,
+    radius: f64,
+    map: CellMap<Vec<u32>>,
+}
+
+pub(crate) fn key(c: [i64; 3]) -> u64 {
     let k = |v: i64| ((v + (1 << 20)) & 0x1F_FFFF) as u64;
     k(c[0]) | k(c[1]) << 21 | k(c[2]) << 42
 }
 
 impl Grid {
     pub fn new(cell_m: f64, radius: f64) -> Grid {
-        Grid { cell: cell_m.max(1.0), radius, map: HashMap::default() }
+        Grid { cell: cell_m.max(1.0), radius, map: CellMap::default() }
     }
 
     fn cell_of(&self, x: f64) -> i64 {

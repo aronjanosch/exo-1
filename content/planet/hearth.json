@@ -58,7 +58,7 @@
       "gap_m": 4000,
       "land_fraction": 0.62,
       "badlands": { "count": 1, "area_km2": [100, 150] },
-      "trees": { "normal_m": [8, 18], "giant_m": [25, 35], "giant_share": 0.025, "dwarf_m": [2, 5], "model_m": { "tree_a": 6.2, "tree_b": 5.4, "tree_c": 8.5, "tree_r": 8.0 } },
+      "trees": { "normal_m": [8, 18], "giant_m": [25, 35], "giant_share": 0.025, "dwarf_m": [2, 5], "model_m": { "tree_a": 5.4, "tree_b": 5.7, "tree_c": 7.4, "tree_r": 7.2 } },
       "needles": { "count": 3, "area_km2": [30, 80], "spacing_m": 135, "height_m": [80, 400],
         "rock": { "color": [0.72, 0.68, 0.62], "dark": [0.43, 0.41, 0.39], "ground": [0.40, 0.52, 0.26], "floor": [0.38, 0.50, 0.24], "foliage": [0.24, 0.36, 0.23] } },
       "mountains": { "count": 3, "area_km2": [70, 170], "rise_m": [600, 1150],

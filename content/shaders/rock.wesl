@@ -1,6 +1,6 @@
 // Loose rocks and formations beside the terrain (#404): the same baked relief as the cliffs
 // (terrain.wesl), projected in planet space so a block continues the wall it leans on, and the
-// same low air. Everything else in the merged scatter cells only gets the air.
+// same low air. Leaves are lit as a crown: dark inside, with the low sun shining through.
 import bevy_pbr::render::{
     pbr_fragment::pbr_input_from_standard_material,
     pbr_functions::alpha_discard,
@@ -24,7 +24,8 @@ struct RockLook {
     centre: vec4<f32>,
     // xyz towards the sun
     sky: vec4<f32>,
-    // x switch, y 1 = the whole mesh is rock (else vertex alpha 0 marks it), z sea height (m)
+    // x switch, y 1 = the whole mesh is rock (else vertex alpha tells: 0 rock, 0.3 to 0.8 leaf
+    // by how far out in the crown, 1 wood and the rest), z sea height (m)
     params: vec4<f32>,
 }
 @group(constants::MATERIAL_BIND_GROUP) @binding(100) var<uniform> look: RockLook;
@@ -60,7 +61,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
 
     var share = look.params.y;
 @if(VERTEX_COLORS)
-    share = max(share, 1.0 - in.color.a);
+    share = max(share, 1.0 - step(0.15, in.color.a));
     share *= look.params.x * (1.0 - smoothstep(1700.0, 3300.0, dist));
     if share > 0.001 {
         let n = pbr_input.N;
@@ -80,6 +81,22 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         pbr_input.material.perceptual_roughness = mix(pbr_input.material.perceptual_roughness, 0.95 - 0.25 * tone, share);
         let sky_view = 0.7 + 0.3 * max(0.0, dot(pbr_input.N, up));
         pbr_input.diffuse_occlusion *= mix(1.0, sky_view * (0.32 + 0.68 * cavity), share);
+    }
+    pbr_input.material.diffuse_transmission = 0.0;
+@if(VERTEX_COLORS)
+    if look.params.y < 0.5 && in.color.a > 0.15 && in.color.a < 0.9 {
+        let open = saturate((in.color.a - 0.3) * 2.0);
+        // Neighbouring blades hide light from the inside of a crown, sun and sky alike.
+        let depth = mix(0.7, 1.6, open);
+        let base = pbr_input.material.base_color.rgb;
+        // Light that passed a leaf is yellower than light off its face.
+        let sun = look.sky.xyz;
+        let through = pow(saturate(dot(-pbr_input.V, sun)), 3.0) * step(0.5, dot(sun, sun));
+        pbr_input.material.base_color = vec4(base * depth * mix(vec3(1.0), vec3(1.35, 1.15, 0.6), 0.6 * through * open), 1.0);
+        pbr_input.material.diffuse_transmission = mix(0.12, 0.55, open) * (0.55 + 0.45 * through);
+        pbr_input.material.perceptual_roughness = 0.78;
+        pbr_input.material.reflectance = vec3(0.3);
+        pbr_input.diffuse_occlusion *= mix(0.6, 1.0, open);
     }
     pbr_input.material.base_color = alpha_discard(pbr_input.material.flags, pbr_input.material.alpha_cutoff, pbr_input.material.base_color);
 

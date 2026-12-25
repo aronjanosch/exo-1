@@ -1,3 +1,4 @@
+import package::shaders::landscape::{sky_fill, low_air};
 // Terrain material (#66): StandardMaterial lighting with our own base colour.
 // Ground on flats, rock on steep faces (radial up per fragment), strata bands on rock keyed by
 // height above the base radius, a cap high up, a grain near the camera. Patterns are solid 3D
@@ -55,7 +56,7 @@ struct Rock {
     north: vec4<f32>,
     // two faults: normal (east, north), distance along it, step (m)
     faults: array<vec4<f32>, 2>,
-    // x the planet's radius (m), y enables the basalt experiment, z the astra look
+    // x the planet's radius (m), y enables the basalt experiment, z the astra look, w atmosphere height (m)
     shape: vec4<f32>,
     // per painted rock (granite, basalt, slate): rgb light, w 1 to paint; rgb dark
     paint: array<vec4<f32>, 6>,
@@ -505,13 +506,7 @@ fn fragment(in: VertexOutput, @if(!PREPASS_PIPELINE) @location(8) rocks: vec4<f3
     }
 
     if sky.w > 0.0 {
-        // Fill light: cool from the sky, weak and warm off the ground, a little more from the
-        // sun's side of the sky so two faces in shade still differ.
-        let facing = clamp(dot(pbr_input.N, up) * 0.5 + 0.5, 0.0, 1.0);
-        var tone = mix(vec3(0.58, 0.48, 0.44), vec3(0.98, 1.0, 1.18), facing * facing * (3.0 - 2.0 * facing));
-        let towards = normalize(sky.xyz - up * dot(sky.xyz, up));
-        let flank = pbr_input.N - up * dot(pbr_input.N, up);
-        tone *= max(1.0 + 0.6 * dot(flank, towards) + 0.45 * dot(flank, cross(up, towards)), 0.3);
+        var tone = sky_fill(pbr_input.N, up, sky.xyz);
         // Deep between the badlands' walls less of the sky is to be seen.
         if strata_share > 1.5 {
             let rim = badlands.layers[max(i32(badlands.talus.w) - 2, 0)].w - 6.0;
@@ -531,25 +526,18 @@ fn fragment(in: VertexOutput, @if(!PREPASS_PIPELINE) @location(8) rocks: vec4<f3
     // Already exposed, as the disc is: red crust, yellow where it lies open. The rim takes its glow.
     out.color = vec4(out.color.rgb + mix(vec3(0.55, 0.035, 0.003), vec3(5.5, 1.35, 0.14), molten.y * molten.y) * molten.x
         + vec3(0.10, 0.014, 0.002) * molten.z, out.color.a);
-    if badlands.shape.y > 0.5 {
-        // A shallow layer of air separates overlapping ridges. Fade out when
-        // the eye leaves the atmosphere and let Bevy take over at distance.
-        let eye_height = length(view.world_position - look.centre.xyz) - look.centre.w - look.shape.x;
-        let valley = 1.0 - smoothstep(60.0, 850.0, max(above_sea, eye_height));
-        let path = (1.0 - exp(-dist / 1700.0)) * valley * (1.0 - smoothstep(3500.0, 9500.0, dist));
-        let forward = max(0.0, dot(-pbr_input.V, sky.xyz));
-        let sunset = 1.0 - smoothstep(0.12, 0.68, dot(up, sky.xyz));
-        let haze = mix(vec3(0.43, 0.66, 0.92), vec3(1.5, 0.79, 0.36), forward * forward * sunset);
-        let radiance = lights.ambient_color.rgb * view.exposure * 0.26;
-        out.color = vec4(mix(out.color.rgb, haze * radiance, path * 0.48 * (1.0 - badlands.shape.z)), out.color.a);
-        if badlands.shape.z > 0.5 {
-            // Dust in the valleys: dark away from the light, glowing gold towards it.
-            let low = 1.0 - smoothstep(40.0, 1500.0, above_sea);
-            let thick = (1.0 - exp(-dist / mix(8000.0, 1700.0, low))) * (1.0 - smoothstep(400.0, 4000.0, eye_height));
-            let lit = 0.05 + 0.80 * pow(forward, 6.0) + 0.14 * forward * forward;
-            let gold = lights.directional_lights[0].color.rgb * view.exposure * 0.16 * lit + lights.ambient_color.rgb * vec3(1.35, 0.92, 0.62) * view.exposure * 0.20;
-            out.color = vec4(mix(out.color.rgb, gold, thick * 0.8), out.color.a);
-        }
+    let eye = view.world_position - look.centre.xyz;
+    let sea = look.centre.w + look.shape.x;
+    out.color = vec4(low_air(out.color.rgb, eye, rel, sea, badlands.shape.w, sky), out.color.a);
+    if badlands.shape.z > 0.5 && badlands.shape.w > 0.0 && lights.n_directional_lights > 0u {
+        let eye_height = length(eye) - sea;
+        let forward = saturate(dot(-pbr_input.V, sky.xyz));
+        // Dust in the valleys: dark away from the light, glowing gold towards it.
+        let low = 1.0 - smoothstep(40.0, 1500.0, above_sea);
+        let thick = (1.0 - exp(-dist / mix(8000.0, 1700.0, low))) * (1.0 - smoothstep(400.0, 4000.0, eye_height));
+        let lit = 0.05 + 0.80 * pow(forward, 6.0) + 0.14 * forward * forward;
+        let gold = lights.directional_lights[0].color.rgb * view.exposure * 0.16 * lit + lights.ambient_color.rgb * vec3(1.35, 0.92, 0.62) * view.exposure * 0.20;
+        out.color = vec4(mix(out.color.rgb, gold, thick * 0.64), out.color.a);
     }
     out.color = main_pass_post_lighting_processing(pbr_input, out.color);
 }

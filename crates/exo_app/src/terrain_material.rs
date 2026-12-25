@@ -89,7 +89,7 @@ pub struct RockUniform {
     pub east: Vec4,
     pub north: Vec4,
     pub faults: [Vec4; 2],
-    /// x planet radius in metres, y enables the experimental basalt material.
+    /// x planet radius in metres, y basalt relief, z volcanic palette, w atmosphere height in metres.
     pub shape: Vec4,
     /// With the `regions` piece, the faces of granite, basalt and slate: light colour (w 1),
     /// dark colour.
@@ -114,7 +114,7 @@ pub struct RockLookUniform {
     pub centre: Vec4,
     pub sky: Vec4,
     /// x switch, y 1 = the whole mesh is rock (else vertex alpha tells: 0 rock, 0.3 to 0.8 leaf,
-    /// 1 wood and the rest), z sea height (m).
+    /// 1 wood and the rest), z sea height (m), w atmosphere height (m).
     pub params: Vec4,
 }
 
@@ -165,6 +165,7 @@ fn basalt_image() -> Image {
 
 fn rock_uniform(planet: &PlanetRes) -> RockUniform {
     let mut out = RockUniform::default();
+    out.shape.w = planet.field.atmosphere_height as f32;
     if let Some(g) = planet.pgen.recipe.piece_data.regions.as_ref().filter(|_| planet.pgen.recipe.pieces.regions) {
         out.shape.y = f32::from(basalt_enabled());
         for (i, rock) in [&g.needles.rock, &g.basalt.rock, &g.mountains.rock].into_iter().enumerate() {
@@ -283,7 +284,7 @@ fn follow_rocks(terrain: Option<Res<crate::terrain::Terrain>>, grounds: Res<Asse
     let Some(ground) = terrain.and_then(|t| grounds.get(&t.material)) else { return };
     let g = &ground.extension;
     let on = f32::from(g.badlands.shape.y > 0.5 && g.basalt.is_some());
-    let want = |old: &RockLookUniform| RockLookUniform { centre: g.look.centre, sky: g.sky, params: Vec4::new(on, old.params.y, g.look.shape.x, 0.0) };
+    let want = |old: &RockLookUniform| RockLookUniform { centre: g.look.centre, sky: g.sky, params: Vec4::new(on, old.params.y, g.look.shape.x, g.badlands.shape.w) };
     let stale: Vec<_> = rocks.iter().filter(|(_, m)| m.extension.look != want(&m.extension.look) || m.extension.map != g.basalt).map(|(id, _)| id).collect();
     for id in stale {
         if let Some(mut m) = rocks.get_mut(id) {

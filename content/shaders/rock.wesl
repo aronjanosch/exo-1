@@ -1,3 +1,4 @@
+import package::shaders::landscape::{sky_fill, low_air};
 // Loose rocks and formations beside the terrain (#404): the same baked relief as the cliffs
 // (terrain.wesl), projected in planet space so a block continues the wall it leans on, and the
 // same low air. Leaves are lit as a crown: dark inside, with the low sun shining through.
@@ -25,7 +26,7 @@ struct RockLook {
     // xyz towards the sun
     sky: vec4<f32>,
     // x switch, y 1 = the whole mesh is rock (else vertex alpha tells: 0 rock, 0.3 to 0.8 leaf
-    // by how far out in the crown, 1 wood and the rest), z sea height (m)
+    // by how far out in the crown, 1 wood and the rest), z sea height (m), w atmosphere height (m)
     params: vec4<f32>,
 }
 @group(constants::MATERIAL_BIND_GROUP) @binding(100) var<uniform> look: RockLook;
@@ -98,6 +99,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         pbr_input.material.reflectance = vec3(0.3);
         pbr_input.diffuse_occlusion *= mix(0.6, 1.0, open);
     }
+    pbr_input.diffuse_occlusion *= mix(vec3(1.0), sky_fill(pbr_input.N, up, look.sky.xyz), look.sky.w);
     pbr_input.material.base_color = alpha_discard(pbr_input.material.flags, pbr_input.material.alpha_cutoff, pbr_input.material.base_color);
 
     var out: FragmentOutput;
@@ -105,16 +107,9 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     out = deferred_output(in, pbr_input);
 } @else {
     out.color = apply_pbr_lighting(pbr_input);
-    if look.params.x > 0.5 {
-        // The terrain's low air (terrain.wesl), or far props would stand out dark against it.
-        let sea = look.centre.w + look.params.z;
-        let height = max(length(rel), length(view.world_position - look.centre.xyz)) - sea;
-        let path = (1.0 - exp(-dist / 1700.0)) * (1.0 - smoothstep(60.0, 850.0, height)) * (1.0 - smoothstep(3500.0, 9500.0, dist));
-        let forward = max(0.0, dot(-pbr_input.V, look.sky.xyz));
-        let sunset = 1.0 - smoothstep(0.12, 0.68, dot(up, look.sky.xyz));
-        let haze = mix(vec3(0.43, 0.66, 0.92), vec3(1.5, 0.79, 0.36), forward * forward * sunset);
-        out.color = vec4(mix(out.color.rgb, haze * lights.ambient_color.rgb * view.exposure * 0.26, path * 0.48), out.color.a);
-    }
+    let eye = view.world_position - look.centre.xyz;
+    let sea = look.centre.w + look.params.z;
+    out.color = vec4(low_air(out.color.rgb, eye, rel, sea, look.params.w, look.sky), out.color.a);
     out.color = main_pass_post_lighting_processing(pbr_input, out.color);
 }
     return out;

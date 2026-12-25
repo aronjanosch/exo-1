@@ -728,6 +728,8 @@ pub enum HintAction {
     Leave,
     /// F stands up from the pilot seat; kept out of the view's centre while flying.
     LeaveSeat,
+    /// Held at the helm: look around and click the switches.
+    LookAround,
 }
 
 /// One key hint; `dim` when the action exists but the item does nothing yet.
@@ -760,6 +762,7 @@ pub fn hint_label(action: HintAction) -> &'static str {
         HintAction::Throw => "THROW",
         HintAction::Leave => "LEAVE",
         HintAction::LeaveSeat => "LEAVE SEAT",
+        HintAction::LookAround => "LOOK AROUND",
     }
 }
 

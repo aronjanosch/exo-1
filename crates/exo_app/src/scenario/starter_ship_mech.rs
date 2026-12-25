@@ -384,7 +384,7 @@ pub(super) fn steps(s: &mut Vec<Step>, shot: &dyn Fn(&'static str) -> Step, shot
     s.push(press("door panel (aft): open", |m| m.door_aft));
     s.push(wait_leaf("door open", Which::Door, Motion::Open, DOOR_TRAVEL_S + 1.0));
     look_shot(s, |w| anchor(w, "door_service") + DVec3::Y * 1.2, "door-open");
-    s.push(go_to("through the door forward", |w| anchor(w, "reactor_service"), 0.4));
+    s.push(go_to("through the door forward", |w| anchor(w, "reactor_service"), 0.2));
     s.push(Box::new(|w, c| {
         let z = feet_local(w).z;
         check(c, z < anchor(w, "door_service").z - 1.0, format!("through the doorway forward: feet z {z:.2}"));

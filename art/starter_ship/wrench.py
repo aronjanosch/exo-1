@@ -19,7 +19,7 @@ from mathutils.bvhtree import BVHTree
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import palette  # noqa: E402
-import reactor as K  # noqa: E402
+import mesh_kit as K  # noqa: E402
 
 EXTENTS = (0.08, 0.04, 0.32)                 # content/items/wrench.json
 K.R.MATERIALS.update({

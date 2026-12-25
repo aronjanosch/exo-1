@@ -35,6 +35,9 @@ pub struct Ship {
     pub grounded: bool,
     pub sc: ScShip,
     pub ground: GroundRules,
+    /// Landing gear and drive release; only the starter ship has the keys for them (`starter_ship::gear`).
+    pub gear: flight_core::gear::Gear,
+    pub drive: flight_core::gear::DriveRelease,
 }
 
 impl Ship {
@@ -247,6 +250,8 @@ pub fn spawn_ship_body(commands: &mut Commands, tuning: &crate::tuning::Tuning, 
                 grounded: false,
                 sc: ScShip::new(definition.flight.clone()),
                 ground: GroundRules::new(tuning.ground.clone()),
+                gear: default(),
+                drive: flight_core::gear::DriveRelease { on: true },
             },
             Name::new(definition.model.name.clone()),
             RigidBody::Static,
@@ -356,6 +361,8 @@ pub fn ship_control(
         ship.piloted = false;
         ship.parked = b.parked;
         ship.grounded = b.grounded;
+        ship.gear.down = !b.gear_up;
+        ship.drive.on = !b.drive_off;
         ship.lag.level = remote.lag;
         ship.sc.status.thrust_share = b.thrust;
         ship.sc.status.boost_active = b.boost;

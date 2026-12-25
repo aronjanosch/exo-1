@@ -1,5 +1,5 @@
 use super::*;
-use crate::origin::{RenderOrigin, WorldPos, WorldPose};
+use crate::origin::{BodyInterp, RenderOrigin, WorldPos, WorldPose};
 use crate::view::MainCamera;
 use bevy::asset::RenderAssetUsages;
 use bevy::camera::{ClearColorConfig, RenderTarget};
@@ -9,7 +9,7 @@ use bevy::window::PrimaryWindow;
 use display_core::raster::Prim;
 use display_core::{level, list_row_at, Glyph, Level, ListRow, Rect, Rgb, Shape, TextFace, Theme, Tone, Widget};
 
-pub fn update_view(mut view: ResMut<DisplayView>, windows: Query<&Window, With<PrimaryWindow>>, controls: Res<Controls>, cam: Query<(&WorldPose, &Projection), With<MainCamera>>) {
+pub fn update_view(mut view: ResMut<DisplayView>, windows: Query<&Window, With<PrimaryWindow>>, controls: Res<Controls>, cam: Query<(&WorldPose, &Projection), With<MainCamera>>, (active, aboard, ships, fixed): (Res<ActiveDisplay>, Query<&Aboard>, Query<&BodyInterp>, Res<Time<Fixed>>)) {
     if let Ok(w) = windows.single()
         && w.size() != view.window
         && w.size().min_element() > 0.0
@@ -25,6 +25,11 @@ pub fn update_view(mut view: ResMut<DisplayView>, windows: Query<&Window, With<P
     };
     if view.ray != ray {
         view.ray = ray;
+    }
+    let drawn = active.using().and_then(|e| aboard.get(e).ok()).and_then(|a| ships.get(a.ship).ok()).map(|i| i.at(fixed.overstep_fraction_f64()));
+    let cabin_ray = ray.zip(drawn).map(|((o, dir), (pos, rot))| (rot.inverse() * (o - pos), rot.inverse() * dir));
+    if view.cabin_ray != cabin_ray {
+        view.cabin_ray = cabin_ray;
     }
 }
 
@@ -70,7 +75,7 @@ pub struct ScreenLook {
 
 pub fn add_quads(
     mut commands: Commands,
-    new: Query<(Entity, &DisplayPanel, Option<&FramedBy>, Has<Bare>), Added<DisplayPanel>>,
+    new: Query<(Entity, &DisplayPanel, Option<&FramedBy>, Has<Bare>, Option<&Aboard>), Added<DisplayPanel>>,
     assets: Res<AssetServer>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
@@ -92,9 +97,14 @@ pub fn add_quads(
             l
         }
     };
-    for (e, d, framed, bare) in &new {
+    for (e, d, framed, bare, aboard) in &new {
         let (w, h) = (d.size_m.x as f32, d.size_m.y as f32);
-        commands.entity(e).insert((Mesh3d(meshes.add(Rectangle::new(w, h))), MeshMaterial3d(look.idle.clone()), Transform::from_rotation(d.rot.as_quat()), WorldPos(d.centre))).with_children(|c| match framed {
+        // A screen aboard is a child of its ship and moves with the drawn hull.
+        match aboard {
+            Some(a) => commands.entity(e).insert(Transform::from_translation(a.at.as_vec3()).with_rotation(a.rot.as_quat())),
+            None => commands.entity(e).insert((Transform::from_rotation(d.rot.as_quat()), WorldPos(d.centre))),
+        };
+        commands.entity(e).insert((Mesh3d(meshes.add(Rectangle::new(w, h))), MeshMaterial3d(look.idle.clone()))).with_children(|c| match framed {
             Some(f) => {
                 c.spawn((WorldAssetRoot(assets.load(GltfAssetLabel::Scene(0).from_asset(f.0))), Transform::from_xyz(0.0, 0.0, -FRAMED_SCREEN_OFFSET as f32)));
             }
@@ -246,6 +256,9 @@ fn spawn_cursor(commands: &mut Commands, camera: Entity, theme: &Theme, scale: f
         .id()
 }
 
+/// The ground of a glass panel: smoke enough for light text over a bright landscape.
+const GLASS: Color = Color::srgba(0.02, 0.07, 0.09, 0.50);
+
 #[allow(clippy::too_many_arguments)]
 pub fn draw_world(
     mut commands: Commands,
@@ -285,10 +298,10 @@ pub fn draw_world(
                 let mut image = Image::new_fill(size, TextureDimension::D2, &[0, 0, 0, 255], TextureFormat::Bgra8UnormSrgb, RenderAssetUsages::default());
                 image.texture_descriptor.usage = TextureUsages::TEXTURE_BINDING | TextureUsages::COPY_DST | TextureUsages::RENDER_ATTACHMENT;
                 let image = images.add(image);
-                let camera = commands.spawn((Camera2d, Camera { order: -1, clear_color: ClearColorConfig::Custom(col(look.0.colours.bg_0)), ..default() }, RenderTarget::Image(image.clone().into()))).id();
+                let camera = commands.spawn((Camera2d, Camera { order: -1, clear_color: ClearColorConfig::Custom(if panel.glass { GLASS } else { col(look.0.colours.bg_0) }), ..default() }, RenderTarget::Image(image.clone().into()))).id();
                 let root = commands.spawn((Node { width: percent(100), height: percent(100), ..default() }, UiTargetCamera(camera))).id();
                 let cursor = spawn_cursor(&mut commands, camera, &look.0, ts);
-                let material = materials.add(StandardMaterial { base_color_texture: Some(image), unlit: true, ..default() });
+                let material = materials.add(StandardMaterial { base_color_texture: Some(image), unlit: true, fog_enabled: !panel.glass, alpha_mode: if panel.glass { AlphaMode::Blend } else { AlphaMode::Opaque }, ..default() });
                 mat.0 = material.clone();
                 commands.entity(e).insert(ScreenTarget { camera, root, cursor, material, drawn: None, pictures: Vec::new(), moving: false, next_anim: 0.0, cursor_at: None, last: f64::NEG_INFINITY, frames_left: 0 });
             }
@@ -619,6 +632,7 @@ impl Pen<'_> {
                     self.rect(c, wl.min.x + b, wl.min.y + b, wl.size.x - 2.0 * b, wl.size.y - 2.0 * b, col(k.bg_0));
                 }
             }
+            None if panel.glass => {}
             None => {
                 self.rect(c, 0.0, 0.0, w, h, col(k.line_2));
                 let b = self.theme.strokes.border;
@@ -647,7 +661,7 @@ impl Pen<'_> {
             }
         }
         let every = self.theme.strokes.scanline_every;
-        if every >= 2.0
+        if every >= 2.0 && !panel.glass
             && let Some(paint) = &self.paint
         {
             let area = panel.well().unwrap_or(Rect::new(0.0, 0.0, w, h));

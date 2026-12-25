@@ -505,7 +505,7 @@ pub fn build_app(o: &Options) -> App {
         app.insert_resource(TimeUpdateStrategy::ManualDuration(TICK));
     } else {
         let plugins = DefaultPlugins.set(bevy::log::LogPlugin { custom_layer: frame_cost::log_layer, ..default() }).set(bevy::asset::AssetPlugin { file_path: content_dir(), ..default() }).set(bevy::app::TaskPoolPlugin { task_pool_options: terrain::task_pools() }).set(WindowPlugin {
-            primary_window: Some(Window { title: "EXO-1".into(), resolution: window_size().into(), visible: !o.hidden,
+            primary_window: Some(Window { title: "EXO-1".into(), resolution: window_size().into(), visible: !o.hidden || o.offscreen,
                 present_mode: if o.no_vsync { bevy::window::PresentMode::AutoNoVsync } else { bevy::window::PresentMode::AutoVsync },
                 ..default()
             }),
@@ -516,6 +516,12 @@ pub fn build_app(o: &Options) -> App {
             offscreen::plugin(&mut app, o.no_vsync);
         } else {
             app.add_plugins(plugins);
+        }
+        if o.hidden {
+            // Nothing is presented, so no vsync paces it: unpaced frames have wedged the macOS
+            // graphics driver (every command buffer in flight, the submit never returned).
+            let paced = bevy::winit::UpdateMode::reactive(TICK);
+            app.insert_resource(bevy::winit::WinitSettings { focused_mode: paced, unfocused_mode: paced });
         }
     }
     app.insert_resource(Time::<Fixed>::from_duration(TICK));

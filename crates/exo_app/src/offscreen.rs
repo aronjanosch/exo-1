@@ -39,7 +39,11 @@ struct Canvas(ImageRenderTarget);
 /// The next frame of what the player sees, with or without a window. The shot takes the camera's
 /// own target: Bevy matches the two including the scale factor, and a mismatch comes out black.
 pub fn screenshot(w: &World) -> Screenshot {
-    w.get_resource::<Canvas>().map_or_else(Screenshot::primary_window, |c| Screenshot(RenderTarget::Image(c.0.clone())))
+    if let Some(c) = w.get_resource::<Canvas>() {
+        return Screenshot(RenderTarget::Image(c.0.clone()));
+    }
+    // `--hidden` draws into a picture of its own.
+    w.get_resource::<crate::view::HiddenPicture>().map_or_else(Screenshot::primary_window, |p| Screenshot(p.0.clone()))
 }
 
 fn aim(mut commands: Commands, canvas: Res<Canvas>, cams: Query<Entity, Added<MainCamera>>) {

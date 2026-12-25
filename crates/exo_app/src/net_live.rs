@@ -904,7 +904,7 @@ pub fn net_post(
         s.flags = if absent {
             ShipBits { absent: true, ..Default::default() }
         } else {
-            ShipBits { absent: false, parked: ship.parked, grounded: ship.grounded, piloted: ship.piloted, boost: ship.boost_active(), thrust: ship.thrust_signal() }
+            ShipBits { absent: false, parked: ship.parked, grounded: ship.grounded, piloted: ship.piloted, boost: ship.boost_active(), gear_up: !ship.gear.down, drive_off: !ship.drive.on, thrust: ship.thrust_signal() }
         }
         .to_flags();
         let bytes = wire::encode_snapshot(&s);

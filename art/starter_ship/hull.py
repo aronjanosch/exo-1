@@ -24,6 +24,7 @@ from mathutils.bvhtree import BVHTree
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import hull_layout as L
+import glazing  # noqa: E402
 import palette  # noqa: E402
 import interior_layout  # noqa: E402  (furniture colliders, for the machines' standing spots)
 
@@ -54,7 +55,9 @@ MATS = {
     'stripe_dark': ((0.18, 0.19, 0.21), 0.6),
     'ochre': ((0.60, 0.47, 0.20), 0.6),     # bridge window frames: quieter than the helm
     'glass': ((0.55, 0.78, 0.85), 0.05),
+    'glass_deck': ((0.55, 0.78, 0.85), 0.05),   # clearer: the pilot looks through it and the chin pane
 }
+ALPHA = {'glass': 0.25, 'glass_deck': 0.08}
 MAT_ALIAS = {'stripe': 'accent', 'stripe_dark': 'dark'}
 
 
@@ -71,10 +74,11 @@ def make_materials():
         p.inputs['Base Color'].default_value = (*lin, 1)
         p.inputs['Roughness'].default_value = rough
         p.inputs['Metallic'].default_value = 0.0
-        if key == 'glass':
-            p.inputs['Alpha'].default_value = 0.25
+        if key in ALPHA:
+            p.inputs['Alpha'].default_value = ALPHA[key]
             m.surface_render_method = 'BLENDED'
-            m.diffuse_color = (*lin, 0.25)
+            m.use_backface_culling = True       # seen from outside only (`glazing.one_way`)
+            m.diffuse_color = (*lin, ALPHA[key])
         else:
             m.diffuse_color = (*lin, 1)
         out[key] = m
@@ -116,10 +120,14 @@ def build_objects(mats):
         if closed and signed_volume(verts, faces) < 0:
             faces = [tuple(reversed(f)) for f in faces]
             flipped += 1
+        # The gear moves (`gear.rs`): the pads as one, the struts shorten, fore and aft from another height.
+        gear = p['name'].startswith('foot_') and not p['name'].endswith('_sleeve')
         key = 'glass' if p['mat'] == 'glass' else p['group']
+        if gear:
+            key = f"strut_{p['name'].split('_')[1]}" if p['name'].endswith('_strut') else 'pads'
         groups.setdefault(key, []).append((p, verts, faces))
     objs = {}
-    names = {'main': 'starter_hull', 'roof': 'starter_hull_roof', 'glass': 'starter_hull_glass'}
+    names = {'main': 'starter_hull', 'roof': 'starter_hull_roof', 'glass': 'starter_hull_glass', 'pads': 'gear_pads', 'strut_fwd': 'gear_strut_fwd', 'strut_aft': 'gear_strut_aft'}
     for key, items in groups.items():
         slots = []
         bm = bmesh.new()
@@ -293,7 +301,7 @@ def check(objs, man, glb):
                 if t is None or o[1] - t < lo[1] - 0.05:
                     holes.append((v['name'], round(x, 2), round(z, 2)))
                 elif b['kind'] in ('floor', 'stair'):
-                    tm = ray_mesh(bvh, o, (0, -1, 0))
+                    tm = ray_mesh(bvh_g, o, (0, -1, 0))     # the deck window is floor too
                     near_rail = tm is not None and tm < t and inside_any(boxes, (o[0], o[1] - tm, o[2]), kinds=('rail',), pad=0.12)
                     if (tm is None or abs(tm - t) > 0.02) and not near_rail:
                         mismatch.append((v['name'], round(x, 2), round(z, 2), round(o[1] - t, 3), None if tm is None else round(o[1] - tm, 3), b['name']))
@@ -449,7 +457,7 @@ def check_aims(boxes, man):
     solid = boxes + boxes_from_manifest({'boxes': interior_layout.manifest()['boxes']})
     aims = {name: (use, own) for name, (_, _, use, own) in L.AIMS.items()}
     aims['extinguisher_hook'] = ('extinguisher_use', ())
-    aims.update({f'canister_{i + 1}': ('canister_use', ()) for i in range(len(L.SLOT_DEG))})
+    aims.update({f'canister_{i + 1}': ('canister_use', ()) for i in range(len(L.SLOTS))})
     for name, (use, own) in aims.items():
         at, spot = man['anchors'][name]['at'], man['anchors'][use]['at']
         others = [b for b in solid if b[0]['name'] not in own]
@@ -764,6 +772,8 @@ def main():
     man = L.manifest()
     mats = make_materials()
     objs = build_objects(mats)
+    glazing.glaze(objs, mats)
+    print(f'seated view: {glazing.clear_view(objs) * 100:.1f} % clear of the hull')
     glb = export(objs, out)
     (out / 'geometry.json').write_text(json.dumps(man, indent=1) + '\n')
     print('wrote', out / 'geometry.json', f'({len(man["boxes"])} boxes, {len(man["volumes"])} volumes, {len(man["anchors"])} anchors)')

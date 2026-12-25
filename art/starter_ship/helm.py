@@ -1,4 +1,4 @@
-"""Starter-ship helm (#369): pilot chair, console with physical instruments, grab rail and sight notch.
+"""Starter-ship helm (#369): pilot chair, console pods, grab rails and sight notch.
 
   nice blender -b -t 2 --python-exit-code 1 -P art/starter_ship/helm.py -- \
       --out content/ship/starter_trial [--renders <dir outside git>] [--hull <hull.glb>]
@@ -8,7 +8,7 @@ the manifest's `seat` anchor (the floor point under the seat). The game places t
 at that anchor with a +90 deg turn about up (glTF +X -> ship -z, the bow).
 
 The console's two pods sit in the manifest's `helm_console_p`/`_s` collider boxes (seat-relative x 1.3..2.1,
-|y| 0.45..1.0, top 0.765, just around the collider boxes of top 0.75, so the hull's placeholder blocks stay hidden); the chair fits the game's chair collider (helm.rs `CHAIR_HALF`).
+|y| 0.45..1.0, top 0.765), as flat pods on narrow feet; the chair fits the game's chair collider (helm.rs `CHAIR_HALF`).
 Every check prints one line; real failures start with PROBLEM:.
 """
 import argparse
@@ -28,6 +28,9 @@ CHAIR_MIN = Vector((-0.44, -0.36, 0.0))
 CHAIR_MAX = Vector((0.30, 0.36, 1.34))
 CONSOLE_MIN = Vector((1.29, -1.01, 0.0))
 CONSOLE_MAX = Vector((2.11, 1.01, 0.765))
+POD_DEPTH = 0.12          # the drawn pods are short, so the ground shows over them; the colliders reach on to 2.11
+POD_TOP = 0.66            # behind the light panes and the rail, seen from the seat
+POD_H = 0.26              # height of the pods; below them only their feet
 CONSOLE_GAP_HW = 0.45     # hull_layout.CONSOLE_GAP_HW: the clear slot on the nose line
 # Sight notch on the bow glass's lower frame (hull_layout BOW - 0.12 and BOW_SILL + 0.07, seat space).
 SIGHT_X = 14.0 + 0.12 - 11.8
@@ -45,7 +48,8 @@ def srgb(c):
 
 # Flat colours (sRGB), the hull's family.
 MATS = {
-    'hull': ((0.95, 0.50, 0.15), 0.55, 0.0),     # console body: the hull's orange
+    'hull': ((0.95, 0.50, 0.15), 0.55, 0.0),     # chair frame: the hull's orange
+    'slate': ((0.19, 0.26, 0.29), 0.6, 0.0),     # console pods: the desk's dark body
     'rib': ((0.86, 0.85, 0.78), 0.6, 0.0),       # pale instrument deck
     'dark': ((0.18, 0.19, 0.21), 0.6, 0.0),      # pedestal, bezels, top
     'accent': ((0.98, 0.78, 0.10), 0.5, 0.0),    # grab rail, sight notch, lever knob
@@ -168,43 +172,30 @@ def build(mats):
     b.rod('throttle', (0.12, 0.33, 0.78), (0.2, 0.33, 0.9), 0.016, 'metal')
     b.ball('throttle_knob', (0.2, 0.33, 0.92), 0.04, 'accent')
 
-    # ---- console (#378): two orange pods just around the hull's `helm_console_p`/`_s` colliders
+    # ---- console (#378): two dark pods in the hull's `helm_console_p`/`_s` colliders
     # (1.3..2.1 ahead, |y| 0.45..1.0, top 0.75), with a clear gap on the nose line: the pilot looks
-    # down over the bow between them. Pale instrument decks on top, tilted gauge pods, kept low.
-    x0, x1, top = CONSOLE_MIN.x, CONSOLE_MAX.x, CONSOLE_MAX.z
+    # down over the bow between them. Dark tops; screens and switches are `cockpit_ui.py`.
+    x0, x1, top = CONSOLE_MIN.x, CONSOLE_MIN.x + POD_DEPTH, POD_TOP
     gap, hw = CONSOLE_GAP_HW, CONSOLE_MAX.y - 0.01
     for side in (1, -1):
         yc, w = side * (gap + hw) / 2, hw - gap
-        b.box(f'console_body_{side}', ((x0 + x1) / 2, yc, (top - 0.01) / 2), (x1 - x0, w + 0.02, top - 0.01), 'hull')
-        b.box(f'console_kick_{side}', (x0 + 0.04, yc, 0.05), (0.1, w - 0.1, 0.1), 'dark')
-        b.box(f'deck_{side}', ((x0 + x1) / 2, yc, top - 0.005), (x1 - x0 - 0.02, w, 0.01), 'rib')
+        # The pod hangs on a narrow inboard foot: the pilot looks under it through the deck window.
+        b.box(f'console_body_{side}', ((x0 + x1) / 2, yc, top - 0.01 - POD_H / 2), (x1 - x0, w + 0.02, POD_H), 'slate')
+        b.box(f'console_belly_{side}', ((x0 + x1) / 2, yc, top - POD_H - 0.02), (x1 - x0 - 0.03, w - 0.06, 0.03), 'dark')
+        b.box(f'console_foot_{side}', (1.36, side * 0.535, (top - POD_H) / 2), (0.09, 0.11, top - POD_H), 'dark')
+        b.box(f'console_shoe_{side}', (1.36, side * 0.535, 0.015), (0.16, 0.16, 0.03), 'dark')
+        b.box(f'deck_{side}', ((x0 + x1) / 2, yc, top - 0.005), (x1 - x0 - 0.02, w, 0.01), 'dark')
         b.box(f'deck_lip_{side}', (x1 - 0.02, yc, top + 0.01), (0.04, w + 0.02, 0.02), 'dark')
         # Pod cheeks on the gap side: dark, so the gap reads as a slot to look through.
-        b.box(f'console_cheek_{side}', ((x0 + x1) / 2, side * (gap + 0.005), (top - 0.01) / 2), (x1 - x0, 0.01, top - 0.01), 'dark')
-    # Mismatched repair plate on the port pod, with toggles and lamps.
-    rp = Vector((1.75, 0.72, top + 0.002))
-    b.box('repair_plate', rp, (0.36, 0.5, 0.008), 'repair', rot=Matrix.Rotation(0.04, 4, 'Z'))
-    for i, dy in enumerate((-0.18, -0.06, 0.06, 0.18)):
-        base = rp + Vector((-0.08, dy, 0.008))
-        b.cyl(f'toggle_base_{i}', base, 0.018, 0.02, 'dark')
-        tip = base + Vector((0.02 if i % 2 else -0.02, 0, 0.05))
-        b.rod(f'toggle_{i}', base, tip, 0.006, 'metal', segs=8)
-        b.ball(f'lamp_{i}', base + Vector((0.12, 0, 0.004)), 0.018, 'dark')   # unlit
-    for i, (dx, dy) in enumerate(((-0.14, -0.22), (0.14, -0.22), (-0.14, 0.22), (0.14, 0.22))):
-        b.ball(f'bolt_{i}', rp + Vector((dx, dy, 0.004)), 0.012, 'metal')
-    # The big lever on the starboard pod: landing hover, yellow knob in a slot.
-    lb = Vector((1.78, -0.8, top + 0.015))
-    b.box('lever_slot', lb, (0.3, 0.08, 0.03), 'dark')
-    b.rod('lever', lb, lb + Vector((-0.12, 0.0, 0.3)), 0.022, 'metal')
-    b.ball('lever_knob', lb + Vector((-0.13, 0.0, 0.33)), 0.05, 'accent')   # red means danger only
+        b.box(f'console_cheek_{side}', ((x0 + x1) / 2, side * (gap + 0.005), top - 0.01 - POD_H / 2), (x1 - x0, 0.01, POD_H), 'dark')
     # Chunky grab rails along each pod's pilot side, on stand-offs (none across the gap: it would
     # cut the look down over the bow), plus two side handles.
-    rz, rx = top - 0.06, x0 - 0.12
+    rz, rx = CONSOLE_MAX.z - 0.06, x0 - 0.12
     for side in (1, -1):
         b.rod(f'grab_rail_{side}', (rx, side * (gap + 0.05), rz), (rx, side * 0.95, rz), 0.03, 'accent')
         for y in (gap + 0.05, 0.95):
-            b.rod(f'rail_standoff_{side}_{y}', (rx, side * y, rz), (x0 + 0.01, side * y, rz - 0.04), 0.018, 'dark')
-        b.rod(f'side_handle_{side}', (x0 + 0.08, side * 1.04, 0.15), (x0 + 0.08, side * 1.04, 0.55), 0.025, 'accent')
+            b.rod(f'rail_standoff_{side}_{y}', (rx, side * y, rz), (x0 + 0.01, side * y, top - 0.04), 0.018, 'dark')
+        b.rod(f'side_handle_{side}', (x0 + 0.02, side * 1.03, top - 0.1), (x1 - 0.03, side * 1.03, top - 0.1), 0.02, 'accent')
     # Sight notch: a small yellow/black V on the bow glass's lower frame, on the nose line: the
     # reference the pilot lines the pad up with.
     nx, nz = SIGHT_X, SIGHT_Z

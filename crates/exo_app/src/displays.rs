@@ -1,7 +1,8 @@
 use crate::controls::{Actions, Controls, Tap};
 use crate::origin::WorldPose;
 use crate::view::MainCamera;
-use crate::walker::{Player, EYE_HEIGHT};
+use crate::walker::{cabin_frame, CabinFloor, Player, EYE_HEIGHT};
+use avian3d::prelude::{ColliderTransform, Position, Rotation};
 use bevy::math::{DQuat, DVec2, DVec3};
 use bevy::prelude::*;
 use display_core::{Panel, PanelId, Pointer};
@@ -45,6 +46,22 @@ pub struct Bare;
 /// A screen to read only: it is never a target of F (no cursor, no use), the reactor's `screen_supply`.
 #[derive(Component, Clone, Copy, Debug)]
 pub struct ReadOnly;
+
+/// A screen in a ship's cabin, a child of that ship: its pose in the ship's frame. The panel's world
+/// pose follows the ship's body every tick; it is used by a walker in that cabin.
+#[derive(Component, Clone, Copy, Debug)]
+pub struct Aboard {
+    pub ship: Entity,
+    pub at: DVec3,
+    pub rot: DQuat,
+    frame: Frame,
+}
+
+impl Aboard {
+    pub fn new(ship: Entity, at: DVec3, rot: DQuat) -> Aboard {
+        Aboard { ship, at, rot, frame: Frame::IDENTITY }
+    }
+}
 
 /// How far in front of the model's origin the screen quad stands (m).
 pub const FRAMED_SCREEN_OFFSET: f64 = 0.003;
@@ -99,11 +116,14 @@ pub struct DisplayPointer(pub Pointer);
 pub struct DisplayView {
     pub window: Vec2,
     pub ray: Option<(DVec3, DVec3)>,
+    /// The same ray in the frame of the ship whose screen is in use. The ship is drawn between two
+    /// ticks, metres from its body in fast flight, so the world ray would miss.
+    pub cabin_ray: Option<(DVec3, DVec3)>,
 }
 
 impl Default for DisplayView {
     fn default() -> Self {
-        DisplayView { window: Vec2::new(1600.0, 900.0), ray: None }
+        DisplayView { window: Vec2::new(1600.0, 900.0), ray: None, cabin_ray: None }
     }
 }
 
@@ -111,11 +131,29 @@ pub fn plugin(app: &mut App) {
     use crate::phases::Fx;
     app.init_resource::<Panels>().init_resource::<DisplayLook>().init_resource::<ActiveDisplay>().init_resource::<DisplayPointer>().init_resource::<DisplayView>();
     app.add_message::<DisplayAction>();
+    app.add_systems(FixedUpdate, follow_ship.before(crate::interact::interaction).in_set(Fx::Walker));
     app.add_systems(FixedUpdate, use_display.after(crate::interact::interaction).before(crate::walker::walker_step).in_set(Fx::Walker));
 }
 
 pub fn eye_on_foot(pl: &Player) -> Option<(DVec3, DVec3)> {
     (pl.ship.is_none() && !pl.seated && !pl.fly && pl.body.is_none()).then(|| (pl.w.pos + pl.world_up(Frame::IDENTITY) * EYE_HEIGHT, pl.world_look(Frame::IDENTITY)))
+}
+
+fn follow_ship(mut screens: Query<(&mut DisplayPanel, &mut Aboard)>, ships: Query<(&Position, &Rotation)>, floors: Query<(&ChildOf, &Position, &Rotation, &ColliderTransform), With<CabinFloor>>) {
+    for (mut d, mut a) in &mut screens {
+        let Ok(pose) = ships.get(a.ship) else { continue };
+        a.frame = cabin_frame(a.ship, pose, &floors);
+        (d.centre, d.rot) = (a.frame.to_world(a.at), a.frame.rot * a.rot);
+    }
+}
+
+/// Eye and look (world space) of a walker who can use this screen: on foot, in the screen's own cabin
+/// if it has one.
+pub fn eye_for(pl: &Player, aboard: Option<&Aboard>) -> Option<(DVec3, DVec3)> {
+    match aboard {
+        None => eye_on_foot(pl),
+        Some(a) => (pl.ship == Some(a.ship) && !pl.seated && !pl.fly && pl.body.is_none()).then(|| (pl.world_pos(a.frame) + pl.world_up(a.frame) * EYE_HEIGHT, pl.world_look(a.frame))),
+    }
 }
 
 /// Each tick while a display is in use: F or Escape leaves, the walker stands still (no walking, no
@@ -129,14 +167,14 @@ pub fn use_display(
     mut controls: ResMut<Controls>,
     view: Res<DisplayView>,
     panels: Res<Panels>,
-    displays: Query<&DisplayPanel>,
+    displays: Query<(&DisplayPanel, Option<&Aboard>)>,
     players: Query<&Player>,
     mut out: MessageWriter<DisplayAction>,
     mut last: Local<Option<Entity>>,
 ) {
     let click = std::mem::take(&mut controls.click);
     if let Some(e) = active.using() {
-        let in_reach = displays.get(e).ok().zip(players.single().ok().and_then(eye_on_foot)).is_some_and(|(d, (eye, _))| eye.distance(d.centre) < USE_RANGE * 1.5);
+        let in_reach = displays.get(e).ok().zip(players.single().ok()).is_some_and(|((d, a), pl)| eye_for(pl, a).is_some_and(|(eye, _)| eye.distance(d.centre) < USE_RANGE * 1.5));
         if actions.take_tap(Tap::DisplayLeave) || !in_reach {
             *active = ActiveDisplay::Idle;
         }
@@ -153,12 +191,16 @@ pub fn use_display(
     actions.jump = false;
     actions.look = Vec2::ZERO;
     actions.turn = DVec2::ZERO;
-    let Ok(d) = displays.get(e) else { return };
+    let Ok((d, aboard)) = displays.get(e) else { return };
     let Some(panel) = panels.get(&d.id) else { return };
     // The cursor's ray against the quad; off the screen it hits nothing. A held button keeps
     // the pointer on the quad's plane, so a slider follows the cursor beside the screen too.
     let held = pointer.0.pressed.is_some();
-    let hit = view.ray.and_then(|(o, dir)| if held { display_core::ray_to_panel_plane(o, dir, d.centre, d.rot, d.size_m) } else { display_core::ray_to_panel(o, dir, d.centre, d.rot, d.size_m) });
+    let ray = match aboard {
+        Some(a) => view.cabin_ray.map(|(o, dir)| (a.frame.to_world(o), a.frame.rot * dir)),
+        None => view.ray,
+    };
+    let hit = ray.and_then(|(o, dir)| if held { display_core::ray_to_panel_plane(o, dir, d.centre, d.rot, d.size_m) } else { display_core::ray_to_panel(o, dir, d.centre, d.rot, d.size_m) });
     let at = hit.map(|h| panel.from_uv(h.uv));
     controls.cursor_on_screen = at.is_some();
     for c in pointer.0.step(panel, at, controls.pointer_down || click) {
@@ -190,14 +232,26 @@ pub fn aim_at(w: &mut World, target: DVec3) {
             w.resource_mut::<Controls>().pointer = at.map(|a| Vec2::new(a.x as f32, a.y as f32));
             Some(pos)
         }
-        None => w.query::<&Player>().iter(w).find_map(eye_on_foot).map(|(e, _)| e),
+        None => {
+            let aboard = used_aboard(w);
+            w.query::<&Player>().iter(w).find_map(|p| eye_for(p, aboard.as_ref())).map(|(e, _)| e)
+        }
     };
-    w.resource_mut::<DisplayView>().ray = eye.map(|e| (e, (target - e).normalize()));
+    let frame = used_aboard(w).map(|a| a.frame);
+    let ray = eye.map(|e| (e, (target - e).normalize()));
+    let mut view = w.resource_mut::<DisplayView>();
+    view.ray = ray;
+    view.cabin_ray = ray.zip(frame).map(|((o, dir), f)| (f.to_local(o), f.rot.inverse() * dir));
+}
+
+fn used_aboard(w: &World) -> Option<Aboard> {
+    w.resource::<ActiveDisplay>().using().and_then(|e| w.get::<Aboard>(e)).copied()
 }
 
 pub fn aim_off(w: &mut World) {
     w.resource_mut::<Controls>().pointer = Some(Vec2::new(4.0, 4.0));
-    w.resource_mut::<DisplayView>().ray = None;
+    let mut view = w.resource_mut::<DisplayView>();
+    (view.ray, view.cabin_ray) = (None, None);
 }
 
 // ---------- window: drawing ----------

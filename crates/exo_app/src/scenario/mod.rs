@@ -75,6 +75,7 @@ mod airlock;
 mod space;
 mod starter_ship;
 mod starter_ship_access;
+mod starter_ship_desk;
 mod starter_ship_helm;
 mod starter_ship_cargo;
 mod starter_ship_delivery;
@@ -140,7 +141,7 @@ pub fn plugin(name: &str, headless: bool) -> impl Plugin {
             starter_ship_helm::headless_camera(app);
         }
         if name == "first-person-settings" && headless {
-            app.init_resource::<ViewState>().init_resource::<ClearColor>().init_resource::<bevy::light::GlobalAmbientLight>();
+            app.init_resource::<ViewState>().init_resource::<crate::starter_ship::hands::Hands>().init_resource::<ClearColor>().init_resource::<bevy::light::GlobalAmbientLight>();
             app.add_systems(Startup, |mut commands: Commands| {
                 commands.spawn((crate::view::MainCamera, crate::origin::WorldPose::default(), bevy::pbr::DistanceFog::default(), Projection::Perspective(default())));
             });
@@ -344,7 +345,7 @@ pub(crate) fn shot(w: &mut World, c: &mut Ctx, script_dir: &std::path::Path, win
     let _ = std::fs::create_dir_all(script_dir);
     let path = script_dir.join(format!("shot-{:02}-{tag}.png", c.shot_n));
     let shot = crate::offscreen::screenshot(w);
-            w.spawn(shot).observe(save_to_disk(path));
+    w.spawn(shot).observe(save_to_disk(path));
 }
 
 pub(crate) fn wait(sec: f64) -> Step {
@@ -637,6 +638,7 @@ pub fn build(name: &str, out_dir: &std::path::Path, windowed: bool, swap_rounds:
     };
     let mut s: Vec<Step> = vec![settle()];
     match name {
+        "starter_ship_desk" => starter_ship_desk::steps(&mut s, &shot_step),
         "starter_ship_look" => starter_ship_look::look_steps(&mut s, &shot_step),
         "starter_ship_quiet_hud" => starter_ship_look::quiet_hud_steps(&mut s, &shot_step),
         "starter_ship_light" => starter_ship_look::light_steps(&mut s, &shot_step),

@@ -5,10 +5,10 @@ together, from a fixed camera list, so before and after compare one to one.
       --renders <dir outside git> [--content content/ship/starter_trial] [--views a,b] [--states] [--damaged] [--stats]
 
 It imports what is there: hull.glb and interior.glb as they are, the machine models (if present) at
-their anchors from geometry.json, a canister in the first slot. Lights are the game's from
+their anchors from geometry.json, the reactor running. Lights are the game's from
 interior_colliders.json plus a shadowless fill, so nothing is pure black. Cycles lets emissive
 surfaces light their surroundings, the game does not: judge brightness on the lit surfaces themselves.
-`--states` renders the reactor states (poses and glow from reactor.STATES) from the corridor,
+`--states` renders the reactor states (poses and glow from mx03.STATES) from the corridor,
 `--damaged` one view of the damaged junction box. Nothing here is exported.
 """
 import argparse
@@ -27,9 +27,10 @@ sys.path.insert(0, str(HERE))
 import hull_layout as H  # noqa: E402
 
 ROOT = HERE.parents[1]
-MACHINES = ('reactor', 'start_stand', 'scram', 'coolant_pump', 'junction_box_1')   # <name>.glb at anchor <name>
+MACHINES = ('reactor', 'coolant_pump', 'junction_box_1')   # <name>.glb at anchor <name>
 GLBS = ('hull', 'interior', 'door', *MACHINES)                                       # listed by --stats
 EYE = 1.65
+COLD = {}                 # the reactor's exported pose, once load_scene has set it running
 M, L = H.MAIN + EYE, H.LOWER + EYE
 
 VIEWS = {
@@ -37,7 +38,9 @@ VIEWS = {
     'stair_top': dict(eye=(2.35, M, 4.3), tgt=(0.0, 5.0, -3.0), lens=18),
     'over_rail': dict(eye=(1.9, M, 2.2), tgt=(0.0, 2.5, 0.2), lens=18),
     'service_door': dict(eye=(0.2, L, 4.9), tgt=(0.0, 2.6, 0.0), lens=18),
-    'start_stand': dict(eye=(-1.9, L, 2.8), tgt=(-0.9, 2.2, 0.8), lens=18),
+    'console': dict(eye=(0.0, H.LOWER + 1.7, 2.78), tgt=(0.0, 2.67, 1.68), lens=15.6),
+    'start_stand': dict(eye=(-2.4, L, 0.75), tgt=(-1.45, 2.25, 0.2), lens=18),
+    'cells': dict(eye=(2.35, L, 1.05), tgt=(1.6, 2.2, 0.2), lens=18),
     'junction_box': dict(eye=(-1.2, L, 8.2), tgt=(-2.4, 2.1, 4.1), lens=22),
     'door_from_stair_foot': dict(eye=(1.6, L, 10.8), tgt=(-0.6, 2.2, 4.1), lens=22),
     # Two more: from the stair foot the balustrade hides the door's starboard side, and the cable ends.
@@ -145,14 +148,10 @@ def load_scene(content):
             parts[name] = import_glb(path)
             place(parts[name], name, a['at'], a.get('forward', (0, 0, 1)))
     bpy.context.view_layer.update()
-    can = ROOT / 'content/ship/canister_antimatter.glb'
-    slot = node(parts.get('reactor', []), 'slot_1')
-    if slot and can.exists():
-        objs = import_glb(can)
-        for o in objs:
-            if o.parent is None:
-                o.matrix_world = slot.matrix_world.copy()
     import controls
+    import mx03
+    if 'reactor' in parts:
+        COLD.update(pose(parts['reactor'], mx03.STATES['running']))
     show(parts.get('junction_box_1', []), controls.DAMAGE_NODES + controls.HEAT_NODES + controls.SCORCH_NODES, False)
     return geo, parts
 
@@ -271,7 +270,7 @@ def set_glow(objs, node_name, colour, strength):
 
 
 def pose(objs, state):
-    """One reactor state: offsets from the rest pose in the node's own glTF axes (reactor.STATES)."""
+    """One reactor state: offsets from the rest pose in the node's own glTF axes (mx03.STATES)."""
     rest = {}
     for name, move in state['pose'].items():
         o = node(objs, name)
@@ -297,7 +296,7 @@ def unpose(objs, rest):
 
 def dark(content, parts, rdir, names):
     """Lights out: no ship lights, no fill, black world, ceiling lamp faces off, reactor off."""
-    import reactor
+    import mx03
     setup(content, fill=False, ship=False)
     sc = bpy.context.scene
     sc.world.node_tree.nodes['Background'].inputs[1].default_value = 0.0
@@ -305,7 +304,8 @@ def dark(content, parts, rdir, names):
     for m in bpy.data.materials:
         if m.name.startswith(('starter_int_lamp_warm', 'starter_int_lamp_cool')):
             m.node_tree.nodes['Principled BSDF'].inputs['Emission Strength'].default_value = 0.0
-    pose(parts['reactor'], reactor.STATES['off'])
+    unpose(parts['reactor'], COLD)
+    pose(parts['reactor'], mx03.STATES['off'])
     for name in names:
         shoot(camera(name, DARK_VIEWS[name]), rdir / f'dark_{name}.png')
 
@@ -350,13 +350,13 @@ def main():
         else:
             shoot(cam, rdir / f'{name}.png')
     if a.states and 'reactor' in parts:
-        import reactor
+        import mx03
         (rdir / 'states').mkdir(exist_ok=True)
         cam = camera('state_cam', VIEWS['corridor_aft'])
-        for name, state in reactor.STATES.items():
-            rest = pose(parts['reactor'], state)
+        for name, state in mx03.STATES.items():
+            unpose(parts['reactor'], COLD)
+            pose(parts['reactor'], state)
             shoot(cam, rdir / 'states' / f'{name}.png')
-            unpose(parts['reactor'], rest)
     if a.damaged and 'junction_box_1' in parts:
         import controls
         jb = parts['junction_box_1']

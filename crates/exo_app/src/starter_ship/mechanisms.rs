@@ -618,7 +618,8 @@ fn sync_controls(
     }
     // Lift-off waits for a closed ramp.
     let ramp_open = mechs.iter().any(|m| m.which == Which::Ramp && !m.leaf.is_closed());
-    let held = ramp_open && clearance < HOLD_CLEARANCE;
+    // It also waits for START at the helm (`gear.rs`).
+    let held = (ramp_open || !ship.drive.on) && clearance < HOLD_CLEARANCE;
     match hold {
         // A guest's copy flies nowhere by itself: the hold is the host's.
         _ if copy => {}
@@ -638,7 +639,8 @@ fn sync_controls(
         let due = last_notice.is_none_or(|t| now - t > HOLD_NOTICE_EVERY);
         // On sitting down, and again while the pilot keeps pushing.
         if due && (trying || last_notice.is_none()) {
-            toast(&mut gp, HOLD_NOTICE_KEY, "Close the ramp to lift off (ramp panel at the stern)".into());
+            let why = if ramp_open { "Close the ramp to lift off (ramp panel at the stern)" } else { "Press START to release the drive" };
+            toast(&mut gp, HOLD_NOTICE_KEY, why.into());
             *last_notice = Some(now);
         }
     } else if !seated {

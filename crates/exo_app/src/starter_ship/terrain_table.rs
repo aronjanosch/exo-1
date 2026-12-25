@@ -1,14 +1,18 @@
-//! The ship model over the terrain table and the height and speed dials on the helm (#399): the landing picture as
-//! things in the cockpit. `flight_core::terrain_table` has the maths and the scales.
+//! The landing picture at the helm (#399), drawn in light over a small projector, and the desk's moving
+//! parts (`desk.rs`). In cruise only a little ship shows the attitude; near the ground the terrain unfolds
+//! below it as lines, with the pad's ring, the drift and the plumb line down to the point under the ship.
+//! `flight_core::terrain_table` has the maths and the scales.
 //!
 //! Everything comes from the ship's pose, velocity and thrust, which the host and a guest both
 //! have, and from the planet's own height function: no landing mode and no network message. The
 //! table wakes by itself near the ground.
 //!
-//! The pins show terrain and the pad, no buildings and no other ships.
-use super::landing_aid::{dial_rot, nearest_pad, under_feet, RAY_M};
+//! The lines show terrain and the pad, no buildings and no other ships.
+use super::landing_aid::{nearest_pad, under_feet, RAY_M};
+use super::desk;
+use super::hands::{Hands, Switch};
 use super::helm_power::HelmPower;
-use super::machines::{ShipMachines, TableThump};
+use super::machines::{Mains, ShipMachines, TableThump};
 use super::StarterShip;
 use crate::cargo_motion::ShipTouchdown;
 use crate::controls::{Actions, Tap};
@@ -22,16 +26,15 @@ use avian3d::prelude::*;
 use bevy::asset::RenderAssetUsages;
 use bevy::light::NotShadowCaster;
 use bevy::math::{DQuat, DVec2, DVec3};
-use bevy::mesh::{Indices, PrimitiveTopology, VertexAttributeValues};
+use bevy::mesh::{Indices, PrimitiveTopology};
 use bevy::prelude::*;
-use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
 use bevy::world_serialization::WorldAssetRoot;
 use flight_core::landing_aid::{self, Readout};
 use flight_core::terrain_table::{self as table, PINS, PITCH, SCALE};
 
 pub const MODEL: &str = "ship/starter_trial/cockpit_ui.glb";
 
-/// Seconds the pins take to rise or to lie down.
+/// Seconds the terrain takes to unfold or to fold away.
 const WAKE_SECS: f32 = 1.2;
 /// Terrain heights read per tick: the whole field about ten times a second.
 const PINS_PER_TICK: usize = 105;
@@ -39,16 +42,11 @@ const PINS_PER_TICK: usize = 105;
 const MESH_SECS: f32 = 1.0 / 30.0;
 
 /// Seat space: x starboard, y up from the deck, z aft, origin at the seat anchor.
-const TABLE_AT: Vec3 = Vec3::new(0.0, 0.53, -1.13);
-/// The table leans towards the pilot, so the model hides neither the ring nor the cross.
+const TABLE_AT: Vec3 = Vec3::new(0.0, 0.56, -1.21);
+/// The light picture against the lengths of `flight_core::terrain_table`: it stays under the horizon.
+const HOLO: f32 = 0.6;
+/// The plate leans towards the pilot, so the ship hides neither the ring nor the drift.
 const TABLE_TILT_DEG: f32 = 24.0;
-/// Where the dial clamps the starboard grab rail (`art/starter_ship/helm.py`), outboard of the
-/// table's own clamp, and from there the back of the dial.
-const RAIL: Vec3 = Vec3::new(0.76, 0.705, -1.17);
-const DIAL_BACK: Vec3 = Vec3::new(0.0, 0.09, 0.10);
-const DIAL_DEEP: f32 = 0.07;
-/// Centre of the speed dial on its foot on the port console (`SPEED_AT` in `cockpit_ui.py`).
-const SPEED_AT: Vec3 = Vec3::new(-0.64, 0.985, -1.40);
 /// Where a flame leaves its engine (model frame: x starboard, y up, z aft).
 const FLAME_ROOT: Vec3 = Vec3::new(0.093, 0.063, 0.113);
 
@@ -59,7 +57,7 @@ const DENTS: [Vec3; 4] = [Vec3::new(-0.050, 0.0746, -0.036), Vec3::new(0.050, 0.
 #[derive(Resource, Default)]
 pub struct OldLook(pub bool);
 
-/// What the table shows of the trial ship, refreshed each tick while the player is aboard.
+/// What the projector shows of the trial ship, refreshed each tick while the player is aboard.
 #[derive(Component, Clone, Debug)]
 pub struct TerrainTable {
     /// None while nobody is aboard to see it.
@@ -72,7 +70,7 @@ pub struct TerrainTable {
     pub speed: f64,
     pub cap: Option<f64>,
     attitude: DQuat,
-    thrust: DVec3,
+    pub(super) thrust: DVec3,
     /// Ground height over the planet's radius (m): per pin, and under the ship's lowest foot.
     ground: Vec<f64>,
     base: f64,
@@ -96,7 +94,7 @@ pub fn plugin(app: &mut App) {
 pub fn window_plugin(app: &mut App) {
     app.init_resource::<crate::hud::SeatOverlayOff>().init_resource::<ModelPose>();
     app.add_systems(PostStartup, spawn_parts);
-    app.add_systems(Update, (bind_parts, draw_pins, draw_parts, hide_overlay).chain().in_set(crate::phases::Frame::World));
+    app.add_systems(Update, (bind_parts, paint_holo, draw_field, draw_parts, hide_overlay).chain().in_set(crate::phases::Frame::World));
 }
 
 fn add_table(mut commands: Commands, trial: Res<StarterShip>) {
@@ -105,7 +103,7 @@ fn add_table(mut commands: Commands, trial: Res<StarterShip>) {
     }
 }
 
-/// Where a hand reaches the table's frame from beside the chair (seat space), and from how far (m).
+/// Where a hand reaches the projector from beside the chair (seat space), and from how far (m).
 const THUMPS: [DVec3; 2] = [DVec3::new(-0.36, 0.62, -0.84), DVec3::new(0.36, 0.62, -0.84)];
 const THUMP_REACH: f64 = 1.7;
 
@@ -115,7 +113,7 @@ fn add_thumps(mut commands: Commands, trial: Res<StarterShip>) {
     commands.entity(ship).with_children(|c| {
         for at in THUMPS {
             let at = seat + at;
-            let usable = Usable { verb: "Thump".into(), name: "Terrain table".into(), at, ship: Some(ship), reach: 0.0, blocked: None };
+            let usable = Usable { verb: "Thump".into(), name: "Projector".into(), at, ship: Some(ship), reach: 0.0, blocked: None };
             c.spawn((Transform::from_translation(at.as_vec3()), Visibility::default(), usable, TableThump, Name::new("table thump")));
         }
     });
@@ -209,46 +207,50 @@ fn measure(
 /// The parts of the model that the game moves, by node name.
 #[derive(Component, Clone, Copy, Debug, PartialEq)]
 pub(super) enum Part {
-    /// The model's solid parts, in one pose.
-    ShipModel,
-    Arm,
+    /// The little ship: its lines, its faint faces, its engines.
+    Ship(Ink),
+    /// Its legs, folding with the gear.
+    Legs,
     /// Port (-1) or starboard (1).
     Flame(f32),
-    Alarm,
-    Table,
-    Dial,
-    Clamp,
-    HandHeight,
-    HandSink,
-    SpeedDial,
-    SpeedFoot,
-    HandSpeed,
-    HandCap,
+    Projector,
+    /// The desk's fixed parts.
+    Desk,
+    StartCap,
+    /// Round START: steady with the drive released, blinking when it only waits for START.
+    StartRing,
+    Rocker(u8),
+    RockerLamp(u8),
     /// What a hard landing left at a corner (1..4, as `hit_corner`).
     Dent(u8),
 }
 
-const NODES: [(&str, Part); 24] = [
-    ("ship_model_body", Part::ShipModel),
-    ("ship_model_legs", Part::ShipModel),
-    ("ship_model_engine_p", Part::ShipModel),
-    ("ship_model_engine_s", Part::ShipModel),
-    ("ship_model_windows", Part::ShipModel),
-    ("ship_model_alarm", Part::Alarm),
-    ("ship_model_arm", Part::Arm),
+/// The paints of the light picture; the game makes them, the model only has the shapes.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) enum Ink {
+    Line,
+    Fill,
+    Engine,
+}
+
+const NODES: [(&str, Part); 21] = [
+    ("holo_hull", Part::Ship(Ink::Line)),
+    ("holo_fill", Part::Ship(Ink::Fill)),
+    ("holo_engine_p", Part::Ship(Ink::Engine)),
+    ("holo_engine_s", Part::Ship(Ink::Engine)),
+    ("holo_legs", Part::Legs),
     ("ship_model_flame_p", Part::Flame(-1.0)),
     ("ship_model_flame_s", Part::Flame(1.0)),
-    ("table_frame", Part::Table),
-    ("table_brackets", Part::Table),
-    ("dial_body", Part::Dial),
-    ("dial_clamp", Part::Clamp),
-    ("hand_height", Part::HandHeight),
-    ("hand_sink", Part::HandSink),
-    ("speed_body", Part::SpeedDial),
-    ("speed_lamps", Part::SpeedDial),
-    ("speed_foot", Part::SpeedFoot),
-    ("hand_speed", Part::HandSpeed),
-    ("hand_cap", Part::HandCap),
+    ("projector", Part::Projector),
+    ("desk", Part::Desk),
+    ("start_cap", Part::StartCap),
+    ("start_ring", Part::StartRing),
+    ("rocker_1", Part::Rocker(1)),
+    ("rocker_2", Part::Rocker(2)),
+    ("rocker_3", Part::Rocker(3)),
+    ("rocker_lamp_1", Part::RockerLamp(1)),
+    ("rocker_lamp_2", Part::RockerLamp(2)),
+    ("rocker_lamp_3", Part::RockerLamp(3)),
     ("ship_model_dent_1", Part::Dent(1)),
     ("ship_model_dent_2", Part::Dent(2)),
     ("ship_model_dent_3", Part::Dent(3)),
@@ -265,117 +267,196 @@ pub(super) struct PartsRoot {
 #[derive(Component)]
 pub(super) struct Instruments;
 
-/// Where the ship model hangs now, in seat space.
+/// Where the little ship hangs now, in seat space.
 #[derive(Resource, Default)]
 pub(super) struct ModelPose(pub Transform);
 
+/// The terrain in light: heights per point of `table::pin_at`, drawn as every second line of the grid.
 #[derive(Component)]
-pub(super) struct PinField {
+pub(super) struct Relief {
     mesh: Handle<Mesh>,
-    /// Drawn table heights and palette places.
     shown: Vec<f32>,
-    uv: Vec<[f32; 2]>,
-    /// 0 asleep (all pins down, no marks) .. 1 awake.
+    /// 0 folded away .. 1 open.
     wake: f32,
     since: f32,
-    /// Something still moved at the last upload.
-    restless: bool,
-    jam: u8,
+    /// The ship's sole plane over the plate (m), for the plumb line.
+    ship_y: f32,
 }
 
-/// The table's plane in seat space.
+#[derive(Resource)]
+pub(super) struct HoloPaint {
+    line: Handle<StandardMaterial>,
+    fill: Handle<StandardMaterial>,
+    engine: Handle<StandardMaterial>,
+    mark: Handle<StandardMaterial>,
+    shown: (f32, f32),
+}
+
+const TEAL: Vec3 = Vec3::new(0.30, 0.86, 0.80);
+const ICE: Vec3 = Vec3::new(0.86, 1.0, 0.96);
+const AMBER: Vec3 = Vec3::new(1.0, 0.62, 0.20);
+
+/// How solid the little ship looks.
+const FILL: f32 = 0.16;
+
+/// Light: no shading, no fog, both sides.
+fn light(c: Vec3, a: f32) -> StandardMaterial {
+    StandardMaterial { base_color: LinearRgba::new(c.x, c.y, c.z, a).into(), unlit: true, fog_enabled: false, alpha_mode: AlphaMode::Blend, cull_mode: None, double_sided: true, ..default() }
+}
+
+/// The plate's plane in seat space.
 fn table_pose() -> Transform {
     Transform::from_translation(TABLE_AT).with_rotation(Quat::from_rotation_x(TABLE_TILT_DEG.to_radians()))
 }
 
-/// The dial's pose in seat space, face to the eye: mesh x to the viewer's right, y out of the face,
-/// -z to 12 o'clock.
-fn dial_pose(eye: Vec3) -> Transform {
-    let back = RAIL + DIAL_BACK;
-    let at = back + (eye - back).normalize_or(Vec3::Y) * DIAL_DEEP;
-    Transform::from_translation(at).with_rotation(dial_rot(eye, at))
-}
-
-const SHADES: usize = 32;
-const ROWS: usize = 8;
-
-/// The pins' colours: per row a base (ground, pad) blending to a mark (ring, cross) from left to
-/// right, then the same four rows in the model's shadow, which darkens the
-/// ground and not the marks; and the same picture as light, so the marks show at night.
-fn palette() -> [Image; 2] {
-    let c = |r: f32, g: f32, b: f32| Vec3::new(r, g, b);
-    let (ground, pad, ring, cross) = (c(0.36, 0.42, 0.41), c(0.15, 0.18, 0.20), c(0.98, 0.76, 0.08), c(1.0, 1.0, 0.97));
-    let mut colour = Vec::with_capacity(SHADES * 16);
-    let mut light = Vec::with_capacity(SHADES * 16);
-    let rows = [(ground, ring, 0.55), (pad, ring, 0.55), (ground, cross, 0.75), (pad, cross, 0.75)];
-    for (dim, (base, mark, glow)) in [1.0, 0.3].into_iter().flat_map(|d| rows.map(|r| (d, r))) {
-        for k in 0..SHADES {
-            let w = k as f32 / (SHADES - 1) as f32;
-            let put = |to: &mut Vec<u8>, v: Vec3| to.extend([v.x, v.y, v.z, 1.0].map(|x| (x * 255.0).round() as u8));
-            put(&mut colour, (base * dim).lerp(mark, w));
-            put(&mut light, (base * dim).lerp(mark, w) * (0.12 + (glow - 0.12) * w));
-        }
-    }
-    [colour, light].map(|data| {
-        let size = Extent3d { width: SHADES as u32, height: ROWS as u32, depth_or_array_layers: 1 };
-        let mut img = Image::new(size, TextureDimension::D2, data, TextureFormat::Rgba8UnormSrgb, RenderAssetUsages::RENDER_WORLD);
-        img.sampler = bevy::image::ImageSampler::nearest();
-        img
-    })
-}
-
-/// Vertices of one pin: the top and four sides, each its own quad.
-const PIN_VERTS: usize = 20;
-
-/// All pins as one mesh in the table's plane. Only the tops' heights and the palette places change.
-fn pin_mesh() -> Mesh {
-    let half = (PITCH * 0.45) as f32;
-    let mut pos = Vec::with_capacity(PINS * PINS * PIN_VERTS);
-    let mut nor = Vec::with_capacity(pos.capacity());
-    let mut idx: Vec<u32> = Vec::with_capacity(PINS * PINS * 30);
-    for i in 0..PINS * PINS {
-        let p = table::pin_at(i).as_vec2();
-        let c = Vec3::new(p.x, 0.0, -p.y);
-        for (n, u) in [(Vec3::Y, Vec3::X), (Vec3::X, Vec3::NEG_Z), (Vec3::NEG_X, Vec3::Z), (Vec3::Z, Vec3::X), (Vec3::NEG_Z, Vec3::NEG_X)] {
-            let k = pos.len() as u32;
-            let v = n.cross(u);
-            for (a, b) in [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)] {
-                let q = n + u * a + v * b;
-                pos.push([c.x + q.x * half, if q.y > 0.0 { PIN_LEVEL } else { 0.0 }, c.z + q.z * half]);
-                nor.push(n.to_array());
-            }
-            idx.extend([k, k + 1, k + 2, k, k + 2, k + 3]);
-        }
-    }
-    let uv = vec![[0.5 / SHADES as f32, 0.5 / ROWS as f32]; pos.len()];
-    Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::default())
-        .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, pos)
-        .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, nor)
-        .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, uv)
-        .with_inserted_indices(Indices::U32(idx))
-}
-
-/// Table height of a pin at the ship's own ground level (m): room below it for lower ground. A pin
-/// on ground some 3 m lower or more stands at `PIN_LOW`, just over the tray.
+/// Height of the light terrain at the ship's own ground level (m): room below it for lower ground.
 const PIN_LEVEL: f32 = 0.06;
-const PIN_LOW: f32 = 0.008;
+const PIN_LOW: f32 = 0.012;
+/// Where the little ship hangs while the terrain is folded away (m).
+const CRUISE_Y: f32 = 0.13;
+/// The field is round: everything fades out towards this radius (m).
+const RADIUS: f32 = (table::FIELD * 0.5) as f32;
+/// Half widths of the lines (m), before `HOLO`.
+const THIN: f32 = 0.0016;
+const BOLD: f32 = 0.0034;
 
-pub(super) fn spawn_parts(mut commands: Commands, trial: Res<StarterShip>, assets: Res<AssetServer>, mut meshes: ResMut<Assets<Mesh>>, mut mats: ResMut<Assets<StandardMaterial>>, mut images: ResMut<Assets<Image>>) {
+/// Gathers flat ribbons with a colour per corner.
+#[derive(Default)]
+struct Ribbons {
+    pos: Vec<[f32; 3]>,
+    ink: Vec<[f32; 4]>,
+    idx: Vec<u32>,
+}
+
+impl Ribbons {
+    /// From `a` to `b`, `side` half its width, the alphas at both ends.
+    fn line(&mut self, a: Vec3, b: Vec3, side: Vec3, c: Vec3, alpha: [f32; 2]) {
+        if alpha[0].max(alpha[1]) < 0.004 {
+            return;
+        }
+        let k = self.pos.len() as u32;
+        for (p, al) in [(a - side, alpha[0]), (a + side, alpha[0]), (b + side, alpha[1]), (b - side, alpha[1])] {
+            self.pos.push(p.to_array());
+            self.ink.push([c.x, c.y, c.z, al]);
+        }
+        self.idx.extend([k, k + 1, k + 2, k, k + 2, k + 3]);
+    }
+
+    /// Flat on the terrain, `half` wide to both sides.
+    fn flat(&mut self, a: Vec3, b: Vec3, half: f32, c: Vec3, alpha: [f32; 2]) {
+        let d = b - a;
+        self.line(a, b, Vec3::new(-d.z, 0.0, d.x).normalize_or_zero() * half, c, alpha);
+    }
+
+    fn into(self, mesh: &mut Mesh) {
+        let n = self.pos.len();
+        mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, self.pos);
+        mesh.insert_attribute(Mesh::ATTRIBUTE_NORMAL, vec![[0.0, 1.0, 0.0]; n]);
+        mesh.insert_attribute(Mesh::ATTRIBUTE_COLOR, self.ink);
+        mesh.insert_indices(Indices::U32(self.idx));
+    }
+}
+
+/// Height of the drawn terrain at a point of the plate, between its four neighbours.
+fn relief_at(shown: &[f32], p: DVec2) -> f32 {
+    let c = (PINS as f64 - 1.0) * 0.5;
+    let (x, y) = ((p.x / PITCH + c).clamp(0.0, 2.0 * c - 1e-6), (c - p.y / PITCH).clamp(0.0, 2.0 * c - 1e-6));
+    let (i, j) = (x as usize, y as usize);
+    let (u, v) = ((x - i as f64) as f32, (y - j as f64) as f32);
+    let h = |a: usize, b: usize| shown[(j + b) * PINS + i + a];
+    (h(0, 0) * (1.0 - u) + h(1, 0) * u) * (1.0 - v) + (h(0, 1) * (1.0 - u) + h(1, 1) * u) * v
+}
+
+/// The whole picture under the ship. `power` 0..1 is how bright it is.
+fn draw_relief(shown: &[f32], wake: f32, power: f32, ship_y: f32, lead_s: f64, r: Option<&Readout>) -> Ribbons {
+    let mut out = Ribbons::default();
+    // It opens from the middle outwards.
+    let edge = RADIUS * (0.15 + 0.85 * wake);
+    let fade = |p: Vec3| ((edge - Vec2::new(p.x, p.z).length()) / (0.28 * RADIUS)).clamp(0.0, 1.0) * wake.min(1.0) * power;
+    let at = |i: usize| {
+        let p = table::pin_at(i).as_vec2();
+        Vec3::new(p.x, shown[i], -p.y)
+    };
+    let tone = |y: f32| {
+        let k = ((y - PIN_LEVEL) / 0.05).clamp(-1.0, 1.0);
+        // Ground that stands higher than the ship's feet is in the way.
+        if y > ship_y + 0.004 { (AMBER, 0.95) } else { (TEAL.lerp(ICE, 0.5 * k.max(0.0)), 0.66 + 0.28 * k) }
+    };
+    for a in (0..PINS).step_by(2) {
+        for b in 0..PINS - 1 {
+            for (i, j) in [(a * PINS + b, a * PINS + b + 1), (b * PINS + a, (b + 1) * PINS + a)] {
+                let (p, q) = (at(i), at(j));
+                let (c, al) = tone(p.y.max(q.y));
+                out.flat(p, q, THIN, c, [al * fade(p), al * fade(q)]);
+            }
+        }
+    }
+    let on = |p: DVec2| Vec3::new(p.x as f32, relief_at(shown, p) + 0.004, -p.y as f32);
+    let shine = wake * power;
+    let Some(r) = r.filter(|_| wake > 0.02) else { return out };
+    let rim = table::FIELD * 0.5 * 0.86;
+    if let Some(pad) = r.pad {
+        let (mid, radius) = (pad.at * SCALE, pad.radius * SCALE);
+        if mid.length() > rim + radius * 0.5 {
+            // Off the plate: an arrow at the rim says where.
+            let to = mid.normalize_or_zero();
+            let side = DVec2::new(-to.y, to.x);
+            let tip = on(to * rim);
+            for s in [-1.0, 1.0] {
+                out.flat(tip, on(to * (rim - 0.035) + side * (0.030 * s)), BOLD, AMBER, [shine, shine]);
+            }
+        } else {
+            const N: usize = 48;
+            let p = |i: usize| mid + DVec2::from_angle(i as f64 / N as f64 * std::f64::consts::TAU) * radius;
+            for i in 0..N {
+                if p(i).length().max(p(i + 1).length()) < rim {
+                    out.flat(on(p(i)), on(p(i + 1)), BOLD, AMBER, [shine, shine]);
+                }
+            }
+        }
+    }
+    // Where the drift takes the ship: a line from under it to a small diamond.
+    let ahead = (r.drift * lead_s * SCALE).clamp_length_max(rim);
+    let under = on(DVec2::ZERO);
+    if ahead.length() > 0.012 {
+        out.flat(under, on(ahead), THIN * 1.4, ICE, [0.3 * shine, shine]);
+    }
+    let d = |x: f64, y: f64| on(ahead + DVec2::new(x, y) * 0.017);
+    for (a, b) in [(d(1.0, 0.0), d(0.0, 1.0)), (d(0.0, 1.0), d(-1.0, 0.0)), (d(-1.0, 0.0), d(0.0, -1.0)), (d(0.0, -1.0), d(1.0, 0.0))] {
+        out.flat(a, b, BOLD, ICE, [shine, shine]);
+    }
+    // The plumb line.
+    if ship_y > under.y {
+        let top = Vec3::new(0.0, ship_y, 0.0);
+        for side in [Vec3::X, Vec3::Z] {
+            out.line(under, top, side * THIN, ICE, [0.9 * shine, 0.25 * shine]);
+        }
+    }
+    out
+}
+
+pub(super) fn spawn_parts(mut commands: Commands, trial: Res<StarterShip>, assets: Res<AssetServer>, mut meshes: ResMut<Assets<Mesh>>, mut mats: ResMut<Assets<StandardMaterial>>) {
     let Some(ship) = trial.ship else { return };
     let seat = trial.geo.anchor("seat").at.as_vec3();
-    let [colour, light] = palette().map(|i| images.add(i));
-    let mesh = meshes.add(pin_mesh());
-    let pins = mats.add(StandardMaterial { base_color_texture: Some(colour), emissive: LinearRgba::WHITE, emissive_texture: Some(light), perceptual_roughness: 0.75, ..default() });
-    let n = PINS * PINS;
+    let mut empty = Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::default());
+    let mut first = Ribbons::default();
+    first.flat(Vec3::ZERO, Vec3::X * 1e-4, 1e-4, TEAL, [0.01; 2]);
+    first.into(&mut empty);
+    let mesh = meshes.add(empty);
+    let ink = mats.add(light(Vec3::ONE, 1.0));
+    commands.insert_resource(HoloPaint { line: mats.add(light(TEAL.lerp(ICE, 0.45), 0.92)), fill: mats.add(light(TEAL, FILL)), engine: mats.add(light(AMBER, 0.95)), mark: mats.add(light(AMBER, 0.9)), shown: (1.0, 1.0) });
     commands.entity(ship).with_children(|c| {
         c.spawn((Instruments, Transform::from_translation(seat), Visibility::default(), Name::new("cockpit instruments"))).with_children(|c| {
             c.spawn((
-                PinField { mesh: mesh.clone(), shown: vec![PIN_LEVEL; n], uv: vec![[0.5 / SHADES as f32, 0.5 / ROWS as f32]; n], wake: 0.0, since: 0.0, restless: false, jam: 0 },
+                Relief { mesh: mesh.clone(), shown: vec![PIN_LEVEL; PINS * PINS], wake: 0.0, since: 0.0, ship_y: CRUISE_Y },
                 Mesh3d(mesh),
-                MeshMaterial3d(pins),
+                MeshMaterial3d(ink),
                 NotShadowCaster,
-                table_pose(),
-                Name::new("pins"),
+                // The mesh changes every few frames; its first bounds would hide it.
+                bevy::camera::visibility::NoFrustumCulling,
+                table_pose().with_scale(Vec3::splat(HOLO)),
+                Visibility::Hidden,
+                Name::new("light terrain"),
             ));
             c.spawn((
                 PartsRoot { unbound: true },
@@ -392,147 +473,125 @@ pub(super) fn spawn_parts(mut commands: Commands, trial: Res<StarterShip>, asset
 /// Model axes (glTF: bow +x, y up, starboard +z) to seat space.
 const MODEL_TURN: Quat = Quat::from_xyzw(0.0, std::f32::consts::FRAC_1_SQRT_2, 0.0, std::f32::consts::FRAC_1_SQRT_2);
 
-fn bind_parts(mut commands: Commands, mut models: Query<(Entity, &mut PartsRoot)>, children: Query<&Children>, names: Query<&Name>) {
+fn bind_parts(mut commands: Commands, paint: Option<Res<HoloPaint>>, mut models: Query<(Entity, &mut PartsRoot)>, children: Query<&Children>, names: Query<&Name>, drawn: Query<(), With<Mesh3d>>) {
+    let Some(paint) = paint else { return };
     for (root, mut m) in &mut models {
         if !m.unbound {
             continue;
         }
         for e in children.iter_descendants(root) {
-            let Ok(n) = names.get(e) else { continue };
-            if let Some((_, p)) = NODES.iter().find(|(name, _)| *name == n.as_str()) {
-                m.unbound = false;
-                commands.entity(e).insert(*p);
+            let Some((_, part)) = names.get(e).ok().and_then(|n| NODES.iter().find(|(name, _)| *name == n.as_str())) else { continue };
+            m.unbound = false;
+            commands.entity(e).insert(*part);
+            let ink = match part {
+                Part::Ship(Ink::Line) | Part::Legs => &paint.line,
+                Part::Ship(Ink::Fill) => &paint.fill,
+                Part::Ship(Ink::Engine) | Part::Flame(_) => &paint.engine,
+                Part::Dent(_) => &paint.mark,
+                _ => continue,
+            };
+            for k in std::iter::once(e).chain(children.iter_descendants(e)).filter(|k| drawn.contains(*k)) {
+                commands.entity(k).insert((MeshMaterial3d(ink.clone()), NotShadowCaster));
             }
         }
     }
 }
 
-pub(super) fn draw_pins(time: Res<Time>, trial: Res<StarterShip>, (tuning, power): (Res<Tuning>, Res<HelmPower>), tables: Query<&TerrainTable>, mut fields: Query<&mut PinField>, mut meshes: ResMut<Assets<Mesh>>) {
-    let (Some(t), Ok(mut f)) = (trial.ship.and_then(|e| tables.get(e).ok()), fields.single_mut()) else { return };
-    let dt = time.delta_secs();
-    f.since += dt;
+/// The light follows the power: weaker on batteries, the engines with the drive.
+fn paint_holo(power: Res<HelmPower>, paint: Option<ResMut<HoloPaint>>, mut mats: ResMut<Assets<StandardMaterial>>) {
+    let Some(mut paint) = paint else { return };
+    let now = (power.mains, power.engines);
+    if (paint.shown.0 - now.0).abs() < 2e-3 && (paint.shown.1 - now.1).abs() < 2e-3 {
+        return;
+    }
+    paint.shown = now;
+    let glow = brightness(&power);
+    for (h, a) in [(&paint.line, 0.92 * glow), (&paint.fill, FILL * glow), (&paint.engine, 0.95 * (0.16 + 0.84 * now.1))] {
+        if let Some(mut m) = mats.get_mut(h) {
+            m.base_color.set_alpha(a);
+        }
+    }
+}
+
+/// The marks must stay readable on batteries: the landing goes on.
+fn brightness(power: &HelmPower) -> f32 {
+    0.55 + 0.45 * power.mains
+}
+
+pub(super) fn draw_field(time: Res<Time>, trial: Res<StarterShip>, (tuning, power): (Res<Tuning>, Res<HelmPower>), tables: Query<&TerrainTable>, mut fields: Query<(&mut Relief, &mut Visibility)>, mut meshes: ResMut<Assets<Mesh>>) {
+    let (Some(t), Ok((mut f, mut vis))) = (trial.ship.and_then(|e| tables.get(e).ok()), fields.single_mut()) else { return };
+    f.since += time.delta_secs();
     let to = if t.awake { 1.0 } else { 0.0 };
-    if f.wake == 0.0 && to == 0.0 && power.drop == 0.0 && power.hop == 0.0 && power.jam == f.jam && !f.restless || f.since < MESH_SECS {
+    vis.set_if_neq(if f.wake > 0.0 || to > 0.0 { Visibility::Inherited } else { Visibility::Hidden });
+    if f.wake == 0.0 && to == 0.0 || f.since < MESH_SECS {
         return;
     }
     let step = f.since;
     f.since = 0.0;
     f.wake = (f.wake + (to - f.wake).clamp(-step / WAKE_SECS, step / WAKE_SECS)).clamp(0.0, 1.0);
     let ease = 1.0 - (-step / 0.08).exp();
-    let mut moved = false;
-    let f = &mut *f;
-    f.jam = power.jam;
     for i in 0..PINS * PINS {
-        let h = (PIN_LEVEL + t.ground.get(i).map_or(0.0, |g| tuning.terrain_table.rise(g - t.base)) as f32 * f.wake).max(PIN_LOW);
+        let h = (PIN_LEVEL + t.ground.get(i).map_or(0.0, |g| tuning.terrain_table.rise(g - t.base)) as f32).max(PIN_LOW);
         let (stuck, off) = table::jam(power.jam, i);
         let h = h + (PIN_LEVEL + off as f32 - h) * stuck as f32;
-        // The thump that frees them makes the whole field hop once.
+        // The thump that frees the corner makes the whole picture hop once.
         let h = h + 0.02 * power.hop;
-        // A STOP drops them all; the model hangs over the pins, so its gap to them stays true.
+        // A STOP drops it flat; the ship hangs over the terrain, so its gap to it stays true.
         let h = h + (PIN_LOW - h) * power.drop;
-        // The last hair is taken at once: a table at rest uploads nothing.
-        let next = if (h - f.shown[i]).abs() < 2e-4 { h } else { f.shown[i] + (h - f.shown[i]) * ease };
-        let m = t.readout.as_ref().map_or_else(Default::default, |r| table::marks(&tuning.terrain_table, table::pin_at(i), r));
-        let (row, w) = if m.cross > m.ring { (2.0, m.cross) } else { (0.0, m.ring) };
-        let row = row + if m.pad > 0.5 { 1.0 } else { 0.0 } + if m.shadow && t.awake { 4.0 } else { 0.0 };
-        let shade = (w as f32 * f.wake * (1.0 - power.drop) * (SHADES - 1) as f32).round();
-        let uv = [(shade + 0.5) / SHADES as f32, (row + 0.5) / ROWS as f32];
-        if (next - f.shown[i]).abs() > 1e-5 || uv != f.uv[i] {
-            moved = true;
-        }
-        f.shown[i] = next;
-        f.uv[i] = uv;
+        f.shown[i] += (h - f.shown[i]) * ease;
     }
-    f.restless = moved;
-    if !moved {
-        return;
-    }
-    let Some(mut mesh) = meshes.get_mut(&f.mesh) else { return };
-    if let Some(VertexAttributeValues::Float32x3(pos)) = mesh.attribute_mut(Mesh::ATTRIBUTE_POSITION) {
-        for (k, p) in pos.iter_mut().enumerate() {
-            if p[1] > 0.0 {
-                p[1] = f.shown[k / PIN_VERTS];
-            }
-        }
-    }
-    if let Some(VertexAttributeValues::Float32x2(uv)) = mesh.attribute_mut(Mesh::ATTRIBUTE_UV_0) {
-        for (k, p) in uv.iter_mut().enumerate() {
-            *p = f.uv[k / PIN_VERTS];
-        }
+    let bright = brightness(&power) * (1.0 - 0.8 * power.drop);
+    let picture = draw_relief(&f.shown, f.wake, bright, f.ship_y, tuning.terrain_table.lead_s, t.readout.as_ref());
+    if let Some(mut mesh) = meshes.get_mut(&f.mesh)
+        && !picture.idx.is_empty()
+    {
+        picture.into(&mut mesh);
     }
 }
 
-/// Drawn height of the pins a model foot at `p` stands on.
+/// Drawn height of the highest terrain a model foot at `p` stands on.
 fn pin_top(shown: &[f32], p: DVec2) -> f64 {
     const FOOT_R: f64 = 0.010;
-    let mut top = f64::NEG_INFINITY;
-    for (dx, dy) in [(-1.0, -1.0), (1.0, -1.0), (-1.0, 1.0), (1.0, 1.0)] {
-        let c = (PINS as f64 - 1.0) * 0.5;
-        let q = (p + DVec2::new(dx, dy) * FOOT_R) / PITCH;
-        let (i, j) = ((q.x + c).round().clamp(0.0, 2.0 * c) as usize, (c - q.y).round().clamp(0.0, 2.0 * c) as usize);
-        top = top.max(shown[j * PINS + i] as f64);
-    }
-    top
+    [(-1.0, -1.0), (1.0, -1.0), (-1.0, 1.0), (1.0, 1.0)].into_iter().map(|(x, y)| relief_at(shown, p + DVec2::new(x, y) * FOOT_R) as f64).fold(f64::NEG_INFINITY, f64::max)
 }
 
-/// The dial's hands follow with a little weight; the model hangs exactly where the maths puts it.
-#[derive(Default)]
-pub(super) struct Hands {
-    height: f32,
-    sink: f32,
-    speed: f32,
-    cap: f32,
-}
+/// What is left of the model's legs with the gear up.
+const LEGS_UP: f32 = 0.2;
+/// A switch in hand stands out by this much.
+const HOVER_SIZE: f32 = 1.14;
 
 #[allow(clippy::type_complexity)]
 pub(super) fn draw_parts(
     time: Res<Time>,
     trial: Res<StarterShip>,
-    (old, tuning, power): (Res<OldLook>, Res<Tuning>, Res<HelmPower>),
-    ships: Query<(&TerrainTable, Option<&super::helm::HelmView>)>,
-    fields: Query<&PinField>,
+    (old, tuning, power, machines, hands): (Res<OldLook>, Res<Tuning>, Res<HelmPower>, Res<ShipMachines>, Res<Hands>),
+    ships: Query<(&TerrainTable, &Ship)>,
+    mut fields: Query<&mut Relief>,
     mut roots: Query<&mut Visibility, With<Instruments>>,
-    mut parts: Query<(&Part, &mut Transform, &mut Visibility), Without<Instruments>>,
-    mut hands: Local<Hands>,
+    mut parts: Query<(&Part, &mut Transform, &mut Visibility), (Without<Instruments>, Without<Relief>)>,
     mut hangs: ResMut<ModelPose>,
 ) {
-    let Some((t, view)) = trial.ship.and_then(|e| ships.get(e).ok()) else { return };
-    let Ok(field) = fields.single() else { return };
+    let Some((t, ship)) = trial.ship.and_then(|e| ships.get(e).ok()) else { return };
+    let Ok(mut field) = fields.single_mut() else { return };
     for mut v in &mut roots {
         v.set_if_neq(if old.0 { Visibility::Hidden } else { Visibility::Inherited });
     }
-    let seat = trial.geo.anchor("seat").at;
-    let eye = view.map_or(Vec3::new(0.0, 1.35, -0.05), |h| (h.eye - seat).as_vec3());
     let (q, height) = if t.readout.is_some() { (t.attitude, t.height) } else { (DQuat::IDENTITY, 0.0) };
-    let y = table::lift(&tuning.terrain_table, q, height, |p| pin_top(&field.shown, p)) as f32;
-    let tab = table_pose();
-    let hung = tab * Transform::from_xyz(0.0, y, 0.0);
+    let near = table::lift(&tuning.terrain_table, q, height, |p| pin_top(&field.shown, p)) as f32;
+    let y = CRUISE_Y + (near - CRUISE_Y) * field.wake;
+    field.ship_y = y;
+    let hung = table_pose().with_scale(Vec3::splat(HOLO)) * Transform::from_xyz(0.0, y, 0.0);
     let model = hung * Transform::from_rotation(q.as_quat());
     hangs.0 = model;
-    let dial = dial_pose(eye);
-    let descent = t.readout.as_ref().map_or(0.0, |r| r.descent);
-    let dt = time.delta_secs();
-    let speed_dial = Transform::from_translation(SPEED_AT).with_rotation(dial_rot(eye, SPEED_AT));
-    let follow = |shown: &mut f32, deg: f64, tau: f32, dial: Transform| {
-        *shown += (deg as f32 - *shown) * (1.0 - (-dt / tau).exp());
-        dial * Transform::from_rotation(Quat::from_rotation_y(-shown.to_radians()))
-    };
-    let hand_height = follow(&mut hands.height, table::dial_deg(height), 0.06, dial);
-    let hand_sink = follow(&mut hands.sink, table::dial_deg(table::height_ahead(&tuning.terrain_table, height, descent)), 0.15, dial);
-    let hand_speed = follow(&mut hands.speed, table::speed_deg(t.speed), 0.06, speed_dial);
-    let hand_cap = follow(&mut hands.cap, table::speed_deg(t.cap.unwrap_or(0.0)), 0.15, speed_dial);
     let thrust = t.thrust.as_vec3();
+    let size = |s: Switch| Vec3::splat(if hands.over == Some(s) { HOVER_SIZE } else { 1.0 });
     for (part, mut tr, mut vis) in &mut parts {
         let mut show = true;
         let pose = match *part {
-            Part::ShipModel => model,
-            Part::Alarm => model,
-            Part::Arm => hung,
-            Part::Table => tab,
-            Part::Dial => dial,
-            Part::Clamp => Transform::from_translation(RAIL),
-            Part::HandHeight => hand_height,
-            Part::HandSink => hand_sink,
+            Part::Ship(_) => model,
+            Part::Projector => table_pose(),
+            Part::Legs => model * Transform::from_xyz(0.0, 0.043 * (1.0 - LEGS_UP) * (1.0 - ship.gear.pos() as f32), 0.0).with_scale(Vec3::new(1.0, LEGS_UP + (1.0 - LEGS_UP) * ship.gear.pos() as f32, 1.0)),
+            Part::Desk => Transform::IDENTITY,
             Part::Dent(k) => {
                 let i = (k as usize - 1).min(3);
                 show = power.dents[i] > 0;
@@ -540,12 +599,16 @@ pub(super) fn draw_parts(
                 let size = if power.dents[i] > 1 { 1.35 } else { 1.0 };
                 model * Transform::from_translation(DENTS[i]).with_scale(Vec3::splat(size))
             }
-            Part::SpeedDial => speed_dial,
-            Part::SpeedFoot => Transform::IDENTITY,
-            Part::HandSpeed => hand_speed,
-            Part::HandCap => {
-                show = t.cap.is_some();
-                hand_cap
+            Part::StartCap => desk::start_cap(ship.drive.on).with_scale(size(Switch::Start)),
+            Part::StartRing => {
+                let blink = machines.mains == Mains::On && (time.elapsed_secs() * 3.0).sin() > 0.0;
+                show = ship.drive.on || blink;
+                desk::start_cap(false).with_scale(size(Switch::Start))
+            }
+            Part::Rocker(i) => desk::rocker(i, desk::rocker_on(ship, i)).with_scale(size(Switch::Rocker(i))),
+            Part::RockerLamp(i) => {
+                show = desk::rocker_on(ship, i);
+                desk::rocker(i, show).with_scale(size(Switch::Rocker(i)))
             }
             Part::Flame(side) => {
                 // The jet leaves opposite to the push; the model's flame points down.
@@ -559,7 +622,7 @@ pub(super) fn draw_parts(
         };
         // From seat space into the model's root, mesh axes along.
         let turn = Transform::from_rotation(MODEL_TURN);
-        let mesh = if matches!(part, Part::Dial | Part::HandHeight | Part::HandSink | Part::SpeedDial | Part::HandSpeed | Part::HandCap | Part::Flame(_)) { Transform::IDENTITY } else { turn };
+        let mesh = if matches!(part, Part::StartCap | Part::StartRing | Part::Rocker(_) | Part::RockerLamp(_) | Part::Flame(_)) { Transform::IDENTITY } else { turn };
         let want = Transform::from_rotation(MODEL_TURN.inverse()) * pose * mesh;
         tr.set_if_neq(want);
         vis.set_if_neq(if show { Visibility::Inherited } else { Visibility::Hidden });
@@ -568,7 +631,7 @@ pub(super) fn draw_parts(
 
 /// In the seat the instruments replace the overlay. It stays with the debug key, in the exterior view, in
 /// the old look, and while the warp drive works, which has no instrument yet. An open inventory (Tab)
-/// shows its slots. Horizon and flight path marker go only near the ground, where the table shows them.
+/// shows its slots. Horizon and flight path marker go only near the ground, where the projector shows them.
 #[allow(clippy::too_many_arguments)]
 fn hide_overlay(
     trial: Res<StarterShip>,

@@ -16,6 +16,8 @@ use super::starter_ship::{anchor, go_to, tap_f};
 use super::starter_ship_crew::{sees, ship_agl, until, world_of, GUEST, HOST};
 use super::starter_ship_mech::{close_from_inside, lower_from_outside, press, wait_leaf};
 use super::*;
+use crate::starter_ship::reactor_screens::ScreenTab;
+use display_core::reactor_main::Tab;
 use crate::interact::Usable;
 use crate::net_live::Net;
 use crate::starter_ship::machines::{Control, MachineControl, Mains, ShipMachines, Want};
@@ -274,6 +276,11 @@ pub(super) fn host_steps(s: &mut Vec<Step>) {
         c.t > 2.5 && ship_agl(w) < 0.5
     }));
     s.push(until("host: the guest brings the mains up", 60.0, |w, _| mains(w) == Mains::On));
+    s.push(Box::new(|w, _| {
+        tap(w, KeyCode::KeyR);
+        true
+    }));
+    s.push(until("host: START releases the drive", 2.0, |w, _| with_ship(w, |s| s.drive.on)));
     s.push(hold_until("host: take off (Space)", &[KeyCode::Space], 20.0, |w| ship_agl(w) > CRUISE));
     s.push(until("host: the power goes", 60.0, |w, c| {
         c.v.insert("cut_agl", ship_agl(w));
@@ -361,10 +368,29 @@ pub(super) fn shot_steps(s: &mut Vec<Step>, shot_step: &dyn Fn(&'static str) -> 
     look(s, "bridge-running", 1.5);
     s.push(view(service, core));
     look(s, "service-running", 1.5);
+    let console = |w: &World| anchor(w, "reactor_service");
+    let screen = |w: &World| anchor(w, "screen_main") + DVec3::Y * 0.08;
+    let tab = |t: Tab| -> Step {
+        Box::new(move |w, _| {
+            w.resource_mut::<ScreenTab>().0 = t;
+            true
+        })
+    };
+    s.push(view(console, screen));
+    look(s, "console", 1.0);
+    s.push(tab(Tab::History));
+    look(s, "console-history", 0.6);
+    s.push(tab(Tab::Control));
+    s.push(view(|w| anchor(w, "canister_use"), |w| (anchor(w, "canister_1") + anchor(w, "canister_2")) * 0.5));
+    look(s, "cells", 0.6);
+    s.push(view(|w| { let d = w.resource::<crate::starter_ship::StarterShip>().geo.main_deck; DVec3::new(0.2, d, 2.75) }, |w| anchor(w, "reactor") + DVec3::Y * 3.7));
+    look(s, "corridor-running", 0.8);
     s.push(view(|w| anchor(w, "scram_use"), |w| anchor(w, "scram_button")));
     s.push(direct(Want::LiftCover));
     look(s, "stop-cover-open", 0.6);
     s.push(direct(Want::Stop));
+    s.push(view(console, screen));
+    look(s, "console-stopped", 0.4);
     s.push(view(service, core));
     look(s, "service-just-stopped", 0.25);
     s.push(view(bridge, ahead));
@@ -376,8 +402,10 @@ pub(super) fn shot_steps(s: &mut Vec<Step>, shot_step: &dyn Fn(&'static str) -> 
     }
     s.push(wait(0.1));
     s.push(direct(Want::Lever(1)));
-    s.push(view(|w| anchor(w, "start_stand_use") + DVec3::Z * 0.2, |w| anchor(w, "start_stand") + DVec3::Y * 1.35));
+    s.push(view(|w| anchor(w, "start_stand_use") + DVec3::Z * 0.2, |w| anchor(w, "start_lever_grip")));
     look(s, "stand-three-lamps", 3.3);
+    s.push(view(console, screen));
+    look(s, "console-prime", 0.3);
     s.push(until("the trap is charged", 10.0, |w, _| w.resource::<ShipMachines>().reactor.trap >= 1.0));
     s.push(direct(Want::Lever(2)));
     s.push(until("the mains are on", 10.0, |w, _| mains(w) == Mains::On));

@@ -66,8 +66,8 @@ on a floor, free for a walker (hull.py checks them), `forward` toward the machin
 | Name | at | forward | Model |
 |---|---|---|---|
 | `reactor` | floor point under the axis | aft | `reactor.glb` |
-| `start_stand`, `start_stand_use` | floor point of the stand | aft | `start_stand.glb` |
-| `scram`, `scram_use` | floor point of the pedestal | aft | `scram.glb` |
+| `start_stand_use`, `scram_use` | port of the reactor at its start stand; before its console, by the STOP | toward the reactor | |
+| `screen_main`, `screen_supply` | the screens' centres (the quads of these names in the model) | the screen's normal, leaning back | in `reactor.glb` |
 | `coolant_pump`, `coolant_pump_use` | floor point of the pump block | aft | `coolant_pump.glb` |
 | `junction_box_1`, `junction_box_1_use` | on the bulkhead's cargo face, at floor height under the centre | aft | `junction_box_1.glb` |
 | `extinguisher` | floor point under the bottle's place (bracket, ring and sign are in `interior.glb`) | port | |
@@ -83,8 +83,8 @@ that spot, within 2.2 m (the canister mouths too).
 
 | Name | Grip | Spot |
 |---|---|---|
-| `start_lever_grip`, `toggle_boot_1..3` | `start_stand.glb` | `start_stand_use` |
-| `scram_button` | `scram.glb`, under the closed `cover_scram` | `scram_use` |
+| `start_lever_grip`, `toggle_boot_1..3` | `reactor.glb` | `start_stand_use` |
+| `scram_button` | `reactor.glb`, under the closed `cover_scram` | `scram_use` |
 | `pump_lever_grip` | `coolant_pump.glb` | `coolant_pump_use` |
 | `junction_box_1_toggle_1`, `junction_box_1_toggle_2` | `junction_box_1.glb` | `junction_box_1_use` |
 | `wrench_hook` | the board on the under-stair block (`interior.glb`) | `wrench_hook_use` |
@@ -95,15 +95,15 @@ that spot, within 2.2 m (the canister mouths too).
 | File | Owner | Content |
 |---|---|---|
 | `mug.glb`, `mug_holder.glb`, `coffee_machine.glb`, `coffee_machine.json` | #400 | see "The mug and the brew" |
-| `hull.glb` | #366 | structure, glass, static hull |
+| `hull.glb` | #366 | structure, glass, static hull; the gear as its own nodes `gear_pads`, `gear_strut_fwd`, `gear_strut_aft`, moved by `starter_ship/gear.rs` |
 | `ramp.glb`, `door.glb` | #368 | moving leaves, origin on their hinge |
 | `ramp_control.glb` | #376 | outside ramp panel on the stern plating, origin on the panel face centre, face aft |
-| `helm.glb` | #369 | pilot chair, console, grab rail |
-| `cockpit_ui.glb` | #399 | the helm's moving parts, each node placed by `starter_ship/terrain_table.rs`: ship model, frame of the terrain table (the game draws the pins), height dial with its hands; from `art/starter_ship/cockpit_ui.py` |
+| `helm.glb` | #369 | pilot chair, two slim side pods, grab rail |
+| `cockpit_ui.glb` | #399 | the helm's moving parts, placed by `starter_ship/terrain_table.rs`: the `holo_*` ship of light (the game paints it and draws the terrain), its flames and dents, the `projector`; the `desk` with the rails of its two see-through panes, START and the three rockers with their lamps (poses in `starter_ship/desk.rs`); from `art/starter_ship/cockpit_ui.py` |
 | `interior.glb` | #370 | dressing, lamps, signs |
 | `interior_colliders.json` | #370 | furniture colliders, same `boxes[]` format |
-| `reactor.glb` | #393 | the reactor, from `art/starter_ship/reactor.py` |
-| `start_stand.glb`, `scram.glb`, `coolant_pump.glb`, `junction_box_1.glb` | #393 | the controls, from `art/starter_ship/controls.py` |
+| `reactor.glb` | #393 | the reactor MX-03 with its own controls and screens, from `art/starter_ship/mx03.py` |
+| `coolant_pump.glb`, `junction_box_1.glb` | #393 | the controls, from `art/starter_ship/controls.py` |
 | `extinguisher.glb` | #395 | the extinguisher as an item model, from `art/starter_ship/extinguisher.py` (after `hull.py` and `interior.py`) |
 | `wrench.glb` | #395 | the wrench as an item model, from `art/starter_ship/wrench.py` (after `interior.py`) |
 | `rails.json`, `rail_spot.glb` | #382 | deck rails: restraint spots (`id`, floor point `centre`, footprint `half` x/z), and the model placed on each spot (flush rails, marks, post with the node `latch`), both from `art/starter_ship/rails.py` |
@@ -111,14 +111,14 @@ that spot, within 2.2 m (the canister mouths too).
 
 ## Service space (#393, greybox)
 
-The game spawns `reactor.glb`, `start_stand.glb` and `scram.glb` (`starter_ship/machines_view.rs`, #394;
-their colliders are in `geometry.json`). `coolant_pump.glb` and `junction_box_1.glb` are not spawned yet
+The game spawns `reactor.glb` (`starter_ship/machines_view.rs`, #394;
+its colliders are in `geometry.json`). `coolant_pump.glb` and `junction_box_1.glb` are not spawned yet
 (#395), so those two spots look empty.
 
 An octagonal opening in the main deck (x ±1.35, z -1.15..1.55) sits over the reactor, railed all round.
 The collider `shaft_catch` is an invisible lid at deck height inside the railing: the game's hull test
 wants a floor under every main-deck probe, and a thrown case comes to rest there.
-Power cables (`interior.glb`) run from the flange on the reactor's port shoulder through JB-1 to the
+Power cables (`interior.glb`) run from the port side of the reactor's drum through JB-1 to the
 two `ENGINES` glands at the stern. The body is matte; the short bands about
 every metre are `starter_int_power`, the material to light for flow.
 
@@ -127,26 +127,25 @@ material. Angles are glTF, about the node's own axis, from the exported rest pos
 
 ### `reactor.glb`
 
-Radius 1.2 m, height 5.05 m (top 2.15 m over the main deck). The rest pose is **running**; the other
-states (`off`, `starting`, `hot`, `scram`) are offsets and glow colours in `reactor.py`, `STATES`.
+MX-03: 3.54 x 3.88 m on the floor, 5.05 m high (top 2.15 m over the main deck). The rest pose is
+**cold**; the other states (`starting`, `running`, `hot`, `scram`) are offsets and glow colours in
+`mx03.py`, `STATES`. The game lights the emitters below; the rest is one palette material.
 
 | Node | What it does |
 |---|---|
-| `reactor_body` | everything static, one mesh |
-| `core_glow` | the heart, a heart from all four sides; origin at its centre (scales with the prime level, may beat); material `starter_reactor_core` |
-| `core_glass` | the glass column |
-| `damper` | hazard collar on the glass: up y 0, `off` y -0.85, `scram` y -1.05 and tilted |
-| `ring_1`, `ring_2` | tilted rings, spin about y; emitters `starter_reactor_ring_glow` |
-| `vent_flap_1..3` | hinged on their local x; open x -70° |
-| `vent_glow` | slots under the flaps; material `starter_reactor_vent` |
-| `beacon` | lamp on the crown; material `starter_reactor_beacon` |
-| `slot_1`, `slot_2` | canister sockets, local +y out of the slot; a seated canister takes the node's transform |
+| `reactor_body` | everything static, one mesh; emitters `trim_glow` (rings and trims), `mx03_ink` (lettering), `mx03_amber` |
+| `core_glow` | the plasma between the shields; origin at its middle; material `core_glow` |
+| `core`, `core_glass` | the core's fittings and the glass column |
+| `shield_low_1..5`, `shield_high_1..5` | telescoping shells round the core, shut in the rest pose. Running: shell j slides j x 0.204 m along y, low ones down, high ones up |
+| `ring_1`, `ring_2` | confinement rings, spin about y against each other. Parked in the rest pose; running: `ring_1` y +0.38, `ring_2` y -0.38. Emitters `ring_glow` and `mx03_amber` |
+| `toggle_boot_1..3` | x; rest OFF, ON -40° |
+| `lever_start` | x; rest OFF, +35° per detent to PRIME, RUN |
+| `lamp_prime_1..5` | fixed, bottom to top; own material each |
+| `cover_scram`, `button_scram` | lid: x, hinge at the back, open -110°; button: pressed 0.015 m along its local -z |
+| `cover_eject`, `lever_eject` | lid x -88°, lever x +60°; not used by the game yet |
+| `screen_main`, `screen_supply` | quads 1.10 x 0.62 m and 1.10 x 0.12 m; the game's displays stand 4 mm before them (`starter_ship/reactor_screens.rs`) |
+| `slot_1`, `slot_2`, `canister_1`, `canister_2` | cartridge sockets, local +y out of the slot, and the cartridges in them |
 | `lamp_slot_1`, `lamp_slot_2` | ring round each socket, dark until lit |
-
-The `starting` state is five levels, `starting_1..5` in `reactor.STATES`, one per prime lamp: `core_glow`
-scales 0.5 to 1.0 and glows from dark blue toward the running blue (never red or orange: those mean
-`hot` and `scram`), `damper` lifts from y -0.39 to -0.03, the rings tip out of level and
-turn, the vent flaps open to -28°.
 
 ### Controls
 
@@ -154,11 +153,6 @@ Poses: `controls.POSES`. Green that shows up means "on" on all of them.
 
 | Model | Node | Pivot axis, rest, travel |
 |---|---|---|
-| `start_stand.glb` | `toggle_boot_1..3` | x; rest OFF (25° toward the player), ON -50°. A green tongue comes out of the desk |
-| | `lever_start` | x; rest OFF, +35° per detent to PRIME, RUN. OFF / PRIME / RUN chips left of the gate |
-| | `lamp_prime_1..5` | fixed, bottom to top; own material each |
-| `scram.glb` | `button_scram` | pressed: y -0.045 (the white neck disappears) |
-| | `cover_scram` | x, hinge at the back; rest closed, open -110° |
 | `coolant_pump.glb` | `lever_pump` | x; rest OFF (14° toward the player), ON +36° more. Its green back turns up |
 | `junction_box_1.glb` | `door` | y, hinge left; rest closed, open -105° |
 | | `toggle_1` | x; ENGINES. `toggle_2` and `lamp_group_2` are empties behind the taped blank plate |
@@ -183,8 +177,6 @@ item box's bottom face, +Y up, handle toward +Z, hose toward -Z, inside
 centre, `forward` points out of the wall; the item stands upright with its +Z along `forward`. The
 empty node `extinguisher_hook` in `interior.glb` is the model's own pose. `extinguisher_grip` stays the
 aim point at the handle.
-
-Canister slots (`reactor.glb`): `slot_i` is the seat, `lamp_slot_i` lights when a canister sits in it.
 
 ## The mug and the brew (#400)
 
@@ -260,8 +252,8 @@ Euler XYZ in degrees, scale multiplied); `cues[] {t, name}` for sound. Code must
 
 ## Lights out
 
-Two marks stay visible without any light, both in `starter_int_glow_edge`: a strip round the STOP
-pedestal (`scram.glb`, static part) and a ring round the extinguisher (in `interior.glb`).
+Two marks stay visible without any light: the reactor's lettering (`mx03_ink`, the game keeps it faintly
+lit on the batteries) and a ring round the extinguisher (`starter_int_glow_edge`, in `interior.glb`).
 
 ## Materials
 
@@ -272,7 +264,7 @@ lamps, glows and power bands have materials of their own.
 ## Build and review
 
 ```sh
-for s in hull interior reactor controls mechanisms; do
+for s in hull interior mx03 controls mechanisms; do
   extra=; case $s in hull|interior) extra=--no-renders;; esac
   nice blender -b -t 2 --python-exit-code 1 -P art/starter_ship/$s.py -- --out content/ship/starter_trial $extra
 done

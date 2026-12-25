@@ -23,7 +23,7 @@ import hull_layout as H  # noqa: E402
 import interior_layout as L  # noqa: E402
 import interior  # noqa: E402
 import palette  # noqa: E402
-import reactor as K  # noqa: E402
+import mesh_kit as K  # noqa: E402
 
 Mesh = K.Mesh
 PROBLEMS = []

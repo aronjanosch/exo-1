@@ -81,6 +81,8 @@ pub enum Button {
     Run,
     Jump,
     WarpExit,
+    /// Held at the helm: the mouse turns the head and clicks the switches (`starter_ship/hands.rs`).
+    LookAround,
 }
 
 /// One-shot actions. A tap lives until the end of the next fixed step; unconsumed it is dropped.
@@ -147,6 +149,10 @@ pub enum Tap {
     CameraFx,
     /// Starter ship trial (#399): today's seat overlay and landing scope instead of the terrain table.
     OldLandingLook,
+    /// In the seat: landing gear up or down, and START, the drive release. On foot G and R are free for
+    /// dropping and throwing.
+    Gear,
+    DriveStart,
     SkipNotices,
     Decline,
     NextOffer,
@@ -190,7 +196,7 @@ impl Axis {
 }
 
 impl Button {
-    pub const ALL: [Button; 5] = [Button::Boost, Button::Brake, Button::Run, Button::Jump, Button::WarpExit];
+    pub const ALL: [Button; 6] = [Button::Boost, Button::Brake, Button::Run, Button::Jump, Button::WarpExit, Button::LookAround];
     pub fn name(self) -> &'static str {
         match self {
             Button::Boost => "boost",
@@ -198,12 +204,13 @@ impl Button {
             Button::Run => "run",
             Button::Jump => "jump",
             Button::WarpExit => "warp_exit",
+            Button::LookAround => "look_around",
         }
     }
 }
 
 impl Tap {
-    pub const ALL: [Tap; 67] = [
+    pub const ALL: [Tap; 69] = [
         Tap::Help,
         Tap::DevMenu,
         Tap::Dev1,
@@ -244,6 +251,8 @@ impl Tap {
         Tap::TrialRetry,
         Tap::CameraFx,
         Tap::OldLandingLook,
+        Tap::Gear,
+        Tap::DriveStart,
         Tap::MasterMode,
         Tap::Comstab,
         Tap::ProximityAssist,
@@ -317,6 +326,8 @@ impl Tap {
             Tap::TakeRamp => "take_ramp",
             Tap::CameraFx => "camera_fx",
             Tap::OldLandingLook => "old_landing_look",
+            Tap::Gear => "gear",
+            Tap::DriveStart => "drive_start",
             Tap::MasterMode => "master_mode",
             Tap::Comstab => "comstab",
             Tap::ProximityAssist => "proximity_assist",
@@ -359,6 +370,7 @@ pub struct Actions {
     /// Mouse movement in pixels. Taken by whoever uses it; left over it carries to the next step
     pub look: Vec2,
     pub boost: bool,
+    pub look_around: bool,
     pub brake: bool,
     pub run: bool,
     pub jump: bool,
@@ -370,6 +382,10 @@ pub struct Actions {
 }
 
 impl Actions {
+    /// The same as the tap's key: a switch in the cockpit, clicked.
+    pub fn press(&mut self, t: Tap) {
+        self.taps.push(t);
+    }
     pub fn take_tap(&mut self, t: Tap) -> bool {
         if let Some(i) = self.taps.iter().position(|&x| x == t) {
             self.taps.remove(i);
@@ -562,6 +578,8 @@ impl Bindings {
                 (Tap::TakeRamp, None) => Ok(vec![Input::Key(KeyCode::Semicolon)]),
                 (Tap::CameraFx, None) => Ok(vec![Input::Key(KeyCode::F9)]),
                 (Tap::OldLandingLook, None) => Ok(vec![Input::Key(KeyCode::F12)]),
+                (Tap::Gear, None) => Ok(vec![Input::Key(KeyCode::KeyG)]),
+                (Tap::DriveStart, None) => Ok(vec![Input::Key(KeyCode::KeyR)]),
                 (Tap::MasterMode, None) => Ok(vec![Input::Key(KeyCode::KeyB)]),
                 (Tap::Comstab, None) => Ok(vec![Input::Key(KeyCode::KeyU)]),
                 (Tap::ProximityAssist, None) => Ok(vec![Input::Key(KeyCode::KeyP)]),
@@ -785,6 +803,7 @@ pub fn resolve(b: &Bindings, c: &Controls) -> Actions {
         run: button(Button::Run),
         jump: button(Button::Jump),
         warp_exit: button(Button::WarpExit),
+        look_around: button(Button::LookAround),
         wheel: c.wheel,
         taps: b.taps.iter().filter(|(_, ks)| ks.iter().any(tapped)).map(|(t, _)| *t).collect(),
     }

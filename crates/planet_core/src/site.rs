@@ -66,43 +66,55 @@ fn with_workers<I: Copy + Send + Sync, O: Send, R>(f: impl Fn(I) -> O + Sync, bo
     use std::sync::{mpsc, Arc};
     type Batch<I> = Arc<(Vec<I>, AtomicUsize)>;
     let f = &f;
-    let work = |batch: &Batch<I>| {
-        let mut out = Vec::new();
-        loop {
-            let from = batch.1.fetch_add(BITE, Ordering::Relaxed);
-            let Some(rest) = batch.0.get(from..).filter(|r| !r.is_empty()) else { break out };
-            out.extend(rest.iter().take(BITE).enumerate().map(|(i, &x)| (from + i, f(x))));
+    // Judges bites of the batch until none is left, each handed to `out` with where it starts.
+    let work = |batch: &Batch<I>, out: &mut dyn FnMut(usize, Vec<O>) -> bool| loop {
+        let from = batch.1.fetch_add(BITE, Ordering::Relaxed);
+        let Some(rest) = batch.0.get(from..).filter(|r| !r.is_empty()) else { break };
+        if !out(from, rest.iter().take(BITE).map(|&x| f(x)).collect()) {
+            break;
         }
     };
     let helpers = std::thread::available_parallelism().map_or(1, |t| t.get()) - 1;
     std::thread::scope(|s| {
-        let (done, results) = mpsc::channel();
-        let jobs: Vec<mpsc::Sender<Batch<I>>> = (0..helpers)
+        // Each batch comes with its own way back: it closes when a judge dies, and the wait ends.
+        type Job<I, O> = (Batch<I>, mpsc::Sender<(usize, Vec<O>)>);
+        let jobs: Vec<mpsc::Sender<Job<I, O>>> = (0..helpers)
             .map(|_| {
-                let (send, receive) = mpsc::channel::<Batch<I>>();
-                let done = done.clone();
+                let (send, receive) = mpsc::channel::<Job<I, O>>();
                 s.spawn(move || {
-                    for batch in receive {
-                        if done.send(work(&batch)).is_err() {
-                            break;
-                        }
+                    for (batch, done) in receive {
+                        work(&batch, &mut |from, judged| done.send((from, judged)).is_ok());
                     }
                 });
                 send
             })
             .collect();
-        drop(done);
         // (`jobs` goes with this closure, which ends the workers before the scope joins them.)
         let mut map = move |items: &[I]| {
             let batch: Batch<I> = Arc::new((items.to_vec(), AtomicUsize::new(0)));
             let woken = jobs.len().min(items.len().saturating_sub(1) / BITE);
+            let (done, results) = mpsc::channel();
             for job in &jobs[..woken] {
-                job.send(batch.clone()).expect("a site worker died");
+                job.send((batch.clone(), done.clone())).expect("a site worker died");
             }
+            drop(done);
             let mut out: Vec<Option<O>> = items.iter().map(|_| None).collect();
-            let mine = work(&batch);
-            for (i, x) in mine.into_iter().chain((0..woken).flat_map(|_| results.recv().expect("a site worker died"))) {
-                out[i] = Some(x);
+            let mut left = items.len();
+            let mut put = |from: usize, judged: Vec<O>| {
+                left -= judged.len();
+                for (slot, x) in out[from..].iter_mut().zip(judged) {
+                    *slot = Some(x);
+                }
+                true
+            };
+            work(&batch, &mut put);
+            // Only the bites are waited for, not the workers: one that wakes late finds none.
+            while left > 0 {
+                let (from, judged) = results.recv().expect("a site worker died");
+                left -= judged.len();
+                for (slot, x) in out[from..].iter_mut().zip(judged) {
+                    *slot = Some(x);
+                }
             }
             out.into_iter().map(|x| x.expect("every item judged")).collect()
         };

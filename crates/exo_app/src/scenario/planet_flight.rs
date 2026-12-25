@@ -66,6 +66,23 @@ fn face_leg(planet: &PlanetRes, name: &'static str, speed: f64, back: f64) -> Op
     Some(Leg { name, hold: 4.0, secs: 2.0 * back / speed, start, heading, speed, agl: |_, _| 0.0, level: Some(level) })
 }
 
+/// A level run along the cliffs at the `coast_cliff` spot, offshore, if the planet has coasts.
+fn cliff_leg(planet: &PlanetRes) -> Option<Leg> {
+    const SPEED: f64 = 350.0;
+    const SECS: f64 = 6.0;
+    let spot = planet.pgen.recipe.pieces.coasts.then(|| planet.pgen.spot("coast_cliff")).flatten()?;
+    let (cliff, inland) = (crate::env::from_v3(spot.dir), crate::env::from_v3(spot.facing));
+    let at = |d: DVec3, side: DVec3, m: f64| (d * (m / planet.radius).cos() + side * (m / planet.radius).sin()).normalize();
+    // Out to sea, then back along the shore by half the run.
+    let off = at(cliff, -inland, 200.0);
+    let along = off.cross(inland).normalize();
+    let start = at(off, -along, 0.5 * SPEED * SECS);
+    let heading = (off - start * start.dot(off)).normalize();
+    let highest = (0..=200).map(|i| planet.surface(at(start, heading, f64::from(i) * SPEED * SECS / 200.0))).fold(f64::MIN, f64::max);
+    let level = (planet.radius + planet.pgen.sea_m() + 120.0).max(highest + 15.0);
+    Some(Leg { name: "cliff coast 350 m/s", hold: 8.0, secs: SECS, start, heading, speed: SPEED, agl: |_, _| 0.0, level: Some(level) })
+}
+
 /// One line of the closing table: the leg's frames and the chunks built during it.
 fn row(name: &str, frames: &[FrameRec], builds: &[(f32, u32)]) -> String {
     let dt: Vec<f64> = frames.iter().map(|f| f.dt_ms).collect();
@@ -396,6 +413,7 @@ pub(super) fn planet_flight_steps(s: &mut Vec<Step>, out_dir: &std::path::Path) 
         for (name, code) in [("badlands 150 m/s, 120 m", Code::Badlands), ("needles 150 m/s, 120 m", Code::Needles), ("massif 150 m/s, 120 m", Code::Mountains)] {
             fly(s, Box::new(move |w| w.contains_resource::<FlightRegions>().then(|| region_leg(&planet(w), name, code)).flatten()), table.clone());
         }
+        fly(s, Box::new(|w| cliff_leg(&planet(w))), table.clone());
         for (name, speed, back) in [("wall 150 m/s", 150.0, 400.0), ("wall 350 m/s", 350.0, 700.0)] {
             fly(s, Box::new(move |w| w.contains_resource::<FlightRegions>().then(|| face_leg(&planet(w), name, speed, back)).flatten()), table.clone());
         }

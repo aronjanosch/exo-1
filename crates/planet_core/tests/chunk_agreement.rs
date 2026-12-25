@@ -3,6 +3,7 @@
 
 use planet_core::chunk::{ChunkOut, GRID, M};
 use planet_core::layout::Code;
+use planet_core::look::walk;
 use planet_core::math::{cube_to_sphere, face_of, sphere_to_face_ab, v3, V3};
 use planet_core::{Ceilings, Pieces, Planet, Recipe};
 
@@ -54,6 +55,12 @@ fn agree(pieces: &str) {
         // The first waterline found walking round the planet.
         let shore = (0..40_000).map(|k| v3((k as f64 * 0.0005).cos(), 0.21, (k as f64 * 0.0005).sin()).normalized()).find(|&d| (p.height_at(d) - p.sea).abs() < 0.5).expect("a shore");
         places.push(("shore".into(), shore));
+        // The foot of a cliff and of a fjord's wall: the steepest ground on a coast.
+        places.push(("cliff".into(), p.spot("coast_cliff").expect("a cliff").dir));
+        let fjord = p.spot("coast_fjord").expect("a fjord");
+        let across = fjord.dir.cross(fjord.facing).normalized();
+        let wall = (0..800).map(|m| walk(fjord.dir, across, f64::from(m), R)).find(|&d| p.height_at(d) > p.sea).expect("a fjord's wall");
+        places.push(("fjord".into(), wall));
     }
     places.push(("outside".into(), v3(0.3, 0.5, 0.8).normalized()));
     places.push(("cube edge".into(), v3(1.0, 0.2, 0.999).normalized()));
@@ -96,7 +103,9 @@ fn agree(pieces: &str) {
             }
             // (Each chunk takes its spacing, and so how much detail it draws, from its own edge: a
             // few decimetres at the coarse levels, under skirts metres deep.)
-            assert!(gap < 0.3, "{name}: a gap of {gap:.3} m between neighbours at level {}", depth + 1);
+            // (A fjord's wall is the steepest of it: 0.354 m at the coarsest level here.)
+            let most = if name == "fjord" && depth == 5 { 0.4 } else { 0.3 };
+            assert!(gap < most, "{name}: a gap of {gap:.3} m between neighbours at level {}", depth + 1);
         }
 
         // What one walks on: the finest chunks against the exact height.

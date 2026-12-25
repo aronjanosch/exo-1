@@ -179,6 +179,16 @@ fn check(seed: i32, pieces: &str) {
         for lake in &p.coarse.lakes {
             assert!(lake.level_m >= p.sea_m() - 0.01, "seed {seed}: a lake {} m under the sea", p.sea_m() - lake.level_m);
         }
+        // Every fjord is the sea's from its mouth to its head: under water all along its way.
+        assert!(!p.coarse.shore.fjords.is_empty(), "seed {seed}: no fjord to check");
+        for (n, fjord) in p.coarse.shore.fjords.iter().enumerate() {
+            for (i, w) in fjord.path.windows(2).enumerate() {
+                for s in 0..8 {
+                    let d = (w[0].dir + (w[1].dir - w[0].dir) * (f64::from(s) / 8.0)).normalized();
+                    assert!(p.height_at(d) < p.sea_m(), "seed {seed}: fjord {n} is dry at station {i}");
+                }
+            }
+        }
     }
 }
 

@@ -60,7 +60,9 @@ pub fn camera_pose(planet: &PlanetRes, vp: &Viewpoint) -> Option<(DVec3, DQuat, 
     let f = DQuat::from_axis_angle(up, -vp.turn_deg.to_radians()) * f;
     let p = vp.pitch_deg.to_radians();
     let look = f * p.cos() + up * p.sin();
-    let mut pos = planet.centre + cam_dir * (planet.surface(cam_dir) + vp.height_m);
+    // The coasts' views stand over the water, not on the seabed under it.
+    let under = if vp.spot.starts_with("coast_") { planet.surface(cam_dir).max(planet.radius + planet.pgen.sea_m()) } else { planet.surface(cam_dir) };
+    let mut pos = planet.centre + cam_dir * (under + vp.height_m);
     let spot_dir = from_v3(spot.dir);
     if vp.aim {
         let ground = planet.surface(spot_dir);

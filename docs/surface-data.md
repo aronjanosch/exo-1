@@ -31,7 +31,7 @@ Each word is four bytes, little endian; in the far maps one word is the r, g, b,
 | 3.2 | height above water | 0..512 m | (code/255)² × 512 | yes |
 | 3.3 | bed offset | -256..254 m | (code - 128) × 2 | yes |
 
-- With the terrain piece `coasts`, sand and the biome `beach` follow the shore field (beach stretches only, at most 90 m inland and 6 m over the sea) instead of height alone, and scree lies at a cliff's foot whatever the slope. There is no channel for wet sand or for the coast type.
+- With the terrain piece `coasts`, sand and the biome `beach` follow the shore field (beach stretches only, as far inland as the beach is wide there, about 20 to 195 m with its dune, and at most 10 m over the sea) instead of height alone, and scree lies at a cliff's foot whatever the slope. There is no channel for wet sand or for the coast type.
 - **near = far yes**: depends on the place alone; chunk, far map and `surface_at` give the same code, give or take one.
 - **own scale**: depends on the slope or the neighbours, sampled at the mesh's or the texel's own spacing. A far texel (92 m at 30 km radius) is smoother than a chunk vertex (1.4 m), so steep detail is lost with distance.
 - Precision: one code, so 1/255; height above water 0.01 m at the water and 4 m at 512 m; bed offset 2 m.

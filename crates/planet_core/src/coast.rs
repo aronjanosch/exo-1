@@ -39,15 +39,27 @@ const INLET_M2: f64 = 1.0e6;
 /// Shares of the shore's length. The rest is low shore.
 const BEACH_SHARE: f64 = 0.24;
 const CLIFF_SHARE: f64 = 0.18;
+/// Cliffs' heights (m), and where the ground behind them goes back to its own.
+const CLIFF_M: (f64, f64) = (60.0, 250.0);
+const CLIFF_BACK_M: (f64, f64) = (450.0, 800.0);
+/// Beaches' widths (m).
+const BEACH_M: (f64, f64) = (20.0, 120.0);
+/// Fjords: how many at most, how far apart, how long their way inland is at least and at most, the
+/// height their sides must have on average and the land's height their cold is read at (m).
+const FJORD_MOST: usize = 5;
+const FJORD_APART_M: f64 = 2500.0;
+const FJORD_SHORT_M: f64 = 2200.0;
+const FJORD_LONG_M: f64 = 5000.0;
+const FJORD_WALLS_M: f64 = 240.0;
+const FJORD_COLD_AT_M: f64 = 300.0;
 /// Land behind the shore is read this far inland (m).
 const BEHIND_M: f64 = 450.0;
 /// The open sea that makes a shore fully exposed (m).
 const FETCH_M: f64 = 7000.0;
 /// Passes that soften the change from one coast type to the next along the shore.
 const TYPE_PASSES: usize = 6;
-/// A beach biome reaches this far inland (m) and no higher than this over the sea.
-pub const BEACH_WIDTH_M: f64 = 90.0;
-pub const BEACH_HEIGHT_M: f64 = 6.0;
+/// A beach biome reaches no higher than this over the sea (m).
+pub const BEACH_HEIGHT_M: f64 = 10.0;
 
 /// The biome rows of the shore and the seabed (`hearth.json`).
 pub const BEACH_BIOME: u8 = 4;
@@ -68,6 +80,10 @@ pub struct Shore {
     pub behind_m: f64,
     /// How high the island's back rises here (m), 0 away from islands.
     pub island_m: f64,
+    /// How far the outline's detail reaches into the land here (m): coves positive, heads not.
+    pub cove_m: f64,
+    /// How wide a beach is here (m).
+    pub beach_m: f64,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -79,6 +95,7 @@ pub struct ShoreGrid {
     /// Per vertex, of the nearest shore: beach, cliff, fjord, exposure (bytes of 0..1) and the
     /// height behind in steps of 4 m; then, on and around an island, how high its back rises (m).
     pub kind: Vec<[u8; 6]>,
+    pub fjords: Vec<Fjord>,
 }
 
 impl ShoreGrid {
@@ -87,7 +104,7 @@ impl ShoreGrid {
     }
 
     pub fn bytes(&self) -> usize {
-        self.dist.len() * 8
+        self.dist.len() * 8 + self.fjords.iter().map(|f| f.path.len() * std::mem::size_of::<Station>()).sum::<usize>()
     }
 
     fn cell(&self, face: usize, a: f64, b: f64) -> ([usize; 4], f64, f64) {
@@ -156,6 +173,7 @@ impl ShoreGrid {
             exposure: part(3),
             behind_m: part(4) * 255.0 * 4.0,
             island_m: part(5) * 255.0,
+            ..Default::default()
         }
     }
 }
@@ -187,6 +205,268 @@ pub fn outline(dist_m: f64, p: V3, beach: f64, cliff: f64) -> f64 {
 pub fn clean_share(h: f64, sea: f64, chain: f64) -> f64 {
     let (from, to) = if h > sea { CLEAN_UP_M } else { CLEAN_DOWN_M };
     (1.0 - smoothstep(from, to, (h - sea).abs())) * (1.0 - smoothstep(CLEAN_CHAIN.0, CLEAN_CHAIN.1, chain))
+}
+
+/// A cliff's height over the sea where the land behind stands `behind_m` high, and how much of a
+/// cliff there is, 0..1. Land behind that is too low makes none: no wall stands on a plain.
+pub fn cliff_form(cliff: f64, behind_m: f64) -> (f64, f64) {
+    let presence = smoothstep(0.25, 0.75, cliff) * smoothstep(45.0, 75.0, behind_m);
+    ((0.9 * behind_m).clamp(CLIFF_M.0, CLIFF_M.1), presence)
+}
+
+/// The ground `h` with a cliff in it: a foot of scree (a small beach's width in the coves), the
+/// face, and behind it ground that stays at the edge's height or rises. `soft`: how much the rock
+/// is sediment, which breaks into ledges; hard rock breaks along upright joints.
+pub fn cliff(h: f64, sea: f64, s: &Shore, dist_m: f64, soft: f64, p: V3) -> f64 {
+    let (height, presence) = cliff_form(s.cliff, s.behind_m);
+    if presence <= 0.0 || dist_m > CLIFF_BACK_M.1 || dist_m < -250.0 {
+        return h;
+    }
+    // (Ground far over the sea on the water's side is a mountain's own; it stays.)
+    let low = 1.0 - smoothstep(40.0, 70.0, h - sea);
+    if dist_m < 0.0 {
+        let bed = sea - 2.5 - (0.06 * -dist_m).min(9.0);
+        return h + (bed - h) * presence * low * (1.0 - smoothstep(180.0, 250.0, -dist_m));
+    }
+    let height = height * (0.92 + 0.5 * vnoise(p * (1.0 / 310.0) + v3(1.0, 8.0, 2.0))).clamp(0.6, 1.1);
+    let foot = 5.0 + 30.0 * smoothstep(0.0, 70.0, s.cove_m);
+    if dist_m > foot + 0.32 * height + 110.0 {
+        let top = sea + height + 9.0 * vnoise(p * (1.0 / 70.0));
+        return h + (top - h).max(0.0) * presence * (1.0 - smoothstep(CLIFF_BACK_M.0, CLIFF_BACK_M.1, dist_m));
+    }
+    let joints = if soft < 1.0 {
+        let slot = 1.0 - smoothstep(0.0, 0.12, vnoise(p * (1.0 / 47.0) + v3(9.0, 4.0, 1.0)).abs());
+        (vnoise(p * (1.0 / 95.0) + v3(3.0, 1.0, 5.0)).abs() * 55.0 + vnoise(p * (1.0 / 24.0)).abs() * 22.0 + vnoise(p * (1.0 / 8.0)) * 4.0 + slot * 18.0) * (1.0 - soft)
+    } else {
+        0.0
+    };
+    let u = dist_m - foot - joints;
+    if u < 0.0 {
+        let scree = sea + 0.3 + 7.0 * (dist_m / foot).min(1.0).powi(2);
+        return h + (scree - h) * presence * low;
+    }
+    // A wall, a ledge, a wall.
+    let t = (u / (0.32 * height)).min(1.0);
+    let mut share = if t < 0.45 { t / 0.45 * 0.56 } else if t < 0.62 { 0.56 + (t - 0.45) / 0.17 * 0.05 } else { 0.61 + (t - 0.62) / 0.38 * 0.39 };
+    if soft < 1.0 {
+        // A broad ledge, higher here, lower there, and in places none.
+        let at = 0.5 + 0.6 * vnoise(p * (1.0 / 180.0) + v3(6.0, 6.0, 1.0));
+        let wide = smoothstep(-0.15, 0.25, vnoise(p * (1.0 / 130.0) + v3(2.0, 9.0, 4.0))) * (1.0 - soft);
+        let step = if share < at { share } else if share < at + 0.3 { at + (share - at) * 0.1 } else { at + 0.03 + (share - at - 0.3) * (0.97 - at) / (0.7 - at).max(0.05) };
+        if at < 0.65 {
+            share += (step - share) * wide;
+        }
+    }
+    if soft > 0.0 {
+        // Bed by bed.
+        let v = share * height / 22.0 + vnoise(p * (1.0 / 300.0)) * 0.6;
+        let step = (v.floor() + smoothstep(0.55, 0.9, v - v.floor()) - v) * 22.0 / height;
+        share += step * soft * (1.0 - smoothstep(0.9, 1.0, t));
+    }
+    // Gullies that eat down from the edge.
+    let gully = (1.0 - smoothstep(0.0, 0.16, vnoise(p * (1.0 / 160.0) + v3(8.0, 2.0, 7.0)).abs())) * smoothstep(0.35, 1.0, share) * 0.28;
+    let top = sea + 7.0 + (height - 7.0) * (share - gully).clamp(0.0, 1.0) + 9.0 * vnoise(p * (1.0 / 70.0)) * t;
+    h + (top - h).max(0.0) * presence * (1.0 - smoothstep(CLIFF_BACK_M.0, CLIFF_BACK_M.1, dist_m))
+}
+
+/// How much of a beach there is, 0..1.
+pub fn beach_presence(beach: f64) -> f64 {
+    smoothstep(0.3, 0.75, beach)
+}
+
+/// How wide the beach is at `p` (m).
+pub fn beach_width(p: V3, exposure: f64) -> f64 {
+    let n = 0.5 + 1.2 * vnoise(p * (1.0 / 800.0) + v3(4.0, 1.0, 6.0));
+    BEACH_M.0 + (BEACH_M.1 - BEACH_M.0) * (n * (1.0 - 0.4 * exposure)).clamp(0.0, 1.0)
+}
+
+/// The ground `h` with a beach in it: sand rising to a berm, a shallow trough, one low dune ridge,
+/// and back to the ground behind. `weight` 0..1.
+pub fn beach(h: f64, sea: f64, dist_m: f64, width: f64, weight: f64, p: V3) -> f64 {
+    let back = width + 80.0;
+    if weight <= 0.0 || dist_m > back + 120.0 || dist_m < -150.0 {
+        return h;
+    }
+    let low = 1.0 - smoothstep(20.0, 40.0, h - sea);
+    if dist_m < 0.0 {
+        let bed = sea - (0.035 * -dist_m).min(4.0);
+        return h + (bed - h) * weight * low * (1.0 - smoothstep(80.0, 150.0, -dist_m));
+    }
+    let x = dist_m / width;
+    let sand = if x < 0.7 { 3.0 * x / 0.7 } else { 3.0 - 0.8 * smoothstep(0.7, 1.0, x) };
+    let along = (dist_m - width - 8.0) / 60.0;
+    let dune = if (0.0..1.0).contains(&along) { (along * std::f64::consts::PI).sin() * (4.5 + 5.0 * vnoise(p * (1.0 / 70.0))) } else { 0.0 };
+    h + (sea + sand + dune.max(0.0) - h) * weight * low * (1.0 - smoothstep(back, back + 120.0, dist_m))
+}
+
+/// One station of a fjord's way, from the sea to the head.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Station {
+    pub dir: V3,
+    /// Half the width at the water and the floor's depth under the sea (m).
+    pub half_m: f64,
+    pub deep_m: f64,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Fjord {
+    pub path: Vec<Station>,
+    /// A cap round all of it: its middle and the cosine of its angle.
+    pub centre: V3,
+    pub cos: f64,
+}
+
+/// Rise per metre of a fjord's wall.
+const FJORD_WALL: f64 = 2.3;
+/// Farther than this beyond the water's edge a fjord cuts nothing (m).
+const FJORD_REACH_M: f64 = 420.0;
+
+impl Fjord {
+    pub fn new(path: Vec<Station>, radius: f64) -> Fjord {
+        let centre = path.iter().fold(v3(0.0, 0.0, 0.0), |a, s| a + s.dir).normalized();
+        let far = path.iter().map(|s| centre.dot(s.dir).clamp(-1.0, 1.0).acos()).fold(0.0, f64::max);
+        let cos = (far + (450.0 + FJORD_REACH_M + 100.0) / radius).cos();
+        Fjord { path, centre, cos }
+    }
+}
+
+/// The ground `h` with the fjords cut into it: a floor under the sea, steep walls up to whatever
+/// stands there. Only ever lowers.
+pub fn fjord_cut(fjords: &[Fjord], h: f64, sea: f64, dir: V3, radius: f64) -> f64 {
+    let mut out = h;
+    for f in fjords.iter().filter(|f| dir.dot(f.centre) > f.cos) {
+        let p = dir * radius;
+        // Nearest point of the way: (distance past the water's edge, half width, depth).
+        let mut best = (f64::MAX, 0.0, 0.0);
+        for w in f.path.windows(2) {
+            let (a, b) = (w[0].dir * radius, w[1].dir * radius);
+            // Too far from this stretch to be its nearest water.
+            let off = p - a;
+            let reach = (b - a).length() + FJORD_REACH_M + 450.0;
+            if off.dot(off) > reach * reach {
+                continue;
+            }
+            let ab = b - a;
+            let t = ((p - a).dot(ab) / ab.dot(ab).max(1e-9)).clamp(0.0, 1.0);
+            let half = w[0].half_m + (w[1].half_m - w[0].half_m) * t;
+            let past = (p - a - ab * t).length() - half;
+            if past < best.0 {
+                best = (past, half, w[0].deep_m + (w[1].deep_m - w[0].deep_m) * t);
+            }
+        }
+        let (mut past, half, deep) = best;
+        if past > FJORD_REACH_M {
+            continue;
+        }
+        // Buttresses and clefts.
+        past += 130.0 * vnoise(p * (1.0 / 620.0) + v3(7.0, 3.0, 1.0)) + 70.0 * vnoise(p * (1.0 / 210.0) + v3(2.0, 2.0, 9.0)).abs() + 22.0 * vnoise(p * (1.0 / 60.0)).abs();
+        let floor = if past < 0.0 {
+            let x = (1.0 + past / half).clamp(0.0, 1.0);
+            sea - 2.0 - deep * (1.0 - x * x * x * x)
+        } else {
+            sea - 2.0 + past * FJORD_WALL
+        };
+        out = out.min(floor);
+    }
+    out
+}
+
+/// Where fjords go: the lowest ways inland from the sea that have high ground on both sides, cold
+/// enough for ice to have dug them. `h`: the ground over the sea per node. None where no place
+/// offers that.
+pub fn fjords(grid: &MacroGrid, h: &[f32], radius: f64, land: &impl Land) -> Vec<Fjord> {
+    let ocean = {
+        let s: Vec<f32> = h.to_vec();
+        let (comp, size) = areas(grid, &s, false);
+        let largest = size.iter().enumerate().max_by(|a, b| a.1.total_cmp(b.1)).map(|(i, _)| i as u32);
+        (0..grid.len()).map(|v| comp[v] != u32::MAX && Some(comp[v]) == largest).collect::<Vec<bool>>()
+    };
+    let mut nb = Vec::with_capacity(16);
+    let mut mouths = Vec::new();
+    for v in (0..grid.len()).filter(|&v| grid.is_node(v) && h[v] > 0.0) {
+        grid.neighbours(v, &mut nb);
+        if nb.iter().any(|&u| ocean[u]) {
+            mouths.push(v);
+        }
+    }
+    // The ground `m` metres from `d` towards `t`.
+    let cells = ((grid.len() / 6) as f64).sqrt() as usize - 1;
+    let at = |d: V3| {
+        let face = face_of(d);
+        let (a, b) = sphere_to_face_ab(face, d);
+        let i = |x: f64| (((x + 1.0) * 0.5 * cells as f64).round().max(0.0) as usize).min(cells);
+        f64::from(h[grid.canon((face * (cells + 1) + i(b)) * (cells + 1) + i(a))])
+    };
+    let mut found: Vec<(f64, Vec<V3>)> = Vec::new();
+    for &start in mouths.iter().step_by(5) {
+        let d0 = grid.dir(start);
+        let (chain, _, cold_wet) = land.chain_hard_fjord(d0, FJORD_COLD_AT_M);
+        if chain <= 0.15 || cold_wet <= 0.25 {
+            continue;
+        }
+        let (mut v, mut way, mut far) = (start, vec![d0], 0.0);
+        while far < FJORD_LONG_M {
+            grid.neighbours(v, &mut nb);
+            let next = nb.iter().copied().filter(|&u| radius * grid.dir(u).dot(d0).clamp(-1.0, 1.0).acos() > far + 20.0 && h[u] > 0.0).min_by(|&a, &b| h[a].total_cmp(&h[b]));
+            let Some(u) = next else { break };
+            v = u;
+            far = radius * grid.dir(v).dot(d0).clamp(-1.0, 1.0).acos();
+            way.push(grid.dir(v));
+        }
+        if far < FJORD_SHORT_M {
+            continue;
+        }
+        // The lower of the two sides, along the way.
+        let (mut walls, mut count) = (0.0, 0.0);
+        for i in (10..way.len().saturating_sub(4)).step_by(4) {
+            let along = (way[i + 4] - way[i - 4]).normalized();
+            let side = way[i].cross(along).normalized();
+            let high = |sign: f64| [450.0, 700.0, 950.0].iter().map(|m| at((way[i] + side * (sign * m / radius)).normalized())).fold(0.0, f64::max);
+            walls += high(1.0).min(high(-1.0));
+            count += 1.0;
+        }
+        if count > 0.0 && walls / count >= FJORD_WALLS_M {
+            found.push((walls / count, way));
+        }
+    }
+    found.sort_by(|a, b| b.0.total_cmp(&a.0));
+    let mut out: Vec<Fjord> = Vec::new();
+    for (_, way) in found {
+        if out.len() == FJORD_MOST || out.iter().any(|f| f.path.iter().any(|s| way.iter().step_by(8).any(|d| radius * d.dot(s.dir).clamp(-1.0, 1.0).acos() < FJORD_APART_M))) {
+            continue;
+        }
+        // Out into the sea first: the mouth must be open.
+        let out_way = (way[0] - way[way.len().min(12) - 1]).normalized();
+        let mut line = vec![(way[0] + out_way * (500.0 / radius)).normalized()];
+        line.extend(way.iter().copied().step_by(5));
+        line.push(*way.last().expect("a way"));
+        for _ in 0..3 {
+            for i in 1..line.len() - 1 {
+                line[i] = (line[i - 1] + line[i] * 2.0 + line[i + 1]).normalized();
+            }
+        }
+        let last = (line.len() - 1) as f64;
+        let seed = out.len() as f64;
+        for i in 1..line.len() - 1 {
+            let side = line[i].cross(line[i + 1] - line[i - 1]).normalized();
+            let swing = 260.0 * vnoise(line[i] * (radius / 900.0) + v3(seed, 3.0, 8.0)) * smoothstep(1.0, 4.0, i as f64);
+            line[i] = (line[i] + side * (swing / radius)).normalized();
+        }
+        let path = line
+            .iter()
+            .enumerate()
+            .map(|(i, &dir)| {
+                let t = i as f64 / last;
+                let wide = vnoise(dir * (radius / 1100.0) + v3(seed, 6.0, 1.0));
+                // A sill at the mouth, deepest well inland, narrower towards the head.
+                let half_m = (270.0 - 140.0 * smoothstep(0.55, 1.0, t) + 260.0 * wide).clamp(125.0, 450.0);
+                let deep_m = 22.0 + 100.0 * smoothstep(0.1, 0.55, t) * (1.0 - 0.6 * smoothstep(0.75, 1.0, t));
+                Station { dir, half_m, deep_m }
+            })
+            .collect();
+        out.push(Fjord::new(path, radius));
+    }
+    out
 }
 
 /// The ground `h` with an island's form in it: a back that rises from the shore towards the
@@ -614,7 +894,7 @@ pub fn lay(grid: &MacroGrid, h: &[f32], sea: f64, radius: f64, seed: i32, land: 
     }
 
     let w = cells + 1;
-    let mut out = ShoreGrid { n: cells, dist: vec![0; 6 * w * w], kind: vec![[0; 6]; 6 * w * w] };
+    let mut out = ShoreGrid { n: cells, dist: vec![0; 6 * w * w], kind: vec![[0; 6]; 6 * w * w], fjords: Vec::new() };
     for k in 0..6 * w * w {
         let c = grid.canon(k);
         out.dist[k] = f64::from(dist[c]).round().clamp(-REACH_M, REACH_M) as i16;

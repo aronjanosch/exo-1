@@ -1150,7 +1150,7 @@ impl Planet {
         let hi = hi * (1.0 - 0.75 * calm);
         let base = self.shape_offset(&f);
         let g = self.calmed(base + ridge_lo + stamp_m + lo, base + ridge_lo * (1.0 - 0.92 * calm) + stamp_m + lo * (1.0 - 0.85 * calm));
-        let (g, keep, side, shore) = self.shore_ground(face, a, b, dir, loc, plates.0, self.regional(loc, g));
+        let (g, keep, side, shore) = self.shore_ground(face, a, b, dir, loc, plates.0, Some((&f, plates)), self.regional(loc, g));
         let mut f = f;
         f.coast = shore.map_or_else(|| self.coast_cover(face, a, b, dir), |x| Some(Self::cover_of(x.0, &x.1)));
         let hi = hi * keep;
@@ -1168,17 +1168,22 @@ impl Planet {
             None => (g, hi),
         };
         if self.river_idx.is_empty() {
-            return (g + hi + fine, f, floor, 1.0);
+            return (self.fjords(g + hi + fine, dir), f, floor, 1.0);
         }
         let c = self.river_idx.carve(self.rivers(), dir * self.radius, g);
         *river = Some(c);
-        (c.ground + (hi + fine) * c.relief, f, floor, c.relief)
+        (self.fjords(c.ground + (hi + fine) * c.relief, dir), f, floor, c.relief)
+    }
+
+    /// The fjords' cut on the finished ground `h`.
+    fn fjords(&self, h: f64, dir: V3) -> f64 {
+        crate::coast::fjord_cut(&self.coarse.shore.fjords, h, self.sea, dir, self.radius)
     }
 
     /// The coasts' part of the ground: `g` bent to the shore, how much of the fine relief stays,
     /// and the distance to the shore with the coasts' share here. Regions keep their own shape to
     /// the water (the basalt wall at the sea).
-    fn shore_ground(&self, face: usize, a: f64, b: f64, dir: V3, loc: Option<crate::regions::Loc>, chain: f64, g: f64) -> (f64, f64, Option<(f64, f64)>, Option<(f64, crate::coast::Shore)>) {
+    fn shore_ground(&self, face: usize, a: f64, b: f64, dir: V3, loc: Option<crate::regions::Loc>, chain: f64, rock: Option<(&Fields, (f64, f64))>, g: f64) -> (f64, f64, Option<(f64, f64)>, Option<(f64, crate::coast::Shore)>) {
         if self.coarse.shore.is_empty() {
             return (g, 1.0, None, None);
         }
@@ -1192,9 +1197,23 @@ impl Planet {
         let w = share * crate::coast::clean_share(g, self.sea, chain);
         let cliff = s.cliff;
         let bent = crate::coast::bend(g, self.sea, dist, cliff);
-        let keep = crate::coast::keep(dist, cliff);
+        let mut keep = crate::coast::keep(dist, cliff);
         let at = g + (bent - g) * w;
-        let at = at + (crate::coast::island(at, self.sea, dist, s.island_m, dir * self.radius) - at) * share;
+        let p = dir * self.radius;
+        let sand = crate::coast::beach_presence(s.beach) * w;
+        let at = crate::coast::beach(at, self.sea, dist, s.beach_m, sand, p);
+        // Sand is smooth.
+        keep *= 1.0 - 0.9 * sand * (1.0 - smoothstep(s.beach_m + 70.0, s.beach_m + 180.0, dist.abs()));
+        let (_, steep) = crate::coast::cliff_form(s.cliff, s.behind_m);
+        let at = if steep > 0.0 && (-250.0..800.0).contains(&dist) {
+            let soft = rock.filter(|_| dist >= 0.0).map_or(0.0, |(f, plates)| smoothstep(0.3, 0.7, f64::from(self.rock_of(dir, f, plates)[crate::surface::rock::SEDIMENT])));
+            // The face and its foot keep their shape.
+            keep *= 1.0 - 0.7 * steep * (1.0 - smoothstep(60.0, 180.0, dist.abs()));
+            at + (crate::coast::cliff(at, self.sea, &s, dist, soft, p) - at) * share
+        } else {
+            at
+        };
+        let at = at + (crate::coast::island(at, self.sea, dist, s.island_m, p) - at) * share;
         (at, 1.0 + (keep - 1.0) * w, Some((dist, w)), Some((dist, s)))
     }
 
@@ -1207,8 +1226,13 @@ impl Planet {
             let island_m = if smooth > 0.0 { self.coarse.shore.island_at(face, a, b) } else { 0.0 };
             return (smooth, crate::coast::Shore { island_m, ..Default::default() });
         }
-        let s = self.coarse.shore.at(face, a, b);
-        (crate::coast::outline(self.coarse.shore.smooth_at(face, a, b), dir * self.radius, s.beach, s.cliff), s)
+        let mut s = self.coarse.shore.at(face, a, b);
+        let even = self.coarse.shore.smooth_at(face, a, b);
+        let p = dir * self.radius;
+        let dist = crate::coast::outline(even, p, s.beach, s.cliff);
+        s.cove_m = even - dist;
+        s.beach_m = if crate::coast::beach_presence(s.beach) > 0.0 { crate::coast::beach_width(p, s.exposure) } else { 0.0 };
+        (dist, s)
     }
 
     /// `Fields::coast` at a point.
@@ -1226,7 +1250,7 @@ impl Planet {
     }
 
     fn cover_of(dist: f64, s: &crate::coast::Shore) -> (f64, f64) {
-        let beach = s.beach * (1.0 - smoothstep(crate::coast::BEACH_WIDTH_M - 30.0, crate::coast::BEACH_WIDTH_M + 10.0, dist));
+        let beach = crate::coast::beach_presence(s.beach) * (1.0 - smoothstep(s.beach_m + 40.0, s.beach_m + 75.0, dist));
         let foot = s.cliff * (1.0 - smoothstep(20.0, 70.0, dist.abs()));
         (beach, foot)
     }
@@ -1797,7 +1821,7 @@ impl Planet {
     fn height_at_noise(&self, dir: V3) -> f64 {
         let face = face_of(dir);
         let (a, b) = sphere_to_face_ab(face, dir);
-        self.shore_ground(face, a, b, dir, self.regions.locate(dir), self.plates_ab(face, a, b).0, self.noise_height_ab(face, a, b).0).0
+        self.shore_ground(face, a, b, dir, self.regions.locate(dir), self.plates_ab(face, a, b).0, None, self.noise_height_ab(face, a, b).0).0
     }
 
     /// A river starts at the first grid node past its lake, so nothing would cut what rises
@@ -2193,8 +2217,13 @@ impl Planet {
             let (face, j, i) = (k / (w * w), (k / w) % w, k % w);
             let (a, b) = (-1.0 + i as f64 * 2.0 / n as f64, -1.0 + j as f64 * 2.0 / n as f64);
             let dir = cube_to_sphere(face, a, b);
-            self.shore_ground(face, a, b, dir, self.regions.locate(dir), self.plates_ab(face, a, b).0, f64::from(h0[k])).0 as f32
+            self.shore_ground(face, a, b, dir, self.regions.locate(dir), self.plates_ab(face, a, b).0, None, f64::from(h0[k])).0 as f32
         });
+        let over: Vec<f32> = bent.iter().map(|&x| x - self.sea as f32).collect();
+        self.coarse.shore.fjords = crate::coast::fjords(grid, &over, self.radius, &Planetside(self));
+        // Before the drainage, so the water knows the arms of the sea.
+        let fjords = &self.coarse.shore.fjords;
+        let bent = par_map(bent.len(), |k| if grid.is_node(k) { crate::coast::fjord_cut(fjords, f64::from(bent[k]), self.sea, grid.dir(k), self.radius) as f32 } else { bent[k] });
         st.drainage_phases_ms.insert("1 coasts".into(), t0.elapsed().as_secs_f64() * 1e3);
         bent
     }

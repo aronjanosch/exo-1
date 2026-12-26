@@ -46,6 +46,7 @@ pub mod crate_rails;
 pub mod ore_tub;
 pub mod notices;
 pub mod offscreen;
+pub mod render_scale;
 pub mod origin;
 pub mod perf;
 pub mod phases;
@@ -112,6 +113,8 @@ pub struct Options {
     pub offscreen: bool,
     /// Present without vsync (frame time measurements; with vsync a frame takes the display's period).
     pub no_vsync: bool,
+    /// Share of the window's pixels per axis the world is drawn with (`render_scale`).
+    pub render_scale: f32,
     /// Radius of the first planet in metres (default: `content/system/system.json`).
     pub radius: Option<f64>,
     pub start: Option<String>,
@@ -179,6 +182,7 @@ impl Default for Options {
             hidden: false,
             offscreen: false,
             no_vsync: false,
+            render_scale: 1.0,
             radius: None,
             start: None,
             atmosphere: None,
@@ -243,6 +247,7 @@ impl Options {
                 "--hidden" => o.hidden = true,
                 "--offscreen" => o.offscreen = true,
                 "--no-vsync" => o.no_vsync = true,
+                "--render-scale" => o.render_scale = v.parse().expect("--render-scale=0.25..1"),
                 "--mute" => o.mute = true,
                 "--spike-ms" => o.spike_ms = v.parse().expect("spike-ms: milliseconds"),
                 "--frame-meter" => o.frame_meter = true,
@@ -517,6 +522,9 @@ pub fn build_app(o: &Options) -> App {
             offscreen::plugin(&mut app, o.no_vsync);
         } else {
             app.add_plugins(plugins);
+        }
+        if o.render_scale < 1.0 && !o.hidden {
+            render_scale::plugin(&mut app, o.render_scale);
         }
         if o.hidden {
             // Nothing is presented, so no vsync paces it: unpaced frames have wedged the macOS

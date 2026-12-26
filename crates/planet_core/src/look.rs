@@ -80,7 +80,7 @@ pub struct TimeShot {
 impl Viewpoints {
     pub fn from_json(s: &str) -> Result<Viewpoints, String> {
         let v: Viewpoints = serde_json::from_str(s).map_err(|e| e.to_string())?;
-        let known = ["orbit", "basin", "rim", "plateau", "crater", "canyon", "mesa", "spire", "caldera", "signature", "site", "forest_edge", "coast", "river", "lake", "plain", "valley", "gorge", "gorge_rim", "gorge_bank", "drygorge", "drygorge_rim", "drygorge_bank", "badlands_rim", "badlands_narrow", "badlands_bowl", "badlands_fly", "badlands_side", "needles_floor", "needles_high", "needles_fly", "needles_far", "needles_pad", "mountains_pad", "basalt_pad", "plateau_pad", "mountains_floor", "mountains_high", "mountains_fly", "mountains_far", "mountains_tarn", "form_arch", "form_overhang", "form_balanced", "form_stack", "regions_pair", "basalt_floor", "basalt_high", "basalt_fly", "basalt_far", "river_source", "river_middle", "river_mouth"];
+        let known = ["orbit", "basin", "rim", "plateau", "crater", "canyon", "mesa", "spire", "caldera", "signature", "site", "forest_edge", "coast", "river", "lake", "plain", "valley", "gorge", "gorge_rim", "gorge_bank", "drygorge", "drygorge_rim", "drygorge_bank", "badlands_rim", "badlands_narrow", "badlands_bowl", "badlands_fly", "badlands_side", "needles_floor", "needles_high", "needles_fly", "needles_far", "needles_pad", "mountains_pad", "basalt_pad", "plateau_pad", "mountains_floor", "mountains_high", "mountains_fly", "mountains_far", "mountains_tarn", "form_arch", "form_overhang", "form_balanced", "form_stack", "regions_pair", "basalt_floor", "basalt_high", "basalt_fly", "basalt_far", "river_source", "river_middle", "river_mouth", "river_mouth_2", "river_mouth_3"];
         for p in &v.viewpoints {
             let region = ["needles", "mountains", "basalt", "plateau", "coast_"].iter().any(|r| p.spot.starts_with(r));
             if !region && !known.contains(&p.spot.as_str()) && !p.spot.starts_with("site:") && !p.spot.starts_with("pin:") && p.spot != "landmark" {
@@ -584,6 +584,32 @@ impl Planet {
         Some(Spot { dir: stand, facing: (aim - stand * stand.dot(aim)).normalized() })
     }
 
+    /// The mouths of the biggest rivers after the longest one's, each well away from the others,
+    /// seen from a few nodes upstream.
+    fn mouth_spot(&self, nth: usize) -> Option<Spot> {
+        use crate::drainage::Mouth;
+        let rivers = self.rivers();
+        let mut mouths: Vec<usize> = (0..rivers.len()).filter(|&i| rivers[i].next == Mouth::Sea && rivers[i].wet >= 1.0).collect();
+        mouths.sort_by(|&a, &b| rivers[b].catchment_km2.total_cmp(&rivers[a].catchment_km2).then(a.cmp(&b)));
+        let apart = 4000.0 / self.radius;
+        let mut taken: Vec<V3> = self.river_spot("river_mouth").map(|s| s.dir).into_iter().collect();
+        let had = taken.len();
+        let mouth = *mouths.iter().find(|&&m| {
+            if taken.iter().any(|&t| (rivers[m].dir - t).length() < apart) {
+                return false;
+            }
+            taken.push(rivers[m].dir);
+            taken.len() - had > nth
+        })?;
+        let mut i = mouth;
+        for _ in 0..4 {
+            let above = (0..rivers.len()).filter(|&j| rivers[j].next == Mouth::River(i as u32)).max_by(|&a, &b| rivers[a].catchment_km2.total_cmp(&rivers[b].catchment_km2));
+            i = above.unwrap_or(i);
+        }
+        let (dir, ahead) = (self.river_point(i, 0.0), self.river_point(mouth, 0.9));
+        Some(Spot { dir, facing: (ahead - dir * dir.dot(ahead)).normalized() })
+    }
+
     /// Where to see the longest river: its source, its middle or its mouth.
     fn river_spot(&self, kind: &str) -> Option<Spot> {
         use crate::drainage::Mouth;
@@ -720,6 +746,10 @@ impl Planet {
             // The `badlands` piece: on the brink looking in, on the floor in a narrow and in a
             // bowl, and the start of the low flight through. Without the piece, the gorge.
             // The longest river at its source, half way and at its mouth, looking downstream.
+            "river_mouth_2" | "river_mouth_3" => match self.mouth_spot(usize::from(kind.ends_with('3'))) {
+                Some(s) => Some(s),
+                None => return self.spot("river"),
+            },
             "river_source" | "river_middle" | "river_mouth" => match self.river_spot(kind) {
                 Some(s) => Some(s),
                 None => return self.spot("river"),

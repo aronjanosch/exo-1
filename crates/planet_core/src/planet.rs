@@ -268,6 +268,10 @@ pub struct Planet {
     palettes: Vec<Palette>,
 }
 
+/// How far off the shore a river's channel ends (m).
+const MOUTH_OFFSHORE_M: f64 = 100.0;
+/// The farthest inland a river's end still counts as a mouth that can be run on to the sea (m).
+const MOUTH_REACH_M: f64 = 900.0;
 const PATCH_MAX_STEPS: usize = 8;
 /// How far to the side of its place a patch point may read its height (m): on a slope of 10 that
 /// is 1 mm of height.
@@ -1710,7 +1714,7 @@ impl Planet {
     fn index_rivers(&mut self) {
         let spacing = std::f64::consts::FRAC_PI_2 * self.radius / self.recipe.macro_.resolution as f64;
         let fill = self.recipe.drainage.as_ref().map_or(0.0, |d| d.river_fill);
-        self.river_idx = crate::rivers::RiverIndex::build(&self.coarse.rivers, self.radius, spacing, fill, self.recipe.pieces.regions, self.recipe.pieces.coasts);
+        self.river_idx = crate::rivers::RiverIndex::build(&self.coarse.rivers, self.radius, spacing, fill, self.recipe.pieces.regions, self.recipe.pieces.coasts, self.sea);
         self.river_idx.banks = self.recipe.pieces.bits() != 0;
         self.canyons = Default::default();
         self.badlands = Default::default();
@@ -1801,6 +1805,49 @@ impl Planet {
             }
         }
         crate::badlands::Badlands::on_rivers(spec, self.recipe.seed as u64, self.radius, self.sea, top, centre, radius, &courses)
+    }
+
+    /// The drainage ends a river at its own shore; the drawn one swings round it by up to some
+    /// hundred metres. Runs every mouth near sea level on, down the shore field, into deep water.
+    fn open_mouths(&mut self) {
+        use crate::drainage::Mouth;
+        let (step, sea, radius) = (30.0, self.sea, self.radius);
+        let dist = |d: V3| {
+            let face = face_of(d);
+            let (a, b) = sphere_to_face_ab(face, d);
+            self.shore_at(face, a, b, d).0
+        };
+        let ends: Vec<(usize, V3)> = self
+            .coarse
+            .rivers
+            .iter()
+            .enumerate()
+            .filter(|(_, r)| r.next == Mouth::Sea && r.level_m < sea + 4.0)
+            .map(|(i, r)| {
+                let mut to = r.to;
+                // (A basin under the sea's level far inland is no mouth: nothing to run to.)
+                let steps = if dist(to) < MOUTH_REACH_M { 30 } else { 0 };
+                for _ in 0..steps {
+                    if dist(to) < -MOUTH_OFFSHORE_M {
+                        break;
+                    }
+                    let up = if to.y.abs() < 0.99 { v3(0.0, 1.0, 0.0) } else { v3(1.0, 0.0, 0.0) };
+                    let (east, e) = (to.cross(up).normalized(), 20.0 / radius);
+                    let north = east.cross(to);
+                    let mut down = east * (dist(to - east * e) - dist(to + east * e)) + north * (dist(to - north * e) - dist(to + north * e));
+                    // Flat field: straight on.
+                    if down.length() < 1.0 {
+                        down = to - r.dir;
+                    }
+                    let down = down - to * to.dot(down);
+                    to = (to * radius + down.normalized() * step).normalized();
+                }
+                (i, to)
+            })
+            .collect();
+        for (i, to) in ends {
+            self.coarse.rivers[i].to = to;
+        }
     }
 
     /// The biggest rivers part into two more arms before the sea.
@@ -2183,6 +2230,9 @@ impl Planet {
 
         if self.recipe.pieces.regions {
             self.lay_deltas();
+            if self.recipe.pieces.coasts {
+                self.open_mouths();
+            }
             self.lay_tarns(&grid);
             self.lay_outflows(&grid, &d.lakes);
         }

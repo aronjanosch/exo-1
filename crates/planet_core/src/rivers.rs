@@ -28,6 +28,10 @@ const LONG_WAVE: f64 = 11.0;
 
 #[derive(Default)]
 pub struct RiverIndex {
+    sea: f64,
+    /// Per river node, its `values` moved to the sea's water where it is tidal. (The rest is read
+    /// from the rivers asked with: the canyons' list has deeper beds than the one indexed.)
+    tidal: Vec<Option<[f64; 5]>>,
     cell: f64,
     fill: f64,
     /// The carve builds a river's banks where the ground lies lower, and water stands only
@@ -90,11 +94,38 @@ struct Seg {
 
 /// With the `coasts` piece a river widens over this last stretch to the sea (m).
 const MOUTH_M: f64 = 700.0;
+/// With `coasts`, a river that stands less than this high over the sea near its mouth has the
+/// sea's water (m); up to the second height it runs on to its own level.
+const TIDAL_M: (f64, f64) = (2.0, 4.0);
+/// How far up from the sea that reaches along the river (m).
+const TIDAL_REACH_M: f64 = 3000.0;
+/// The least water in that stretch (m): a bed that was shallow must not fall dry.
+const TIDAL_DEEP_M: f64 = 0.8;
+/// Ground this high over the sea takes a channel's rim and banks whole, ground under the sea
+/// none of them (m): raised there, they closed the mouth off with a ring of land.
+const BANKS_FROM_M: f64 = 1.5;
 /// A channel with less water than this (m) is dry.
 const DRY_M: f64 = 0.05;
 
 fn values(r: &River) -> [f64; 5] {
     [r.bed_m, r.level_m, r.depth_m, r.half_width_m, r.wet]
+}
+
+/// The way from river node `i` down to the sea (m); at least `most` where it is farther or
+/// ends elsewhere.
+fn to_sea_m(rivers: &[River], pts: &[V3], radius: f64, i: usize, most: f64) -> f64 {
+    let (mut at, mut way) = (i, 0.0);
+    while way < most {
+        match rivers[at].next {
+            Mouth::River(j) => {
+                way += (pts[j as usize] - pts[at]).length();
+                at = j as usize;
+            }
+            Mouth::Sea => return way + (rivers[at].to * radius - pts[at]).length(),
+            _ => return most,
+        }
+    }
+    way
 }
 
 /// Smooth value noise in 3D, -1..1 (deterministic, no seed: the river layout is the seed's).
@@ -124,7 +155,7 @@ fn catmull(p0: V3, p1: V3, p2: V3, p3: V3, t: f64) -> V3 {
 }
 
 impl RiverIndex {
-    pub fn build(rivers: &[River], radius: f64, spacing_m: f64, fill: f64, shaped: bool, coasts: bool) -> RiverIndex {
+    pub fn build(rivers: &[River], radius: f64, spacing_m: f64, fill: f64, shaped: bool, coasts: bool, sea: f64) -> RiverIndex {
         let n = rivers.len();
         let mut up: Vec<Option<u32>> = vec![None; n];
         for (j, r) in rivers.iter().enumerate() {
@@ -190,26 +221,25 @@ impl RiverIndex {
             // The last stretch to the sea spreads like a braid: it widens, and on a large river
             // bars and flats stand in it.
             for i in 0..n {
-                let (mut at, mut way) = (i, 0.0);
-                while way < MOUTH_M {
-                    match rivers[at].next {
-                        Mouth::River(j) => {
-                            way += (pts[j as usize] - pts[at]).length();
-                            at = j as usize;
-                        }
-                        Mouth::Sea => {
-                            way += (rivers[at].to * radius - pts[at]).length();
-                            break;
-                        }
-                        _ => way = MOUTH_M,
-                    }
-                }
+                let way = to_sea_m(rivers, &pts, radius, i, MOUTH_M);
                 let near = 1.0 - smoothstep(0.0, MOUTH_M, way);
                 let large = smoothstep(3.0, 20.0, rivers[i].catchment_km2);
                 course[i].1 = course[i].1.max(near * (0.3 + 0.7 * large));
             }
         }
-        let mut idx = RiverIndex { shaped, course, banks: false, coasts, cell: 0.0, fill, map: CellMap::default(), list: Vec::new(), ends: Vec::new(), pts, up, bins: Vec::new() };
+        let mut tidal = vec![None; n];
+        if coasts && shaped && fill > 0.0 {
+            for i in 0..n {
+                let r = &rivers[i];
+                let over = r.bed_m + r.depth_m * fill - sea;
+                if r.wet >= 1.0 && over < TIDAL_M.1 && to_sea_m(rivers, &pts, radius, i, TIDAL_REACH_M) < TIDAL_REACH_M {
+                    let level = sea + over * smoothstep(TIDAL_M.0, TIDAL_M.1, over);
+                    let water = (r.depth_m * fill).max(TIDAL_DEEP_M);
+                    tidal[i] = Some([level - water, level, water / fill, r.half_width_m, r.wet]);
+                }
+            }
+        }
+        let mut idx = RiverIndex { sea, tidal, shaped, course, banks: false, coasts, cell: 0.0, fill, map: CellMap::default(), list: Vec::new(), ends: Vec::new(), pts, up, bins: Vec::new() };
         idx.ends = crate::planet::par_map(n * CURVE_STEPS, |code| {
             let (i, k) = (code / CURVE_STEPS, code % CURVE_STEPS);
             [k, k + 1].map(|k| idx.curve_point(rivers, radius, i, k as f64 / CURVE_STEPS as f64))
@@ -320,9 +350,10 @@ impl RiverIndex {
 
     fn seg(&self, rivers: &[River], i: usize, k: usize) -> Seg {
         let r = &rivers[i];
-        let va = values(r);
+        let at = |i: usize| self.tidal.get(i).copied().flatten().unwrap_or_else(|| values(&rivers[i]));
+        let va = at(i);
         let vb = match r.next {
-            Mouth::River(j) => values(&rivers[j as usize]),
+            Mouth::River(j) => at(j as usize),
             _ => va,
         };
         let (t0, t1) = (k as f64 / CURVE_STEPS as f64, (k + 1) as f64 / CURVE_STEPS as f64);
@@ -533,6 +564,9 @@ impl RiverIndex {
             } else {
                 (bank(cut), None)
             };
+            if self.coasts && out.ground > g {
+                out.ground = g + (out.ground - g) * smoothstep(self.sea, self.sea + BANKS_FROM_M, g);
+            }
         }
         out
     }

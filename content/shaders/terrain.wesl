@@ -164,18 +164,19 @@ fn region_rock(rel: vec3<f32>, h: f32, kind: f32, light: vec3<f32>, dark: vec3<f
         let narrow = value_noise(across * 0.09 + bend * 1.7 + vec3(h * 0.004));
         c = mix(c, dark, 0.6 * smoothstep(0.56, 0.76, wide));
         c = mix(c, dark, 0.45 * smoothstep(0.62, 0.78, narrow) * (1.0 - smoothstep(1.5, 6.0, px)));
-        // Ledges: short shelves at uneven heights, lit on top and shaded under, each broken off
-        // after some tens of metres, so that no line runs over the face.
-        let lift = h + 40.0 * value_noise(across * 0.025) + 9.0 * value_noise(rel * 0.07);
+        // Ledges: few broad shelves at uneven heights, lit on top and shaded under, each broken
+        // off, so that no line runs over the face, and gone with distance before they read as
+        // wrinkles.
+        let lift = h + 30.0 * value_noise(across * 0.008) + 3.0 * value_noise(rel * 0.05);
         for (var j = 0; j < 2; j++) {
-            let size = select(9.0, 23.0, j == 1);
+            let size = select(24.0, 55.0, j == 1);
             let z = lift / size + f32(j) * 0.37;
             let cell = floor(z);
-            let here = smoothstep(0.60, 0.72, value_noise(across * (1.4 / size) + vec3(cell * 7.7)));
+            let here = smoothstep(0.66, 0.78, value_noise(across * (1.2 / size) + vec3(cell * 7.7)));
             let at = fract(z);
             let top = smoothstep(0.70, 0.78, at) * (1.0 - smoothstep(0.86, 0.9, at));
             let shade = smoothstep(0.52, 0.66, at) * (1.0 - smoothstep(0.68, 0.72, at));
-            let seen = here * (1.0 - smoothstep(0.08 * size, 0.3 * size, px));
+            let seen = here * (1.0 - smoothstep(0.012 * size, 0.05 * size, px));
             c = mix(c, light * 1.25, 0.35 * top * seen);
             c = mix(c, dark * 0.7, 0.45 * shade * seen);
         }

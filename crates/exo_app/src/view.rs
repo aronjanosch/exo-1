@@ -143,6 +143,7 @@ pub fn setup_view(mut commands: Commands, sys: Option<Res<crate::warp::SystemRes
     });
     commands.spawn((
         crate::daynight::SunLight,
+        bevy::camera::visibility::RenderLayers::from_layers(&[0, crate::scatter::SHADOW_ONLY_LAYER]),
         DirectionalLight { illuminance: 9000.0, shadow_maps_enabled: false, ..default() },
         Transform::from_rotation(Quat::from_euler(EulerRot::YXZ, 30f32.to_radians(), -50f32.to_radians(), 0.0)),
     ));

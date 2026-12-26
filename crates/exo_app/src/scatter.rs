@@ -22,8 +22,8 @@ const MAX_UPLOADS_PER_FRAME: usize = 8;
 const MAX_TASKS: usize = 8;
 /// The storey of the trees.
 const TREES: usize = 2;
-/// One in this many triangles of a far tree cell casts its shadow. TODO(initiator): value.
-const SHADOW_THIN: usize = 4;
+/// At 60 triangles the far crown casts its own shadow, including its range fade.
+const SHADOW_THIN: usize = 1;
 /// The sun draws this layer into its shadow maps, no camera sees it.
 pub const SHADOW_ONLY_LAYER: usize = 29;
 /// A cell fades in (dithered, by the camera's distance to its centre) over the outer share of its
@@ -41,7 +41,7 @@ const ELEVATED_AT_M: f64 = 200.0;
 
 type Key = (u8, u8, u32, u32, bool); // storey, face, ix, iy, far version
 /// Props with a `<id>_far` model, drawn beyond `near_m`.
-const FAR_MODELS: [&str; 6] = ["tree_lolly", "tree_stack", "tree_crooked", "tree_round", "shrub_blob", "shrub_spiky"];
+const FAR_MODELS: [&str; 8] = ["rock_round", "rock_slab", "tree_lolly", "tree_stack", "tree_crooked", "tree_round", "shrub_blob", "shrub_spiky"];
 /// Full models are drawn up to this share of the storey's range on the ground. TODO(initiator): value.
 const NEAR_SHARE: f64 = 0.24;
 /// A cell goes back to the far models only this much further out (no flipping at the edge).
@@ -203,7 +203,7 @@ impl ScatterView {
                 };
                 let Some(mut g) = PropGeom::from_mesh(mesh) else { return };
                 g.rock = is_rock(id);
-                g.loose_stone = matches!(id.as_str(), "rock_slab" | "rock_round");
+                g.loose_stone = matches!(id.trim_end_matches("_far"), "rock_slab" | "rock_round");
                 if matches!(id.trim_end_matches("_far"), "tree_lolly" | "tree_stack" | "shrub_blob")
                     && let Some(VertexAttributeValues::Float32x2(uv)) = mesh.attribute(Mesh::ATTRIBUTE_UV_0)
                 {
@@ -250,7 +250,7 @@ fn shadow_stand_in(pos: &[[f32; 3]], uv: &[[f32; 2]], idx: &[u32]) -> Mesh {
 /// Merges the instances of a cell into one mesh: every prop shares the white vertex-colour
 /// material, so one entity per cell is enough (every mesh entity is reprocessed by the
 /// renderer on an origin shift, so fewer entities mean shorter shift frames).
-fn build_cell(geoms: &HashMap<String, PropGeom>, props: &[(String, Option<String>)], center: [f64; 3], instances: &[Instance], far: bool, thin_shadow: bool) -> CellOut {
+fn build_cell(geoms: &HashMap<String, PropGeom>, props: &[(String, Option<String>)], center: [f64; 3], instances: &[Instance], far: bool, far_trees: bool) -> CellOut {
     let geom = |inst: &Instance| {
         let (plain, rare) = &props[inst.entry as usize];
         let prop = if inst.rare { rare.as_ref().unwrap_or(plain) } else { plain };
@@ -260,6 +260,7 @@ fn build_cell(geoms: &HashMap<String, PropGeom>, props: &[(String, Option<String
     let mut pos: Vec<[f32; 3]> = Vec::with_capacity(nv);
     let mut nrm: Vec<[f32; 3]> = Vec::with_capacity(nv);
     let mut uv = Vec::with_capacity(nv);
+    let mut offsets = far_trees.then(|| Vec::with_capacity(nv));
     let mut col: Vec<[f32; 4]> = Vec::with_capacity(nv);
     let mut idx: Vec<u32> = Vec::with_capacity(ni);
     let (mut lo, mut hi) = (Vec3::splat(f32::MAX), Vec3::splat(f32::MIN));
@@ -302,6 +303,13 @@ fn build_cell(geoms: &HashMap<String, PropGeom>, props: &[(String, Option<String
             lo = lo.min(w);
             hi = hi.max(w);
             pos.push(w.to_array());
+            if let Some(offsets) = &mut offsets {
+                // UV1 holds the vector from the root. Two 12-bit coordinates
+                // share one exact f32 integer (1/32 m resolution within 64 m).
+                let d = w - at;
+                let encode = |v: f32| (v * 32.0).round().clamp(-2048.0, 2047.0) + 2048.0;
+                offsets.push([encode(d.x) * 4096.0 + encode(d.z), d.y]);
+            }
             let mut n = Vec3::from_array(*nm);
             if g.canopy.is_some() || g.loose_stone {
                 // Inverse transpose of the stretch and lean.
@@ -330,13 +338,16 @@ fn build_cell(geoms: &HashMap<String, PropGeom>, props: &[(String, Option<String
         }
         (lo, hi) = (lo - mid, hi - mid);
         center = [center[0] + mid.x as f64, center[1] + mid.y as f64, center[2] + mid.z as f64];
-        shadow = thin_shadow.then(|| shadow_stand_in(&pos, &uv, &idx));
-        let mesh = Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::RENDER_WORLD)
+        shadow = (far_trees && SHADOW_THIN > 1).then(|| shadow_stand_in(&pos, &uv, &idx));
+        let mut mesh = Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::RENDER_WORLD)
             .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, pos)
             .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, nrm)
             .with_inserted_attribute(Mesh::ATTRIBUTE_COLOR, col)
             .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, uv)
             .with_inserted_indices(Indices::U32(idx));
+        if let Some(offsets) = offsets {
+            mesh.insert_attribute(Mesh::ATTRIBUTE_UV_1, offsets);
+        }
         parts.push((mesh, Aabb::from_min_max(lo, hi)));
     }
     CellOut { center, instances: instances.len(), parts, shadow }

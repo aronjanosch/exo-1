@@ -76,7 +76,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     if look.params.y < 0.5 && in.color.a > 0.15 && in.color.a < 0.9 {
         let open = saturate((in.color.a - 0.3) * 2.0);
         // Neighbouring blades hide light from the inside of a crown, sun and sky alike.
-        let depth = mix(0.7, 1.6, open);
+        let depth = mix(0.85, 1.78, open);
         let base = pbr_input.material.base_color.rgb;
         // Light that passed a leaf is yellower than light off its face.
         let sun = look.sky.xyz;
@@ -85,7 +85,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         pbr_input.material.diffuse_transmission = mix(0.12, 0.55, open) * (0.55 + 0.45 * through);
         pbr_input.material.perceptual_roughness = 0.78;
         pbr_input.material.reflectance = vec3(0.3);
-        pbr_input.diffuse_occlusion *= mix(0.6, 1.0, open);
+        pbr_input.diffuse_occlusion *= mix(0.74, 1.0, open);
     }
     pbr_input.diffuse_occlusion *= mix(vec3(1.0), sky_fill(pbr_input.N, up, look.sky.xyz), look.sky.w);
     pbr_input.material.base_color = alpha_discard(pbr_input.material.flags, pbr_input.material.alpha_cutoff, pbr_input.material.base_color);

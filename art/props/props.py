@@ -183,7 +183,7 @@ class Plant:
             rings.append([self.bm.verts.new(p + q @ Vector((math.cos(a) * r, math.sin(a) * r, 0)))
                           for a in (k / sides * math.tau for k in range(sides))])
         for i in range(n):
-            shade = 0.62 + 0.38 * min(1.0, pts[i + 1].z / 1.5)
+            shade = 1.0 - (0.60 if self.cards else 0.38) * (1.0 - min(1.0, pts[i + 1].z / 1.5))
             for k in range(sides):
                 f = self.bm.faces.new((rings[i][k], rings[i][(k + 1) % sides], rings[i + 1][(k + 1) % sides], rings[i + 1][k]))
                 for loop, (u, v) in zip(f.loops, ((k, i), (k+1, i), (k+1, i+1), (k, i+1))):
@@ -292,16 +292,16 @@ def umbrella(name, thin):
         a = i * GOLDEN + 0.6
         k = (3, 4, 3, 5, 4, 5, 6, 6)[i]
         lee = 0.5 + 0.5 * math.cos(a)  # 1 = downwind (+X)
-        limb = p.grow(trunk[k], around(a, 1.0, 0.48 + 0.08 * i), 1.45 + 1.05 * lee + rng.uniform(-0.2, 0.3), 3, pull=(0.55, 0, -0.15), wobble=0.14)
+        limb = p.grow(trunk[k], around(a, 1.0, 0.22 + 0.12 * i), 1.68 + 1.18 * lee + rng.uniform(-0.2, 0.3), 3, pull=(0.55, 0, -0.15), wobble=0.14)
         p.stem(limb, 0.085, 0.025, 3)
         ends = [limb[3], limb[2]]
         for s in (-1, 1):
             d = (limb[2] - limb[1]).normalized()
-            twig = p.grow(limb[2] if s > 0 else limb[1], d + d.cross(UP) * 1.15 * s + UP * (0.21 + 0.30 * s), 0.98, 2, wobble=0.1)
+            twig = p.grow(limb[2] if s > 0 else limb[1], d + d.cross(UP) * 1.15 * s + UP * (0.42 + 0.52 * s), 1.18, 2, wobble=0.1)
             p.stem([twig[0], twig[-1]], 0.044, 0.012, 3)
             ends.append(twig[-1])
         for e in ends:
-            p.spray(e, UP * 0.35 + Vector((0.5, 0, 0)) + (e - trunk[-1]) * 0.35, 9, 0.64, 0.31, spread=1.70, droop=0.26, trail=0.46)
+            p.spray(e, UP * 0.35 + Vector((0.5, 0, 0)) + (e - trunk[-1]) * 0.35, 9, 0.59, 0.29, spread=1.92, droop=0.40, trail=0.65)
         # Overlapping skirts close the crown around the forks. Keep gaps between limbs.
         p.spray(limb[1], around(a, 0.85, 0.32), 4, 0.85, 0.43, spread=1.1, droop=0.42, tone=0.78)
     return p.finish(name)
@@ -331,7 +331,7 @@ def spire(name, thin):
         for k in range(5 if t < 9 else 4):
             a = k * math.tau / 5 + t * 1.1 + rng.uniform(-0.3, 0.3)
             torn = rng.uniform(0.78, 1.2) * (0.95 + 0.18 * math.cos(a))
-            p.frond(at, around(a, 1.0, 0.35 + 0.5 * h), size * torn, 3, 0.41 + 0.30 * size, 0.32, 0.55 + 0.32 * h, tone=0.82 + 0.18 * h)
+            p.frond(at, around(a, 1.0, 0.35 + 0.5 * h), size * torn, 3, 0.38 + 0.29 * size, 0.28, 0.55 + 0.32 * h, tone=0.82 + 0.18 * h)
     p.spray(mast[-1], UP, 3, 0.4, 0.07, spread=0.3, droop=0.0, tone=0.95)
     return p.finish(name)
 
@@ -767,14 +767,14 @@ def canopy_atlas(path):
                 side = ((i - x) * dy - (j - y) * dx) / length
                 if abs(side) < width * math.sin(math.pi * t) ** 0.72:
                     c = min(255, int(light * (0.64 + 0.28 * t + (0.18 if side > 0 else 0.0) + 0.17 * (abs(side) < 0.75))))
-                    pixels[j * size + i] = (c, c, int(c * 0.83), 255)
+                    pixels[j * size + i] = (c, c, int(c * 0.97), 255)
 
     # Stagger short shoots along the stem. The tips break up the silhouette
     # while overlapping inner leaves preserve cover at a distance.
     leaf(64, 261, 0, -241, 3.0, 165)
     for k in range(13):
         side = (-1) ** k
-        y = 236 - 14 * k
+        y = 238 - 15 * k + rng.uniform(-5, 5)
         dx = side * rng.uniform(29, 38) * min(1, y / 105)
         dy = -rng.uniform(26, 42)
         leaf(64, y, dx, dy, 1.8, 170)
@@ -784,7 +784,7 @@ def canopy_atlas(path):
             angle = rng.uniform(0.55, 1.36) - (1.42 if j % 2 else 0)
             length = rng.uniform(22, 34)
             leaf(x0, y0, side * length * math.sin(angle), -length * math.cos(angle),
-                 rng.uniform(5, 8.5), rng.randrange(160, 256))
+                 rng.uniform(3.4, 7.0), rng.randrange(127, 256))
     leaf(64, 54, 5, -49, 9, 255)
     with open(path, "wb") as out:
         while size >= 4:

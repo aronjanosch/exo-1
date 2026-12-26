@@ -286,9 +286,9 @@ fn haze_air(
     }
     if made.as_ref().is_none_or(|(id, was, _)| *id != planet.id || *was != on) {
         *made = Some((planet.id, on, media.add(if look.astra() {
-            crate::sky::medium(&planet, astra_numbers().mie, astra_numbers().air)
+            crate::sky::medium(&planet, astra_numbers().mie, astra_numbers().air, 1.0)
         } else {
-            crate::sky::medium(&planet, if on { HAZE_MIE } else { 1.0 }, 1.0)
+            crate::sky::medium(&planet, if on { HAZE_MIE } else { 1.0 }, 1.0, if on && look.cinematic() { 0.54 } else { 1.0 })
         })));
     }
     let Some((_, _, medium)) = made.as_ref() else { return };
@@ -312,7 +312,8 @@ fn exposure(look: Res<LookLight>, sun: Res<crate::daynight::Sun>, mut cams: Quer
         astra_numbers().ev
     } else if look.has(SKY) {
         let high = ((sun.elevation_deg as f32 - 15.0) / 40.0).clamp(0.0, 1.0);
-        EV_LOW + (EV_NOON - EV_LOW) * high
+        let night = if look.cinematic() { (-sun.elevation_deg as f32 / 16.0).clamp(0.0, 1.0) } else { 0.0 };
+        EV_LOW + (EV_NOON - EV_LOW) * high - 0.48 * night
     } else {
         Exposure::default().ev100
     };

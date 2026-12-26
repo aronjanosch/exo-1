@@ -96,7 +96,7 @@ pub fn haze_density(planet: &PlanetRes) -> f32 {
 }
 
 /// `mie` scales the low haze (spike 15 `--look-light`), `air` everything that makes the sky blue.
-pub(crate) fn medium(planet: &PlanetRes, mie: f32, air: f32) -> ScatteringMedium {
+pub(crate) fn medium(planet: &PlanetRes, mie: f32, air: f32, height_scale: f32) -> ScatteringMedium {
     let s = &planet.pgen.recipe.sky;
     let km = 1e-3 * atmo_scale(planet);
     let v = |c: [f32; 3]| Vec3::new(c[0], c[1], c[2]) * km;
@@ -104,7 +104,7 @@ pub(crate) fn medium(planet: &PlanetRes, mie: f32, air: f32) -> ScatteringMedium
         256,
         256,
         [
-            ScatteringTerm { absorption: Vec3::ZERO, scattering: v(s.rayleigh_per_km) * air, falloff: Falloff::Exponential { scale: s.rayleigh_scale }, phase: PhaseFunction::Rayleigh },
+            ScatteringTerm { absorption: Vec3::ZERO, scattering: v(s.rayleigh_per_km) * air, falloff: Falloff::Exponential { scale: s.rayleigh_scale * height_scale }, phase: PhaseFunction::Rayleigh },
             ScatteringTerm {
                 absorption: Vec3::splat(s.mie_absorption_per_km * km),
                 scattering: Vec3::splat(s.mie_per_km * km * mie),
@@ -141,7 +141,7 @@ pub fn update_sky(
             inner_radius: (planet.radius + planet.sea) as f32,
             outer_radius: (planet.radius + planet.field.atmosphere_height) as f32,
             ground_albedo: Vec3::splat(s.ground_albedo),
-            medium: media.add(medium(&planet, 1.0, 1.0)),
+            medium: media.add(medium(&planet, 1.0, 1.0, 1.0)),
         };
         let e = commands
             .spawn((atmo, Transform::from_translation((planet.centre - origin.origin).as_vec3()), WorldPos(planet.centre), PlanetScene(planet.id)))

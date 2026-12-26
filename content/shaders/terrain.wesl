@@ -435,15 +435,19 @@ fn fragment(in: VertexOutput, @if(!PREPASS_PIPELINE) @location(8) rocks: vec4<f3
         // Exposed stone holds relief at flight altitude. Soil fills the
         // hollows and grass softens the smaller ridges.
         let exposure_mix = max(rock_t, smoothstep(0.04, 0.34, blotch + (grain - 0.5) * fade * 0.4) * 0.6);
+        // Fine sediment buries the ridges on warm, level ground.
+        let sand = smoothstep(0.02, 0.28, (ground.r - ground.b) / max(ground.r, 0.001))
+            * (1.0 - smoothstep(4.0, 18.0, slope)) * (1.0 - turf) * (1.0 - badlands.shape.z);
         let soil = dry * (1.0 - cap_t) * fade_out * (1.0 - share)
             * mix(0.46, 0.95, exposure_mix) * (1.0 - 0.48 * turf);
         if share + soil > 0.001 {
             let slab = cliff_surface(basalt_map, basalt_sampler, badlands.shape.z, rel, n, dx, dy, dist);
             let base = pbr_input.N;
             let gradient = slab.gradient - base * dot(base, slab.gradient);
-            pbr_input.N = normalize(base - 1.55 * gradient * (share + soil));
+            pbr_input.N = normalize(base - 1.55 * gradient * (share + soil * (1.0 - 0.72 * sand)));
             let weather = clamp((slab.tone - 0.34) * 1.1 + (slab.cavity - 0.53) * 0.68, -0.62, 0.75);
-            col *= 1.0 + soil * weather;
+            let sediment = (grain - 0.5) * 0.42 + blotch * 0.35;
+            col *= 1.0 + soil * mix(weather, sediment, 0.78 * sand);
             pbr_input.diffuse_occlusion *= 1.0 - soil * 0.38 * (1.0 - smoothstep(0.04, 0.58, slab.cavity));
             let wet = exposure.z;
             let tone = clamp(0.06 + 0.94 * slab.tone + 0.41 * blotch, 0.0, 1.0);

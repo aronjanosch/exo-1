@@ -390,7 +390,7 @@ pub fn river_words(flow: V3, speed: f64, depth: f64, width: f64, bank: f64, flag
 const TINT_SPACING_M: f64 = 12.0;
 const RIBBON_SPACING_M: f64 = 250.0;
 /// Vertex spacing (m) above which the `coasts` piece lifts river water over the mesh.
-const CLEAR_SPACING_M: f64 = 12.0;
+const CLEAR_SPACING_M: f64 = 8.0;
 
 impl Planet {
     /// The rivers' water of one chunk: a strip along each curve piece whose middle lies in it,
@@ -468,6 +468,10 @@ impl Planet {
                     if at_sea && !self.recipe.pieces.coasts || lake.is_some_and(|l| l >= level - 0.05) {
                         return None;
                     }
+                    // A tidal stretch holds the sea's water, which shows only where the mesh
+                    // lies under the sea: a coarse one misses the channel and leaves puddles.
+                    // There the strip runs on over it, as far out as the shore.
+                    let tidal = clear && at_sea && !self.coarse.shore.is_empty() && self.coarse.shore.dist_at(face, fa.clamp(-1.0, 1.0), fb.clamp(-1.0, 1.0)) > 0.0;
                     let level = if at_sea { self.sea - 0.02 } else { level };
                     let far = (spacing / half.max(1.0) - 0.5).clamp(0.0, 1.0);
                     let drawn = half.max((spacing * 0.12).min(2.5 * half));
@@ -486,7 +490,8 @@ impl Planet {
                         let mid = 1.0 - s.abs();
                         river_words(along.normalized(), speed(depth) * (0.5 + 0.5 * mid), depth * mid, 2.0 * half, half * mid, flags)
                     });
-                    Some((points, data, over_sea))
+                    // (Counts as wet: drawn.)
+                    Some((points, data, if tidal { 1.0 } else { over_sea }))
                 })
                 .collect();
             for pair in rows.windows(2) {

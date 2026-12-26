@@ -19,6 +19,6 @@ Kackfass-1 is the only starting ship type for now; there is no ship selection, p
 
 ## Decoupled flight
 
-Decoupling immediately releases velocity control; the existing `decouple_time` field (4 s) now only controls the gradual return to coupled control. In vacuum, rotating without thrust leaves world velocity unchanged. Gravity compensation remains separately switchable, and explicit spacebrake still brakes.
+Decoupling immediately releases velocity control; the existing `decouple_time` field only controls the return to coupled control (0: at once, softened by the build-up of the thrust). In vacuum, rotating without thrust leaves world velocity unchanged. Gravity compensation remains separately switchable, and explicit spacebrake still brakes.
 
 Kackfass-1 has weak atmospheric drag in both modes (`drag`: x 0.000008, y 0.000002, z 0.000001 per metre). Decoupled lets that drag slow the ship naturally; it does not automatically match speed to the nose or limiter. Aerodynamic lift remains enabled, and the flight computer opposes it as far as thrust and G-safe permit. At high speed, strong lift can exceed the available counter-thrust, especially because strafe taper further weakens the maneuvering thrusters above cruise speed; exact vector preservation is then physically unavailable.

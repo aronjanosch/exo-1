@@ -6,13 +6,23 @@ fn hash3(p: vec3<f32>) -> f32 {
     return fract((r.x + r.y) * r.z);
 }
 
+// The eight corners' hashes at once: `hash3` of a corner depends on the fractions per axis, which
+// neighbours share. Same values as calling it eight times, at about a third of the work.
 fn value_noise(p: vec3<f32>) -> f32 {
     let i = floor(p);
-    let f = fract(p);
+    let f = p - i;
     let u = f * f * (3.0 - 2.0 * f);
-    let a = mix(mix(hash3(i), hash3(i + vec3(1.0, 0.0, 0.0)), u.x), mix(hash3(i + vec3(0.0, 1.0, 0.0)), hash3(i + vec3(1.0, 1.0, 0.0)), u.x), u.y);
-    let b = mix(mix(hash3(i + vec3(0.0, 0.0, 1.0)), hash3(i + vec3(1.0, 0.0, 1.0)), u.x), mix(hash3(i + vec3(0.0, 1.0, 1.0)), hash3(i + vec3(1.0, 1.0, 1.0)), u.x), u.y);
-    return mix(a, b, u.z);
+    let a = fract(i * 0.1031);
+    let b = fract((i + 1.0) * 0.1031);
+    let x = vec4(a.x, b.x, a.x, b.x);
+    let y = vec4(a.yy, b.yy);
+    let sum = x + y;
+    let base = x * y + sum * 33.33;
+    let d0 = base + (sum + 33.33) * a.z;
+    let d1 = base + (sum + 33.33) * b.z;
+    let h = mix(fract((sum + 2.0 * d0) * (a.z + d0)), fract((sum + 2.0 * d1) * (b.z + d1)), u.z);
+    let row = mix(h.xy, h.zw, u.y);
+    return mix(row.x, row.y, u.x);
 }
 
 // Bend broad fronts around pressure centres. Coordinates are planet-fixed

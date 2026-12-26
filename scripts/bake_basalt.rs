@@ -52,18 +52,74 @@ fn byte(x: f32) -> u8 {
     (x.clamp(0.0, 1.0) * 255.0).round() as u8
 }
 
+fn sediment(u: f32, v: f32, sand: bool) -> (f32, f32, f32) {
+    let noise = |n, seed| facets(u, v, n, n, seed);
+    let grit = noise(224, 51) + 0.55 * noise(493, 52);
+    let bed = noise(11, 53) + 0.48 * noise(32, 54);
+    if sand {
+        let phase = std::f32::consts::TAU * (13.0 * v + 2.0 * u + 0.54 * noise(4, 55) + 0.12 * bed);
+        let crest = (0.5 + 0.5 * phase.sin()).powi(3) * (0.65 + noise(5, 56));
+        return (
+            2.4 * crest + 1.4 * bed + 0.44 * grit,
+            0.84 + grit * 0.16 - crest * 0.12,
+            0.46 + grit * 0.43 + bed * 0.16 + crest * 0.15,
+        );
+    }
+    let mut stone = 0.0f32;
+    for n in [18, 47, 97] {
+        let (x, y) = (u * n as f32, v * n as f32);
+        for j in -1..=1 {
+            for i in -1..=1 {
+                let (a, b) = (x.floor() as i32 + i, y.floor() as i32 + j);
+                let h = |s| hash(a.rem_euclid(n), b.rem_euclid(n), s + n as u32);
+                let dx = x - a as f32 - 0.5 - h(201);
+                let dy = y - b as f32 - 0.5 - h(202);
+                let r = 0.21 + h(203) * 0.31;
+                let d = (dx * dx + (dy + dx * h(204)).powi(2) * 1.6) / (r * r);
+                stone = stone.max((1.0 - d).max(0.0).sqrt() * (0.76 + h(205) * 0.45));
+            }
+        }
+    }
+    let clod = noise(66, 57) + 0.6 * noise(122, 58);
+    (
+        2.7 * bed + clod + stone * 2.6 + grit * 0.68,
+        0.86 - 0.35 * stone + 0.14 * grit,
+        0.43 + 0.29 * bed + 0.26 * clod + 0.4 * grit + 0.35 * stone,
+    )
+}
+
+// Pass "sand" or "earth" to pack roughness instead of cavity for sediment.
 fn main() -> io::Result<()> {
-    let heights: Vec<_> = (0..N * N)
-        .map(|i| relief((i % N) as f32 / N as f32, (i / N) as f32 / N as f32))
+    let mode = std::env::args().nth(1);
+    let sand = mode.as_deref() == Some("sand");
+    let samples: Vec<_> = (0..N * N)
+        .map(|i| {
+            let (u, v) = ((i % N) as f32 / N as f32, (i / N) as f32 / N as f32);
+            match mode.as_deref() {
+                None => (relief(u, v), 0.0, 0.0),
+                Some("sand" | "earth") => sediment(u, v, sand),
+                _ => panic!("expected sand or earth"),
+            }
+        })
         .collect();
     let mut image = Vec::with_capacity(N * N * 4);
     for i in 0..N * N {
         let (x, y) = ((i % N) as i32, (i / N) as i32);
         let at = |dx: i32, dy: i32| {
-            heights[(y + dy).rem_euclid(N as i32) as usize * N
+            samples[(y + dy).rem_euclid(N as i32) as usize * N
                 + (x + dx).rem_euclid(N as i32) as usize]
+                .0
         };
         let (gx, gy) = (at(1, 0) - at(-1, 0), at(0, 1) - at(0, -1));
+        if mode.is_some() {
+            image.extend([
+                byte(0.5 + 0.14 * gx),
+                byte(0.5 + 0.14 * gy),
+                byte(samples[i].1),
+                byte(samples[i].2),
+            ]);
+            continue;
+        }
         let mut pocket = 0.0;
         for r in [1, 3, 8, 22] {
             let mean = (at(r, 0) + at(-r, 0) + at(0, r) + at(0, -r)) * 0.25;

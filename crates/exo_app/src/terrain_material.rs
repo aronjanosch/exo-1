@@ -79,6 +79,10 @@ pub struct TerrainExt {
     #[texture(108)]
     #[sampler(109)]
     pub basalt: Option<Handle<Image>>,
+    #[texture(110)]
+    pub earth: Option<Handle<Image>>,
+    #[texture(111)]
+    pub sand: Option<Handle<Image>>,
 }
 
 /// The badlands' talus colour and rock layers (`terrain.wesl`); zero layers without the piece.
@@ -150,10 +154,8 @@ pub(crate) fn basalt_enabled() -> bool {
     std::env::var("EXO_BASALT").as_deref() == Ok("1")
 }
 
-// scripts/bake_basalt.rs stores linear surface gradients, cavity and tone.
-// One chain shared by all views, including after a change of planet.
-fn basalt_image() -> Image {
-    const DATA: &[u8; 1_398_100] = include_bytes!("../../../content/planet/basalt.rgba");
+// Linear RGBA8 mip chains from scripts/bake_basalt.rs share one repeat sampler.
+fn surface_image(data: &[u8; 1_398_100]) -> Image {
     let mut image = Image::new_uninit(
         Extent3d { width: 512, height: 512, depth_or_array_layers: 1 },
         TextureDimension::D2,
@@ -161,7 +163,7 @@ fn basalt_image() -> Image {
         RenderAssetUsages::RENDER_WORLD,
     );
     image.texture_descriptor.mip_level_count = 10;
-    image.data = Some(DATA.to_vec());
+    image.data = Some(data.to_vec());
     image.sampler = ImageSampler::Descriptor(ImageSamplerDescriptor {
         address_mode_u: ImageAddressMode::Repeat,
         address_mode_v: ImageAddressMode::Repeat,
@@ -285,7 +287,7 @@ pub fn follow_origin(
     terrain: Option<Res<crate::terrain::Terrain>>,
     mut mats: ResMut<Assets<TerrainMaterial>>,
     mut images: ResMut<Assets<Image>>,
-    mut basalt: Local<Option<Handle<Image>>>,
+    mut tiles: Local<Option<[Handle<Image>; 3]>>,
 ) {
     let Some(t) = terrain else { return };
     let c = (planet.centre - origin.origin).as_vec3();
@@ -295,7 +297,16 @@ pub fn follow_origin(
         if let Some(mut m) = mats.get_mut(&t.material) {
             m.extension.look = look_uniform(&planet, c);
             if needs_texture {
-                m.extension.basalt = Some(basalt.get_or_insert_with(|| images.add(basalt_image())).clone());
+                let [rock, earth, sand] = tiles.get_or_insert_with(|| {
+                    [
+                        include_bytes!("../../../content/planet/basalt.rgba"),
+                        include_bytes!("../../../content/planet/earth.rgba"),
+                        include_bytes!("../../../content/planet/sand.rgba"),
+                    ].map(|data| images.add(surface_image(data)))
+                });
+                m.extension.basalt = Some(rock.clone());
+                m.extension.earth = Some(earth.clone());
+                m.extension.sand = Some(sand.clone());
             }
         }
     }

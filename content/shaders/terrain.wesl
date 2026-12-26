@@ -1,5 +1,5 @@
 import package::shaders::weather::cloud_light;
-import package::shaders::relief::cliff_surface;
+import package::shaders::relief::{cliff_surface, cliff_layer};
 import package::shaders::landscape::{sky_fill, low_air};
 // Terrain material (#66): StandardMaterial lighting with our own base colour.
 // Ground on flats, rock on steep faces (radial up per fragment), strata bands on rock keyed by
@@ -78,6 +78,8 @@ fn badlands_lift(up: vec3<f32>) -> f32 {
 @group(constants::MATERIAL_BIND_GROUP) @binding(107) var<uniform> badlands: Rock;
 @group(constants::MATERIAL_BIND_GROUP) @binding(108) var basalt_map: texture_2d<f32>;
 @group(constants::MATERIAL_BIND_GROUP) @binding(109) var basalt_sampler: sampler;
+@group(constants::MATERIAL_BIND_GROUP) @binding(110) var earth_map: texture_2d<f32>;
+@group(constants::MATERIAL_BIND_GROUP) @binding(111) var sand_map: texture_2d<f32>;
 
 // The badlands' rock at height `h`: its layer, thin darker seams, dark varnish streaked down the
 // cliffs and lighter scree on the slopes under them. Far away the layers fade to their mean.
@@ -472,16 +474,38 @@ fn fragment(in: VertexOutput, @if(!PREPASS_PIPELINE) @location(8) rocks: vec4<f3
         if near_detail > 0.001 && badlands.shape.z < 0.5 {
             let ice = cap_t * smoothstep(0.48, 0.78, min(look.cap.r, look.cap.b));
             let loose = (1.0 - share) * (1.0 - cap_t);
-            let fine = value_noise(rel * 9.0) - 0.5;
-            let drift = dot(rel, vec3(6.4, -3.2, 4.7)) + grain * 9.0;
-            let ripple = sin(drift) * (0.5 + 0.5 * grain);
-            let grains = mix(fine * 0.78, fine * 0.42 + ripple * 0.13, sand);
-            col *= 1.0 + near_detail * (loose * grains + share * fine * 0.32);
-            let crust = smoothstep(0.38, 0.74, grain + fine * 0.3);
-            col *= mix(vec3(1.0), vec3(0.61, 0.79, 0.93), ice * crust * near_detail);
-            pbr_input.material.perceptual_roughness = mix(pbr_input.material.perceptual_roughness, 0.32, ice * crust * near_detail);
-            let grit = noise_slope(rel * 5.7) * (0.59 * loose + 0.28 * share + 0.19 * ice);
-            let bump = grit + vec3(0.11, -0.055, 0.081) * cos(drift) * sand * loose;
+            // Project both tiles in metres. Sediment packs roughness in the
+            // channel occupied by cavity in the basalt tile.
+            let square = n * n;
+            let weights = square * square / dot(square, square);
+            var bump = vec3(0.0);
+            if loose > 0.001 {
+                let sandy = smoothstep(0.34, 0.88, sand * (0.92 + 0.35 * blotch));
+                var tone = 0.0;
+                var rough = 0.0;
+                if sandy < 1.0 {
+                    let soil_patch = cliff_layer(earth_map, basalt_sampler, rel / 2.37, dx / 2.37, dy / 2.37, weights);
+                    tone += (1.0 - sandy) * (soil_patch.tone - 0.47);
+                    rough += (1.0 - sandy) * soil_patch.cavity;
+                    bump -= (1.0 - sandy) * soil_patch.gradient * 1.85;
+                }
+                if sandy > 0.0 {
+                    let dune = cliff_layer(sand_map, basalt_sampler, rel / 3.71, dx / 3.71, dy / 3.71, weights);
+                    tone += sandy * (dune.tone - 0.49);
+                    rough += sandy * dune.cavity;
+                    bump -= sandy * dune.gradient * 2.1;
+                }
+                col *= 1.0 + near_detail * loose * tone * 1.42;
+                pbr_input.material.perceptual_roughness = mix(pbr_input.material.perceptual_roughness, rough, near_detail * loose);
+                bump *= loose;
+            }
+            if ice + share > 0.001 {
+                let fine = value_noise(rel * 9.0) - 0.5;
+                let crust = smoothstep(0.38, 0.74, grain + fine * 0.3);
+                col *= (1.0 + near_detail * share * fine * 0.32) * mix(vec3(1.0), vec3(0.61, 0.79, 0.93), ice * crust * near_detail);
+                pbr_input.material.perceptual_roughness = mix(pbr_input.material.perceptual_roughness, 0.32, ice * crust * near_detail);
+                bump += noise_slope(rel * 5.7) * (0.28 * share + 0.19 * ice);
+            }
             let surface = pbr_input.N;
             pbr_input.N = normalize(surface + near_detail * (bump - surface * dot(surface, bump)));
         }

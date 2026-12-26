@@ -97,3 +97,35 @@ fn a_damaged_or_foreign_cache_file_is_ignored() {
     assert!(!baked(HEARTH, 1337, 5000.0, 0, Some(&d)).1.coarse_from_cache, "a truncated file");
     assert!(baked(HEARTH, 1337, 5000.0, 0, Some(&d)).1.coarse_from_cache, "and the rebake repaired it");
 }
+
+/// The start plot is raised out of the water; loaded from the cache it was back on the sea floor
+/// and the game began under water from the second start on.
+#[test]
+fn a_place_in_water_stands_above_it_out_of_the_cache_too() {
+    let (dry, _) = baked(HEARTH, 1337, 5000.0, 0, None);
+    let (lat, lon) = (-80..80)
+        .step_by(5)
+        .flat_map(|lat| (0..360).step_by(5).map(move |lon| (f64::from(lat), f64::from(lon))))
+        .find(|&(lat, lon)| dry.sea - dry.height_at(at(lat, lon)) > 3.0)
+        .expect("Hearth has a sea");
+    let place: planet_core::Place = serde_json::from_str(&format!(
+        r#"{{"id": "wet", "planet": "hearth", "lat_deg": {lat:?}, "lon_deg": {lon:?}, "edits": [{{"type": "flatten", "order": 0, "radius_m": 35.0, "rolloff_m": 15.0}}], "pads": []}}"#
+    ))
+    .unwrap();
+    let d = dir("wet-place");
+    let run = || {
+        let mut p = Planet::new(recipe(HEARTH, 1337, 5000.0));
+        p.set_places(vec![place.clone()]).unwrap();
+        let st = p.bake_with(0, Some(&d), false);
+        (p.height_at(at(lat, lon)) - p.sea, st.coarse_from_cache)
+    };
+    let (first, second) = (run(), run());
+    assert!(!first.1 && second.1, "the second run loads");
+    assert!(first.0 > 1.0, "{} m above the sea", first.0);
+    assert!((first.0 - second.0).abs() < 1e-6, "fresh {} m, cached {} m", first.0, second.0);
+}
+
+fn at(lat_deg: f64, lon_deg: f64) -> planet_core::V3 {
+    let (lat, lon) = (lat_deg.to_radians(), lon_deg.to_radians());
+    planet_core::v3(lat.cos() * lon.cos(), lat.sin(), lat.cos() * lon.sin())
+}

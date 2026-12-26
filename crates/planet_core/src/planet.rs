@@ -2434,7 +2434,16 @@ impl Planet {
             let (face, a, b) = at(k);
             grid.is_node(k) && f64::from(h0[k]) - self.sea > crate::foot::MOUNTAIN_M && self.plates_ab(face, a, b).0 > crate::foot::MOUNTAIN_CHAIN
         });
-        self.coarse.foot = crate::foot::FootGrid::lay(grid, n, &mountain, self.radius, self.recipe.seed);
+        // Old worn ground: the bedrock no chain lifted and no sediment buries.
+        let worn: Vec<f32> = par_map(grid.len(), |k| {
+            if !grid.is_node(k) || !(0.0..450.0).contains(&(f64::from(h0[k]) - self.sea)) {
+                return 0.0;
+            }
+            let (face, a, b) = at(k);
+            let dir = cube_to_sphere(face, a, b);
+            self.rock_of(dir, &self.fields_on(dir, Some((face, a, b))), self.plates_ab(face, a, b))[crate::surface::rock::GRANITE]
+        });
+        self.coarse.foot = crate::foot::FootGrid::lay(grid, n, &mountain, &worn, self.radius, self.recipe.seed);
         let rise = par_rows(grid.len(), threads, |r0, r1| {
             (r0..r1)
                 .map(|k| {

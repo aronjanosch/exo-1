@@ -12,6 +12,8 @@ pub const MOUNTAIN_M: f64 = 200.0;
 pub const MOUNTAIN_CHAIN: f64 = 0.12;
 /// The farthest a foothill stands from the mountains (m).
 const REACH_M: f64 = 4000.0;
+/// The farthest moraine lies from the mountains (m).
+const MORAINE_M: f64 = 5500.0;
 
 /// The rise per vertex (`(face * w + j) * w + i`) in `UNIT_M`, before the ground's own say.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -55,9 +57,9 @@ impl FootGrid {
     }
 
     /// `mountain` per node of `grid`.
-    pub fn lay(grid: &MacroGrid, n: usize, mountain: &[bool], radius: f64, seed: i32) -> FootGrid {
+    pub fn lay(grid: &MacroGrid, n: usize, mountain: &[bool], worn: &[f32], radius: f64, seed: i32) -> FootGrid {
         let s: Vec<f32> = mountain.iter().map(|&m| if m { 1.0 } else { -1.0 }).collect();
-        let (d, _) = crate::coast::distance(grid, &s, REACH_M);
+        let (d, _) = crate::coast::distance(grid, &s, MORAINE_M);
         // Rounded off: the grid's own metric would show as straight edges.
         let mut soft = d.iter().map(|&x| [(-x).max(0.0)]).collect::<Vec<_>>();
         for _ in 0..4 {
@@ -65,7 +67,9 @@ impl FootGrid {
         }
         let rise = par_map(grid.len(), |k| {
             let c = grid.canon(k);
-            (hill(f64::from(soft[c][0]), grid.dir(c), radius, seed) / UNIT_M).round() as u16
+            let (d, dir) = (f64::from(soft[c][0]), grid.dir(c));
+            let rise = hill(d, dir, radius, seed).max(rolling(d, f64::from(worn[c]), dir, radius, seed));
+            (rise / UNIT_M).round() as u16
         });
         FootGrid { n, rise }
     }
@@ -91,4 +95,24 @@ fn hill(dist: f64, dir: V3, radius: f64, seed: i32) -> f64 {
     let lump = smoothstep(-0.35, 0.4, broad);
     let shape = lump * (1.0 - 0.55 * near) + ridge * (0.35 + 0.4 * lump) * near + 0.2 * near;
     (60.0 + 160.0 * near) * (0.08 + 0.92 * shape.min(1.0)) * smoothstep(1.0, 0.75, t)
+}
+
+/// Low rolling country's rise (m), 10 to 40 m high: on old worn ground (`worn`, 0..1) and as
+/// moraine near the chains, `dist` m from the mountains. Broad patches stay flat, so there are
+/// great plains between.
+fn rolling(dist: f64, worn: f64, dir: V3, radius: f64, seed: i32) -> f64 {
+    let moraine = smoothstep(500.0, 1500.0, dist) * (1.0 - smoothstep(3500.0, MORAINE_M, dist));
+    let share = smoothstep(0.0, 0.5, worn).max(moraine);
+    if share <= 0.0 {
+        return 0.0;
+    }
+    let p = dir * radius;
+    let s = f64::from(seed % 1000);
+    let rolls = smoothstep(-0.45, -0.2, vnoise(p * (1.0 / 5000.0) + v3(s, 31.0, 8.0)));
+    if rolls <= 0.0 {
+        return 0.0;
+    }
+    let height = 32.0 + 8.0 * smoothstep(-0.3, 0.3, vnoise(p * (1.0 / 2600.0) + v3(4.0, s, 19.0)));
+    let back = smoothstep(-0.25, 0.25, vnoise(p * (1.0 / 520.0) + v3(s, 5.0, 27.0)));
+    share * rolls * height * back
 }

@@ -192,6 +192,9 @@ const CREST: f64 = 0.72;
 /// sharp one that the mesh's grid crosses at a slant comes out as saw teeth.
 const ROUND_M: f64 = 9.0;
 const RIPPLE_ROUND_M: f64 = 2.5;
+/// The vertex spacings (m) between which the small dunes fade out: their steep side is about 6 m
+/// long, and a mesh no finer than that draws it as short dark dashes.
+const RIPPLE_SPACING_M: [f64; 2] = [3.0, 6.0];
 
 /// A dune's cross-section `x` metres into its period: the height, and how far up the windward
 /// side the point lies (0 off it).
@@ -269,11 +272,11 @@ impl Shape {
         // Small dunes, on the windward sides only.
         let on = smoothstep(0.1, 0.3, windward) * (1.0 - smoothstep(0.75, 0.95, windward));
         let mut ripple = [0.0; 2];
-        if on > 0.0 && spacing[0].min(spacing[1]) < 14.0 {
+        if on > 0.0 && spacing[0].min(spacing[1]) < RIPPLE_SPACING_M[1] {
             let x = (u + warp + 11.0 * self.n(v / 55.0, u / 90.0, 23.5)).rem_euclid(46.0);
             let tall = 3.4 * (1.0 + 0.6 * self.n(v / 140.0, u / 140.0, 29.5));
             let h = on * section(x, 46.0, tall, RIPPLE_ROUND_M).0;
-            ripple = spacing.map(|s| h * (1.0 - smoothstep(5.0, 14.0, s)));
+            ripple = spacing.map(|s| h * (1.0 - smoothstep(RIPPLE_SPACING_M[0], RIPPLE_SPACING_M[1], s)));
         }
         Sand { cover, dune_m: dune, ripple_m: ripple }
     }

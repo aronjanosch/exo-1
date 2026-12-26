@@ -264,6 +264,7 @@ pub struct Planet {
     pub sites: Vec<crate::site::Site>,
     /// Room to fly around the landing places (`room.rs`), laid with the sites.
     pub(crate) rooms: Vec<crate::room::Room>,
+    pub islands: Vec<crate::islands::Island>,
     /// Hand-placed places, set before the bake (`set_places`).
     pub places: Vec<crate::place::Place>,
     pub baked: bool,
@@ -542,6 +543,7 @@ impl Planet {
             sea: 0.0,
             sites: Vec::new(),
             rooms: Vec::new(),
+            islands: Vec::new(),
             places: Vec::new(),
             baked: false,
             ceiling_m: f64::INFINITY,
@@ -1767,6 +1769,7 @@ impl Planet {
             _ => self.lay_formations(),
         };
         self.coarse.formations = Some(self.formations.clone());
+        self.islands = self.lay_islands();
         if fresh
             && let Some(d) = cache
             && let Err(e) = self.coarse.save(d, key)

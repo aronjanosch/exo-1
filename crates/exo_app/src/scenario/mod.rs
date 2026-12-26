@@ -76,6 +76,7 @@ mod space;
 mod starter_ship;
 mod starter_ship_access;
 mod starter_ship_desk;
+mod starter_ship_island;
 mod starter_ship_helm;
 mod starter_ship_cargo;
 mod starter_ship_delivery;
@@ -647,6 +648,7 @@ pub fn build(name: &str, out_dir: &std::path::Path, windowed: bool, swap_rounds:
             starter_ship::walk_steps(&mut s);
             starter_ship::flight_steps(&mut s);
         }
+        "starter_ship_island" => starter_ship_island::steps(&mut s),
         "starter_ship_access" => starter_ship_access::access_steps(&mut s),
         "starter_ship_map" => starter_ship_map::steps(&mut s, out_dir, windowed),
         "starter_ship_helm" => starter_ship_helm::steps(&mut s, out_dir, windowed),

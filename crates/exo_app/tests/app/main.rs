@@ -58,6 +58,7 @@ mod scenario_foreign;
 mod scenario_foreign_warp;
 mod scenario_full;
 mod scenario_interact;
+mod scenario_islands;
 mod scenario_licence;
 mod scenario_living_ship;
 mod scenario_look;

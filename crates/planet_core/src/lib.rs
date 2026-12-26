@@ -14,6 +14,7 @@ pub mod foot;
 pub mod formations;
 pub mod grid;
 pub mod landform;
+pub mod islands;
 pub mod look;
 pub mod math;
 pub mod noise;

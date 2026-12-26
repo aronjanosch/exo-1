@@ -62,6 +62,7 @@ pub mod scatter;
 pub mod scenario;
 pub mod settings;
 pub mod sites;
+pub mod islands;
 pub mod sky;
 pub mod surface_show;
 pub mod ship;
@@ -647,7 +648,7 @@ pub fn build_app(o: &Options) -> App {
     app.insert_resource(frame_cost::FrameReport::for_run(o)).insert_resource(frame_cost::FrameMeterOn(o.frame_meter));
     app.add_plugins(frame_cost::plugin);
     app.add_plugins(controls_kit::plugin);
-    app.add_plugins((phases::plugin, hot_reload::plugin(o.tuning_dir.clone().unwrap_or_else(hot_reload::HotReload::source_dir)), origin::plugin, daynight::plugin, ring::plugin));
+    app.add_plugins((phases::plugin, hot_reload::plugin(o.tuning_dir.clone().unwrap_or_else(hot_reload::HotReload::source_dir)), origin::plugin, daynight::plugin, ring::plugin, islands::plugin));
     app.add_plugins((controls::plugin, warp::plugin, ship::plugin, interact::plugin, walker::plugin, grab::plugin, avian_crates::plugin, cargo::plugin, hud::plugin, net_live::plugin));
     app.add_plugins(ore_tub::plugin);
     app.add_plugins(crate_net::plugin);
@@ -739,7 +740,7 @@ pub fn build_app(o: &Options) -> App {
         if let Some(show) = o.show_surface {
             app.insert_resource(show).add_plugins(surface_show::plugin);
         }
-        app.add_plugins((audio::plugin, scatter::plugin, terrain_material::plugin, sky::plugin, farmap::plugin, sites::plugin, town::window_plugin, named_material::window_plugin, gameplay::window_plugin, notices::window_plugin, map::window_plugin, help::window_plugin, dev::window_plugin));
+        app.add_plugins((audio::plugin, scatter::plugin, terrain_material::plugin, sky::plugin, farmap::plugin, sites::plugin, islands::view_plugin, town::window_plugin, named_material::window_plugin, gameplay::window_plugin, notices::window_plugin, map::window_plugin, help::window_plugin, dev::window_plugin));
         app.add_plugins((displays::window_plugin, items::window_plugin, container_window::window_plugin, crew_hud::window_plugin, items_net::window_plugin, health::window_plugin, repair_hud::window_plugin, effects::window_plugin, public_status::window_plugin, health_view::window_plugin, gameover::window_plugin, hand_lamp::window_plugin));
         if o.crew_approach.is_some() {
             app.add_plugins(crew_trial::window_plugin);
@@ -769,7 +770,7 @@ pub fn build_app(o: &Options) -> App {
     } else if matches!(o.scenario.as_deref(), Some("planet-flight" | "home_run_flight")) {
         app.init_asset::<StandardMaterial>().init_asset::<terrain_material::TerrainMaterial>().init_asset::<sky::WaterMaterial>();
         app.init_asset::<bevy::world_serialization::WorldAsset>().init_asset::<terrain_material::RockMaterial>();
-        app.add_plugins((terrain::plugin, scatter::plugin, sites::plugin));
+        app.add_plugins((terrain::plugin, scatter::plugin, sites::plugin, islands::view_plugin));
     }
     if o.flight_regions {
         app.insert_resource(scenario::FlightRegions);

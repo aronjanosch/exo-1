@@ -246,6 +246,8 @@ pub struct Pieces {
     pub dunes: bool,
     /// Spike 17, piece 4: living borders and mountain feet. Not one of `bits`, as `coasts`.
     pub borders: bool,
+    /// Spike 17, piece 5: floating islands (`islands.rs`). Models over the ground; no terrain.
+    pub islands: bool,
     /// Far relief maps. Needs no other piece. View only, so it is not part of `bits`.
     pub farmap: bool,
 }
@@ -268,7 +270,8 @@ impl Pieces {
                 "coasts" => p.coasts = true,
                 "dunes" => p.dunes = true,
                 "borders" => p.borders = true,
-                _ => return Err(format!("unknown terrain piece '{name}' (known: relief, plates, rain, valleys, alpine, canyons, badlands, regions, farmap, coasts, dunes, borders)")),
+                "islands" => p.islands = true,
+                _ => return Err(format!("unknown terrain piece '{name}' (known: relief, plates, rain, valleys, alpine, canyons, badlands, regions, farmap, coasts, dunes, borders, islands)")),
             }
         }
         if p.plates && !p.relief {

@@ -137,7 +137,7 @@ impl GroundRules {
     /// Height of a world point above the terrain under it, m.
     pub fn clearance_at(&self, env: &impl PlanetEnv, world: DVec3) -> f64 {
         let p = env.to_planet(world);
-        p.length() - env.radius() - env.height_at(p.normalize())
+        p.length() - env.radius() - env.ground_under(p)
     }
 
     /// Slope of the terrain under a point, radians: the angle between the planet's up and the
@@ -145,9 +145,10 @@ impl GroundRules {
     pub fn ground_slope(&self, env: &impl PlanetEnv, world: DVec3) -> f64 {
         let up = env.to_planet(world).normalize();
         let r = env.radius();
+        let out = env.to_planet(world).length();
         let ground = |side: DVec3| {
             let dir = (up * r + side * Self::GROUND_SLOPE_SPAN).normalize();
-            dir * (r + env.height_at(dir))
+            dir * (r + env.ground_under(dir * out))
         };
         let (a, b) = up.any_orthonormal_pair();
         let normal = (ground(a) - ground(-a)).cross(ground(b) - ground(-b)).normalize();

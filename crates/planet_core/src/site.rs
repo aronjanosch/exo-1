@@ -246,12 +246,9 @@ impl Planet {
         let mut generated: Vec<(u32, V3, f64, f64)> = Vec::new();
         let mut place_misses = Vec::new();
         for pl in &self.places {
-            let smp = self.sample(pl.dir());
-            let mut level = smp.height;
-            if smp.water_depth > 0.0 {
-                // The place is fixed and the terrain is not: its levelled ground becomes an island.
-                level += smp.water_depth + WET_PLACE_CLEAR_M;
-                place_misses.push(format!("place {}: stands in water ({:.1} m deep), raised above it", pl.id, smp.water_depth));
+            let (level, wet) = self.place_level(pl);
+            if wet > 0.0 {
+                place_misses.push(format!("place {}: stands in water ({wet:.1} m deep), raised above it", pl.id));
             }
             placed.push(pl.site(level, self.radius));
         }
@@ -419,10 +416,19 @@ impl Planet {
         }
     }
 
+    /// The height a hand-placed place's ground is levelled to, and the water's depth over the
+    /// spot: the fresh bake and the cached one must agree on it.
+    fn place_level(&self, pl: &crate::place::Place) -> (f64, f64) {
+        let smp = self.sample(pl.dir());
+        // The place is fixed and the terrain is not: in water its levelled ground is an island.
+        let raise = if smp.water_depth > 0.0 { smp.water_depth + WET_PLACE_CLEAR_M } else { 0.0 };
+        (smp.height + raise, smp.water_depth.max(0.0))
+    }
+
     /// The sites of a cache: the hand-placed places (cheap, on the noise ground), then the generated
     /// ones as the placement found them.
     pub(crate) fn restore_sites(&self, c: &crate::coarse::SiteCache) -> Vec<Site> {
-        let mut out: Vec<Site> = self.places.iter().map(|pl| pl.site(self.sample(pl.dir()).height, self.radius)).collect();
+        let mut out: Vec<Site> = self.places.iter().map(|pl| pl.site(self.place_level(pl).0, self.radius)).collect();
         out.extend(c.sites.iter().map(|&(ki, d, yaw, g)| self.make_site(ki as usize, d, yaw, g)));
         out
     }

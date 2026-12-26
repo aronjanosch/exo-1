@@ -105,7 +105,7 @@ fn take_wrench(app: &mut App) {
 
 fn flip(app: &mut App) {
     let w = app.world_mut();
-    let e = w.query_filtered::<Entity, With<BoxSwitch>>().single(w).unwrap();
+    let e = w.query::<(Entity, &BoxSwitch)>().iter(w).find(|(_, s)| **s == BoxSwitch::Engines).unwrap().0;
     w.write_message(UseRequest(e));
 }
 
@@ -142,7 +142,9 @@ fn a_hit_box_weakens_both_sides_and_burns_once_under_full_load() {
     assert!((h.0 - g.0).abs() < 0.01 && (h.2 - g.2).abs() < 0.01 && (h.1, h.3) == (g.1, g.3));
     assert!(c.guest.world().resource::<JunctionBox>().burnt);
     for e in [&host, &guest] {
-        assert_eq!(e.1, [BoxEventKind::Damaged, BoxEventKind::Smoking, BoxEventKind::Ignited]);
+        // The reminder sparks in between come by chance.
+        let steps: Vec<_> = e.1.iter().copied().filter(|k| *k != BoxEventKind::Sparked).collect();
+        assert_eq!(steps, [BoxEventKind::Damaged, BoxEventKind::Smoking, BoxEventKind::Ignited]);
     }
 }
 
@@ -177,6 +179,14 @@ fn the_switch_takes_the_load_off_and_the_guest_works_it_from_within_reach() {
     run_for(&mut c, 10);
     let (h, g) = (seen(&c.host), seen(&c.guest));
     assert_eq!((h.2, g.2), (0.3, 0.3));
+    // The other switch is the cabin's alone.
+    let cabin = |app: &App| app.world().resource::<JunctionBox>().cabin_on;
+    let switch = anchor(&c.guest, "junction_box_1_toggle_2");
+    look(&mut c.guest, switch);
+    run_for(&mut c, 5);
+    c.guest.world_mut().resource_mut::<Controls>().taps.push(KeyCode::KeyF);
+    c.until(10.0, "both have the cabin dark", |c| !cabin(&c.host) && !cabin(&c.guest));
+    assert!(!seen(&c.host).3 && !seen(&c.guest).3, "the engines' switch stays as it was");
     loaded(&mut c, 90.0, &mut host, &mut guest);
     assert_eq!((seen(&c.host).1, seen(&c.guest).1), (0.0, 0.0), "cooled under a commanded full load");
     assert_eq!((host.count(BoxEventKind::Ignited), guest.count(BoxEventKind::Ignited)), (0, 0));

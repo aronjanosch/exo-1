@@ -31,10 +31,9 @@ use reactor_core::box_damage::{BoxEvent, JunctionDamage, Reminder};
 use walker_core::Frame;
 
 const BOX: &str = "junction_box_1";
-const SWITCH_ANCHOR: &str = "junction_box_1_toggle_1";
 /// Reach of the switch from the eye (m), as the reactor's controls.
 const SWITCH_REACH: f64 = 2.2;
-/// F is the switch's only with the look this close to it (m, half edge): whoever looks at the box
+/// F is a switch's only with the look this close to it (m, half edge): whoever looks at the box
 /// to repair it must not take the engines' power in flight.
 const SWITCH_AIM_M: f64 = 0.2;
 /// While heat or repair moves the guests hear of it this often (s).
@@ -75,6 +74,8 @@ pub struct JunctionBox {
     pub burnt: bool,
     /// The engine switch on the box.
     pub engines_on: bool,
+    /// The cabin power's switch beside it. Off, the cabin is dark and the batteries have more for the lift.
+    pub cabin_on: bool,
     /// The player who repairs it now.
     pub repairer: Option<u32>,
     pass: f64,
@@ -87,7 +88,7 @@ pub struct JunctionBox {
 
 impl Default for JunctionBox {
     fn default() -> Self {
-        JunctionBox { condition: 1.0, heat: 0.0, burnt: false, engines_on: true, repairer: None, pass: 1.0, sim: JunctionDamage::default(), reminder: Reminder::default(), told: None }
+        JunctionBox { condition: 1.0, heat: 0.0, burnt: false, engines_on: true, cabin_on: true, repairer: None, pass: 1.0, sim: JunctionDamage::default(), reminder: Reminder::default(), told: None }
     }
 }
 
@@ -106,7 +107,7 @@ impl JunctionBox {
     }
 
     fn state(&self) -> BoxState {
-        BoxState { condition: self.condition, heat: self.heat, burnt: self.burnt, engines_on: self.engines_on, repairer: self.repairer, pass: self.pass }
+        BoxState { condition: self.condition, heat: self.heat, burnt: self.burnt, engines_on: self.engines_on, cabin_on: self.cabin_on, repairer: self.repairer, pass: self.pass }
     }
 }
 
@@ -123,9 +124,30 @@ pub struct BoxChanged {
     pub at: DVec3,
 }
 
-/// The engine switch on the box: F asks for the other state.
-#[derive(Component, Clone, Copy, Debug)]
-pub struct BoxSwitch;
+/// A switch on the box: F asks for the other state.
+#[derive(Component, Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BoxSwitch {
+    Engines,
+    Cabin,
+}
+
+impl BoxSwitch {
+    const ALL: [BoxSwitch; 2] = [BoxSwitch::Engines, BoxSwitch::Cabin];
+
+    fn anchor(self) -> &'static str {
+        match self {
+            BoxSwitch::Engines => "junction_box_1_toggle_1",
+            BoxSwitch::Cabin => "junction_box_1_toggle_2",
+        }
+    }
+
+    fn on(self, b: &JunctionBox) -> bool {
+        match self {
+            BoxSwitch::Engines => b.engines_on,
+            BoxSwitch::Cabin => b.cabin_on,
+        }
+    }
+}
 
 /// This player's wrench on the box.
 #[derive(Resource, Default)]
@@ -172,8 +194,8 @@ impl BoxAim<'_, '_> {
         self.rests_on(centre, size, reach)
     }
 
-    fn on_switch(&self) -> bool {
-        self.rests_on(self.trial.geo.anchor(SWITCH_ANCHOR).at, DVec3::splat(SWITCH_AIM_M * 2.0), SWITCH_REACH).is_some()
+    fn on_switch(&self, switch: BoxSwitch) -> bool {
+        self.rests_on(self.trial.geo.anchor(switch.anchor()).at, DVec3::splat(SWITCH_AIM_M * 2.0), SWITCH_REACH).is_some()
     }
 
     fn rests_on(&self, centre: DVec3, size: DVec3, reach: f64) -> Option<DVec3> {
@@ -207,10 +229,13 @@ pub fn plugin(app: &mut App) {
 
 fn spawn(mut commands: Commands, trial: Res<StarterShip>) {
     let Some(ship) = trial.ship else { return };
-    let at = trial.geo.anchor(SWITCH_ANCHOR).at;
-    let usable = Usable { verb: "Switch off".into(), name: "Engines".into(), at, ship: Some(ship), reach: SWITCH_REACH, blocked: None };
     commands.entity(ship).with_children(|c| {
-        c.spawn((Transform::from_translation(at.as_vec3()), Visibility::default(), usable, BoxSwitch, Name::new("junction_box:switch")));
+        for switch in BoxSwitch::ALL {
+            let at = trial.geo.anchor(switch.anchor()).at;
+            // `show_switch` writes the words.
+            let usable = Usable { verb: String::new(), name: String::new(), at, ship: Some(ship), reach: 0.0, blocked: None };
+            c.spawn((Transform::from_translation(at.as_vec3()), Visibility::default(), usable, switch, Name::new(format!("junction_box:{switch:?}"))));
+        }
     });
 }
 
@@ -224,7 +249,7 @@ fn guest_news(net: Option<Res<Net>>, link: Option<ResMut<ShipLink>>, mut state: 
         match news {
             BoxNews::State(s) => {
                 (state.condition, state.heat, state.burnt) = (s.condition, s.heat, s.burnt);
-                (state.engines_on, state.repairer, state.pass) = (s.engines_on, s.repairer, s.pass);
+                (state.engines_on, state.cabin_on, state.repairer, state.pass) = (s.engines_on, s.cabin_on, s.repairer, s.pass);
             }
             BoxNews::Happened { what, at } => {
                 changed.write(BoxChanged { event: what, at: DVec3::from_array(at) });
@@ -328,7 +353,7 @@ fn host_asks(time: Res<Time>, tuning: Res<crate::tuning::Tuning>, cfg: Res<Repai
         asks.append(&mut link.box_asks);
     }
     let Some(((_, frame), (centre, size))) = aim.frame().zip(aim.part()) else { return };
-    let switch_at = aim.trial.geo.anchor(SWITCH_ANCHOR).at;
+    let switch_at = |s: BoxSwitch| aim.trial.geo.anchor(s.anchor()).at;
     // The asker's eye in the ship frame and how old that is.
     let eye_of = |slot: u32, net: Option<&Net>| {
         if slot == me {
@@ -364,10 +389,20 @@ fn host_asks(time: Res<Time>, tuning: Res<crate::tuning::Tuning>, cfg: Res<Repai
                 }
             }
             BoxAsk::Switch { on } => {
-                if near(slot, switch_at, SWITCH_REACH, net.as_deref()) {
+                if near(slot, switch_at(BoxSwitch::Engines), SWITCH_REACH, net.as_deref()) {
                     if state.engines_on != on {
                         println!("starter_ship: slot {slot}: engines {} at the junction box", if on { "on" } else { "off" });
                         state.engines_on = on;
+                    }
+                } else {
+                    refused.push(slot);
+                }
+            }
+            BoxAsk::Cabin { on } => {
+                if near(slot, switch_at(BoxSwitch::Cabin), SWITCH_REACH, net.as_deref()) {
+                    if state.cabin_on != on {
+                        println!("starter_ship: slot {slot}: cabin power {} at the junction box", if on { "on" } else { "off" });
+                        state.cabin_on = on;
                     }
                 } else {
                     refused.push(slot);
@@ -398,22 +433,32 @@ fn host_asks(time: Res<Time>, tuning: Res<crate::tuning::Tuning>, cfg: Res<Repai
     }
 }
 
-fn use_switch(mut uses: MessageReader<UseRequest>, switches: Query<(), With<BoxSwitch>>, state: Res<JunctionBox>, mut hold: ResMut<Hold>, mut net: Option<ResMut<Net>>) {
+fn use_switch(mut uses: MessageReader<UseRequest>, switches: Query<&BoxSwitch>, state: Res<JunctionBox>, mut hold: ResMut<Hold>, mut net: Option<ResMut<Net>>) {
     for UseRequest(e) in uses.read() {
-        if switches.contains(*e) {
-            send(&mut net, &mut hold, BoxAsk::Switch { on: !state.engines_on });
-        }
+        let ask = match switches.get(*e) {
+            Ok(BoxSwitch::Engines) => BoxAsk::Switch { on: !state.engines_on },
+            Ok(BoxSwitch::Cabin) => BoxAsk::Cabin { on: !state.cabin_on },
+            Err(_) => continue,
+        };
+        send(&mut net, &mut hold, ask);
     }
 }
 
-/// The switch's verb, and F on it only with the look on it, never through the wall. The host's own ask is decided in
+/// The switches' words, and F on one only with the look on it, never through the wall. The host's own ask is decided in
 /// `host_asks` of the next tick.
-fn show_switch(state: Res<JunctionBox>, aim: BoxAim, mut switches: Query<&mut Usable, With<BoxSwitch>>) {
-    let reach = if aim.on_switch() { SWITCH_REACH } else { 0.0 };
-    let verb = if state.engines_on { "Switch off" } else { "Switch on" };
-    for mut u in &mut switches {
-        if u.verb != verb || u.reach != reach {
+fn show_switch(state: Res<JunctionBox>, machines: Res<ShipMachines>, aim: BoxAim, mut switches: Query<(&BoxSwitch, &mut Usable)>) {
+    for (switch, mut u) in &mut switches {
+        let reach = if aim.on_switch(*switch) { SWITCH_REACH } else { 0.0 };
+        let verb = if switch.on(&state) { "Switch off" } else { "Switch on" };
+        let name = match switch {
+            BoxSwitch::Engines => "Engines",
+            // What it is good for, when it is.
+            BoxSwitch::Cabin if machines.mains == super::machines::Mains::Off && state.cabin_on => "Cabin power: more lift",
+            BoxSwitch::Cabin => "Cabin power",
+        };
+        if u.verb != verb || u.name != name || u.reach != reach {
             u.verb = verb.into();
+            u.name = name.into();
             u.reach = reach;
         }
     }
@@ -422,12 +467,15 @@ fn show_switch(state: Res<JunctionBox>, aim: BoxAim, mut switches: Query<&mut Us
 /// Looking at a damaged box: what the left button does, or what is missing. Beside the switch's
 /// prompt when F would hit that.
 #[allow(clippy::too_many_arguments)]
-fn prompt(mut inter: ResMut<Interaction>, items: Res<Items>, cfg: Res<RepairConfig>, bindings: Res<Bindings>, active: Res<ActiveDisplay>, grab: Res<Grab>, state: Res<JunctionBox>, aim: BoxAim, switches: Query<(), With<BoxSwitch>>) {
+fn prompt(mut inter: ResMut<Interaction>, items: Res<Items>, cfg: Res<RepairConfig>, bindings: Res<Bindings>, active: Res<ActiveDisplay>, grab: Res<Grab>, state: Res<JunctionBox>, aim: BoxAim, switches: Query<&BoxSwitch>) {
     if state.condition >= 1.0 || active.using().is_some() || grab.held.is_some() {
         return;
     }
-    let at_switch = matches!(inter.target, Some(Target::Use(e)) if switches.contains(e));
-    if !(at_switch || inter.target.is_none()) {
+    let at_switch = match inter.target {
+        Some(Target::Use(e)) => switches.get(e).ok(),
+        _ => None,
+    };
+    if !(at_switch.is_some() || inter.target.is_none()) {
         return;
     }
     let Some(at) = aim.aimed(cfg.0.reach_m) else { return };
@@ -440,8 +488,9 @@ fn prompt(mut inter: ResMut<Interaction>, items: Res<Items>, cfg: Res<RepairConf
     };
     let note = if blocked { format!("▲ {text}") } else { text.to_string() };
     let tone = if blocked { display_core::Tone::Warn } else { display_core::Tone::Normal };
-    if at_switch {
-        inter.prompt = format!("[{}] {} engines, {text}", crate::interact::key_label(&bindings, Tap::Interact), if state.engines_on { "switch off" } else { "switch on" });
+    if let Some(switch) = at_switch {
+        let what = if *switch == BoxSwitch::Engines { "engines" } else { "cabin power" };
+        inter.prompt = format!("[{}] {} {what}, {text}", crate::interact::key_label(&bindings, Tap::Interact), if switch.on(&state) { "switch off" } else { "switch on" });
         (inter.view.note, inter.view.note_tone) = (note, tone);
         return;
     }

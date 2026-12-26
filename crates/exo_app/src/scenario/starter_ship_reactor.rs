@@ -43,6 +43,8 @@ struct Fall {
     hands_after: Option<f64>,
     /// The junction box took one hit by the bolts before.
     hit_box: bool,
+    /// Seconds from STOP until somebody switches the cabin's power off; None: it stays on.
+    dark_after: Option<f64>,
 }
 
 #[derive(Resource, Default)]
@@ -79,6 +81,7 @@ fn fall(f: Fall) -> Step {
     Box::new(move |w, c| {
         if c.t == 0.0 {
             let who = f.hands_after.map_or("nobody at the stand".into(), |s| format!("at the stand after {s:.0} s"));
+            let who = f.dark_after.map_or(who.clone(), |s| format!("{who}, cabin power off after {s:.0} s"));
             begin(w, c, &format!("{}{:.0} m, {:.0} m/s, {}, {who}", if f.hit_box { "box hit, " } else { "" }, f.height, f.speed, if f.held.is_empty() { "hands off".into() } else { format!("{:?} held", f.held) }));
             let (pos, rot) = w.resource::<Falls>().ground.unwrap();
             let up = planet(w).up(pos);
@@ -113,6 +116,9 @@ fn fall(f: Fall) -> Step {
             (r.from_r, r.fallen_at) = (radius, None);
             keys(w, f.held, true);
             c.v.insert("press", f.hands_after.unwrap_or(f64::MAX));
+        }
+        if f.dark_after.is_some_and(|s| t >= s) {
+            w.resource_mut::<crate::starter_ship::junction_box::JunctionBox>().cabin_on = false;
         }
         if t >= c.v["press"] && mains(w) != Mains::On && let Some(want) = next_press(w) {
             w.resource_mut::<ShipMachines>().direct(want).unwrap();
@@ -150,18 +156,34 @@ pub(super) fn fall_steps(s: &mut Vec<Step>) {
         let f = ship_frame_of(w);
         let up = planet(w).up(f.origin);
         let agl = ship_agl(w);
-        w.insert_resource(Falls { ground: Some((f.origin - up * agl, f.rot)), ..default() });
+        // The heading with the lowest ground ahead: on the big planet a hill stands right before the start,
+        // and the falls with speed ended in it.
+        let pl = planet(w);
+        let highest = |rot: DQuat| (1..=80).map(|n| pl.surface((f.origin - pl.centre + rot * DVec3::NEG_Z * (n as f64 * 50.0)).normalize())).fold(0.0, f64::max);
+        let rot = (0..24).map(|n| DQuat::from_axis_angle(up, (n as f64 * 15.0).to_radians()) * f.rot).min_by(|a, b| highest(*a).total_cmp(&highest(*b))).unwrap();
+        w.insert_resource(Falls { ground: Some((f.origin - up * agl, rot)), ..default() });
         let full = w.resource::<crate::crew_trial::TrialPower>().fraction;
         check(c, mains(w) == Mains::On && full == 1.0, format!("the reactor runs and the flight gets all of its thrust ({full})"));
         true
     }));
-    let row = |height, speed, held, hands_after| Fall { height, speed, held, hands_after, hit_box: false };
+    let row = |height, speed, held, hands_after| Fall { height, speed, held, hands_after, hit_box: false, dark_after: None };
     const NOTHING: &[KeyCode] = &[];
     const UP: &[KeyCode] = &[KeyCode::Space];
     const ON: &[KeyCode] = &[KeyCode::KeyW];
     for (h, v, held) in [(40.0, 0.0, NOTHING), (CRUISE, 0.0, NOTHING), (CRUISE, 0.0, UP), (CRUISE, 30.0, NOTHING), (CRUISE, 30.0, UP), (CRUISE, 60.0, NOTHING), (CRUISE, 60.0, UP), (CRUISE, 60.0, ON), (CRUISE, 90.0, NOTHING), (CRUISE, 90.0, UP), (200.0, 0.0, NOTHING)] {
         s.push(fall(row(h, v, held, None)));
     }
+    // Nobody gets to the stand, but somebody switches the cabin's power off: an empty ship stays up.
+    s.push(Box::new(|_, c| {
+        c.v.remove("hit");
+        true
+    }));
+    s.push(fall(Fall { dark_after: Some(8.0), ..row(CRUISE, 0.0, UP, None) }));
+    s.push(Box::new(|_, c| {
+        let hit = c.v.get("hit").copied();
+        check(c, hit.is_none(), format!("cabin power off after 8 s from {CRUISE} m: still up after 90 s, hit at {hit:?} m/s"));
+        true
+    }));
     // The run from the mess to the stand takes about 8 s; an argument costs 6 more.
     // A hit junction box changes nothing about it: it passes more than the batteries give.
     for (speed, held, after, saves, hit_box) in [
@@ -397,6 +419,24 @@ pub(super) fn shot_steps(s: &mut Vec<Step>, shot_step: &dyn Fn(&'static str) -> 
     look(s, "bridge-on-batteries", 4.5);
     s.push(view(service, core));
     look(s, "service-on-batteries", 0.5);
+    let cabin = |on: bool| -> Step {
+        Box::new(move |w, _| {
+            w.resource_mut::<crate::starter_ship::junction_box::JunctionBox>().cabin_on = on;
+            true
+        })
+    };
+    s.push(cabin(false));
+    look(s, "service-cabin-off", 1.0);
+    let at_box = |w: &World| anchor(w, "junction_box_1_use");
+    let switches = |w: &World| (anchor(w, "junction_box_1_toggle_1") + anchor(w, "junction_box_1_toggle_2")) * 0.5;
+    s.push(view(at_box, switches));
+    look(s, "box-cabin-off", 0.6);
+    s.push(cabin(true));
+    look(s, "box-cabin-on", 0.6);
+    s.push(view(bridge, ahead));
+    s.push(cabin(false));
+    look(s, "bridge-cabin-off", 0.8);
+    s.push(cabin(true));
     for i in 0..3 {
         s.push(direct(Want::Switch(i, true)));
     }

@@ -155,8 +155,8 @@ Poses: `controls.POSES`. Green that shows up means "on" on all of them.
 |---|---|---|
 | `coolant_pump.glb` | `lever_pump` | x; rest OFF (14° toward the player), ON +36° more. Its green back turns up |
 | `junction_box_1.glb` | `door` | y, hinge left; rest closed, open -105° |
-| | `toggle_1` | x; ENGINES. `toggle_2` and `lamp_group_2` are empties behind the taped blank plate |
-| | `lamp_group_1`, `lamp_fault` | own material each |
+| | `toggle_1` | x; ENGINES. `toggle_2` the same for CABIN, the cabin's power |
+| | `lamp_group_1`, `lamp_group_2`, `lamp_fault` | own material each |
 | | `spark_point` | empty in the gap above the cover: spawn sparks, smoke and fire here |
 | | `dent`, `damage_glow` | show only while damaged (`starter_jb_spark`) |
 | | `heat_glow` | child of `door`; show only while overheated, over the damage (`starter_jb_heat`) |

@@ -13,7 +13,7 @@ use bevy::prelude::*;
 use bevy::world_serialization::WorldAssetRoot;
 
 const BOX: &str = "junction_box_1";
-const LAMPS: &[&str] = &["lamp_group_1", "lamp_fault", "starter_jb_spark", "starter_jb_heat"];
+const LAMPS: &[&str] = &["lamp_group_1", "lamp_group_2", "lamp_fault", "starter_jb_spark", "starter_jb_heat"];
 /// Heat from which it counts as hot: the rule's `Smoking`.
 const HOT: f32 = 0.5;
 /// The damaged cover (degrees about y and z), Art's `controls.DAMAGED`.
@@ -48,6 +48,7 @@ struct SparkLight;
 struct Shown {
     sag: f32,
     off: f32,
+    cabin_off: f32,
     burst: f32,
     bursts: usize,
     /// Seconds to the second pop.
@@ -56,7 +57,7 @@ struct Shown {
 
 impl Default for Shown {
     fn default() -> Self {
-        Shown { sag: 0.0, off: 0.0, burst: f32::INFINITY, bursts: 0, second: None }
+        Shown { sag: 0.0, off: 0.0, cabin_off: 0.0, burst: f32::INFINITY, bursts: 0, second: None }
     }
 }
 
@@ -104,6 +105,7 @@ fn states(
     let hot = state.heat as f32 >= HOT;
     ease(&mut shown.sag, damaged as u8 as f32, dt, 0.08);
     ease(&mut shown.off, !state.engines_on as u8 as f32, dt, 0.06);
+    ease(&mut shown.cabin_off, !state.cabin_on as u8 as f32, dt, 0.06);
     // The hanging cover rattles while the box is hot.
     let rattle = if hot { (now * 31.0).sin() * 1.2 } else { 0.0 };
     for (name, (e, rest)) in &nodes.0 {
@@ -118,6 +120,7 @@ fn states(
         let turn = match name.as_str() {
             "door" => Quat::from_rotation_y((SAG.0 * shown.sag + rattle).to_radians()) * Quat::from_rotation_z((SAG.1 * shown.sag).to_radians()),
             "toggle_1" => Quat::from_rotation_x((SWITCH_ON * (1.0 - shown.off)).to_radians()),
+            "toggle_2" => Quat::from_rotation_x((SWITCH_ON * (1.0 - shown.cabin_off)).to_radians()),
             _ => continue,
         };
         t.set_if_neq(rest.with_rotation(rest.rotation * turn));
@@ -125,6 +128,7 @@ fn states(
     let flicker = 0.7 + 0.3 * (now * 19.0).sin() * (now * 7.0).sin();
     let glow = [
         ("lamp_group_1", GREEN, if state.engines_on && !damaged { 3.0 } else { 0.0 }),
+        ("lamp_group_2", GREEN, if state.cabin_on { 3.0 } else { 0.0 }),
         ("lamp_fault", RED, if damaged && (!hot || now.fract() < 0.5) { 5.0 } else { 0.0 }),
         ("starter_jb_spark", if hot { RED } else { AMBER }, 3.0 * flicker),
         ("starter_jb_heat", RED.lerp(AMBER, 0.4), 5.0 * state.heat as f32 * flicker),

@@ -12,6 +12,8 @@ pub enum BoxAsk {
     Stop,
     /// The engines' switch on the box.
     Switch { on: bool },
+    /// The cabin power's switch beside it.
+    Cabin { on: bool },
 }
 
 /// Something that happened to the box.
@@ -35,6 +37,7 @@ pub struct BoxState {
     /// It has burned once.
     pub burnt: bool,
     pub engines_on: bool,
+    pub cabin_on: bool,
     /// The player who repairs it now.
     pub repairer: Option<u32>,
     /// Share of the engines' power the box lets through.
@@ -59,10 +62,10 @@ mod tests {
 
     #[test]
     fn asks_and_news_travel_as_they_are() {
-        for ask in [BoxAsk::Start, BoxAsk::Stop, BoxAsk::Switch { on: false }] {
+        for ask in [BoxAsk::Start, BoxAsk::Stop, BoxAsk::Switch { on: false }, BoxAsk::Cabin { on: false }] {
             assert_eq!(decode::<ToHost>(&encode(&ToHost::Box(ask))), Some(ToHost::Box(ask)));
         }
-        let state = BoxState { condition: 0.59, heat: 0.25, burnt: true, engines_on: false, repairer: Some(2), pass: 0.3 };
+        let state = BoxState { condition: 0.59, heat: 0.25, burnt: true, engines_on: false, cabin_on: true, repairer: Some(2), pass: 0.3 };
         for news in [BoxNews::State(state), BoxNews::Happened { what: BoxEventKind::Ignited, at: [-2.6, 2.05, 4.22] }, BoxNews::Refused] {
             match decode::<ToClient>(&encode(&ToClient::Box(news))) {
                 Some(ToClient::Box(back)) => assert_eq!(back, news),

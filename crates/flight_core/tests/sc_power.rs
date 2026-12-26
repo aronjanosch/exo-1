@@ -58,9 +58,9 @@ fn fold(ship: &mut ScShip, env: &impl flight_core::PlanetEnv, power: Option<f64>
 }
 
 /// Recorded from the code before the power fraction existed (`ScTuning::default()`, this sequence),
-/// re-recorded at the #386 integration on round/all's flight code with the anti-drift fixes.
-const GOLDEN_SPACE: u64 = 0x57a8a11ba0845ef8;
-const GOLDEN_AIR: u64 = 0x8536005954b1ab66;
+/// re-recorded without the stop at zero of a push against the velocity (it flickered in turns).
+const GOLDEN_SPACE: u64 = 0xb2b17ce60c257b8a;
+const GOLDEN_AIR: u64 = 0x737a2eace5722204;
 
 #[test]
 fn full_power_is_bit_for_bit_the_old_path() {

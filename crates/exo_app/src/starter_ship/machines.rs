@@ -110,7 +110,7 @@ fn offer(view: &View, control: Control, u: &mut Usable) -> bool {
 }
 
 /// Host and solo: one tick of the reactor before the ship flies with its power.
-fn step(time: Res<Time>, tuning: Res<crate::tuning::Tuning>, net: Option<Res<Net>>, support: Res<ShipSupport>, junction: Option<Res<super::junction_box::BoxPass>>, mut machines: ResMut<ShipMachines>, mut power: ResMut<TrialPower>, mut ships: Query<&mut Ship, Without<RemoteShip>>) {
+fn step(time: Res<Time>, tuning: Res<crate::tuning::Tuning>, net: Option<Res<Net>>, support: Res<ShipSupport>, (pass, junction): (Option<Res<super::junction_box::BoxPass>>, Option<Res<super::junction_box::JunctionBox>>), mut machines: ResMut<ShipMachines>, mut power: ResMut<TrialPower>, mut ships: Query<&mut Ship, Without<RemoteShip>>) {
     let guest = is_guest(net.as_deref());
     if machines.guest != guest {
         machines.guest = guest;
@@ -121,11 +121,12 @@ fn step(time: Res<Time>, tuning: Res<crate::tuning::Tuning>, net: Option<Res<Net
     if tuning.is_changed() {
         machines.sim.set_tuning(tuning.ship_machines);
     }
+    machines.sim.set_shed(junction.is_some_and(|j| !j.cabin_on));
     machines.sim.step(time.delta_secs_f64(), power.effort, !support.landed());
     machines.refresh();
     // At most what the junction box lets through (#395), 1.0 for a whole one. A limit and no factor:
     // the little the batteries give fits through a burnt box too, else one hit and STOP is a crash.
-    power.fraction = machines.reactor.thrust.min(junction.map_or(1.0, |p| p.0));
+    power.fraction = machines.reactor.thrust.min(pass.map_or(1.0, |p| p.0));
     for mut ship in &mut ships {
         ship.sc.set_lift_first(true);
         if machines.mains != Mains::On {

@@ -165,8 +165,6 @@ pub struct ScShip {
     power: f64,
     /// Whether a short supply serves the lift before everything else (`set_lift_first`).
     lift_first: bool,
-    /// Per ship axis: the last step ended a push against the velocity at zero.
-    stopped: [bool; 3],
 }
 
 impl Default for ScShip {
@@ -189,7 +187,6 @@ impl ScShip {
             cargo_inertia: Rot { pitch: 0.0, yaw: 0.0, roll: 0.0 },
             power: 1.0,
             lift_first: false,
-            stopped: [false; 3],
         }
     }
 
@@ -336,7 +333,7 @@ impl ScShip {
             angular_modes.g_safe = false;
         }
         let shared = self.modes.coupled && !braking;
-        let ang = angular::step(&mut self.angular, &f, input, &angular_modes, &angular::Env { accel_box: torque_box, boost, cap: lin.cap, thrust_box: self.tuning.angular.led(turn_box, f.lv, &lift_room), per_axis: self.tuning.linear.per_axis, linear_hold: lin.hold,
+        let ang = angular::step(&mut self.angular, &f, input, &angular_modes, &angular::Env { accel_box: torque_box, boost, cap: lin.cap, thrust_box: self.tuning.angular.led(turn_box, f.lv, &lift_room, f.density), per_axis: self.tuning.linear.per_axis, linear_hold: lin.hold,
             priority: shared.then_some(lin.priority), air_hold: air.angular_hold, level }, &self.tuning.angular);
         let shaped_angular = drive::shape_angular(&mut self.drive, ang.accel, &self.tuning.drive, dt);
         if shared {
@@ -349,6 +346,11 @@ impl ScShip {
             let requested = lin.priority + (next - current).cross(f.lv) * self.modes.coupling;
             let priority = budget.limit(requested);
             lin.accel = budget.add(priority, lin.secondary);
+            // The turn's push goes along the nose's side: with the nose ahead of the path a part of it
+            // points along the path, and a flat turn flew faster than the cap.
+            if let Some(caps) = lin.caps.filter(|_| self.tuning.angular.lead.is_some()) {
+                lin.accel = linear::refuse_past(&caps, self.tuning.linear.overspeed_brake.unwrap_or(0.0), lin.accel, lin.hold, &f, &self.tuning.linear);
+            }
             lin.saturated |= (requested + lin.secondary - lin.accel).length() > 1e-6;
         }
         if carried != DVec3::ZERO {
@@ -393,26 +395,6 @@ impl ScShip {
         let (mass, inertia) = (self.mass(), self.inertia());
         let linear_world = f.rot * shaped.linear;
         let mut v = f.v + (linear_world + f.gravity + air.accel + air.push) * dt;
-        // A push against the velocity on an axis lands on zero there, not one step past it; the
-        // next step the push is aligned and gets its full thrust. Not on batteries: one step of the
-        // weak lift is less than what the turning ship takes back, and the climb stuck at zero.
-        let weak = self.lift_first && self.power < 1.0;
-        let (before, mut after) = (f.lv.to_array(), (f.inv * v).to_array());
-        let st = stick.to_array();
-        let mut landed = false;
-        for i in 0..3 {
-            let stops = !weak && st[i] * before[i] < 0.0 && after[i] * before[i] < 0.0;
-            // Once only: a turning ship carries a trace of its drift back into the axis every step,
-            // and stopping on each of them held it still against full thrust.
-            self.stopped[i] = stops && !self.stopped[i];
-            if self.stopped[i] {
-                after[i] = 0.0;
-                landed = true;
-            }
-        }
-        if landed {
-            v = f.rot * DVec3::from_array(after);
-        }
         // Finish the brake at real rest rather than preserving sub-display velocity forever.
         // Reset the heading on this step too, before the pilot can launch again.
         if braking && v.length_squared() < linear::STOP_SPEED * linear::STOP_SPEED {

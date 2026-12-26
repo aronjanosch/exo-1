@@ -1,5 +1,5 @@
 {
-  "_comment": "--handling=heavy. Fields as in kackfass_1/sc_drive.json; the thrust and the turn build up more slowly. TODO(initiator): every value, by feel.",
+  "_comment": "--handling=heavy. Fields as in kackfass_1/sc_drive.json; the thrust and the turn build up more slowly. cut (m/s3 per group): how fast a thrust dies down; without it an engine is off at once. TODO(initiator): every value, by feel.",
   "boost_capacitor": {
     "drain_time": 20.0,
     "recharge_time": 26.7,
@@ -29,20 +29,26 @@
     "down": 1.2
   },
   "spool_delay": {
-    "main": 0.3,
-    "retro": 0.3,
-    "vertical": 0.2,
+    "main": 0.1,
+    "retro": 0.1,
+    "vertical": 0.05,
     "lateral": 0.0
   },
   "jerk": {
-    "main": 40.0,
-    "retro": 35.0,
-    "vertical": 60.0,
+    "main": 30.0,
+    "retro": 30.0,
+    "vertical": 45.0,
     "lateral": 30.0
   },
+  "cut": {
+    "main": 200.0,
+    "retro": 200.0,
+    "vertical": 200.0,
+    "lateral": 120.0
+  },
   "angular_jerk": {
-    "pitch": 6.0,
-    "yaw": 5.0,
+    "pitch": 12.0,
+    "yaw": 10.0,
     "roll": 12.0
   },
   "boost_pre_delay": 0.0,

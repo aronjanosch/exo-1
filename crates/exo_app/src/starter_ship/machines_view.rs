@@ -102,6 +102,7 @@ pub(super) fn ease(v: &mut f32, to: f32, dt: f32, s: f32) {
 pub(super) fn animate(
     time: Res<Time>,
     machines: Res<ShipMachines>,
+    junction: Option<Res<super::junction_box::JunctionBox>>,
     mut shown: Local<Shown>,
     nodes: Query<&Nodes>,
     lamps: Query<&NamedMaterials>,
@@ -128,6 +129,7 @@ pub(super) fn animate(
     ease(&mut shown.trap, if r.stage == StartStage::Prime { r.trap as f32 } else { 0.0 }, dt, quick);
     // The lamps fall at once and catch in stutters.
     let cabin = match machines.mains {
+        _ if junction.is_some_and(|j| !j.cabin_on) => 0.0,
         Mains::On => 1.0,
         Mains::Off => BATTERY_LIGHT,
         Mains::Starting => BATTERY_LIGHT + if (now * 23.0).sin() + (now * 7.3).sin() > 0.9 { 0.35 } else { 0.0 } * shown.trap.max(shown.glow),

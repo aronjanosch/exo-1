@@ -71,3 +71,39 @@ fn a_straight_climb_stays_level() {
         assert!(tilt < 2.0 && b.lin_vel.y > 10.0, "{kg} kg: tilt {tilt:.1} deg, climbs at {:.1} m/s", b.lin_vel.y);
     }
 }
+
+/// A turn carries a trace of the drift back into the pushed axis every step: a stop at zero on it switched
+/// the thrust on and off 30 times a second, at up to 3 g. Nor may an engine quit from one step to the next.
+#[test]
+fn thrust_never_flickers_in_a_turn() {
+    let mut s = ScShip::new(heavy());
+    let mut b = BodyState { pos: DVec3::Y * 900.0, lin_vel: DVec3::new(34.0, -3.0, -139.0), ..Default::default() };
+    let input = FlightInput { turn: DVec2::new(0.47, -0.59), ..thrust(DVec3::Y) };
+    let (mut before, mut worst) = (None::<DVec3>, 0.0f64);
+    for _ in 0..300 {
+        let v = b.lin_vel;
+        fly(&mut s, &mut b, &input, &ModeCmds::default(), &Space::default(), DT);
+        let accel = (b.lin_vel - v) / DT;
+        worst = worst.max(before.map_or(0.0, |a| (accel - a).length()));
+        before = Some(accel);
+    }
+    assert!(worst < 8.0, "the push jumps by {worst:.1} m/s2 in one step");
+}
+
+/// A flat turn puts the nose ahead of the path; its side thrust must not carry the ship past the speed cap
+/// (it did by a fifth). A thrust that takes a moment to die down leaves a few percent.
+#[test]
+fn a_flat_turn_keeps_the_speed_cap() {
+    for (v, space) in [(150.0, true), (90.0, false)] {
+        let mut s = ScShip::new(heavy());
+        let mut b = BodyState { pos: DVec3::Y * 900.0, lin_vel: DVec3::NEG_Z * v, ..Default::default() };
+        let input = FlightInput { turn: DVec2::new(0.0, 1.0), ..thrust(DVec3::NEG_Z) };
+        let mut fastest = 0.0f64;
+        for _ in 0..600 {
+            if space { fly(&mut s, &mut b, &input, &ModeCmds::default(), &Space::default(), 0.1) } else { fly(&mut s, &mut b, &input, &ModeCmds::default(), &Air::default(), 0.1) }
+            fastest = fastest.max(b.lin_vel.length());
+        }
+        println!("cap {v}: fastest {fastest:.1}, after a minute {:.1}", b.lin_vel.length());
+        assert!(fastest < 1.05 * v, "{v} m/s became {fastest:.1}");
+    }
+}

@@ -1,14 +1,14 @@
 {
-  "_comment": "--handling=heavy. Fields as in kackfass_1/sc_angular.json. lead: in a coupled turn the nose may run ahead of the flight path, up to max_slip_deg; share: how much faster than the path it may turn until then. TODO(initiator): every value, by feel.",
+  "_comment": "--handling=heavy. Fields as in kackfass_1/sc_angular.json. lead: in a coupled turn the nose may run ahead of the flight path, up to max_slip_deg in thick air and space_slip_deg without any; share: how much faster than the path it may turn until then. stop_quickness: how many times quicker a turn stops than it builds up. TODO(initiator): every value, by feel.",
   "rate": {
-    "pitch": 0.6,
-    "yaw": 0.45,
-    "roll": 1.4
+    "pitch": 0.65,
+    "yaw": 0.55,
+    "roll": 1.7
   },
   "boost_rate": {
-    "pitch": 1.15,
-    "yaw": 1.15,
-    "roll": 1.0
+    "pitch": 1.2,
+    "yaw": 1.2,
+    "roll": 1.2
   },
   "rate_over_speed": {
     "interp": "linear",
@@ -28,16 +28,17 @@
     ]
   },
   "natural_frequency": {
-    "pitch": 3.0,
-    "yaw": 3.0
+    "pitch": 4.5,
+    "yaw": 4.5
   },
   "damping_ratio": {
-    "pitch": 0.85,
-    "yaw": 0.85
+    "pitch": 0.9,
+    "yaw": 0.9
   },
+  "stop_quickness": 1.7,
   "reversal_share": 0.6,
   "roll_decay": 3.0,
-  "roll_release_share": 0.5,
+  "roll_release_share": 0.85,
   "landing_rate_share": 0.5,
   "landing_full_below": 5.0,
   "landing_off_above": 60.0,
@@ -55,6 +56,7 @@
   "down_level_gain": 1.0,
   "lead": {
     "max_slip_deg": 35.0,
+    "space_slip_deg": 180.0,
     "share": 3.0
   }
 }

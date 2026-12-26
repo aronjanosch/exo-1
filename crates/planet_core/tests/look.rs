@@ -26,8 +26,8 @@ fn viewpoints_parse_and_every_spot_exists_on_hearth() {
     let optional = ["crater", "canyon", "mesa", "spire", "caldera", "tree_line"];
     for vp in v.viewpoints.iter().filter(|vp| vp.spot != "orbit") {
         let Some(s) = p.spot(&vp.spot) else {
-            // (A dune sea's spots need the `dunes` piece.)
-            assert!(optional.contains(&vp.spot.as_str()) || vp.spot.starts_with("dunes"), "no spot {}", vp.spot);
+            // (Dune and island spots need their terrain pieces.)
+            assert!(optional.contains(&vp.spot.as_str()) || vp.spot.starts_with("dunes") || vp.spot.starts_with("island"), "no spot {}", vp.spot);
             continue;
         };
         assert!((s.dir.length() - 1.0).abs() < 1e-9 && s.facing.dot(s.dir).abs() < 1e-6, "{}", vp.spot);

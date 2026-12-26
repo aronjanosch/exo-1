@@ -80,7 +80,7 @@ pub struct TimeShot {
 impl Viewpoints {
     pub fn from_json(s: &str) -> Result<Viewpoints, String> {
         let v: Viewpoints = serde_json::from_str(s).map_err(|e| e.to_string())?;
-        let known = ["orbit", "basin", "rim", "plateau", "crater", "canyon", "mesa", "spire", "caldera", "signature", "site", "forest_edge", "coast", "river", "lake", "plain", "valley", "gorge", "gorge_rim", "gorge_bank", "drygorge", "drygorge_rim", "drygorge_bank", "badlands_rim", "badlands_narrow", "badlands_bowl", "badlands_fly", "badlands_side", "needles_floor", "needles_high", "needles_fly", "needles_far", "needles_pad", "mountains_pad", "basalt_pad", "plateau_pad", "mountains_floor", "mountains_high", "mountains_fly", "mountains_far", "mountains_tarn", "form_arch", "form_overhang", "form_balanced", "form_stack", "regions_pair", "basalt_floor", "basalt_high", "basalt_fly", "basalt_far", "river_source", "river_middle", "river_mouth", "river_mouth_2", "river_mouth_3", "dunes", "dunes_2", "dunes_crest", "dunes_hollow", "dunes_edge", "tree_line"];
+        let known = ["orbit", "basin", "rim", "plateau", "crater", "canyon", "mesa", "spire", "caldera", "signature", "site", "forest_edge", "coast", "river", "lake", "plain", "valley", "gorge", "gorge_rim", "gorge_bank", "drygorge", "drygorge_rim", "drygorge_bank", "badlands_rim", "badlands_narrow", "badlands_bowl", "badlands_fly", "badlands_side", "needles_floor", "needles_high", "needles_fly", "needles_far", "needles_pad", "mountains_pad", "basalt_pad", "plateau_pad", "mountains_floor", "mountains_high", "mountains_fly", "mountains_far", "mountains_tarn", "form_arch", "form_overhang", "form_balanced", "form_stack", "regions_pair", "basalt_floor", "basalt_high", "basalt_fly", "basalt_far", "river_source", "river_middle", "river_mouth", "river_mouth_2", "river_mouth_3", "dunes", "dunes_2", "dunes_crest", "dunes_hollow", "dunes_edge", "tree_line", "island", "island_edge"];
         for p in &v.viewpoints {
             let region = ["needles", "mountains", "basalt", "plateau", "coast_"].iter().any(|r| p.spot.starts_with(r));
             if !region && !known.contains(&p.spot.as_str()) && !p.spot.starts_with("site:") && !p.spot.starts_with("pin:") && p.spot != "landmark" {
@@ -902,6 +902,8 @@ impl Planet {
                 Some(Spot { dir: d, facing: (s.dir - d * s.dir.dot(d)).normalized() })
             }
             "plain" => self.landing_plain().map(|p| p.spot),
+            // The floating island, looking north; `island_edge` stands on its northern edge.
+            "island" | "island_edge" => self.islands.first().map(|i| Spot { dir: i.origin.normalized(), facing: -i.axes[2] }),
             // A pinned plain, `plain:<lattice index>:<bearing>`: the same camera on two planets.
             _ if kind.starts_with("plain:") => {
                 let (i, b) = kind["plain:".len()..].split_once(':')?;

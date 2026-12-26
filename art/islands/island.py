@@ -32,7 +32,7 @@ ROCK_DARK = (0.30, 0.26, 0.24)
 ROCK_PALE = (0.58, 0.52, 0.44)
 
 # id: radius, depth of the underside, half width of the level place, seed.
-ISLANDS = {"island_main": {"radius": 150.0, "depth": 130.0, "level": 32.0, "seed": 11}}
+ISLANDS = {"island_main": {"radius": 160.0, "depth": 130.0, "level": 32.0, "seed": 11}}
 
 
 class Shape:
@@ -46,7 +46,7 @@ class Shape:
     def rim(self, a):
         """Radius of the edge at angle `a`: lobes, bites and a fine break."""
         c, s = math.cos(a), math.sin(a)
-        return self.radius * (1.0 + 0.20 * self.n(c, s, 0.0, 0.55) + 0.09 * self.n(c, s, 3.0, 0.2) + 0.04 * self.n(c, s, 7.0, 0.07))
+        return self.radius * (1.0 + 0.20 * self.n(c, s, 0.0, 0.55) + 0.09 * self.n(c, s, 3.0, 0.2) + 0.04 * self.n(c, s, 7.0, 0.07) + 0.022 * self.n(c, s, 9.0, 0.024))
 
     def top(self, x, y, t):
         """Height of the top at (x, y), `t` of the way to the edge: gently rolling, level in
@@ -61,14 +61,27 @@ class Shape:
         """Height of the underside: a downward ridge along x, rough."""
         ridge = 0.5 + 0.5 * math.exp(-(y / (0.42 * self.radius)) ** 2)
         hang = (1.0 - t ** 1.7) * ridge
-        rough = 0.30 * self.n(x, y, 11.0, 45.0) + 0.16 * self.n(x, y, 13.0, 17.0)
+        rough = 0.75 * self.n(x, y, 11.0, 75.0) + 0.35 * self.n(x, y, 13.0, 28.0) + 0.12 * self.n(x, y, 15.0, 11.0)
         return -14.0 - self.depth * hang * (1.0 + rough) - 8.0 * self.n(x, y, 17.0, 22.0)
 
 
 def band(z):
     """Rock layers, so that the sides read as cut ground."""
-    k = math.floor((z + 2.0 * math.sin(z * 0.13)) / 9.0) % 3
+    k = math.floor((z + 2.0 * math.sin(z * 0.13)) / 17.0) % 3
     return (ROCK, ROCK_DARK, ROCK_PALE)[k]
+
+
+def ground_colour(shape, x, y):
+    """The top's cover: two greens with bare soil and pale rock showing through."""
+    if max(abs(x), abs(y)) < shape.level:
+        return GRASS
+    # The soil is washed off towards the brink: bare broken rock there.
+    edge = math.hypot(x, y) / shape.rim(math.atan2(y, x))
+    if edge + 0.06 * shape.n(x, y, 39.0, 6.0) > 0.955:
+        return ROCK_PALE if shape.n(x, y, 41.0, 5.0) > 0.0 else SOIL
+    if shape.n(x, y, 31.0, 22.0) > 0.28:
+        return ROCK_PALE if shape.n(x, y, 33.0, 9.0) > 0.0 else SOIL
+    return (0.38, 0.45, 0.19) if shape.n(x, y, 35.0, 40.0) > 0.1 else GRASS
 
 
 def body(shape, angles, top_rings, under_rings):
@@ -94,8 +107,12 @@ def body(shape, angles, top_rings, under_rings):
         for i in range(angles):
             j = (i + 1) % angles
             for tri in ((low[i], low[j], high[j]), (low[i], high[j], high[i])):
-                z = sum(verts[v].z for v in tri) / 3.0
-                faces.append((tri, colour(z), is_top))
+                c = sum((verts[v] for v in tri), Vector()) / 3.0
+                if is_top:
+                    faces.append((tri, ground_colour(shape, c.x, c.y), True))
+                else:
+                    # The layers, shaken so that no band runs round the whole body.
+                    faces.append((tri, colour(c.z + 14.0 * shape.n(c.x, c.y, 37.0, 35.0)), False))
 
     rng = random.Random(shape.seed)
     centre = add((0.0, 0.0, shape.top(0.0, 0.0, 0.0)))
@@ -103,7 +120,7 @@ def body(shape, angles, top_rings, under_rings):
     for i in range(angles):
         faces.append(((centre, tops[0][i], tops[0][(i + 1) % angles]), GRASS, True))
     for k, (inner, outer) in enumerate(zip(tops, tops[1:])):
-        join(outer, inner, lambda _z, k=k: SOIL if k == len(tops) - 2 else GRASS, True)
+        join(outer, inner, lambda _z: GRASS, True)
     # The torn edge: a soil lip and a ragged face down to the underside.
     edge = tops[-1]
     lip = ring(0.985, lambda x, y, t: shape.top(x, y, 1.0) - 5.0, 0.015, rng)
@@ -122,16 +139,18 @@ def body(shape, angles, top_rings, under_rings):
     return verts, faces
 
 
-def ribs(shape, verts, faces, count=26):
-    """Hanging ribs: tapered prisms from inside the underside, pointing down."""
+def ribs(shape, verts, faces, count=22):
+    """Hanging rock from inside the underside: a few great masses, then ribs."""
     rng = random.Random(shape.seed + 1)
     for k in range(count):
         a, t = rng.uniform(0.0, math.tau), math.sqrt(rng.uniform(0.0, 0.55))
         r = shape.rim(a) * t
         x, y = math.cos(a) * r, math.sin(a) * r
         root = shape.under(x, y, t) + 16.0
-        length = rng.uniform(34.0, 72.0) * (1.0 - 0.5 * t)
-        wide, thin = rng.uniform(7.0, 15.0), rng.uniform(4.0, 8.0)
+        great = k < 6
+        length = rng.uniform(55.0, 90.0) * (1.0 - 0.4 * t) if great else rng.uniform(22.0, 55.0) * (1.0 - 0.4 * t)
+        wide = rng.uniform(24.0, 40.0) if great else rng.uniform(6.0, 14.0)
+        thin = wide * rng.uniform(0.45, 0.75)
         turn = a + rng.uniform(-0.4, 0.4)
         lean = (rng.uniform(-6.0, 6.0), rng.uniform(-6.0, 6.0))
         rings = []
@@ -154,6 +173,70 @@ def ribs(shape, verts, faces, count=26):
             faces.append(((rings[-1][0], rings[-1][i + 1], rings[-1][i]), colour, False))
 
 
+def block(verts, faces, rng, at, size, colour):
+    """A broken block of rock, closed: a squashed icosphere with its corners knocked about."""
+    bm = bmesh.new()
+    props.add_blob(bm, 1, 1.0, at, size, colour, 0.34, rng)
+    bm.verts.ensure_lookup_table()
+    bm.verts.index_update()
+    base = len(verts)
+    verts.extend(v.co.copy() for v in bm.verts)
+    for f in bm.faces:
+        faces.append((tuple(base + v.index for v in f.verts), colour, False))
+    bm.free()
+
+
+def rubble(shape, verts, faces):
+    """Blocks breaking out of the edge below the lip, so that no straight face is left."""
+    rng = random.Random(shape.seed + 3)
+    for k in range(150):
+        a = math.tau * (k + rng.uniform(-0.4, 0.4)) / 150
+        r = shape.rim(a) * rng.uniform(0.95, 1.0)
+        x, y = math.cos(a) * r, math.sin(a) * r
+        w = rng.uniform(3.0, 9.0)
+        h = w * rng.uniform(0.5, 1.1)
+        z = shape.top(x, y, 1.0) - 2.0 - h * 1.35 - rng.uniform(0.0, 9.0)
+        block(verts, faces, rng, (x, y, z), (w, w, h), (ROCK, ROCK_DARK, ROCK_PALE, SOIL)[rng.randrange(4)])
+
+
+def litter(shape, verts, faces):
+    """Stones and tufts on the top, outside the landing place: something for the eye to measure
+    by. Small enough to need no collision."""
+    rng = random.Random(shape.seed + 4)
+    placed = 0
+    # Loose stones along the brink, where one stands to look down.
+    for k in range(700):
+        a = rng.uniform(0.0, math.tau)
+        t = rng.uniform(0.955, 0.992)
+        r = shape.rim(a) * t
+        x, y = math.cos(a) * r, math.sin(a) * r
+        w = rng.uniform(0.12, 0.55)
+        block(verts, faces, rng, (x, y, shape.top(x, y, t) + w * 0.1), (w, w * rng.uniform(0.6, 1.0), w * 0.55), (ROCK_PALE, ROCK, ROCK_DARK)[k % 3])
+    while placed < 2600:
+        a, t = rng.uniform(0.0, math.tau), math.sqrt(rng.random())
+        r = shape.rim(a) * t * 0.97
+        x, y = math.cos(a) * r, math.sin(a) * r
+        if max(abs(x), abs(y)) < shape.level + 2.0:
+            continue
+        placed += 1
+        z = shape.top(x, y, t * 0.97)
+        if placed % 12 == 0:
+            w = rng.uniform(0.3, 1.1)
+            block(verts, faces, rng, (x, y, z + w * 0.15), (w, w * rng.uniform(0.6, 1.0), w * 0.55), ROCK_PALE if placed % 2 else ROCK)
+            continue
+        green = rng.choice(((0.42, 0.50, 0.20), (0.24, 0.34, 0.14), (0.52, 0.48, 0.24)))
+        base = len(verts)
+        for k in range(3):
+            b = k * math.tau / 3 + rng.random()
+            tip = (x + math.cos(b) * 0.3, y + math.sin(b) * 0.3, z + rng.uniform(0.35, 0.75))
+            verts.extend((Vector((x + math.cos(b + 1.6) * 0.14, y + math.sin(b + 1.6) * 0.14, z - 0.05)), Vector((x + math.cos(b - 1.6) * 0.14, y + math.sin(b - 1.6) * 0.14, z - 0.05)), Vector(tip)))
+            # A blade is seen from both sides: its back has its own corners.
+            verts.extend([v.copy() for v in verts[-3:]])
+            i = base + 6 * k
+            faces.append(((i, i + 1, i + 2), green, False))
+            faces.append(((i + 4, i + 3, i + 5), green, False))
+
+
 def build(shape, angles, top_rings, under_rings):
     verts, faces = body(shape, angles, top_rings, under_rings)
     ribs(shape, verts, faces)
@@ -166,6 +249,39 @@ def to_object(name, verts, faces):
     for tri, colour, _ in faces:
         props.paint(bm, [bm.faces.new([made[i] for i in tri])], colour)
     return props.finish(bm, name)
+
+
+def trees(shape, verts, faces, count):
+    """Groves on the top, part of the model: a leaning trunk and two flat layers of leaf. None
+    on the landing place or on the outermost ground. They have no collision."""
+    rng = random.Random(shape.seed + 2)
+    bm = bmesh.new()
+    placed = 0
+    while placed < count:
+        a, t = rng.uniform(0.0, math.tau), math.sqrt(rng.random())
+        r = shape.rim(a) * t * 0.93
+        x, y = math.cos(a) * r, math.sin(a) * r
+        if max(abs(x), abs(y)) < shape.level + 14.0 or shape.n(x, y, 29.0, 55.0) < 0.02 + 0.25 * rng.random():
+            continue
+        placed += 1
+        z = shape.top(x, y, t * 0.93) - 0.3
+        height = rng.uniform(5.0, 10.0)
+        lean = (rng.uniform(-0.1, 0.1) * height, rng.uniform(-0.1, 0.1) * height)
+        props.add_cone_dir(bm, 4, 0.45, 0.25, height * 0.75, (x, y, z), (lean[0], lean[1], height), SOIL, caps=False)
+        green = rng.choice(((0.17, 0.30, 0.13), (0.23, 0.36, 0.14), (0.30, 0.39, 0.17)))
+        for k, (up, wide) in enumerate(((0.72, 0.42), (0.95, 0.30))):
+            props.add_blob(bm, 1, height * wide, (x + lean[0] * up, y + lean[1] * up, z + height * up), (1.0, 1.0, 0.38), green, 0.22, rng)
+    layer = props.colour_layer(bm)
+    bm.verts.ensure_lookup_table()
+    bm.verts.index_update()
+    base = len(verts)
+    verts.extend(v.co.copy() for v in bm.verts)
+    for f in bm.faces:
+        colour = tuple(f.loops[0][layer])[:3]
+        ids = [base + v.index for v in f.verts]
+        for k in range(1, len(ids) - 1):
+            faces.append(((ids[0], ids[k], ids[k + 1]), colour, False))
+    bm.free()
 
 
 def disagreement(seen, col):
@@ -193,15 +309,19 @@ def main():
     for name, spec in ISLANDS.items():
         props.clear()
         shape = Shape(**spec)
-        seen = build(shape, 128, 26, 9)
-        col = build(shape, 128, 16, 4)
-        obj = to_object(name, *seen)
+        seen = build(shape, 256, 26, 9)
+        col = build(shape, 256, 16, 4)
         off = disagreement(seen, col)
-        print(f"{name}: {len(seen[1])} triangles, collision {len(col[1])}, tops differ by at most {off:.2f} m")
+        ground = len(seen[1])
+        rubble(shape, *seen)
+        for problem in props.problems_of(to_object(f"{name}_body", *seen)):
+            print(f"PROBLEM {name}: {problem}")
+        litter(shape, *seen)
+        trees(shape, *seen, 190)
+        obj = to_object(name, *seen)
+        print(f"{name}: {ground} triangles of ground, {len(seen[1])} with trees, collision {len(col[1])}, tops differ by at most {off:.2f} m")
         if off > 0.5:
             print(f"PROBLEM {name}: tops differ by {off:.2f} m")
-        for problem in props.problems_of(obj):
-            print(f"PROBLEM {name}: {problem}")
         obj.data.color_attributes.active_color = obj.data.color_attributes["Col"]
         bpy.ops.object.select_all(action="DESELECT")
         obj.select_set(True)

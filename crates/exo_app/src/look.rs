@@ -53,6 +53,9 @@ pub fn camera_pose(planet: &PlanetRes, vp: &Viewpoint) -> Option<(DVec3, DQuat, 
         return Some((pos, rot, from));
     }
     let spot = planet.pgen.spot(&spot_kind(vp))?;
+    if vp.spot.starts_with("island") {
+        return island_view(planet, vp);
+    }
     let cam_dir = from_v3(walk(spot.dir, -spot.facing, vp.back_m, planet.radius));
     let up = cam_dir;
     let facing = from_v3(spot.facing);
@@ -74,6 +77,32 @@ pub fn camera_pose(planet: &PlanetRes, vp: &Viewpoint) -> Option<(DVec3, DQuat, 
 }
 
 /// The spot a viewpoint stands at. `EXO_LOOK_PLAIN=<index>:<bearing>` pins the landing plain.
+/// The views of the floating island, in its own frame: `height_m` over the landing place and
+/// `back_m` south of it, looking north; `aim` looks at the middle of the island. `island_edge`
+/// stands `back_m` inside the northern edge, `height_m` over the ground there.
+fn island_view(planet: &PlanetRes, vp: &planet_core::Viewpoint) -> Option<(DVec3, DQuat, DVec3)> {
+    let island = planet.pgen.islands.first()?;
+    let [_, up, south] = island.axes.map(from_v3);
+    let (z, y) = if vp.spot == "island_edge" {
+        let mut edge: f64 = 40.0;
+        while island.top_at(0.0, -(edge + 1.0)).is_some() {
+            edge += 1.0;
+        }
+        let z = -(edge - vp.back_m);
+        (z, island.top_at(0.0, z)? + vp.height_m)
+    } else {
+        (vp.back_m, vp.height_m)
+    };
+    let pos = planet.centre + from_v3(island.point([0.0, y, z]));
+    let pitch = vp.pitch_deg.to_radians();
+    let look = if vp.aim {
+        (planet.centre + from_v3(island.point([0.0, -60.0, 0.0])) - pos).normalize()
+    } else {
+        DQuat::from_axis_angle(up, -vp.turn_deg.to_radians()) * (-south) * pitch.cos() + up * pitch.sin()
+    };
+    Some((pos, walker_core::look_rot(look, up), from_v3(island.origin).normalize()))
+}
+
 fn spot_kind(vp: &Viewpoint) -> String {
     match std::env::var("EXO_LOOK_PLAIN") {
         Ok(pin) if vp.spot == "plain" && !pin.is_empty() => format!("plain:{pin}"),

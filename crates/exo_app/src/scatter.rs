@@ -401,6 +401,7 @@ pub fn update_scatter(
                         Transform::default(),
                         WorldPos(planet.centre + DVec3::from_array(out.center)),
                         PlanetScene(planet.id),
+                        Storey(key.0),
                     ))
                     .id(),
             );
@@ -504,7 +505,31 @@ pub fn count_instances(mut view: ResMut<ScatterView>) {
     view.entities = ents;
 }
 
+/// The scatter storey a cell's mesh belongs to: 0 ground cover, 1 shrubs, 2 trees.
+#[derive(Component)]
+struct Storey(u8);
+
+/// The widest sun shadow cascade that draws each storey. A texel of the cascades spans about 0.04,
+/// 0.24, 1.4 and 8.3 m (`look_light`): a plant smaller than a few texels leaves no shape there, yet
+/// every one of its triangles is drawn again. TODO(initiator): value.
+const LAST_CASCADE: [usize; 3] = [0, 1, 2];
+
+fn thin_far_shadows(mut lights: Query<&mut bevy::camera::visibility::CascadesVisibleEntities>, plants: Query<&Storey>) {
+    for mut light in &mut lights {
+        for cascades in light.entities.values_mut() {
+            for (i, cascade) in cascades.iter_mut().enumerate().skip(1) {
+                cascade.entities.retain(|&e| plants.get(e).map_or(true, |s| i <= LAST_CASCADE[(s.0 as usize).min(2)]));
+            }
+        }
+    }
+}
+
 pub fn plugin(app: &mut App) {
+    use bevy::{camera::visibility::VisibilitySystems, light::SimulationLightSystems};
+    app.add_systems(
+        PostUpdate,
+        thin_far_shadows.after(SimulationLightSystems::CheckLightVisibility).before(VisibilitySystems::MarkNewlyHiddenEntitiesInvisible),
+    );
     app.insert_resource(ScatterView { placeholder: !app.is_plugin_added::<bevy::gltf::GltfPlugin>(), ..default() });
     app.add_systems(Update, (update_scatter, count_instances).chain().after(crate::terrain::update_terrain).in_set(crate::phases::Frame::World));
 }

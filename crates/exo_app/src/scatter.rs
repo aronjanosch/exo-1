@@ -8,7 +8,7 @@ use crate::terrain::PlanetScene;
 use crate::terrain_material::{is_rock, new_rock, RockMaterial};
 use bevy::asset::RenderAssetUsages;
 use bevy::camera::primitives::Aabb;
-use bevy::camera::visibility::VisibilityRange;
+use bevy::camera::visibility::{RenderLayers, VisibilityRange};
 use bevy::math::DVec3;
 use bevy::mesh::{Indices, PrimitiveTopology, VertexAttributeValues};
 use bevy::prelude::*;
@@ -20,6 +20,12 @@ use std::sync::Arc;
 
 const MAX_UPLOADS_PER_FRAME: usize = 8;
 const MAX_TASKS: usize = 8;
+/// The storey of the trees.
+const TREES: usize = 2;
+/// One in this many triangles of a far tree cell casts its shadow. TODO(initiator): value.
+const SHADOW_THIN: usize = 4;
+/// The sun draws this layer into its shadow maps, no camera sees it.
+pub const SHADOW_ONLY_LAYER: usize = 29;
 /// A cell fades in (dithered, by the camera's distance to its centre) over the outer share of its
 /// storey's range, so a cell that appears at the edge does not pop. TODO(initiator): value.
 const FADE_FROM: f32 = 0.9;
@@ -88,6 +94,8 @@ struct CellOut {
     instances: usize,
     /// The cell's merged mesh (none when empty), with its bounds.
     parts: Vec<(Mesh, Aabb)>,
+    /// What casts the sun shadow instead of the first part (`shadow_stand_in`).
+    shadow: Option<Mesh>,
 }
 
 enum Cell {
@@ -217,10 +225,32 @@ fn plant_tint(inst: &Instance) -> [f32; 3] {
     [t[0] * light * (1.0 + 0.5 * dry), t[1] * light, t[2] * light * (1.0 - 0.3 * dry)]
 }
 
+/// Stands in for a far tree cell in the shadow maps: one triangle of `SHADOW_THIN`, grown about its
+/// middle so that the crowns shade as much ground as before. A shadow texel there spans over a
+/// metre, so only the density shows, and the trees were half of all shadow triangles.
+fn shadow_stand_in(pos: &[[f32; 3]], uv: &[[f32; 2]], idx: &[u32]) -> Mesh {
+    let grow = (SHADOW_THIN as f32).sqrt();
+    let n = idx.len() / 3 / SHADOW_THIN * 3;
+    let (mut p, mut t) = (Vec::with_capacity(n), Vec::with_capacity(n));
+    for tri in idx.chunks_exact(3).step_by(SHADOW_THIN) {
+        let v = [tri[0], tri[1], tri[2]].map(|i| Vec3::from_array(pos[i as usize]));
+        let mid = (v[0] + v[1] + v[2]) / 3.0;
+        for (v, &i) in v.iter().zip(tri) {
+            p.push((mid + (*v - mid) * grow).to_array());
+            t.push(uv[i as usize]);
+        }
+    }
+    let count = p.len() as u32;
+    Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::RENDER_WORLD)
+        .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, p)
+        .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, t)
+        .with_inserted_indices(Indices::U32((0..count).collect()))
+}
+
 /// Merges the instances of a cell into one mesh: every prop shares the white vertex-colour
 /// material, so one entity per cell is enough (every mesh entity is reprocessed by the
 /// renderer on an origin shift, so fewer entities mean shorter shift frames).
-fn build_cell(geoms: &HashMap<String, PropGeom>, props: &[(String, Option<String>)], center: [f64; 3], instances: &[Instance], far: bool) -> CellOut {
+fn build_cell(geoms: &HashMap<String, PropGeom>, props: &[(String, Option<String>)], center: [f64; 3], instances: &[Instance], far: bool, thin_shadow: bool) -> CellOut {
     let geom = |inst: &Instance| {
         let (plain, rare) = &props[inst.entry as usize];
         let prop = if inst.rare { rare.as_ref().unwrap_or(plain) } else { plain };
@@ -289,6 +319,7 @@ fn build_cell(geoms: &HashMap<String, PropGeom>, props: &[(String, Option<String
         idx.extend(g.indices.iter().map(|i| i + base));
     }
     let mut parts = Vec::with_capacity(1);
+    let mut shadow = None;
     let mut center = center;
     if !pos.is_empty() {
         // The mesh's origin in the middle of its bounds, on the ground: the cell's centre is on
@@ -299,6 +330,7 @@ fn build_cell(geoms: &HashMap<String, PropGeom>, props: &[(String, Option<String
         }
         (lo, hi) = (lo - mid, hi - mid);
         center = [center[0] + mid.x as f64, center[1] + mid.y as f64, center[2] + mid.z as f64];
+        shadow = thin_shadow.then(|| shadow_stand_in(&pos, &uv, &idx));
         let mesh = Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::RENDER_WORLD)
             .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, pos)
             .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, nrm)
@@ -307,7 +339,7 @@ fn build_cell(geoms: &HashMap<String, PropGeom>, props: &[(String, Option<String
             .with_inserted_indices(Indices::U32(idx));
         parts.push((mesh, Aabb::from_min_max(lo, hi)));
     }
-    CellOut { center, instances: instances.len(), parts }
+    CellOut { center, instances: instances.len(), parts, shadow }
 }
 
 fn visit(planet: &PlanetRes, cam: DVec3, face: usize, a0: f64, b0: f64, size: f64, depth: u32, target: u32, range: f64, out: &mut Vec<(usize, f64, f64, f64)>) {
@@ -375,7 +407,7 @@ pub fn update_scatter(
             let (storey, far) = (key.0 as usize, key.4);
             let task = stream::spawn(stream::Kind::Plants, async move {
                 let out = pgen.build_scatter(face, a0, b0, size, storey);
-                build_cell(&geoms, &props, out.center, &out.instances, far)
+                build_cell(&geoms, &props, out.center, &out.instances, far, far && storey == TREES)
             });
             view.cells.insert(key, Cell::Building(task));
             building += 1;
@@ -408,6 +440,7 @@ pub fn update_scatter(
         let range = view.range_now.get(key.0 as usize).copied().unwrap_or(f64::MAX) as f32;
         let fade = VisibilityRange { start_margin: 0.0..0.0, end_margin: range * view.fade_from..range, use_aabb: false };
         let mut entities = Vec::with_capacity(out.parts.len());
+        let aabbs: Vec<Aabb> = out.parts.iter().map(|p| p.1).collect();
         for (mesh, aabb) in out.parts {
             entities.push(
                 commands
@@ -419,6 +452,26 @@ pub fn update_scatter(
                         Transform::default(),
                         WorldPos(planet.centre + DVec3::from_array(out.center)),
                         PlanetScene(planet.id),
+                        Storey(key.0),
+                    ))
+                    .id(),
+            );
+        }
+        if let (Some(mesh), Some(&whole)) = (out.shadow, entities.first()) {
+            let aabb = aabbs[0];
+            commands.entity(whole).insert(bevy::light::NotShadowCaster);
+            entities.push(
+                commands
+                    .spawn((
+                        Mesh3d(meshes.add(mesh)),
+                        MeshMaterial3d(mat.clone()),
+                        aabb,
+                        fade.clone(),
+                        Transform::default(),
+                        WorldPos(planet.centre + DVec3::from_array(out.center)),
+                        PlanetScene(planet.id),
+                        Storey(key.0),
+                        RenderLayers::layer(SHADOW_ONLY_LAYER),
                     ))
                     .id(),
             );
@@ -522,7 +575,31 @@ pub fn count_instances(mut view: ResMut<ScatterView>) {
     view.entities = ents;
 }
 
+/// The scatter storey a cell's mesh belongs to: 0 ground cover, 1 shrubs, 2 trees.
+#[derive(Component)]
+struct Storey(u8);
+
+/// The widest sun shadow cascade that draws each storey. A texel of the cascades spans about 0.04,
+/// 0.24, 1.4 and 8.3 m (`look_light`): a plant smaller than a few texels leaves no shape there, yet
+/// every one of its triangles is drawn again. TODO(initiator): value.
+const LAST_CASCADE: [usize; 3] = [0, 1, 2];
+
+fn thin_far_shadows(mut lights: Query<&mut bevy::camera::visibility::CascadesVisibleEntities>, plants: Query<&Storey>) {
+    for mut light in &mut lights {
+        for cascades in light.entities.values_mut() {
+            for (i, cascade) in cascades.iter_mut().enumerate().skip(1) {
+                cascade.entities.retain(|&e| plants.get(e).map_or(true, |s| i <= LAST_CASCADE[(s.0 as usize).min(2)]));
+            }
+        }
+    }
+}
+
 pub fn plugin(app: &mut App) {
+    use bevy::{camera::visibility::VisibilitySystems, light::SimulationLightSystems};
+    app.add_systems(
+        PostUpdate,
+        thin_far_shadows.after(SimulationLightSystems::CheckLightVisibility).before(VisibilitySystems::MarkNewlyHiddenEntitiesInvisible),
+    );
     app.insert_resource(ScatterView { placeholder: !app.is_plugin_added::<bevy::gltf::GltfPlugin>(), ..default() });
     app.add_systems(Update, (update_scatter, count_instances).chain().after(crate::terrain::update_terrain).in_set(crate::phases::Frame::World));
 }

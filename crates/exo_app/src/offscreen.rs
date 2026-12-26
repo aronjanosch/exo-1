@@ -34,7 +34,7 @@ fn wait_for_gpu(device: Res<RenderDevice>) {
 }
 
 #[derive(Resource)]
-struct Canvas(ImageRenderTarget);
+pub struct Canvas(pub ImageRenderTarget);
 
 /// The next frame of what the player sees, with or without a window. The shot takes the camera's
 /// own target: Bevy matches the two including the scale factor, and a mismatch comes out black.

@@ -5,6 +5,10 @@
 // and bound from its mesh tag (set once when it spawns, terrain.rs); the per-vertex data are
 // the delta to the parent position and the parent's
 // normal. The fragment stage is terrain.wesl. Forward and prepass (depth, shadow) share this.
+@if(!PREPASS_PIPELINE)
+import package::shaders::weather::cloud_light;
+@if(!PREPASS_PIPELINE)
+import package::shaders::terrain::{look, sky, badlands};
 import bevy_pbr::render::{
     mesh_functions,
     mesh_view_bindings::view,
@@ -38,6 +42,8 @@ struct Out {
     @location(8) rocks: vec4<f32>,
     // Bare rock, scree, wetness, convexity. Unpack before interpolation (Surface::pack).
     @location(9) exposure: vec4<f32>,
+    // Sunlight left under the clouds. Their shadows span hundreds of metres, a triangle far less.
+    @location(10) sunlit: vec3<f32>,
 }
 
 struct MorphParams {
@@ -110,6 +116,8 @@ fn vertex(v: TerrainVertex) -> Out {
     out.rocks = unpack4x8unorm(v.surface.x);
     @if(!PREPASS_PIPELINE)
     out.exposure = vec4(unpack4x8unorm(v.surface.y).xy, unpack4x8unorm(v.surface.z).zw);
+    @if(!PREPASS_PIPELINE)
+    out.sunlit = cloud_light(out.world_position.xyz - look.centre.xyz, sky.xyz, badlands.clouds);
     @if(VERTEX_NORMALS && PREPASS_PIPELINE && NORMAL_PREPASS_OR_DEFERRED_PREPASS)
     out.world_normal = mesh_functions::mesh_normal_local_to_world(normalize(mix(v.normal, v.morph_normal.xyz, m)), v.instance_index);
     @if(VERTEX_NORMALS && !PREPASS_PIPELINE)

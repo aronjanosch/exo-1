@@ -6,10 +6,16 @@ struct Cliff {
 
 // Rotate the 2D height derivatives back onto each projection plane. Unlike
 // blending full tangent normals, a flat tile adds no tilt even on diagonals.
-fn cliff_layer(tile: texture_2d<f32>, smp: sampler, p: vec3<f32>, dx: vec3<f32>, dy: vec3<f32>, w: vec3<f32>) -> Cliff {
-    let a = textureSampleGrad(tile, smp, p.yz, dx.yz, dy.yz);
-    let b = textureSampleGrad(tile, smp, p.zx, dx.zx, dy.zx);
-    let c = textureSampleGrad(tile, smp, p.xy, dx.xy, dy.xy);
+// A plane that adds next to nothing is not sampled: most faces need one or two of the three.
+fn cliff_layer(tile: texture_2d<f32>, smp: sampler, p: vec3<f32>, dx: vec3<f32>, dy: vec3<f32>, share: vec3<f32>) -> Cliff {
+    let kept = max(share - 0.04, vec3(0.0));
+    let w = kept / (kept.x + kept.y + kept.z);
+    var a = vec4(0.0);
+    var b = vec4(0.0);
+    var c = vec4(0.0);
+    if w.x > 0.0 { a = textureSampleGrad(tile, smp, p.yz, dx.yz, dy.yz); }
+    if w.y > 0.0 { b = textureSampleGrad(tile, smp, p.zx, dx.zx, dy.zx); }
+    if w.z > 0.0 { c = textureSampleGrad(tile, smp, p.xy, dx.xy, dy.xy); }
     let gx = vec3(0.0, a.rg - 0.5);
     let gy = vec3(b.g - 0.5, 0.0, b.r - 0.5);
     let gz = vec3(c.rg - 0.5, 0.0);

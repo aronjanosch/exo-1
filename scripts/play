@@ -6,7 +6,8 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 look="cinematic"
 case "${1:-}" in cinematic | astra | plain) look="$1"; shift ;; esac
-args=(--trial=starter_ship --delivery --handling=heavy)
+# The world at 75 % of the window's pixels per axis; --render-scale=1 after the script's name undoes it.
+args=(--trial=starter_ship --delivery --handling=heavy --render-scale=0.75)
 if [ "$look" != plain ]; then
     export EXO_BASALT=1
     args+=(--radius=30000 --atmosphere=10000

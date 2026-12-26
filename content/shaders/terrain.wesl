@@ -1,4 +1,3 @@
-import package::shaders::weather::cloud_light;
 import package::shaders::relief::cliff_surface;
 import package::shaders::relief::cliff_layer;
 import package::shaders::landscape::{sky_fill, low_air};
@@ -209,13 +208,23 @@ fn hash3(p: vec3<f32>) -> f32 {
     return fract((r.x + r.y) * r.z);
 }
 
+// The eight corners' hashes at once: `hash3` of a corner depends on the fractions per axis, which
+// neighbours share. Same values as calling it eight times, at about a third of the work.
 fn value_noise(p: vec3<f32>) -> f32 {
     let i = floor(p);
-    let f = fract(p);
+    let f = p - i;
     let u = f * f * (3.0 - 2.0 * f);
-    let a = mix(mix(hash3(i), hash3(i + vec3(1.0, 0.0, 0.0)), u.x), mix(hash3(i + vec3(0.0, 1.0, 0.0)), hash3(i + vec3(1.0, 1.0, 0.0)), u.x), u.y);
-    let b = mix(mix(hash3(i + vec3(0.0, 0.0, 1.0)), hash3(i + vec3(1.0, 0.0, 1.0)), u.x), mix(hash3(i + vec3(0.0, 1.0, 1.0)), hash3(i + vec3(1.0, 1.0, 1.0)), u.x), u.y);
-    return mix(a, b, u.z);
+    let a = fract(i * 0.1031);
+    let b = fract((i + 1.0) * 0.1031);
+    let x = vec4(a.x, b.x, a.x, b.x);
+    let y = vec4(a.yy, b.yy);
+    let sum = x + y;
+    let base = x * y + sum * 33.33;
+    let d0 = base + (sum + 33.33) * a.z;
+    let d1 = base + (sum + 33.33) * b.z;
+    let h = mix(fract((sum + 2.0 * d0) * (a.z + d0)), fract((sum + 2.0 * d1) * (b.z + d1)), u.z);
+    let row = mix(h.xy, h.zw, u.y);
+    return mix(row.x, row.y, u.x);
 }
 
 fn strata_color(k: i32) -> vec3<f32> {
@@ -257,7 +266,8 @@ fn lava(rel: vec3<f32>, px: f32) -> vec3<f32> {
 
 @fragment
 fn fragment(in: VertexOutput, @if(!PREPASS_PIPELINE) @location(8) rocks: vec4<f32>,
-    @if(!PREPASS_PIPELINE) @location(9) exposure: vec4<f32>, @builtin(front_facing) is_front: bool) -> FragmentOutput {
+    @if(!PREPASS_PIPELINE) @location(9) exposure: vec4<f32>,
+    @if(!PREPASS_PIPELINE) @location(10) sunlit: vec3<f32>, @builtin(front_facing) is_front: bool) -> FragmentOutput {
     var pbr_input = pbr_input_from_standard_material(in, is_front);
 
     let rel = in.world_position.xyz - look.centre.xyz;
@@ -280,7 +290,11 @@ fn fragment(in: VertexOutput, @if(!PREPASS_PIPELINE) @location(8) rocks: vec4<f3
     // The biome border (#235): the vertex colour is the lower id's ground, the tangent slot the
     // higher id's and its share (0.5 on the border, interpolated across the triangle). Each pixel
     // takes one of the two, the line frayed by noise on two scales, a narrow soft edge between.
-    let fray = (value_noise(rel * 0.004) - 0.5) * 0.3 + (value_noise(rel * 0.03) - 0.5) * 0.15;
+    // The noise moves the line by 0.225 at most: further off the choice is made.
+    var fray = 0.0;
+    if abs(in.world_tangent.w - 0.5) < 0.28 {
+        fray = (value_noise(rel * 0.004) - 0.5) * 0.3 + (value_noise(rel * 0.03) - 0.5) * 0.15;
+    }
     let pick = smoothstep(0.45, 0.55, in.world_tangent.w + fray);
     ground = mix(in.color.rgb, in.world_tangent.rgb, pick);
 }
@@ -300,26 +314,29 @@ fn fragment(in: VertexOutput, @if(!PREPASS_PIPELINE) @location(8) rocks: vec4<f3
     // bands over a whole hillside read as contour lines (playtest #236). TODO(initiator): the
     // slopes (30 to 45 degrees), the wander and the strength (0.6).
     let strata_steep = smoothstep(30.0, 45.0, slope + wobble);
-    let wander = (value_noise(rel * 0.003) - 0.5) * 8.0 * look.shape.w;
-    let band = (h + wander + (value_noise(rel * 0.015) - 0.5) * 2.0 * look.misc.y) / max(look.shape.w, 0.1);
-    // Uneven bands: the height coordinate is stretched by noise on itself (thick and thin
-    // bands), bent over a few tens of metres, and the bands fade out in patches.
-    var banded = band;
-    var broken = 1.0;
-    if look.counts.y > 0.0 {
-        let bent = band + (value_noise(rel * 0.012) - 0.5) * 2.0 * look.counts.y;
-        banded = bent + (value_noise(vec3(bent * 0.47, 3.1, 7.7)) - 0.5) * 1.8 * look.counts.y;
-        broken = mix(1.0, smoothstep(0.35, 0.65, value_noise(rel * 0.02 + 19.0)), look.counts.y);
+    var rock_col = rock;
+    if strata_share * strata_steep * rock_t * look.counts.z > 0.0 {
+        let wander = (value_noise(rel * 0.003) - 0.5) * 8.0 * look.shape.w;
+        let band = (h + wander + (value_noise(rel * 0.015) - 0.5) * 2.0 * look.misc.y) / max(look.shape.w, 0.1);
+        // Uneven bands: the height coordinate is stretched by noise on itself (thick and thin
+        // bands), bent over a few tens of metres, and the bands fade out in patches.
+        var banded = band;
+        var broken = 1.0;
+        if look.counts.y > 0.0 {
+            let bent = band + (value_noise(rel * 0.012) - 0.5) * 2.0 * look.counts.y;
+            banded = bent + (value_noise(vec3(bent * 0.47, 3.1, 7.7)) - 0.5) * 1.8 * look.counts.y;
+            broken = mix(1.0, smoothstep(0.35, 0.65, value_noise(rel * 0.02 + 19.0)), look.counts.y);
+        }
+        let k = i32(floor(banded));
+        let f = fract(banded);
+        let edge = smoothstep(0.0, 0.08, f) * (1.0 - smoothstep(0.92, 1.0, f));
+        // Far away a band is thinner than a pixel and the bands alias into contour rings (#236): they
+        // fade to their mean colour as a pixel spans more of a band.
+        let mean = (look.strata0.rgb + look.strata1.rgb + look.strata2.rgb + look.strata3.rgb) * 0.25;
+        let resolved = 1.0 - smoothstep(0.25, 0.75, fwidth(h) / max(look.shape.w, 0.1));
+        let layer = mix(mean, mix(strata_color(k - 1), strata_color(k), edge), resolved);
+        rock_col = mix(rock, layer * (rock / max(max(rock.r, max(rock.g, rock.b)), 0.05) * 0.35 + 0.65), strata_share * strata_steep * broken * look.counts.z);
     }
-    let k = i32(floor(banded));
-    let f = fract(banded);
-    let edge = smoothstep(0.0, 0.08, f) * (1.0 - smoothstep(0.92, 1.0, f));
-    // Far away a band is thinner than a pixel and the bands alias into contour rings (#236): they
-    // fade to their mean colour as a pixel spans more of a band.
-    let mean = (look.strata0.rgb + look.strata1.rgb + look.strata2.rgb + look.strata3.rgb) * 0.25;
-    let resolved = 1.0 - smoothstep(0.25, 0.75, fwidth(band));
-    let layer = mix(mean, mix(strata_color(k - 1), strata_color(k), edge), resolved);
-    let rock_col = mix(rock, layer * (rock / max(max(rock.r, max(rock.g, rock.b)), 0.05) * 0.35 + 0.65), strata_share * strata_steep * broken * look.counts.z);
 
     var col = mix(ground, rock_col, rock_t);
     let above_sea = h - look.shape.x;
@@ -358,7 +375,7 @@ fn fragment(in: VertexOutput, @if(!PREPASS_PIPELINE) @location(8) rocks: vec4<f3
         var painted = 0.0;
         for (var i = 0; i < 3; i++) {
             let w = smoothstep(0.25, 0.75, rocks[i + 1]);
-            if w > 0.0 && !(i == 1 && basalt > 0.999) {
+            if steep * w > 0.0 && !(i == 1 && basalt > 0.999) {
                 col = mix(col, region_rock(rel, h, f32(i + 1), badlands.paint[i * 2].rgb, badlands.paint[i * 2 + 1].rgb), steep * w);
                 painted += w;
             }
@@ -373,7 +390,10 @@ fn fragment(in: VertexOutput, @if(!PREPASS_PIPELINE) @location(8) rocks: vec4<f3
 
     // Cap high up, kept off the steepest faces.
     // The snow line wanders by about its fade width over a few hundred metres, so it is no contour (#236).
-    let cap_wander = (value_noise(rel * 0.004) - 0.5) * 2.0 * look.misc.x;
+    var cap_wander = 0.0;
+    if cap_share > 0.0 && above_sea + wobble > look.cap.w - look.misc.x {
+        cap_wander = (value_noise(rel * 0.004) - 0.5) * 2.0 * look.misc.x;
+    }
     let cap_t = smoothstep(look.cap.w, look.cap.w + look.misc.x, above_sea + wobble + cap_wander) * cap_share * (1.0 - look.counts.w * rock_t);
     col = mix(col, look.cap.rgb, cap_t);
 
@@ -392,9 +412,15 @@ fn fragment(in: VertexOutput, @if(!PREPASS_PIPELINE) @location(8) rocks: vec4<f3
         * (1.0 - inland) * smoothstep(0.0, 0.8, above_sea) * (1.0 - badlands.shape.z);
     if turf > 0.001 {
         let field = value_noise(rel * 0.012) - 0.5;
-        let clump = value_noise(rel * 0.83) - 0.5;
+        var clump = 0.0;
+        if dist < 240.0 {
+            clump = value_noise(rel * 0.83) - 0.5;
+        }
         let close = 1.0 - smoothstep(14.0, 65.0, dist);
-        let detail = (value_noise(rel * 8.0) - 0.5) * close;
+        var detail = 0.0;
+        if close > 0.0 {
+            detail = (value_noise(rel * 8.0) - 0.5) * close;
+        }
         let cover = field * 0.60 + blotch * 0.55 + (grain - 0.5) * 0.36
             + clump * 0.32 * (1.0 - smoothstep(90.0, 240.0, dist)) + detail * 0.22;
         // Break the edge of the turf into soil pockets and exposed ribs.
@@ -567,7 +593,7 @@ fn fragment(in: VertexOutput, @if(!PREPASS_PIPELINE) @location(8) rocks: vec4<f3
 } @else {
     out.color = apply_pbr_lighting(pbr_input);
     if lights.n_directional_lights > 0u {
-        out.color = vec4(out.color.rgb * cloud_light(rel, sky.xyz, badlands.clouds), out.color.a);
+        out.color = vec4(out.color.rgb * sunlit, out.color.a);
     }
     // Already exposed, as the disc is: red crust, yellow where it lies open. The rim takes its glow.
     out.color = vec4(out.color.rgb + mix(vec3(0.55, 0.035, 0.003), vec3(5.5, 1.35, 0.14), molten.y * molten.y) * molten.x

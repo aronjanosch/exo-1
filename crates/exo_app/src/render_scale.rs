@@ -62,6 +62,9 @@ fn fit(
         .entity(cam)
         .insert((
             RenderTarget::Image(ImageRenderTarget { handle: picture.clone(), scale_factor: factor * size.x as f32 / full.x as f32 }),
+            // Lamps pick their shadows' detail by the distance to the camera of the window, which is
+            // the presenter now and stands still.
+            bevy::camera::ShadowLodOrigin,
             ContrastAdaptiveSharpening { enabled: true, sharpening_strength: 0.5, denoise: false },
         ))
         .remove::<IsDefaultUiCamera>();

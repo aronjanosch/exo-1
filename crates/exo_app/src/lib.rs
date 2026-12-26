@@ -645,6 +645,7 @@ pub fn build_app(o: &Options) -> App {
 
     app.insert_resource(frame_cost::FrameSpikes::with_threshold(o.spike_ms));
     app.insert_resource(frame_cost::FrameReport::for_run(o)).insert_resource(frame_cost::FrameMeterOn(o.frame_meter));
+    app.add_systems(Startup, cluster_lights_on_cpu);
     app.add_plugins(frame_cost::plugin);
     app.add_plugins(controls_kit::plugin);
     app.add_plugins((phases::plugin, hot_reload::plugin(o.tuning_dir.clone().unwrap_or_else(hot_reload::HotReload::source_dir)), origin::plugin, daynight::plugin, ring::plugin));
@@ -775,6 +776,16 @@ pub fn build_app(o: &Options) -> App {
         app.insert_resource(scenario::FlightRegions);
     }
     app
+}
+
+/// Bevy 0.20's GPU light clustering on Metal sometimes reads back a nonsense list size (134 million
+/// entries for a few dozen lights), then clears and uploads that list every frame: 4 fps until the
+/// game restarts. The CPU path has no such lists. Bevy creates the resource only when its plugins
+/// finish, so this runs at startup.
+fn cluster_lights_on_cpu(settings: Option<ResMut<bevy::light::cluster::GlobalClusterSettings>>) {
+    if let Some(mut s) = settings {
+        s.gpu_clustering = None;
+    }
 }
 
 #[cfg(test)]

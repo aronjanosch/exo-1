@@ -204,6 +204,8 @@ impl Planet {
             towards(&mut w, p.kind.rock_type(), p.weight);
         }
         towards(&mut w, rock::SEDIMENT, at.place.weight);
+        // Under sand no rock paints its face: a dune's lee is steep enough to take it in spots.
+        towards(&mut w, rock::SEDIMENT, at.fields.sand);
         w
     }
 

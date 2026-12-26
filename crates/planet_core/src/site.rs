@@ -422,7 +422,19 @@ impl Planet {
         let smp = self.sample(pl.dir());
         // The place is fixed and the terrain is not: in water its levelled ground is an island.
         let raise = if smp.water_depth > 0.0 { smp.water_depth + WET_PLACE_CLEAR_M } else { 0.0 };
-        (smp.height + raise, smp.water_depth.max(0.0))
+        let mut level = smp.height + raise;
+        // With `borders` the whole levelled ground of a landing place stands clear of lakes and
+        // rivers, not only its centre.
+        if self.recipe.pieces.borders && crate::room::is_landing_place(pl) {
+            for d in self.levelled_points(&pl.id) {
+                let face = face_of(d);
+                let (a, b) = sphere_to_face_ab(face, d);
+                if let Some(water) = self.water_level_ab(face, a, b) {
+                    level = level.max(water + WET_PLACE_CLEAR_M);
+                }
+            }
+        }
+        (level, smp.water_depth.max(0.0))
     }
 
     /// The sites of a cache: the hand-placed places (cheap, on the noise ground), then the generated

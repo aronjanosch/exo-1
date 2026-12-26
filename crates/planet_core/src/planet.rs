@@ -262,6 +262,8 @@ pub struct Planet {
     pub river_idx: crate::rivers::RiverIndex,
     pub sea: f64,
     pub sites: Vec<crate::site::Site>,
+    /// Room to fly around the landing places (`room.rs`), laid with the sites.
+    pub(crate) rooms: Vec<crate::room::Room>,
     /// Hand-placed places, set before the bake (`set_places`).
     pub places: Vec<crate::place::Place>,
     pub baked: bool,
@@ -539,6 +541,7 @@ impl Planet {
             river_idx: Default::default(),
             sea: 0.0,
             sites: Vec::new(),
+            rooms: Vec::new(),
             places: Vec::new(),
             baked: false,
             ceiling_m: f64::INFINITY,
@@ -1058,10 +1061,13 @@ impl Planet {
                 }
             }
         }
-        let h = self.on_pad(loc, dir, g);
-        let own = if own != 0.0 && h != g { h - self.on_pad(loc, dir, g - own) } else { own };
+        // A region's landing spot, then the room to fly around the placed ones.
+        let finish = |g: f64| self.room(dir, self.on_pad(loc, dir, g));
+        let h = finish(g);
+        let changed = h != g || self.in_room(dir);
+        let own = if own != 0.0 && changed { h - finish(g - own) } else { own };
         // (A landing spot is level at every spacing.)
-        let parent = if parent != 0.0 && h != g { self.on_pad(loc, dir, g + parent) - h } else { parent };
+        let parent = if parent != 0.0 && changed { finish(g + parent) - h } else { parent };
         (h, f, lf, place, parent, own)
     }
 
@@ -1665,6 +1671,8 @@ impl Planet {
         let n = self.recipe.macro_.resolution;
         let w = n + 1;
 
+        // The places' own heights are read off the ground without any limit, as in the first bake.
+        self.rooms.clear();
         let t0 = Instant::now();
         let places_hash = coarse::fnv(format!("{:?}", self.places).as_bytes(), coarse::FNV_START);
         let key = self.cache_key(places_hash);
@@ -1714,6 +1722,7 @@ impl Planet {
         };
         self.sites = sites;
         self.index_sites();
+        self.rooms = self.lay_rooms();
         st.quota_misses.extend(misses);
         if full_stats {
             self.site_stats(&mut st);

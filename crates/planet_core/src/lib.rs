@@ -23,6 +23,7 @@ pub mod plates;
 pub mod rain;
 pub mod recipe;
 pub mod regions;
+pub mod room;
 pub mod rivers;
 pub mod scatter;
 pub mod shape_stats;

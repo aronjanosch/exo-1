@@ -396,10 +396,13 @@ fn fragment(in: VertexOutput, @if(!PREPASS_PIPELINE) @location(8) rocks: vec4<f3
         let detail = (value_noise(rel * 8.0) - 0.5) * close;
         let cover = field * 0.60 + blotch * 0.55 + (grain - 0.5) * 0.36
             + clump * 0.32 * (1.0 - smoothstep(90.0, 240.0, dist)) + detail * 0.22;
-        let open = smoothstep(0.02, 0.26, cover + slope * 0.006);
+        // Break the edge of the turf into soil pockets and exposed ribs.
+        let edge = cover + slope * 0.006 + close * (clump * 0.19 + detail * 0.31);
+        let open = smoothstep(0.02 + close * 0.05, 0.26 - close * 0.05, edge);
+        let ribs = smoothstep(0.18, 0.38, edge + detail * 0.26) * smoothstep(3.0, 19.0, slope);
         let moss = col * mix(vec3(0.52, 0.70, 0.65), vec3(1.64, 1.29, 0.81), smoothstep(-0.30, 0.12, cover));
         let soil = mix(ground * vec3(1.13, 0.52, 0.61), rock * vec3(0.80, 0.66, 0.50), 0.44);
-        col = mix(col, mix(moss, soil, open) * (1.0 + detail * 0.74), turf);
+        col = mix(col, mix(moss, mix(soil, rock, ribs), open) * (1.0 + detail * 0.74), turf);
         if close > 0.0 && badlands.shape.y < 0.5 {
             let grit = noise_slope(rel * 6.5) * (0.68 * close * turf);
             pbr_input.N = normalize(pbr_input.N + grit - pbr_input.N * dot(grit, pbr_input.N));
@@ -447,6 +450,10 @@ fn fragment(in: VertexOutput, @if(!PREPASS_PIPELINE) @location(8) rocks: vec4<f3
             let base = pbr_input.N;
             let gradient = slab.gradient - base * dot(base, slab.gradient);
             pbr_input.N = normalize(base - 1.55 * gradient * (share + soil * (1.0 - 0.72 * sand)));
+            // Ground cover survives in sheltered cracks between bare ridges.
+            let crest = smoothstep(0.54, 0.86, slab.cavity + (grain - 0.5) * 0.42);
+            let exposed = turf * exposure_mix * crest * (1.0 - smoothstep(24.0, 105.0, dist));
+            col = mix(col, rock * (0.66 + slab.tone), exposed * 0.72);
             let weather = clamp((slab.tone - 0.34) * 1.1 + (slab.cavity - 0.53) * 0.68, -0.62, 0.75);
             let sediment = (grain - 0.5) * 0.42 + blotch * 0.35;
             col *= 1.0 + soil * mix(weather, sediment, 0.78 * sand);

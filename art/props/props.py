@@ -223,7 +223,7 @@ class Plant:
         for v, loop, tint in zip(vs, f.loops, shades):
             out = v.co - self.crown
             open_ = max(0.0, min(1.0, out.length / self.reach + 0.25 * out.z / self.reach))
-            v[self.nrm] = (out.normalized() + UP * 0.35 + d * 0.25).normalized()
+            v[self.nrm] = (out.normalized() + UP * 0.35 + d * (0.58 if self.cards and self.reach > 2.0 else 0.25)).normalized()
             loop[self.col] = (*(c * tint for c in base), 0.3 + 0.5 * open_ if alpha is None else alpha)
 
     def spray(self, at, direction, n, length, width, spread=0.9, lift=0.0, droop=0.15, tone=1.0, trail=0.0):
@@ -301,9 +301,9 @@ def umbrella(name, thin):
             p.stem([twig[0], twig[-1]], 0.044, 0.012, 3)
             ends.append(twig[-1])
         for e in ends:
-            p.spray(e, UP * 0.35 + Vector((0.5, 0, 0)) + (e - trunk[-1]) * 0.35, 9, 0.59, 0.29, spread=1.92, droop=0.40, trail=0.65)
+            p.spray(e, UP * 0.35 + Vector((0.5, 0, 0)) + (e - trunk[-1]) * 0.35, 9, 0.84, 0.39, spread=2.28, droop=0.29, trail=0.32, tone=0.92 + 0.12 * math.sin(a))
         # Overlapping skirts close the crown around the forks. Keep gaps between limbs.
-        p.spray(limb[1], around(a, 0.85, 0.32), 4, 0.85, 0.43, spread=1.1, droop=0.42, tone=0.78)
+        p.spray(limb[1], around(a, 0.85, 0.32), 4, 1.04, 0.54, spread=1.64, droop=0.53, tone=0.78)
     return p.finish(name)
 
 
@@ -331,7 +331,7 @@ def spire(name, thin):
         for k in range(5 if t < 9 else 4):
             a = k * math.tau / 5 + t * 1.1 + rng.uniform(-0.3, 0.3)
             torn = rng.uniform(0.78, 1.2) * (0.95 + 0.18 * math.cos(a))
-            p.frond(at, around(a, 1.0, 0.35 + 0.5 * h), size * torn, 3, 0.38 + 0.29 * size, 0.28, 0.55 + 0.32 * h, tone=0.82 + 0.18 * h)
+            p.frond(at, around(a, 1.0, 0.35 + 0.5 * h), size * torn, 3, 0.42 + 0.34 * size, 0.34, 0.55 + 0.32 * h, tone=0.82 + 0.18 * h)
     p.spray(mast[-1], UP, 3, 0.4, 0.07, spread=0.3, droop=0.0, tone=0.95)
     return p.finish(name)
 
@@ -363,25 +363,58 @@ def shrub_blob_far(rng):
     return shrub("shrub_blob_far", 4)
 
 
-def rock_round(rng):
-    """A lumpy boulder, flatter at the bottom (sinks into the ground a little)."""
+def outcrop(rng, name, rx, ry, height, tilt):
+    """A split bed with a recessed seam and a fan of broken fragments."""
     bm = bmesh.new()
-    vs = add_blob(bm, 2, 1.0, (0, 0, 0.35), (1.2, 1.0, 0.75), (0.78, 0.78, 0.78), 0.22, rng)
-    for v in vs:
-        v.co.z = max(v.co.z, -0.1)
-    return finish(bm, "rock_round")
+    count = 9
+    rim = [around((i + rng.uniform(-0.23, 0.23)) * math.tau / count,
+                  rng.uniform(0.83, 1.12), rng.uniform(-0.09, 0.09)) for i in range(count)]
+    previous = []
+    split = rng.uniform(0.34, 0.59)
+    # A joint dies out against the intact shoulder on the opposite side.
+    strike = around(rng.uniform(0, math.tau), 1, 0)
+    cut = [max(0.0, min(1.0, v.dot(strike) + 0.33)) for v in rim]
+    for z, radius, tone in [(-0.24, 0.89, 0.54), (0.18, 1, 0.73), (split, 0.96, 0.75),
+                            (split + 0.045, 0.96, 0.74), (split + 0.09, 0.94, 0.71),
+                            (0.84, 0.81, 0.81), (1, 0.63, 0.86)]:
+        ring = []
+        seam = z == split + 0.045
+        for v, depth in zip(rim, cut):
+            r = radius * rng.uniform(0.94, 1.04)
+            if seam:
+                r -= 0.16 * depth
+            x = rx * (r * v.x - z * 0.12)
+            rise = v.z + 0.12 * v.y
+            if split <= z <= split + 0.09:
+                rise += 0.15 * v.x - 0.08 * v.y
+            ring.append(bm.verts.new((x, ry * r * v.y, height * (z + rise) - x * tilt)))
+        if previous:
+            for i in range(count):
+                face = bm.faces.new([previous[i-1], previous[i], ring[i], ring[i-1]])
+                shade = tone * rng.uniform(0.84, 1.06)
+                if seam:
+                    shade *= 1.0 - 0.23 * (cut[i-1] + cut[i])
+                paint(bm, [face], (shade, shade, shade * 0.98))
+        else:
+            paint(bm, [bm.faces.new(ring[::-1])], (0.45,) * 3)
+        previous = ring
+    paint(bm, [bm.faces.new(previous)], (0.83,) * 3)
+    # Keep debris embedded in the foot of the same mesh even on tilted ground.
+    for i in range(5):
+        a = i * GOLDEN if i < 2 else rng.uniform(-0.65, 0.92)
+        radius = rx * rng.uniform(0.07, 0.23)
+        offset = rng.uniform(1.03, 1.39)
+        at = (rx * math.cos(a) * offset, ry * math.sin(a) * offset, radius * 0.14)
+        add_blob(bm, 1, radius, at, (1.1, 0.78, 0.69), (rng.uniform(0.61, 0.91),) * 3, 0.18, rng)
+    return finish(bm, name)
+
+
+def rock_round(rng):
+    return outcrop(rng, "rock_round", 1.22, 1.05, 1.09, -0.09)
 
 
 def rock_slab(rng):
-    """A tilted slab with chipped corners."""
-    bm = bmesh.new()
-    m = Matrix.Rotation(0.18, 4, "Y") @ Matrix.Translation((0, 0, 0.3)) @ Matrix.Diagonal((1.6, 1.0, 0.45, 1.0))
-    res = bmesh.ops.create_cube(bm, size=1.0, matrix=m)
-    bmesh.ops.subdivide_edges(bm, edges=bm.edges[:], cuts=1, use_grid_fill=True)
-    for v in bm.verts:
-        v.co += Vector((rng.uniform(-1, 1), rng.uniform(-1, 1), rng.uniform(-1, 1))) * 0.08
-    paint(bm, bm.faces, (0.72, 0.72, 0.74))
-    return finish(bm, "rock_slab")
+    return outcrop(rng, "rock_slab", 0.94, 0.61, 0.54, 0.18)
 
 
 def bent_blade(p, at, direction, length, width, bend, tone):

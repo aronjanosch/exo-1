@@ -171,6 +171,8 @@ fn rock_uniform(planet: &PlanetRes) -> RockUniform {
             out.paint[i * 2] = lin(rock.color);
             out.paint[i * 2 + 1] = lin(rock.dark);
         }
+        // Tells the shader about `borders`: gullies and ledges for slate, bands on sediment only.
+        out.paint[1].w = f32::from(planet.pgen.recipe.pieces.borders);
     }
     let region = &planet.pgen.badlands;
     let Some(spec) = planet.pgen.recipe.piece_data.badlands.as_ref().filter(|_| !region.is_empty()) else { return out };

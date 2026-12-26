@@ -715,6 +715,8 @@ impl Planet {
     pub fn spot(&self, kind: &str) -> Option<Spot> {
         let r = self.radius;
         match kind {
+            // Without the cones (`borders`) the signature view looks at the mountains.
+            "signature" if self.recipe.pieces.borders => self.spot("mountains_out"),
             "basin" | "rim" | "plateau" | "crater" | "canyon" | "mesa" | "spire" | "caldera" | "signature" => {
                 let towards = |c: V3, m: f64| {
                     let (e, _) = tangent_frame(c);

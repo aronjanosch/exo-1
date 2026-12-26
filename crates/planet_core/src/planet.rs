@@ -547,6 +547,12 @@ impl Planet {
             recipe,
         };
         let (stamps, tries, ok) = p.place_landforms();
+        let mut stamps = stamps;
+        // With `borders` the strewn cones are left out. Dropped after the placement, so every
+        // other landform stays where it was.
+        if p.recipe.pieces.borders {
+            stamps.retain(|s| !matches!(s.shape, ShapeRt::Spire { .. }));
+        }
         p.stamps = stamps;
         p.index_stamps();
         p.landform_tries = tries;

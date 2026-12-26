@@ -11,7 +11,7 @@ args=(--trial=starter_ship --delivery --handling=heavy --render-scale=0.75)
 if [ "$look" != plain ]; then
     export EXO_BASALT=1
     args+=(--radius=30000 --atmosphere=10000
-        --terrain-pieces=relief,plates,rain,valleys,alpine,canyons,badlands,regions,farmap
+        --terrain-pieces=relief,plates,rain,valleys,alpine,canyons,badlands,regions,farmap,coasts
         "--look-light=shadows,sky,bloom,haze,$look")
 fi
 # An older shell may still carry the per-checkout target dir from before mr-boxington: drop it.

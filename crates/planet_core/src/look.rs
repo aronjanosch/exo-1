@@ -82,7 +82,7 @@ impl Viewpoints {
         let v: Viewpoints = serde_json::from_str(s).map_err(|e| e.to_string())?;
         let known = ["orbit", "basin", "rim", "plateau", "crater", "canyon", "mesa", "spire", "caldera", "signature", "site", "forest_edge", "coast", "river", "lake", "plain", "valley", "gorge", "gorge_rim", "gorge_bank", "drygorge", "drygorge_rim", "drygorge_bank", "badlands_rim", "badlands_narrow", "badlands_bowl", "badlands_fly", "badlands_side", "needles_floor", "needles_high", "needles_fly", "needles_far", "needles_pad", "mountains_pad", "basalt_pad", "plateau_pad", "mountains_floor", "mountains_high", "mountains_fly", "mountains_far", "mountains_tarn", "form_arch", "form_overhang", "form_balanced", "form_stack", "regions_pair", "basalt_floor", "basalt_high", "basalt_fly", "basalt_far", "river_source", "river_middle", "river_mouth"];
         for p in &v.viewpoints {
-            let region = ["needles", "mountains", "basalt", "plateau"].iter().any(|r| p.spot.starts_with(r));
+            let region = ["needles", "mountains", "basalt", "plateau", "coast_"].iter().any(|r| p.spot.starts_with(r));
             if !region && !known.contains(&p.spot.as_str()) && !p.spot.starts_with("site:") && !p.spot.starts_with("pin:") && p.spot != "landmark" {
                 return Err(format!("viewpoint {}: unknown spot {}", p.id, p.spot));
             }
@@ -699,6 +699,11 @@ impl Planet {
                     Spot { dir: d, facing: (f - d * d.dot(f)).normalized() }
                 })
             }
+            // The coasts' forms, each found by what the shore field says (spike 17).
+            "coast_cliff" | "coast_beach" | "coast_fjord" | "coast_arch" => match self.coast_spot(&kind["coast_".len()..]) {
+                Some(s) => Some(s),
+                None => return self.spot("coast"),
+            },
             // Spike 15: a mountain valley, looking up it. `valley:x,y,z,x,y,z` pins the dir and
             // facing, so runs with other pieces stand on the same spot.
             _ if kind == "valley" || kind.starts_with("valley:") => {

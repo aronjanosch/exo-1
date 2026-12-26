@@ -52,7 +52,8 @@ fn main() {
     let text = include_str!("../../../content/planet/hearth.json");
     let seed = num("--seed=", 1337) as i32;
     let make = || {
-        let pieces = if has("--today") { Pieces::default() } else { Pieces::parse(ALL).unwrap() };
+        let mut pieces = if has("--today") { Pieces::default() } else { Pieces::parse(ALL).unwrap() };
+        pieces.coasts = has("--coasts");
         let mut p = Planet::new(Recipe::for_planet_with(text, seed, R, pieces).unwrap());
         p.ceiling_m = p.recipe.terrain_ceiling(Ceilings::with_atmosphere(R, 10_000.0).terrain_max);
         p
@@ -77,6 +78,13 @@ fn main() {
     }
     places.push(("Outside".into(), v3(0.3, 0.5, 0.8).normalized()));
     places.push(("Coast".into(), v3(1.0, 0.2, 0.6).normalized()));
+
+    // The coasts' forms on seed 1337 (their `coast_*` spots), fixed so a run without coasts
+    // builds the same chunks. Not in `--save`/`--check` unless asked for.
+    if has("--forms") {
+        places.push(("Cliff".into(), v3(0.237877, 0.544872, 0.804070).normalized()));
+        places.push(("Fjord".into(), v3(0.591189, -0.159460, 0.790612).normalized()));
+    }
 
     if let Some(only) = val("--places=") {
         places.retain(|(n, _)| only.split(',').any(|o| o == n));

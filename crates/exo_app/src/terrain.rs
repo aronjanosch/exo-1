@@ -8,6 +8,8 @@ use bevy::prelude::*;
 use bevy::tasks::{block_on, futures_lite::future, AsyncComputeTaskPool, Task};
 use std::collections::HashMap;
 use std::sync::Arc;
+use std::time::Instant;
+use crate::stream::{self, Kind};
 use planet_core::{cube_to_sphere, ChunkOut, M};
 
 pub fn plugin(app: &mut App) {
@@ -52,8 +54,9 @@ const UPLOAD_BUDGET_MS: f64 = 1.5;
 /// Mesh bytes handed to the renderer per frame; the render thread's mesh allocator copies them
 /// (about 100 kB per chunk with its water; u16 indices, a chunk has 35 x 35 vertices). TODO(initiator): value.
 const UPLOAD_BYTES_PER_FRAME: usize = 512 << 10;
-/// Unfinished chunk jobs per pool thread, so the nearest chunks are not stuck behind far ones.
-const JOBS_PER_THREAD: usize = 2;
+/// Unfinished chunk jobs per pool thread. Jobs start once a frame: with 2 the pool idled while
+/// chunks waited, after each burst of collision patches in low flight. TODO(initiator): value.
+const JOBS_PER_THREAD: usize = 4;
 /// While a planet is first filled in, hitches matter less than the wait: that many more jobs in
 /// flight and upload per frame. TODO(initiator): value.
 const LOADING_FACTOR: usize = 4;
@@ -90,6 +93,7 @@ pub struct BuiltChunk {
     water: Option<Mesh>,
     inland: Option<Mesh>,
     bytes: usize,
+    done: Instant,
 }
 
 enum Job {
@@ -121,6 +125,8 @@ struct Node {
     entity: Option<Entity>,
     meshes: Option<Meshes>,
     job: Job,
+    /// When the chunk was wanted.
+    wanted: Instant,
     /// Whether the entity is set to `Visibility::Inherited` (else Hidden): written on change only.
     shown: bool,
     /// The real camera is near enough to split it (not only the projected one).
@@ -246,7 +252,7 @@ pub fn build_meshes(out: ChunkOut, indices: &[u16]) -> BuiltChunk {
         }).collect()))
         .with_inserted_indices(Indices::U16(indices.to_vec()));
     let bytes = [Some(&mesh), water.as_ref(), inland.as_ref()].into_iter().flatten().map(|m| m.get_vertex_buffer_size() + m.get_index_buffer_bytes().map_or(0, |b| b.len())).sum();
-    BuiltChunk { centre: DVec3::from_array(out.center), h: (out.min_h as f64, out.max_h as f64), mesh, water, inland, bytes }
+    BuiltChunk { centre: DVec3::from_array(out.center), h: (out.min_h as f64, out.max_h as f64), mesh, water, inland, bytes, done: Instant::now() }
 }
 
 impl Terrain {
@@ -261,7 +267,7 @@ impl Terrain {
         let node = Node {
             face, a0, b0, size, depth, centre, edge_m,
             horiz: bound, h, mid: centre, bound,
-            children: Vec::new(), entity: None, meshes: None, job: Job::None, shown: false, split: false, alive: true,
+            children: Vec::new(), entity: None, meshes: None, job: Job::None, wanted: Instant::now(), shown: false, split: false, alive: true,
         };
         let i = if let Some(i) = self.free.pop() {
             self.nodes[i] = node;
@@ -306,6 +312,7 @@ impl Terrain {
             None => Job::Queued,
         };
         self.nodes[i].job = job;
+        self.nodes[i].wanted = Instant::now();
     }
 
     fn dist(&self, i: usize) -> f64 {
@@ -344,7 +351,9 @@ impl Terrain {
             let indices = self.indices.clone();
             let builds = self.builds.clone();
             self.started += 1;
-            self.nodes[i].job = Job::Running(pool.spawn(async move {
+            let held = stream::ms_since(n.wanted);
+            stream::note(|l| stream::keep(&mut l.held, held));
+            self.nodes[i].job = Job::Running(stream::spawn(Kind::Terrain, async move {
                 let start = std::time::Instant::now();
                 let out = pgen.build_chunk(face, a0, b0, size);
                 let lattice_nodes = out.lattice_nodes;
@@ -372,6 +381,10 @@ impl Terrain {
         // Dropping a bevy Task cancels it.
         let cached = match std::mem::replace(&mut n.job, Job::None) {
             Job::Cached(m) => Some(m),
+            Job::Running(_) => {
+                stream::note(|l| l.dropped += 1);
+                kept
+            }
             _ => kept,
         };
         n.alive = false;
@@ -644,6 +657,8 @@ pub fn update_terrain(
             Job::Running(task) => {
                 let built = block_on(future::poll_once(task)).unwrap();
                 bytes += built.bytes;
+                let waited = stream::ms_since(built.done);
+                stream::note(|l| stream::keep(&mut l.upload, waited));
                 Terrain::add_meshes(&mut meshes, built)
             }
             _ => continue,

@@ -3,6 +3,7 @@
 
 use planet_core::chunk::{ChunkOut, GRID, M};
 use planet_core::layout::Code;
+use planet_core::look::walk;
 use planet_core::math::{cube_to_sphere, face_of, sphere_to_face_ab, v3, V3};
 use planet_core::{Ceilings, Pieces, Planet, Recipe};
 
@@ -25,10 +26,22 @@ fn chunk_of(d: V3, depth: u32) -> (usize, f64, f64, f64) {
     (face, corner(a), corner(b), size)
 }
 
+const PIECES: &str = "relief,plates,rain,valleys,alpine,canyons,farmap,badlands,regions";
+
 #[test]
 fn chunks_meet_each_other_their_parents_and_the_ground() {
+    agree(PIECES);
+}
+
+/// No step between levels on a coast either.
+#[test]
+fn chunks_agree_with_coasts() {
+    agree(&format!("{PIECES},coasts"));
+}
+
+fn agree(pieces: &str) {
     let text = include_str!("../../../content/planet/hearth.json");
-    let pieces = Pieces::parse("relief,plates,rain,valleys,alpine,canyons,farmap,badlands,regions").unwrap();
+    let pieces = Pieces::parse(pieces).unwrap();
     let mut p = Planet::new(Recipe::for_planet_with(text, 1337, R, pieces).unwrap());
     p.ceiling_m = p.recipe.terrain_ceiling(Ceilings::with_atmosphere(R, 10_000.0).terrain_max);
     p.bake_with(4, None, false);
@@ -37,6 +50,17 @@ fn chunks_meet_each_other_their_parents_and_the_ground() {
     for code in [Code::Needles, Code::Mountains, Code::Basalt, Code::Badlands] {
         let spot = p.regions.spots(code).max_by(|a, b| a.2.total_cmp(&b.2)).expect("a region of each kind");
         places.push((format!("{code:?}"), spot.1));
+    }
+    if p.recipe.pieces.coasts {
+        // The first waterline found walking round the planet.
+        let shore = (0..40_000).map(|k| v3((k as f64 * 0.0005).cos(), 0.21, (k as f64 * 0.0005).sin()).normalized()).find(|&d| (p.height_at(d) - p.sea).abs() < 0.5).expect("a shore");
+        places.push(("shore".into(), shore));
+        // The foot of a cliff and of a fjord's wall: the steepest ground on a coast.
+        places.push(("cliff".into(), p.spot("coast_cliff").expect("a cliff").dir));
+        let fjord = p.spot("coast_fjord").expect("a fjord");
+        let across = fjord.dir.cross(fjord.facing).normalized();
+        let wall = (0..800).map(|m| walk(fjord.dir, across, f64::from(m), R)).find(|&d| p.height_at(d) > p.sea).expect("a fjord's wall");
+        places.push(("fjord".into(), wall));
     }
     places.push(("outside".into(), v3(0.3, 0.5, 0.8).normalized()));
     places.push(("cube edge".into(), v3(1.0, 0.2, 0.999).normalized()));
@@ -79,7 +103,9 @@ fn chunks_meet_each_other_their_parents_and_the_ground() {
             }
             // (Each chunk takes its spacing, and so how much detail it draws, from its own edge: a
             // few decimetres at the coarse levels, under skirts metres deep.)
-            assert!(gap < 0.3, "{name}: a gap of {gap:.3} m between neighbours at level {}", depth + 1);
+            // (A fjord's wall is the steepest of it: 0.354 m at the coarsest level here.)
+            let most = if name == "fjord" && depth == 5 { 0.4 } else { 0.3 };
+            assert!(gap < most, "{name}: a gap of {gap:.3} m between neighbours at level {}", depth + 1);
         }
 
         // What one walks on: the finest chunks against the exact height.

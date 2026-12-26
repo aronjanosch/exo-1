@@ -1,3 +1,4 @@
+use crate::coast::ShoreGrid;
 use crate::drainage::Mouth;
 use crate::layout::{Code, Layout, Spot};
 use crate::math::*;
@@ -63,6 +64,8 @@ pub struct Coarse {
     /// the planet's axes, and fourth how much the vertex lies at the foot of a cliff (0..100);
     /// empty without the `regions` piece.
     pub slope: Vec<[i8; 4]>,
+    /// The shore field; empty without the `coasts` piece.
+    pub shore: ShoreGrid,
     /// The finished ground's statistics, once taken.
     pub ground: Option<GroundCache>,
     /// The rock formations, once laid out.
@@ -112,6 +115,7 @@ pub fn cache_path(dir: &Path, key: u64) -> PathBuf {
 
 const MAGIC: &[u8; 4] = b"EXOC";
 const TAIL: &[u8; 8] = b"EXOGROUN";
+const SHORE: &[u8; 8] = b"EXOSHORE";
 
 struct W(Vec<u8>);
 impl W {
@@ -186,7 +190,7 @@ fn get_mouth(r: &mut R) -> Result<Mouth, String> {
 
 impl Coarse {
     pub fn bytes(&self) -> usize {
-        self.carve.len() * 2 + self.water.len() * 2 + self.rivers.len() * std::mem::size_of::<River>() + self.lakes.len() * std::mem::size_of::<Lake>() + self.plates.bytes() + self.rain.bytes()
+        self.carve.len() * 2 + self.water.len() * 2 + self.rivers.len() * std::mem::size_of::<River>() + self.lakes.len() * std::mem::size_of::<Lake>() + self.plates.bytes() + self.rain.bytes() + self.shore.bytes()
     }
 
     /// The layer as bytes: header, payload, and a checksum of both.
@@ -292,6 +296,25 @@ impl Coarse {
             w.u64(self.slope.len() as u64);
             w.0.extend(self.slope.iter().flatten().map(|&c| c as u8));
         }
+        // After its own mark, like the tail: only with the `coasts` piece.
+        if !self.shore.is_empty() {
+            w.0.extend(SHORE);
+            w.u64(self.shore.n as u64);
+            w.0.extend(self.shore.dist.iter().flat_map(|d| d.to_le_bytes()));
+            w.0.extend(self.shore.kind.iter().flatten());
+            w.u64(self.shore.fjords.len() as u64);
+            for f in &self.shore.fjords {
+                w.u64(f.path.len() as u64);
+                for v in [f.centre.x, f.centre.y, f.centre.z, f.cos] {
+                    w.f64(v);
+                }
+                for s in &f.path {
+                    for v in [s.dir.x, s.dir.y, s.dir.z, s.half_m, s.deep_m] {
+                        w.f64(v);
+                    }
+                }
+            }
+        }
         // At the end, after their marks: a layer without them stops above.
         if let (Some(g), Some(f)) = (&self.ground, &self.formations) {
             w.0.extend(TAIL);
@@ -387,7 +410,7 @@ impl Coarse {
             None
         };
         // The tail is found from the end of what precedes it, so the optional grids end at it.
-        let tail = |r: &R| body[r.1..].starts_with(TAIL);
+        let tail = |r: &R| body[r.1..].starts_with(TAIL) || body[r.1..].starts_with(SHORE);
         let mut plates = PlateGrid::default();
         if r.1 < body.len() && !tail(&r) {
             plates.n = r.u64()? as usize;
@@ -422,6 +445,24 @@ impl Coarse {
             let len = r.u64()? as usize;
             slope = r.take(len * 4)?.chunks_exact(4).map(|c| [c[0] as i8, c[1] as i8, c[2] as i8, c[3] as i8]).collect();
         }
+        let mut shore = ShoreGrid::default();
+        if body[r.1..].starts_with(SHORE) {
+            r.take(SHORE.len())?;
+            shore.n = r.u64()? as usize;
+            let len = 6 * (shore.n + 1) * (shore.n + 1);
+            shore.dist = r.take(len * 2)?.chunks_exact(2).map(|c| i16::from_le_bytes([c[0], c[1]])).collect();
+            shore.kind = r.take(len * 6)?.chunks_exact(6).map(|c| [c[0], c[1], c[2], c[3], c[4], c[5]]).collect();
+            for _ in 0..r.u64()? {
+                let len = r.u64()?;
+                let centre = v3(r.f64()?, r.f64()?, r.f64()?);
+                let cos = r.f64()?;
+                let mut path = Vec::new();
+                for _ in 0..len {
+                    path.push(crate::coast::Station { dir: v3(r.f64()?, r.f64()?, r.f64()?), half_m: r.f64()?, deep_m: r.f64()? });
+                }
+                shore.fjords.push(crate::coast::Fjord { path, centre, cos });
+            }
+        }
         let (mut ground, mut formations) = (None, None);
         if r.1 < body.len() {
             r.take(TAIL.len())?;
@@ -440,7 +481,7 @@ impl Coarse {
             }
             formations = Some(list);
         }
-        Ok(Coarse { n, sea, carve, water, rivers, lakes, sites, plates, rain, layout, slope, ground, formations })
+        Ok(Coarse { n, sea, carve, water, rivers, lakes, sites, plates, rain, layout, slope, shore, ground, formations })
     }
 
     /// Loads the layer cached under `key`, or None when there is none or it does not fit.

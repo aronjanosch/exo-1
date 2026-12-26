@@ -4,6 +4,7 @@ use avian3d::prelude::*;
 use bevy::math::{DMat3, DQuat, DVec3};
 use bevy::prelude::*;
 use bevy::tasks::{block_on, futures_lite::future, AsyncComputeTaskPool, Task};
+use crate::stream::{self, Kind};
 use planet_core::cube_to_sphere;
 use std::collections::HashMap;
 
@@ -16,13 +17,24 @@ const PATCH_SAMPLES: usize = 32; // 1 m spacing, 31 m wide
 /// 39 m and there are a third as many: the narrowest overlap is still 3.6 m.
 const WIDE_CELL_M: f64 = 32.0;
 const WIDE_SAMPLES: usize = 40;
-/// Patch jobs in flight per pool thread. More would queue ahead of the chunk jobs, and patches
-/// the anchor has left behind would be built all the same.
+/// Patch jobs in flight per pool thread. They pass the gate (`stream.rs`) before every other
+/// kind; more would only be patches the anchor has left behind by the time they start.
 const JOBS_PER_THREAD: usize = 4;
 const UPDATE_INTERVAL: f64 = 0.2;
+/// Patches within this of an anchor's path over the next half second are the ones the ship can
+/// get to (its own size and a turn): they go before everything, the rest of the ring leaves
+/// terrain its turns (`stream.rs`).
+const URGENT_M: f64 = 30.0;
 const MAX_ADDS_PER_FRAME: usize = 16;
 
 type Key = (u8, u32, u32);
+
+/// Whether `p` lies within `reach` of the way from `from` to `to`.
+fn by_the_way(p: DVec3, (from, to): (DVec3, DVec3), reach: f64) -> bool {
+    let along = to - from;
+    let t = ((p - from).dot(along) / along.length_squared().max(1e-9)).clamp(0.0, 1.0);
+    p.distance(from + along * t) < reach
+}
 
 pub struct PatchOut {
     up: DVec3,
@@ -43,7 +55,7 @@ pub struct Ring {
     pub patches: HashMap<Key, (Entity, DVec3, DQuat)>,
     pending: HashMap<Key, Task<PatchOut>>,
     /// Wanted patches without a job yet, the nearest last.
-    queue: Vec<(Key, (f64, f64, f64))>,
+    queue: Vec<(Key, (f64, f64, f64), Kind)>,
     timer: f64,
     /// Build times (ms, worker wall time) of the patches collected this frame; `--perf` takes them.
     pub built_ms: Vec<f64>,
@@ -93,10 +105,10 @@ impl Ring {
         let cap = pool.thread_num() * JOBS_PER_THREAD;
         let mut started = 0;
         while self.pending.len() < cap {
-            let Some((key, spec)) = self.queue.pop() else { break };
+            let Some((key, spec, kind)) = self.queue.pop() else { break };
             let pgen = planet.pgen.clone();
             let n = self.samples;
-            self.pending.insert(key, pool.spawn(async move { build_patch(&pgen, key.0 as usize, spec, n) }));
+            self.pending.insert(key, stream::spawn(kind, async move { build_patch(&pgen, key.0 as usize, spec, n) }));
             started += 1;
         }
         started
@@ -188,7 +200,10 @@ pub fn update_ring(mut commands: Commands, time: Res<Time>, planet: Res<PlanetRe
     }
     ring.timer = UPDATE_INTERVAL;
     let mut points = Vec::new();
+    let mut ways = Vec::new();
     for &(p, v) in &ring.anchors {
+        let on_sphere = |q: DVec3| (q - planet.centre).normalize() * planet.radius;
+        ways.push((on_sphere(p), on_sphere(p + v * 0.5)));
         for q in [p, p + v * 0.5] {
             // Compare on the base sphere so terrain height does not inflate the ring.
             let rel = q - planet.centre;
@@ -201,14 +216,21 @@ pub fn update_ring(mut commands: Commands, time: Res<Time>, planet: Res<PlanetRe
     for face in 0..6 {
         ring.collect(planet, face, -1.0, -1.0, 2.0, 0, &points, &mut want);
     }
-    let mut queue: Vec<(f64, Key, (f64, f64, f64))> = want
+    let mut queue: Vec<(bool, f64, Key, (f64, f64, f64))> = want
         .iter()
         .filter(|(key, w)| w.3 < ring.ring_radius && !ring.patches.contains_key(*key) && !ring.pending.contains_key(*key))
-        .map(|(&key, &(a0, b0, size, dist))| (dist, key, (a0, b0, size)))
+        .map(|(&key, &(a0, b0, size, dist))| {
+            let centre = from_v3(cube_to_sphere(key.0 as usize, a0 + size * 0.5, b0 + size * 0.5)) * planet.radius;
+            // (Half a patch's diagonal on top: any of its ground counts.)
+            let reach = URGENT_M + ring.samples as f64 * std::f64::consts::FRAC_1_SQRT_2;
+            let wide = !ways.iter().any(|&way| by_the_way(centre, way, reach));
+            (wide, dist, key, (a0, b0, size))
+        })
         .collect();
-    // The key breaks ties, so the order does not depend on the map's.
-    queue.sort_by(|a, b| b.0.total_cmp(&a.0).then(b.1.cmp(&a.1)));
-    ring.queue = queue.into_iter().map(|(_, key, spec)| (key, spec)).collect();
+    // (Popped from the back: the urgent ones first, each the nearest first. The key breaks ties,
+    // so the order does not depend on the map's.)
+    queue.sort_by(|a, b| b.0.cmp(&a.0).then(b.1.total_cmp(&a.1)).then(b.2.cmp(&a.2)));
+    ring.queue = queue.into_iter().map(|(wide, _, key, spec)| (key, spec, if wide { Kind::CollisionWide } else { Kind::Collision })).collect();
     // Jobs out of the wanted set (the anchor moved on) are cancelled by dropping their task.
     ring.pending.retain(|k, _| want.get(k).is_some_and(|w| w.3 < ring.ring_radius));
     let stale: Vec<Key> = ring.patches.keys().filter(|k| !want.contains_key(k)).copied().collect();

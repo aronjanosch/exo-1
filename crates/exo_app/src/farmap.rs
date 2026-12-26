@@ -6,7 +6,7 @@ use bevy::asset::RenderAssetUsages;
 use bevy::image::{ImageFilterMode, ImageSampler, ImageSamplerDescriptor};
 use bevy::prelude::*;
 use bevy::render::render_resource::{Extent3d, ShaderType, TextureDimension, TextureFormat, TextureViewDescriptor, TextureViewDimension};
-use bevy::tasks::{block_on, futures_lite::future, AsyncComputeTaskPool, Task};
+use bevy::tasks::{block_on, futures_lite::future, Task};
 use planet_core::farmap::{with_mips, FarMaps};
 
 /// Threads of the bake, beside the chunk jobs.
@@ -87,7 +87,7 @@ fn update_farmap(
         state.task = planet.pgen.recipe.pieces.farmap.then(|| {
             let pgen = planet.pgen.clone();
             let n = pgen.recipe.piece_data.farmap.clone().unwrap_or_default().resolution;
-            AsyncComputeTaskPool::get().spawn(async move {
+            crate::stream::spawn(crate::stream::Kind::Other, async move {
                 let t = std::time::Instant::now();
                 let (maps, cached) = pgen.far_maps_cached(n, Some(&crate::env::cache_dir()), BAKE_THREADS);
                 (maps, cached, t.elapsed().as_secs_f64() * 1e3)

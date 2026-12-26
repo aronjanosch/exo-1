@@ -12,7 +12,7 @@ use crate::walker::Player;
 use avian3d::prelude::*;
 use bevy::math::{DQuat, DVec3};
 use bevy::prelude::*;
-use bevy::tasks::{block_on, AsyncComputeTaskPool, Task};
+use bevy::tasks::{block_on, Task};
 use campaign_core::{Generator, Names, PlanetSet, SystemKind, Template};
 use crate::Options;
 use daynight_core::DayNight;
@@ -127,7 +127,7 @@ impl PendingPlanet {
         self.gen_ms = None;
         self.task = Some((
             id,
-            AsyncComputeTaskPool::get().spawn(async move {
+            crate::stream::spawn(crate::stream::Kind::Other, async move {
                 let t0 = std::time::Instant::now();
                 let p = PlanetRes::load(id, &def);
                 let roots = build_roots(&p);

@@ -152,6 +152,20 @@
     { "id": "bad-rim-night", "spot": "badlands_rim", "height_m": 9.0, "pitch_deg": -21.0, "sun_elevation_deg": -18.0 },
     { "id": "gorge-far", "spot": "gorge", "height_m": 3500.0, "back_m": 4500.0, "pitch_deg": -36.0 },
     { "id": "approach", "spot": "plain", "height_m": 1200.0, "back_m": 8000.0, "aim": true, "sun_elevation_deg": 15.0 },
+    { "id": "coast-bay", "spot": "pin:0.159856,0.368125,0.915931,0.348806,0.846944,-0.401274", "height_m": 800.0, "back_m": 900.0, "pitch_deg": -28.0, "sun_elevation_deg": 55.0 },
+    { "id": "coast-arch", "spot": "pin:0.099347,-0.062852,0.993066,-0.995053,-0.006275,0.099149", "height_m": 800.0, "back_m": 900.0, "pitch_deg": -28.0, "sun_elevation_deg": 55.0 },
+    { "id": "cliff-800", "spot": "coast_cliff", "height_m": 800.0, "back_m": 900.0, "pitch_deg": -32.0, "sun_elevation_deg": 40.0 },
+    { "id": "cliff-60", "spot": "coast_cliff", "height_m": 60.0, "back_m": 320.0, "pitch_deg": -4.0, "sun_elevation_deg": 40.0 },
+    { "id": "cliff-eye", "spot": "coast_cliff", "height_m": 1.7, "back_m": 160.0, "turn_deg": 20.0, "pitch_deg": 14.0, "sun_elevation_deg": 40.0 },
+    { "id": "beach-800", "spot": "coast_beach", "height_m": 800.0, "back_m": 900.0, "pitch_deg": -32.0, "sun_elevation_deg": 40.0 },
+    { "id": "beach-60", "spot": "coast_beach", "height_m": 60.0, "back_m": 320.0, "pitch_deg": -4.0, "sun_elevation_deg": 40.0 },
+    { "id": "beach-eye", "spot": "coast_beach", "height_m": 1.7, "back_m": 0.0, "turn_deg": 80.0, "pitch_deg": 4.0, "sun_elevation_deg": 40.0 },
+    { "id": "fjord-800", "spot": "coast_fjord", "height_m": 800.0, "back_m": 900.0, "pitch_deg": -32.0, "sun_elevation_deg": 40.0 },
+    { "id": "fjord-60", "spot": "coast_fjord", "height_m": 60.0, "back_m": 350.0, "pitch_deg": -2.0, "sun_elevation_deg": 40.0 },
+    { "id": "fjord-eye", "spot": "coast_fjord", "height_m": 1.7, "back_m": 0.0, "turn_deg": 0.0, "pitch_deg": 4.0, "sun_elevation_deg": 40.0 },
+    { "id": "arch-800", "spot": "coast_arch", "height_m": 800.0, "back_m": 900.0, "pitch_deg": -32.0, "sun_elevation_deg": 40.0 },
+    { "id": "arch-60", "spot": "coast_arch", "height_m": 60.0, "back_m": 320.0, "pitch_deg": -4.0, "sun_elevation_deg": 40.0 },
+    { "id": "arch-eye", "spot": "coast_arch", "height_m": 1.7, "back_m": 0.0, "turn_deg": 0.0, "pitch_deg": 4.0, "sun_elevation_deg": 40.0 },
     { "id": "landed", "spot": "plain", "height_m": 1.7, "pitch_deg": 3.0 }
   ]
 }

@@ -95,6 +95,7 @@ impl Planet {
             strata *= if s.fields.moist < 0.0 { g.desert_strata } else { 0.0 };
         }
         let k = self.look_scale() as f32;
+        strata *= 1.0 - s.fields.sand as f32;
         let cap = smooth(m.cap_height_m * k, (m.cap_height_m + m.cap_fade_m) * k, ha as f32) * mix(pa.cap, pb.cap, t) * (1.0 - m.cap_steep_cut * rock_t);
         let mut rock = [0.0f32; 3];
         for c in 0..3 {
@@ -104,6 +105,8 @@ impl Planet {
         let mut out = [0.0f32; 3];
         for c in 0..3 {
             let ground = mix(to_linear(pa.ground[c]), to_linear(pb.ground[c]), pick);
+            let ground = mix(ground, to_linear(crate::dunes::SAND[c]), s.fields.sand as f32);
+            rock[c] = mix(rock[c], ground, s.fields.sand as f32);
             let layer = m.strata_colors.iter().map(|s| to_linear(s[c])).sum::<f32>() / m.strata_colors.len().max(1) as f32;
             let banded = mix(rock[c], layer * (rock[c] / brightest * 0.35 + 0.65), strata);
             out[c] = mix(mix(ground, banded, rock_t), to_linear(m.cap_color[c]), cap);

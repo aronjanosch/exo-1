@@ -255,6 +255,18 @@ impl Planet {
                         strata = 2.0 + w;
                     }
                 }
+                // A dune's steep side is sand, not rock: the slope's rock takes the ground's colour.
+                let sand = fields[k].sand as f32;
+                if sand > 0.0 {
+                    for c in 0..3 {
+                        ga[c] += (crate::dunes::SAND[c] - ga[c]) * sand;
+                        gb[c] += (crate::dunes::SAND[c] - gb[c]) * sand;
+                    }
+                    for c in 0..3 {
+                        rock[c] += (mix(ga[c], gb[c]) - rock[c]) * sand;
+                    }
+                    strata *= 1.0 - sand;
+                }
                 out.colors.push([ga[0], ga[1], ga[2], alpha]);
                 out.ground_b.push([gb[0], gb[1], gb[2], t]);
                 out.rock.push([rock[0], rock[1], rock[2], strata]);

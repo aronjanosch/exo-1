@@ -1,4 +1,5 @@
 use crate::coast::ShoreGrid;
+use crate::dunes::{DuneGrid, DuneSea};
 use crate::drainage::Mouth;
 use crate::layout::{Code, Layout, Spot};
 use crate::math::*;
@@ -66,6 +67,8 @@ pub struct Coarse {
     pub slope: Vec<[i8; 4]>,
     /// The shore field; empty without the `coasts` piece.
     pub shore: ShoreGrid,
+    /// The dune seas, with the `dunes` piece.
+    pub dunes: DuneGrid,
     /// The finished ground's statistics, once taken.
     pub ground: Option<GroundCache>,
     /// The rock formations, once laid out.
@@ -116,6 +119,7 @@ pub fn cache_path(dir: &Path, key: u64) -> PathBuf {
 const MAGIC: &[u8; 4] = b"EXOC";
 const TAIL: &[u8; 8] = b"EXOGROUN";
 const SHORE: &[u8; 8] = b"EXOSHORE";
+const DUNES: &[u8; 8] = b"EXODUNES";
 
 struct W(Vec<u8>);
 impl W {
@@ -190,7 +194,7 @@ fn get_mouth(r: &mut R) -> Result<Mouth, String> {
 
 impl Coarse {
     pub fn bytes(&self) -> usize {
-        self.carve.len() * 2 + self.water.len() * 2 + self.rivers.len() * std::mem::size_of::<River>() + self.lakes.len() * std::mem::size_of::<Lake>() + self.plates.bytes() + self.rain.bytes() + self.shore.bytes()
+        self.carve.len() * 2 + self.water.len() * 2 + self.rivers.len() * std::mem::size_of::<River>() + self.lakes.len() * std::mem::size_of::<Lake>() + self.plates.bytes() + self.rain.bytes() + self.shore.bytes() + self.dunes.bytes()
     }
 
     /// The layer as bytes: header, payload, and a checksum of both.
@@ -312,6 +316,19 @@ impl Coarse {
                     for v in [s.dir.x, s.dir.y, s.dir.z, s.half_m, s.deep_m] {
                         w.f64(v);
                     }
+                }
+            }
+        }
+        // Likewise only with the `dunes` piece.
+        if !self.dunes.is_empty() {
+            w.0.extend(DUNES);
+            w.u64(self.dunes.n as u64);
+            w.0.extend(self.dunes.depth.iter().flat_map(|d| d.to_le_bytes()));
+            w.0.extend(&self.dunes.sea);
+            w.u64(self.dunes.seas.len() as u64);
+            for s in &self.dunes.seas {
+                for v in [s.centre.x, s.centre.y, s.centre.z, s.wind.x, s.wind.y, s.wind.z, s.area_km2] {
+                    w.f64(v);
                 }
             }
         }
@@ -463,6 +480,19 @@ impl Coarse {
                 shore.fjords.push(crate::coast::Fjord { path, centre, cos });
             }
         }
+        let mut dunes = DuneGrid::default();
+        if body[r.1..].starts_with(DUNES) {
+            r.take(DUNES.len())?;
+            dunes.n = r.u64()? as usize;
+            let len = 6 * (dunes.n + 1) * (dunes.n + 1);
+            dunes.depth = r.take(len * 2)?.chunks_exact(2).map(|c| u16::from_le_bytes([c[0], c[1]])).collect();
+            dunes.sea = r.take(len)?.to_vec();
+            for _ in 0..r.u64()? {
+                let centre = v3(r.f64()?, r.f64()?, r.f64()?);
+                let wind = v3(r.f64()?, r.f64()?, r.f64()?);
+                dunes.seas.push(DuneSea { centre, wind, area_km2: r.f64()? });
+            }
+        }
         let (mut ground, mut formations) = (None, None);
         if r.1 < body.len() {
             r.take(TAIL.len())?;
@@ -481,7 +511,7 @@ impl Coarse {
             }
             formations = Some(list);
         }
-        Ok(Coarse { n, sea, carve, water, rivers, lakes, sites, plates, rain, layout, slope, shore, ground, formations })
+        Ok(Coarse { n, sea, carve, water, rivers, lakes, sites, plates, rain, layout, slope, shore, dunes, ground, formations })
     }
 
     /// Loads the layer cached under `key`, or None when there is none or it does not fit.

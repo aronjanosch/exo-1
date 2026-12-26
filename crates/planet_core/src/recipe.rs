@@ -242,6 +242,8 @@ pub struct Pieces {
     pub regions: bool,
     /// Coasts (`coast.rs`): a cleaned map, a shore field and coast types. Needs `rain`.
     pub coasts: bool,
+    /// Spike 17, piece 3: the dune sea. Not one of `bits`, as `coasts`.
+    pub dunes: bool,
     /// Far relief maps. Needs no other piece. View only, so it is not part of `bits`.
     pub farmap: bool,
 }
@@ -262,7 +264,8 @@ impl Pieces {
                 "regions" => p.regions = true,
                 "farmap" => p.farmap = true,
                 "coasts" => p.coasts = true,
-                _ => return Err(format!("unknown terrain piece '{name}' (known: relief, plates, rain, valleys, alpine, canyons, badlands, regions, farmap, coasts)")),
+                "dunes" => p.dunes = true,
+                _ => return Err(format!("unknown terrain piece '{name}' (known: relief, plates, rain, valleys, alpine, canyons, badlands, regions, farmap, coasts, dunes)")),
             }
         }
         if p.plates && !p.relief {
@@ -270,6 +273,9 @@ impl Pieces {
         }
         if p.rain && !p.plates {
             return Err("terrain piece 'rain' needs 'plates'".into());
+        }
+        if p.dunes && !p.rain {
+            return Err("terrain piece 'dunes' needs 'rain'".into());
         }
         if p.valleys && !p.plates {
             return Err("terrain piece 'valleys' needs 'plates'".into());

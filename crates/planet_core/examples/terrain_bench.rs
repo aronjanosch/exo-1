@@ -54,6 +54,7 @@ fn main() {
     let make = || {
         let mut pieces = if has("--today") { Pieces::default() } else { Pieces::parse(ALL).unwrap() };
         pieces.coasts = has("--coasts");
+        pieces.dunes = has("--dunes");
         let mut p = Planet::new(Recipe::for_planet_with(text, seed, R, pieces).unwrap());
         p.ceiling_m = p.recipe.terrain_ceiling(Ceilings::with_atmosphere(R, 10_000.0).terrain_max);
         p
@@ -84,6 +85,8 @@ fn main() {
     if has("--forms") {
         places.push(("Cliff".into(), v3(0.237877, 0.544872, 0.804070).normalized()));
         places.push(("Fjord".into(), v3(0.591189, -0.159460, 0.790612).normalized()));
+        // Deep in seed 1337's first dune sea (the `dunes` spot).
+        places.push(("Dune".into(), v3(0.741433, 0.344366, 0.575925).normalized()));
     }
 
     if let Some(only) = val("--places=") {

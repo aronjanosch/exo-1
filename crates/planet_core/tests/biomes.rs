@@ -50,7 +50,7 @@ fn the_climate_pattern_scales_with_the_relief() {
         for &m in &[-0.91, -0.37, 0.03, 0.52] {
             for &w in &[-0.61, 0.07, 0.58] {
                 for &h in &[-5.3, 3.1, 20.7, 61.0, 150.4, 401.9] {
-                    let f = planet_core::planet::Fields { elev: 0.0, temp: t, moist: m, land: -0.5, weird: w, erosion: 0.0, coast: None };
+                    let f = planet_core::planet::Fields { elev: 0.0, temp: t, moist: m, land: -0.5, weird: w, erosion: 0.0, coast: None, sand: 0.0, ripple: [0.0; 2] };
                     assert_eq!(big.biome_for(h * k, &f, None), small.biome_for(h, &f, None), "t {t} m {m} w {w} h {h}");
                     let (tb, ts) = (big.temperature_at(&f, h * k), small.temperature_at(&f, h));
                     assert!((tb - ts).abs() < 1e-9, "t {t} h {h}: {tb} vs {ts}");

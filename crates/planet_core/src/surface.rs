@@ -226,11 +226,12 @@ impl Planet {
         let slope = at.slope_deg;
         let above_sea = at.h - self.sea;
         // Physical slopes, not the look's `rock_slope_deg` (which paints rock colour early).
-        let rock = smooth(ROCK_SLOPE_DEG[0], ROCK_SLOPE_DEG[1], slope);
+        // (A dune's lee is as steep as sand lies, and is neither rock nor scree.)
+        let rock = smooth(ROCK_SLOPE_DEG[0], ROCK_SLOPE_DEG[1], slope) * (1.0 - at.fields.sand);
         let gravel = self.dry_bed(at.dir).0 as f64;
         // Fallen rock lies at a cliff's foot whatever the slope there.
         let foot = at.fields.coast.map_or(0.0, |c| c.1);
-        let scree = smooth(SCREE_SLOPE_DEG[0], SCREE_SLOPE_DEG[1], slope).max(gravel).max(0.8 * foot) * (1.0 - rock);
+        let scree = smooth(SCREE_SLOPE_DEG[0], SCREE_SLOPE_DEG[1], slope).max(gravel).max(0.8 * foot) * (1.0 - rock) * (1.0 - at.fields.sand);
         let rest = (1.0 - rock - scree).max(0.0);
         let shore = match at.fields.coast {
             Some((beach, _)) => beach * (1.0 - smooth(crate::coast::BEACH_HEIGHT_M - 2.0, crate::coast::BEACH_HEIGHT_M, above_sea)),

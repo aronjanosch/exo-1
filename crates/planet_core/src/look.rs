@@ -80,7 +80,7 @@ pub struct TimeShot {
 impl Viewpoints {
     pub fn from_json(s: &str) -> Result<Viewpoints, String> {
         let v: Viewpoints = serde_json::from_str(s).map_err(|e| e.to_string())?;
-        let known = ["orbit", "basin", "rim", "plateau", "crater", "canyon", "mesa", "spire", "caldera", "signature", "site", "forest_edge", "coast", "river", "lake", "plain", "valley", "gorge", "gorge_rim", "gorge_bank", "drygorge", "drygorge_rim", "drygorge_bank", "badlands_rim", "badlands_narrow", "badlands_bowl", "badlands_fly", "badlands_side", "needles_floor", "needles_high", "needles_fly", "needles_far", "needles_pad", "mountains_pad", "basalt_pad", "plateau_pad", "mountains_floor", "mountains_high", "mountains_fly", "mountains_far", "mountains_tarn", "form_arch", "form_overhang", "form_balanced", "form_stack", "regions_pair", "basalt_floor", "basalt_high", "basalt_fly", "basalt_far", "river_source", "river_middle", "river_mouth", "river_mouth_2", "river_mouth_3"];
+        let known = ["orbit", "basin", "rim", "plateau", "crater", "canyon", "mesa", "spire", "caldera", "signature", "site", "forest_edge", "coast", "river", "lake", "plain", "valley", "gorge", "gorge_rim", "gorge_bank", "drygorge", "drygorge_rim", "drygorge_bank", "badlands_rim", "badlands_narrow", "badlands_bowl", "badlands_fly", "badlands_side", "needles_floor", "needles_high", "needles_fly", "needles_far", "needles_pad", "mountains_pad", "basalt_pad", "plateau_pad", "mountains_floor", "mountains_high", "mountains_fly", "mountains_far", "mountains_tarn", "form_arch", "form_overhang", "form_balanced", "form_stack", "regions_pair", "basalt_floor", "basalt_high", "basalt_fly", "basalt_far", "river_source", "river_middle", "river_mouth", "river_mouth_2", "river_mouth_3", "dunes", "dunes_2", "dunes_crest", "dunes_hollow", "dunes_edge"];
         for p in &v.viewpoints {
             let region = ["needles", "mountains", "basalt", "plateau", "coast_"].iter().any(|r| p.spot.starts_with(r));
             if !region && !known.contains(&p.spot.as_str()) && !p.spot.starts_with("site:") && !p.spot.starts_with("pin:") && p.spot != "landmark" {
@@ -610,6 +610,48 @@ impl Planet {
         Some(Spot { dir, facing: (ahead - dir * dir.dot(ahead)).normalized() })
     }
 
+    /// Where to see the first dune sea (`dunes_2`: the second): deep in it, facing downwind,
+    /// across the crests; on a crest and in a hollow there; and on the ground outside its edge,
+    /// facing the sand.
+    fn dune_spot(&self, kind: &str) -> Option<Spot> {
+        let r = self.radius;
+        let sea = self.coarse.dunes.seas.get(usize::from(kind == "dunes_2"))?;
+        let inside = |d: V3| {
+            let face = face_of(d);
+            let (a, b) = sphere_to_face_ab(face, d);
+            self.coarse.dunes.at(face, a, b).filter(|x| std::ptr::eq(x.1, sea)).map_or(0.0, |x| x.0)
+        };
+        let (e, n) = tangent_frame(sea.centre);
+        let grid = (-40..=40).flat_map(|j| (-40..=40).map(move |i| (i, j))).map(|(i, j)| (sea.centre + e * (f64::from(i) * 250.0 / r) + n * (f64::from(j) * 250.0 / r)).normalized());
+        let deep = grid.max_by(|&a, &b| inside(a).total_cmp(&inside(b)))?;
+        let facing = |d: V3| (sea.wind - d * sea.wind.dot(d)).normalized();
+        let spot = |d: V3| Some(Spot { dir: d, facing: facing(d) });
+        match kind {
+            "dunes_crest" | "dunes_hollow" => {
+                let along = (0..200).map(|k| walk(deep, facing(deep), f64::from(k - 100) * 8.0, r));
+                let by = |a: &V3, b: &V3| self.height_at(*a).total_cmp(&self.height_at(*b));
+                spot(if kind == "dunes_crest" { along.max_by(by)? } else { along.min_by(by)? })
+            }
+            "dunes_edge" => {
+                // Out along the eight points of the compass to the first way that ends on
+                // higher dry ground beyond the edge.
+                let mut best: Option<(f64, Spot)> = None;
+                for k in 0..16 {
+                    let (s, c) = (f64::from(k) * std::f64::consts::TAU / 16.0).sin_cos();
+                    let way = (e * c + n * s - deep * deep.dot(e * c + n * s)).normalized();
+                    let Some(edge) = (1..600).map(|m| f64::from(m) * 25.0).find(|&m| inside(walk(deep, way, m, r)) <= 0.0) else { continue };
+                    let d = walk(deep, way, edge + 900.0, r);
+                    let over = self.height_at(d) - self.height_at(walk(deep, way, edge, r));
+                    if self.height_at(d) > self.sea_m() + 2.0 && best.is_none_or(|b| over > b.0) {
+                        best = Some((over, Spot { dir: d, facing: (deep - d * deep.dot(d)).normalized() }));
+                    }
+                }
+                best.map(|b| b.1)
+            }
+            _ => spot(deep),
+        }
+    }
+
     /// Where to see the longest river: its source, its middle or its mouth.
     fn river_spot(&self, kind: &str) -> Option<Spot> {
         use crate::drainage::Mouth;
@@ -746,6 +788,7 @@ impl Planet {
             // The `badlands` piece: on the brink looking in, on the floor in a narrow and in a
             // bowl, and the start of the low flight through. Without the piece, the gorge.
             // The longest river at its source, half way and at its mouth, looking downstream.
+            "dunes" | "dunes_2" | "dunes_crest" | "dunes_hollow" | "dunes_edge" => self.dune_spot(kind),
             "river_mouth_2" | "river_mouth_3" => match self.mouth_spot(usize::from(kind.ends_with('3'))) {
                 Some(s) => Some(s),
                 None => return self.spot("river"),

@@ -178,6 +178,10 @@ impl Planet {
                 return false;
             }
         }
+        // A dune sea is nearly bare: a few plants, on the flats between the dunes.
+        if !self.coarse.dunes.is_empty() && !self.bare_sand_allows(g.dir) {
+            return false;
+        }
         // Nothing grows in a dry canyon's bed: the water that would keep it clear is not there.
         if self.dry_bed(g.dir).0 > 0.5 {
             return false;

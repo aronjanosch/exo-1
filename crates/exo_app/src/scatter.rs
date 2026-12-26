@@ -50,6 +50,7 @@ pub struct PropGeom {
     indices: Vec<u32>,
     /// Rock takes the cliffs' relief: marked by vertex alpha 0 (`rock.wesl`).
     rock: bool,
+    loose_stone: bool,
     /// Has leaves (vertex alpha under 0.9), so the rest of it is wood.
     leafy: bool,
 }
@@ -72,7 +73,7 @@ impl PropGeom {
             Indices::U16(i) => i.iter().map(|&v| v as u32).collect(),
             Indices::U32(i) => i.clone(),
         };
-        Some(PropGeom { canopy: None, positions: pos.clone(), normals, leafy: colors.iter().any(|c| c[3] < 0.9), colors, indices, rock: false })
+        Some(PropGeom { canopy: None, positions: pos.clone(), normals, leafy: colors.iter().any(|c| c[3] < 0.9), colors, indices, rock: false, loose_stone: false })
     }
 
     /// Stand-in where no glTF loader runs (headless scenarios): about the size of a tree prop.
@@ -194,6 +195,7 @@ impl ScatterView {
                 };
                 let Some(mut g) = PropGeom::from_mesh(mesh) else { return };
                 g.rock = is_rock(id);
+                g.loose_stone = matches!(id.as_str(), "rock_slab" | "rock_round");
                 if matches!(id.trim_end_matches("_far"), "tree_lolly" | "tree_stack" | "shrub_blob")
                     && let Some(VertexAttributeValues::Float32x2(uv)) = mesh.attribute(Mesh::ATTRIBUTE_UV_0)
                 {
@@ -251,6 +253,12 @@ fn build_cell(geoms: &HashMap<String, PropGeom>, props: &[(String, Option<String
             tint[0] *= 1.24 + young * 0.26;
             tint[1] *= 1.18 + young * 0.12;
         } else {
+            // Vary only loose stones. Keep arches and landmark silhouettes intact.
+            if g.loose_stone {
+                width = 0.94 + 0.21 * x.x;
+                spread = 1.0 + 0.17 * x.z;
+                lean = 0.32 * (x.x - z.x);
+            }
             // A constant sample of the white swatch leaves untextured props intact.
             uv.resize(uv.len() + g.positions.len(), [0.75, 0.06]);
         }
@@ -265,8 +273,8 @@ fn build_cell(geoms: &HashMap<String, PropGeom>, props: &[(String, Option<String
             hi = hi.max(w);
             pos.push(w.to_array());
             let mut n = Vec3::from_array(*nm);
-            if g.canopy.is_some() {
-                // Inverse transpose of the canopy stretch and lean.
+            if g.canopy.is_some() || g.loose_stone {
+                // Inverse transpose of the stretch and lean.
                 n.x /= width;
                 n.y -= lean * n.x;
                 n.z /= spread;

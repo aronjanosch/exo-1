@@ -798,9 +798,14 @@ def canopy_atlas(path):
                 if not 0 < t < 1:
                     continue
                 side = ((i - x) * dy - (j - y) * dx) / length
-                if abs(side) < width * math.sin(math.pi * t) ** 0.72:
+                # A curved midrib and a toothed margin on broad leaves.
+                if width > 3:
+                    side += width * 0.22 * math.sin(t * math.pi)
+                edge = 1.0 if width <= 3 else 0.96 + 0.07 * math.sin(39 * t + abs(side))
+                if abs(side) < width * edge * math.sin(math.pi * t) ** 0.72:
                     c = min(255, int(light * (0.64 + 0.28 * t + (0.18 if side > 0 else 0.0) + 0.17 * (abs(side) < 0.75))))
-                    pixels[j * size + i] = (c, c, int(c * 0.97), 255)
+                    # Sunlit tips are warmer than the shaded base.
+                    pixels[j * size + i] = (int(c * (0.78 + 0.22 * t)), c, int(c * (0.94 - 0.26 * t)), 255)
 
     # Stagger short shoots along the stem. The tips break up the silhouette
     # while overlapping inner leaves preserve cover at a distance.
@@ -811,13 +816,13 @@ def canopy_atlas(path):
         dx = side * rng.uniform(29, 38) * min(1, y / 105)
         dy = -rng.uniform(26, 42)
         leaf(64, y, dx, dy, 1.8, 170)
-        for j in range(7):
-            t = (j + 1) / 8
+        for j in range(6):
+            t = (j + 1) / 7
             x0, y0 = 64 + dx * t, y + dy * t
             angle = rng.uniform(0.55, 1.36) - (1.42 if j % 2 else 0)
             length = rng.uniform(22, 34)
             leaf(x0, y0, side * length * math.sin(angle), -length * math.cos(angle),
-                 rng.uniform(3.4, 7.0), rng.randrange(127, 256))
+                 rng.uniform(3.8, 7.4), rng.randrange(127, 256))
     leaf(64, 54, 5, -49, 9, 255)
     with open(path, "wb") as out:
         while size >= 4:

@@ -1,5 +1,6 @@
 import package::shaders::weather::cloud_light;
-import package::shaders::relief::{cliff_surface, cliff_layer};
+import package::shaders::relief::cliff_surface;
+import package::shaders::relief::cliff_layer;
 import package::shaders::landscape::{sky_fill, low_air};
 // Terrain material (#66): StandardMaterial lighting with our own base colour.
 // Ground on flats, rock on steep faces (radial up per fragment), strata bands on rock keyed by

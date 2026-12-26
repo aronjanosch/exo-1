@@ -30,9 +30,9 @@ fn low_air(rgb: vec3<f32>, eye: vec3<f32>, point: vec3<f32>, sea: f32, air: f32,
     let radiance = lights.ambient_color.rgb * view.exposure * tint * 0.35;
     // A shallow layer settles in valleys and leaves high ridges clear.
     let valley = dot(density * density * density, vec3(1.0, 4.0, 1.0) / 6.0);
-    let path = 1.0 - exp(-(mean + 1.1 * valley) * d / 1550.0);
+    let path = 1.0 - exp(-(mean + 1.65 * valley) * d / 1550.0);
     let local = (1.0 - smoothstep(0.22, 0.7, height.x / air)) * (1.0 - smoothstep(4000.0, 10000.0, d));
-    let base = mix(rgb, radiance, 0.52 * path * local * daylight * sky.w);
+    let base = mix(rgb, radiance, 0.59 * path * local * daylight * sky.w);
     if shell <= 0.0 { return base; }
     // Low sunlight catches airborne dust between ridges. Keep nearby
     // silhouettes crisp and blend the distant end into aerial perspective.

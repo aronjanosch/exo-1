@@ -528,9 +528,9 @@ pub trait Land: Sync {
 }
 
 /// Signed distance (m) from the zero crossing of `s` over the mesh, and the nearest shore node.
-fn distance(grid: &MacroGrid, s: &[f32]) -> (Vec<f32>, Vec<u32>) {
+pub(crate) fn distance(grid: &MacroGrid, s: &[f32], reach_m: f64) -> (Vec<f32>, Vec<u32>) {
     let n = grid.len();
-    let mut dist = vec![REACH_M as f32; n];
+    let mut dist = vec![reach_m as f32; n];
     let mut from = vec![u32::MAX; n];
     let mut heap = RadixHeap::new();
     let key = |d: f32, v: usize| ((crate::drainage::key(d) as u64) << 32) | v as u64;
@@ -587,7 +587,7 @@ fn distance(grid: &MacroGrid, s: &[f32]) -> (Vec<f32>, Vec<u32>) {
 
 /// One pass of averaging with the neighbours, on the nodes `of`. Every node reads the pass
 /// before only, so the threads change no bit.
-fn soften<const C: usize>(grid: &MacroGrid, value: &mut Vec<[f32; C]>, of: impl Fn(usize) -> bool + Sync) {
+pub(crate) fn soften<const C: usize>(grid: &MacroGrid, value: &mut Vec<[f32; C]>, of: impl Fn(usize) -> bool + Sync) {
     let old = &*value;
     let threads = std::thread::available_parallelism().map_or(1, |t| t.get());
     let next = par_rows(grid.len(), threads, |r0, r1| {
@@ -733,7 +733,7 @@ pub fn lay(grid: &MacroGrid, h: &[f32], sea: f64, radius: f64, seed: i32, land: 
 
     // The raw shore, smoothed.
     let raw: Vec<f32> = (0..n).map(|v| h[v] - sea as f32).collect();
-    let (d0, _) = distance(grid, &raw);
+    let (d0, _) = distance(grid, &raw, REACH_M);
     let mut s: Vec<[f32; 1]> = d0.iter().map(|&d| [d]).collect();
     for _ in 0..SMOOTH_PASSES {
         soften(grid, &mut s, |_| true);
@@ -810,7 +810,7 @@ pub fn lay(grid: &MacroGrid, h: &[f32], sea: f64, radius: f64, seed: i32, land: 
         s[v] = s[grid.canon(v)];
     }
 
-    let (mut dist, from) = distance(grid, &s);
+    let (mut dist, from) = distance(grid, &s, REACH_M);
     // Away from the waterline the grid's own metric shows as straight contours: rounded off.
     let mut soft: Vec<[f32; 1]> = dist.iter().map(|&d| [d]).collect();
     for _ in 0..8 {

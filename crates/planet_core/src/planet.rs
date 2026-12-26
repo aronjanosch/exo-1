@@ -1173,6 +1173,7 @@ impl Planet {
         let base = self.shape_offset(&f);
         let g = self.calmed(base + ridge_lo + stamp_m + lo, base + ridge_lo * (1.0 - 0.92 * calm) + stamp_m + lo * (1.0 - 0.85 * calm));
         let (g, keep, side, shore) = self.shore_ground(face, a, b, dir, loc, plates.0, Some((&f, plates)), self.regional(loc, g));
+        let g = g + self.foot_rise(face, a, b, dir, loc, g);
         let mut f = f;
         f.coast = shore.map_or_else(|| self.coast_cover(face, a, b, dir), |x| Some(Self::cover_of(x.0, &x.1)));
         // Under a dune sea the fine ground is buried: the flats between the dunes are firm and even.
@@ -1641,7 +1642,8 @@ impl Planet {
         };
         // (Not one of `bits`: its eight are taken, and the other planets keep their keys.)
         let key = if r.pieces.coasts { coarse::fnv(b"coasts", key) } else { key };
-        if r.pieces.dunes { coarse::fnv(b"dunes", key) } else { key }
+        let key = if r.pieces.dunes { coarse::fnv(b"dunes", key) } else { key };
+        if r.pieces.borders { coarse::fnv(b"borders", key) } else { key }
     }
 
     /// `bake` with the coarse layer cached in `cache` (loaded when one fits, else baked and
@@ -1657,7 +1659,7 @@ impl Planet {
         let t0 = Instant::now();
         let places_hash = coarse::fnv(format!("{:?}", self.places).as_bytes(), coarse::FNV_START);
         let key = self.cache_key(places_hash);
-        let cached = cache.and_then(|d| Coarse::load(d, key)).filter(|c| c.n == n && c.plates.is_empty() == self.plate_model.is_none() && c.rain.is_empty() == self.rain_model.is_none() && c.shore.is_empty() != self.recipe.pieces.coasts && c.dunes.is_empty() != self.recipe.pieces.dunes && c.carve.len() == 6 * w * w && c.water.len() == 6 * w * w);
+        let cached = cache.and_then(|d| Coarse::load(d, key)).filter(|c| c.n == n && c.plates.is_empty() == self.plate_model.is_none() && c.rain.is_empty() == self.rain_model.is_none() && c.shore.is_empty() != self.recipe.pieces.coasts && c.dunes.is_empty() != self.recipe.pieces.dunes && c.foot.is_empty() != self.recipe.pieces.borders && c.carve.len() == 6 * w * w && c.water.len() == 6 * w * w);
         if let Some(c) = cached {
             self.sea = c.sea;
             self.coarse = c;
@@ -2301,6 +2303,7 @@ impl Planet {
         };
         st.drainage_phases_ms.insert("1 ground".into(), t0.elapsed().as_secs_f64() * 1e3);
         let h0 = if self.recipe.pieces.coasts { self.lay_coasts(&grid, h0, st) } else { h0 };
+        let h0 = if self.recipe.pieces.borders { self.lay_feet(&grid, h0, threads, st) } else { h0 };
         // With valleys the drainage starts from the ground they are cut into.
         let cut = self.valley_ground(&grid, &h0);
         if cut.is_some() {
@@ -2410,6 +2413,54 @@ impl Planet {
         let bent = par_map(bent.len(), |k| if grid.is_node(k) { crate::coast::fjord_cut(fjords, f64::from(bent[k]), self.sea, grid.dir(k), self.radius) as f32 } else { bent[k] });
         st.drainage_phases_ms.insert("1 coasts".into(), t0.elapsed().as_secs_f64() * 1e3);
         bent
+    }
+
+    /// The foothills in front of the chains' mountains, on the ground `h0`.
+    fn lay_feet(&mut self, grid: &crate::drainage::MacroGrid, mut h0: Vec<f32>, threads: usize, st: &mut BakeStats) -> Vec<f32> {
+        use crate::drainage::Mesh;
+        let t0 = Instant::now();
+        let n = self.recipe.macro_.resolution;
+        let w = n + 1;
+        let at = |k: usize| (k / (w * w), -1.0 + (k % w) as f64 * 2.0 / n as f64, -1.0 + ((k / w) % w) as f64 * 2.0 / n as f64);
+        let mountain: Vec<bool> = par_map(grid.len(), |k| {
+            let (face, a, b) = at(k);
+            grid.is_node(k) && f64::from(h0[k]) - self.sea > crate::foot::MOUNTAIN_M && self.plates_ab(face, a, b).0 > crate::foot::MOUNTAIN_CHAIN
+        });
+        self.coarse.foot = crate::foot::FootGrid::lay(grid, n, &mountain);
+        let rise = par_rows(grid.len(), threads, |r0, r1| {
+            (r0..r1)
+                .map(|k| {
+                    if !grid.is_node(k) {
+                        return 0.0;
+                    }
+                    let (face, a, b) = at(k);
+                    let dir = cube_to_sphere(face, a, b);
+                    self.foot_rise(face, a, b, dir, self.regions.locate(dir), f64::from(h0[k])) as f32
+                })
+                .collect::<Vec<_>>()
+        });
+        for (h, r) in h0.iter_mut().zip(rise.into_iter().flatten()) {
+            *h += r;
+        }
+        st.drainage_phases_ms.insert("1 feet".into(), t0.elapsed().as_secs_f64() * 1e3);
+        h0
+    }
+
+    /// The `borders` piece's foothills on the ground `g`: none in the sea, by the shore, high up
+    /// or in a region with its own shape.
+    fn foot_rise(&self, face: usize, a: f64, b: f64, dir: V3, loc: Option<crate::regions::Loc>, g: f64) -> f64 {
+        let over = g - self.sea;
+        if self.coarse.foot.is_empty() || !(0.0..450.0).contains(&over) {
+            return 0.0;
+        }
+        let hill = crate::foot::hill(self.coarse.foot.dist_at(face, a, b), dir, self.radius, self.recipe.seed);
+        if hill <= 0.0 {
+            return 0.0;
+        }
+        use crate::layout::Code;
+        let own: f64 = [Code::Mountains, Code::Needles, Code::Basalt, Code::Badlands].into_iter().map(|c| self.regions.weight_of(loc, c)).sum();
+        let shore = if self.coarse.shore.is_empty() { 1.0 } else { smoothstep(100.0, 900.0, self.coarse.shore.dist_at(face, a, b)) };
+        hill * smoothstep(0.0, 25.0, over) * (1.0 - smoothstep(150.0, 450.0, over)) * shore * (1.0 - own.min(1.0))
     }
 
     /// The drainage's starting ground with the chains' valleys cut into it, when the piece is on.

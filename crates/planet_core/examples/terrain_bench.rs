@@ -55,6 +55,7 @@ fn main() {
         let mut pieces = if has("--today") { Pieces::default() } else { Pieces::parse(ALL).unwrap() };
         pieces.coasts = has("--coasts");
         pieces.dunes = has("--dunes");
+        pieces.borders = has("--borders");
         let mut p = Planet::new(Recipe::for_planet_with(text, seed, R, pieces).unwrap());
         p.ceiling_m = p.recipe.terrain_ceiling(Ceilings::with_atmosphere(R, 10_000.0).terrain_max);
         p

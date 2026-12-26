@@ -4,12 +4,12 @@ use std::path::{Path, PathBuf};
 const HEARTH: &str = include_str!("../../../content/planet/hearth.json");
 const RADIUS_M: f64 = 30_000.0;
 const CEILING_M: f64 = 1000.0;
-const RELIEF: Pieces = Pieces { relief: true, plates: false, rain: false, valleys: false, alpine: false, canyons: false, badlands: false, regions: false, farmap: false, coasts: false, dunes: false };
-const PLATES: Pieces = Pieces { relief: true, plates: true, rain: false, valleys: false, alpine: false, canyons: false, badlands: false, regions: false, farmap: false, coasts: false, dunes: false };
-const RAIN: Pieces = Pieces { relief: true, plates: true, rain: true, valleys: false, alpine: false, canyons: false, badlands: false, regions: false, farmap: false, coasts: false, dunes: false };
-const VALLEYS: Pieces = Pieces { relief: true, plates: true, rain: true, valleys: true, alpine: false, canyons: false, badlands: false, regions: false, farmap: false, coasts: false, dunes: false };
-const COASTS: Pieces = Pieces { relief: true, plates: true, rain: true, valleys: false, alpine: false, canyons: false, badlands: false, regions: false, farmap: false, coasts: true, dunes: false };
-const CANYONS: Pieces = Pieces { relief: true, plates: true, rain: true, valleys: true, alpine: true, canyons: true, badlands: false, regions: false, farmap: false, coasts: false, dunes: false };
+const RELIEF: Pieces = Pieces { relief: true, plates: false, rain: false, valleys: false, alpine: false, canyons: false, badlands: false, regions: false, farmap: false, coasts: false, dunes: false, borders: false };
+const PLATES: Pieces = Pieces { relief: true, plates: true, rain: false, valleys: false, alpine: false, canyons: false, badlands: false, regions: false, farmap: false, coasts: false, dunes: false, borders: false };
+const RAIN: Pieces = Pieces { relief: true, plates: true, rain: true, valleys: false, alpine: false, canyons: false, badlands: false, regions: false, farmap: false, coasts: false, dunes: false, borders: false };
+const VALLEYS: Pieces = Pieces { relief: true, plates: true, rain: true, valleys: true, alpine: false, canyons: false, badlands: false, regions: false, farmap: false, coasts: false, dunes: false, borders: false };
+const COASTS: Pieces = Pieces { relief: true, plates: true, rain: true, valleys: false, alpine: false, canyons: false, badlands: false, regions: false, farmap: false, coasts: true, dunes: false, borders: false };
+const CANYONS: Pieces = Pieces { relief: true, plates: true, rain: true, valleys: true, alpine: true, canyons: true, badlands: false, regions: false, farmap: false, coasts: false, dunes: false, borders: false };
 
 fn baked(text: &str, pieces: Pieces, ceiling: f64, threads: usize, cache: Option<&Path>) -> (Planet, BakeStats) {
     let text = text.replace("\"resolution\": 512", "\"resolution\": 128");

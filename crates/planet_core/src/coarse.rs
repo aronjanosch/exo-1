@@ -1,5 +1,6 @@
 use crate::coast::ShoreGrid;
 use crate::dunes::{DuneGrid, DuneSea};
+use crate::foot::FootGrid;
 use crate::drainage::Mouth;
 use crate::layout::{Code, Layout, Spot};
 use crate::math::*;
@@ -69,6 +70,8 @@ pub struct Coarse {
     pub shore: ShoreGrid,
     /// The dune seas, with the `dunes` piece.
     pub dunes: DuneGrid,
+    /// The distance to the mountains, with the `borders` piece.
+    pub foot: FootGrid,
     /// The finished ground's statistics, once taken.
     pub ground: Option<GroundCache>,
     /// The rock formations, once laid out.
@@ -120,6 +123,7 @@ const MAGIC: &[u8; 4] = b"EXOC";
 const TAIL: &[u8; 8] = b"EXOGROUN";
 const SHORE: &[u8; 8] = b"EXOSHORE";
 const DUNES: &[u8; 8] = b"EXODUNES";
+const FEET: &[u8; 8] = b"EXOFEET_";
 
 struct W(Vec<u8>);
 impl W {
@@ -194,7 +198,7 @@ fn get_mouth(r: &mut R) -> Result<Mouth, String> {
 
 impl Coarse {
     pub fn bytes(&self) -> usize {
-        self.carve.len() * 2 + self.water.len() * 2 + self.rivers.len() * std::mem::size_of::<River>() + self.lakes.len() * std::mem::size_of::<Lake>() + self.plates.bytes() + self.rain.bytes() + self.shore.bytes() + self.dunes.bytes()
+        self.carve.len() * 2 + self.water.len() * 2 + self.rivers.len() * std::mem::size_of::<River>() + self.lakes.len() * std::mem::size_of::<Lake>() + self.plates.bytes() + self.rain.bytes() + self.shore.bytes() + self.dunes.bytes() + self.foot.bytes()
     }
 
     /// The layer as bytes: header, payload, and a checksum of both.
@@ -331,6 +335,12 @@ impl Coarse {
                     w.f64(v);
                 }
             }
+        }
+        // Likewise only with the `borders` piece.
+        if !self.foot.is_empty() {
+            w.0.extend(FEET);
+            w.u64(self.foot.n as u64);
+            w.0.extend(self.foot.dist.iter().flat_map(|d| d.to_le_bytes()));
         }
         // At the end, after their marks: a layer without them stops above.
         if let (Some(g), Some(f)) = (&self.ground, &self.formations) {
@@ -493,6 +503,13 @@ impl Coarse {
                 dunes.seas.push(DuneSea { centre, wind, area_km2: r.f64()? });
             }
         }
+        let mut foot = FootGrid::default();
+        if body[r.1..].starts_with(FEET) {
+            r.take(FEET.len())?;
+            foot.n = r.u64()? as usize;
+            let len = 6 * (foot.n + 1) * (foot.n + 1);
+            foot.dist = r.take(len * 2)?.chunks_exact(2).map(|c| u16::from_le_bytes([c[0], c[1]])).collect();
+        }
         let (mut ground, mut formations) = (None, None);
         if r.1 < body.len() {
             r.take(TAIL.len())?;
@@ -511,7 +528,7 @@ impl Coarse {
             }
             formations = Some(list);
         }
-        Ok(Coarse { n, sea, carve, water, rivers, lakes, sites, plates, rain, layout, slope, shore, dunes, ground, formations })
+        Ok(Coarse { n, sea, carve, water, rivers, lakes, sites, plates, rain, layout, slope, shore, dunes, foot, ground, formations })
     }
 
     /// Loads the layer cached under `key`, or None when there is none or it does not fit.

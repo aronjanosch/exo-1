@@ -10,6 +10,7 @@ pub mod detail;
 pub mod drainage;
 pub mod dunes;
 pub mod farmap;
+pub mod foot;
 pub mod formations;
 pub mod grid;
 pub mod landform;

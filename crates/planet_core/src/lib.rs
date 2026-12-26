@@ -26,6 +26,7 @@ pub mod regions;
 pub mod rivers;
 pub mod scatter;
 pub mod shape_stats;
+mod treeline;
 pub mod site;
 pub mod surface;
 pub mod valleys;

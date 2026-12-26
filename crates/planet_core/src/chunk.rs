@@ -269,6 +269,19 @@ impl Planet {
                     }
                     strata *= 1.0 - sand;
                 }
+                if alpha >= 0.0 {
+                    // Sharp backs carry no forest: the ground stands over its neighbours.
+                    let around = hs[ck - 1] + hs[ck + 1] + hs[ck - M] + hs[ck + M];
+                    let crest = smoothstep(0.06, 0.14, (hs[ck] - around / 4.0) / spacing);
+                    let slope = nrms[k].dot(dirs[k]).clamp(-1.0, 1.0).acos().to_degrees();
+                    if let Some(crate::treeline::Timber { colour: own, weight: w, .. }) = self.timber(dirs[k], hs[k], fields[k].moist, crate::treeline::sunny(dirs[k], nrms[k]), slope, crest, place.weight.max(fields[k].sand)) {
+                        for c in 0..3 {
+                            ga[c] += (own[c] - ga[c]) * w;
+                            gb[c] += (own[c] - gb[c]) * w;
+                            rock[c] += (own[c] - rock[c]) * w;
+                        }
+                    }
+                }
                 out.colors.push([ga[0], ga[1], ga[2], alpha]);
                 out.ground_b.push([gb[0], gb[1], gb[2], t]);
                 out.rock.push([rock[0], rock[1], rock[2], strata]);
@@ -327,6 +340,7 @@ impl Planet {
                     water: Some(levels[k]).filter(|l| l.is_finite()),
                     slope_deg: nrms[k].dot(dirs[k]).clamp(-1.0, 1.0).acos().to_degrees(),
                     convexity: convexity(hs[k], around, spacing),
+                    sunny: crate::treeline::sunny(dirs[k], nrms[k]),
                 })
                 .pack()
             })

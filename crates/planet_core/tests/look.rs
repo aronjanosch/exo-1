@@ -23,7 +23,7 @@ fn viewpoints_parse_and_every_spot_exists_on_hearth() {
     let v = Viewpoints::from_json(include_str!("../../../content/look/viewpoints.json")).unwrap();
     let p = hearth();
     // Landform kinds are per planet (Hearth has no caldera); every other spot must exist.
-    let optional = ["crater", "canyon", "mesa", "spire", "caldera"];
+    let optional = ["crater", "canyon", "mesa", "spire", "caldera", "tree_line"];
     for vp in v.viewpoints.iter().filter(|vp| vp.spot != "orbit") {
         let Some(s) = p.spot(&vp.spot) else {
             // (A dune sea's spots need the `dunes` piece.)

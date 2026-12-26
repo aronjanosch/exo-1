@@ -79,7 +79,7 @@ impl Planet {
 
     /// The ground colour as the terrain shader draws it from far away: the two biomes, rock on
     /// steep ground, strata at their mean, the cap on the heights. Linear.
-    fn far_colour(&self, s: &Sample, slope_deg: f64) -> [f32; 3] {
+    fn far_colour(&self, s: &Sample, nrm: V3, slope_deg: f64) -> [f32; 3] {
         let m = &self.recipe.material;
         let ha = s.h - self.sea;
         let pair = self.biome_pair(ha.max(0.0), &s.fields, s.forced_landform);
@@ -131,6 +131,12 @@ impl Planet {
             }
         }
         let place = self.badlands.place(s.dir);
+        if let Some(crate::treeline::Timber { colour: own, weight: w, .. }) = self.timber(s.dir, s.h, s.fields.moist, crate::treeline::sunny(s.dir, nrm), slope_deg, 0.0, place.weight.max(s.fields.sand)) {
+            let snow = smooth(m.cap_height_m * k, (m.cap_height_m + m.cap_fade_m) * k, ha as f32) * mix(pa.cap, pb.cap, t);
+            for c in 0..3 {
+                out[c] = mix(out[c], to_linear(own[c]), w * (1.0 - snow));
+            }
+        }
         if let (Some(b), true) = (&self.recipe.piece_data.badlands, place.weight > 0.0) {
             let layer = self.badlands.layer_at(s.h).map_or(b.ground_color, |l| l.color);
             let steep = smooth(18.0, 32.0, slope);
@@ -188,7 +194,7 @@ impl Planet {
                             nrm = -nrm;
                         }
                         let slope = nrm.dot(d).clamp(-1.0, 1.0).acos().to_degrees();
-                        let c = self.far_colour(&samples[k], slope);
+                        let c = self.far_colour(&samples[k], nrm, slope);
                         // The ramp is at least as wide as the depth changes per texel: a narrower one is all
                         // wet or all dry texels, and filtering those draws the shore in stair steps.
                         let wet = |i: usize, j: usize| samples[j * w + i].wet;
@@ -211,6 +217,7 @@ impl Planet {
                                 water: s.water,
                                 slope_deg: slope,
                                 convexity: convexity(s.h, around, across),
+                                sunny: crate::treeline::sunny(d, nrm),
                             })
                             .pack();
                         out.push((

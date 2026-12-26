@@ -92,6 +92,8 @@ pub struct SurfaceAt<'a> {
     pub water: Option<f64>,
     pub slope_deg: f64,
     pub convexity: f64,
+    /// How far the slope faces the sun, -1..1 (`treeline::sunny`).
+    pub sunny: f64,
 }
 
 /// Moves the weights `share` of the way to all of `kind`.
@@ -206,6 +208,10 @@ impl Planet {
         towards(&mut w, rock::SEDIMENT, at.place.weight);
         // Under sand no rock paints its face: a dune's lee is steep enough to take it in spots.
         towards(&mut w, rock::SEDIMENT, at.fields.sand);
+        // Nor under forest and meadow (`treeline.rs`): soil covers the rock.
+        if let Some(t) = self.timber(at.dir, at.h, at.fields.moist, at.sunny, at.slope_deg, 0.0, at.place.weight.max(at.fields.sand)) {
+            towards(&mut w, rock::SEDIMENT, f64::from(t.green));
+        }
         w
     }
 
@@ -290,7 +296,10 @@ impl Planet {
         let (e, n) = crate::look::tangent_frame(d);
         let around = [(e, 1.0), (e, -1.0), (n, 1.0), (n, -1.0)].map(|(t, s)| self.height_at(crate::look::walk(d, t * s, SURFACE_STEP_M, self.radius)));
         let slope = ((around[0] - around[1]).hypot(around[2] - around[3]) / (2.0 * SURFACE_STEP_M)).atan().to_degrees();
+        // The slope's face, for the side it turns to the sun.
+        let nrm = (d - e * ((around[0] - around[1]) / (2.0 * SURFACE_STEP_M)) - n * ((around[2] - around[3]) / (2.0 * SURFACE_STEP_M))).normalized();
         self.surface(&SurfaceAt {
+            sunny: crate::treeline::sunny(d, nrm),
             dir: d,
             h,
             fields: &fields,

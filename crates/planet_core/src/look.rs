@@ -80,7 +80,7 @@ pub struct TimeShot {
 impl Viewpoints {
     pub fn from_json(s: &str) -> Result<Viewpoints, String> {
         let v: Viewpoints = serde_json::from_str(s).map_err(|e| e.to_string())?;
-        let known = ["orbit", "basin", "rim", "plateau", "crater", "canyon", "mesa", "spire", "caldera", "signature", "site", "forest_edge", "coast", "river", "lake", "plain", "valley", "gorge", "gorge_rim", "gorge_bank", "drygorge", "drygorge_rim", "drygorge_bank", "badlands_rim", "badlands_narrow", "badlands_bowl", "badlands_fly", "badlands_side", "needles_floor", "needles_high", "needles_fly", "needles_far", "needles_pad", "mountains_pad", "basalt_pad", "plateau_pad", "mountains_floor", "mountains_high", "mountains_fly", "mountains_far", "mountains_tarn", "form_arch", "form_overhang", "form_balanced", "form_stack", "regions_pair", "basalt_floor", "basalt_high", "basalt_fly", "basalt_far", "river_source", "river_middle", "river_mouth", "river_mouth_2", "river_mouth_3", "dunes", "dunes_2", "dunes_crest", "dunes_hollow", "dunes_edge"];
+        let known = ["orbit", "basin", "rim", "plateau", "crater", "canyon", "mesa", "spire", "caldera", "signature", "site", "forest_edge", "coast", "river", "lake", "plain", "valley", "gorge", "gorge_rim", "gorge_bank", "drygorge", "drygorge_rim", "drygorge_bank", "badlands_rim", "badlands_narrow", "badlands_bowl", "badlands_fly", "badlands_side", "needles_floor", "needles_high", "needles_fly", "needles_far", "needles_pad", "mountains_pad", "basalt_pad", "plateau_pad", "mountains_floor", "mountains_high", "mountains_fly", "mountains_far", "mountains_tarn", "form_arch", "form_overhang", "form_balanced", "form_stack", "regions_pair", "basalt_floor", "basalt_high", "basalt_fly", "basalt_far", "river_source", "river_middle", "river_mouth", "river_mouth_2", "river_mouth_3", "dunes", "dunes_2", "dunes_crest", "dunes_hollow", "dunes_edge", "tree_line"];
         for p in &v.viewpoints {
             let region = ["needles", "mountains", "basalt", "plateau", "coast_"].iter().any(|r| p.spot.starts_with(r));
             if !region && !known.contains(&p.spot.as_str()) && !p.spot.starts_with("site:") && !p.spot.starts_with("pin:") && p.spot != "landmark" {
@@ -715,6 +715,30 @@ impl Planet {
     pub fn spot(&self, kind: &str) -> Option<Spot> {
         let r = self.radius;
         match kind {
+            // A gentle spot a little under the tree line, facing up the massif.
+            "tree_line" => {
+                for (_, c, reach) in self.regions.spots(crate::layout::Code::Mountains) {
+                    let (e, n) = tangent_frame(c);
+                    for step in (1..(reach * 1.4 / 25.0) as usize).rev() {
+                        for k in 0..16 {
+                            let t = f64::from(k) * std::f64::consts::TAU / 16.0;
+                            let d = walk(c, e * t.cos() + n * t.sin(), step as f64 * 25.0, r);
+                            let h = self.height_at(d);
+                            let Some(massif) = self.massif_at(d, h).filter(|p| p.weight > 0.6) else { continue };
+                            let line = self.tree_line(d, self.fields_at(d).moist, 0.0, Some(&massif));
+                            if !(line - 40.0..line - 15.0).contains(&h) {
+                                continue;
+                            }
+                            let up = (c - d * c.dot(d)).normalized();
+                            let (near, far) = (self.height_at(walk(d, up, 40.0, r)), self.height_at(walk(d, up, 300.0, r)));
+                            if (near - h).abs() < 14.0 && far > h + 60.0 && self.water_level_ab(face_of(d), sphere_to_face_ab(face_of(d), d).0, sphere_to_face_ab(face_of(d), d).1).is_none() {
+                                return Some(Spot { dir: d, facing: up });
+                            }
+                        }
+                    }
+                }
+                None
+            }
             // Without the cones (`borders`) the signature view looks at the mountains.
             "signature" if self.recipe.pieces.borders => self.spot("mountains_out"),
             "basin" | "rim" | "plateau" | "crater" | "canyon" | "mesa" | "spire" | "caldera" | "signature" => {

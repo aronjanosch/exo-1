@@ -145,11 +145,13 @@ class Plant:
     sided sheets (the game draws both sides) with normals that point out of the crown, so a
     crown is lit as one volume instead of as confetti.
 
-    `thin` > 1 builds the far version: the same plant with every n-th blade, made larger.
+    Far trees retain a stratified sample of blades. Shrubs keep every n-th blade.
     """
 
     def __init__(self, seed, crown, reach, thin=1):
         self.rng = random.Random(seed)
+        self.far_tree = thin > 1 and seed in ("umbrella-7", "spire-3", "crooked-9", "fountain-4")
+        self.leaves = []
         self.bm = bmesh.new()
         self.col = self.bm.loops.layers.color.new("Col")
         self.nrm = self.bm.verts.layers.float_vector.new("leaf_normal")
@@ -170,7 +172,11 @@ class Plant:
         return pts
 
     def stem(self, pts, r1, r2, sides=5, rgb=BARK, taper=0.8):
-        if self.thin > 1:
+        if self.far_tree:
+            if r1 < 0.152:
+                return
+            pts, sides = [pts[0], pts[-1]], 3
+        elif self.thin > 1:
             if r1 < 0.09 or len(pts) < 4:
                 return
             pts, sides = pts[::2] + ([pts[-1]] if len(pts) % 2 == 0 else []), 3
@@ -197,10 +203,11 @@ class Plant:
         jitter = self.rng.uniform(0.78, 1.08)
         warm = self.rng.uniform(-0.07, 0.07)
         roll = self.rng.uniform(-0.6, 0.6)
-        if self.count % self.thin:
+        if not self.far_tree and self.count % self.thin:
             return
-        grow = self.thin ** 0.5
-        length, width = length * min(grow, 1.7), width * grow * 1.15 if self.thin > 1 else width
+        if self.thin > 1 and not self.far_tree:
+            grow = self.thin ** 0.5
+            length, width = length * min(grow, 1.7), width * grow * 1.15
         d = Vector(direction).normalized()
         side = d.cross(UP)
         side = side.normalized() if side.length > 0.05 else Vector((1, 0, 0))
@@ -216,6 +223,8 @@ class Plant:
         vs = [self.bm.verts.new(p) for p in pts]
         base = rgb or tuple(min(1.0, tone * jitter * (0.92 + w)) for w in (warm, 0.0, -warm))
         f = self.bm.faces.new(vs)
+        if self.far_tree:
+            self.leaves.append(f)
         if self.cards:
             for loop, uv in zip(f.loops, ((0, 0), (0.49, 0), (0.49, 1), (0, 1))):
                 loop[self.uv].uv = uv
@@ -259,7 +268,28 @@ class Plant:
                 self.blade(pts[i], side * s + along * 0.75, size, width, droop=0.22, tone=tone, mid=0.35)
         self.blade(pts[-2], pts[-1] - pts[-2], leaf * 0.9, width, droop=0.15, tone=tone)
 
+    def simplify_crown(self, name):
+        # Stratify in growth order so every limb or tier gets a chance.
+        rng = random.Random(name)
+        leaves = self.leaves
+        wood = len(self.bm.faces) - len(leaves)
+        count = 30 - wood
+        n = len(leaves)
+        chosen = [rng.choice(leaves[i*n//count:(i+1)*n//count]) for i in range(count)]
+        area = sum(f.calc_area() for f in leaves)
+        scale = math.sqrt(area / sum(f.calc_area() for f in chosen))
+        keep = set(chosen)
+        discard = [v for f in leaves if f not in keep for v in f.verts]
+        bmesh.ops.delete(self.bm, geom=discard, context="VERTS")
+        for f in chosen:
+            centre = f.calc_center_median()
+            for v in f.verts:
+                v.co = centre + (v.co - centre) * scale
+        print(f"{name} leaf area {area:.2f} -> {sum(f.calc_area() for f in chosen):.2f}")
+
     def finish(self, name):
+        if self.far_tree:
+            self.simplify_crown(name)
         bm = self.bm
         bm.normal_update()
         leaf = self.nrm
@@ -415,6 +445,22 @@ def rock_round(rng):
 
 def rock_slab(rng):
     return outcrop(rng, "rock_slab", 0.94, 0.61, 0.54, 0.18)
+
+
+def distant_stone(name, rng, rx, ry, height, tilt):
+    bm = bmesh.new()
+    vs = add_blob(bm, 1, 1.0, (0, 0, 0.4 * height), (rx, ry, height * 0.61), (0.73,) * 3, 0.045, rng)
+    for v in vs:
+        v.co.z -= tilt * v.co.x
+    return finish(bm, name)
+
+
+def rock_round_far(rng):
+    return distant_stone("rock_round_far", rng, 1.27, 1.08, 1.09, -0.09)
+
+
+def rock_slab_far(rng):
+    return distant_stone("rock_slab_far", rng, 0.98, 0.65, 0.54, 0.18)
 
 
 def bent_blade(p, at, direction, length, width, bend, tone):
@@ -674,7 +720,7 @@ def crooked(name, thin):
             p.stem(twig, 0.05, 0.015, 3)
             tips.append((twig[-1], twig[-1] - twig[-2]))
         for t, d in tips:
-            p.spray(t, d.normalized() + UP * 0.5, 13, 0.66, 0.11 if thin == 1 else 0.17, spread=1.25, droop=0.05, tone=0.95)
+            p.spray(t, d.normalized() + UP * 0.5, 13, 0.66, 0.11, spread=1.25, droop=0.05, tone=0.95)
     return p.finish(name)
 
 
@@ -730,17 +776,16 @@ def landing_pad(rng):
     return finish(bm, "landing_pad")
 
 
-PROPS = [tree_lolly, tree_lolly_far, tree_stack, tree_stack_far, shrub_blob, shrub_blob_far, rock_round, rock_slab, tuft,
+PROPS = [tree_lolly, tree_lolly_far, tree_stack, tree_stack_far, shrub_blob, shrub_blob_far, rock_round, rock_slab, rock_round_far, rock_slab_far, tuft,
          mushroom_giant, crystal, hull_broken, debris_panel, debris_strut, wall_broken, pillar_stub, mast, arch_giant,
          grass_stalk, flower_bud, shrub_spiky, shrub_spiky_far, wrack_pile, tree_crooked, tree_crooked_far,
          tree_round, tree_round_far, landing_pad]
 
-# Triangle budgets (guide values, DECISIONS.md); props with one also get review renders. The
-# trees went from 450-500 to 1,000 and their far versions from 60 to 220 with the leaf-blade
-# plants of #404: the game draws the full tree only near the camera. TODO(initiator): values.
-BUDGETS = {"grass_stalk": 40, "flower_bud": 80, "tuft": 40, "shrub_spiky": 150, "wrack_pile": 150, "shrub_blob": 220,
+# Full trees are only drawn near the camera. Distant crowns also cast their own shadows.
+BUDGETS = {"rock_round_far": 40, "rock_slab_far": 40,
+           "grass_stalk": 40, "flower_bud": 80, "tuft": 40, "shrub_spiky": 150, "wrack_pile": 150, "shrub_blob": 220,
            "tree_lolly": 1000, "tree_stack": 1000, "tree_crooked": 1000, "tree_round": 1000,
-           "tree_lolly_far": 220, "tree_stack_far": 220, "tree_crooked_far": 220, "tree_round_far": 220,
+           "tree_lolly_far": 60, "tree_stack_far": 60, "tree_crooked_far": 60, "tree_round_far": 60,
            "mushroom_giant": 500, "shrub_blob_far": 50, "shrub_spiky_far": 50, "landing_pad": 1500}
 
 

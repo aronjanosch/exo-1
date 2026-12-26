@@ -35,7 +35,7 @@ const ELEVATED_AT_M: f64 = 200.0;
 
 type Key = (u8, u8, u32, u32, bool); // storey, face, ix, iy, far version
 /// Props with a `<id>_far` model, drawn beyond `near_m`.
-const FAR_MODELS: [&str; 6] = ["tree_lolly", "tree_stack", "tree_crooked", "tree_round", "shrub_blob", "shrub_spiky"];
+const FAR_MODELS: [&str; 8] = ["rock_round", "rock_slab", "tree_lolly", "tree_stack", "tree_crooked", "tree_round", "shrub_blob", "shrub_spiky"];
 /// Full models are drawn up to this share of the storey's range on the ground. TODO(initiator): value.
 const NEAR_SHARE: f64 = 0.24;
 /// A cell goes back to the far models only this much further out (no flipping at the edge).
@@ -195,7 +195,7 @@ impl ScatterView {
                 };
                 let Some(mut g) = PropGeom::from_mesh(mesh) else { return };
                 g.rock = is_rock(id);
-                g.loose_stone = matches!(id.as_str(), "rock_slab" | "rock_round");
+                g.loose_stone = matches!(id.trim_end_matches("_far"), "rock_slab" | "rock_round");
                 if matches!(id.trim_end_matches("_far"), "tree_lolly" | "tree_stack" | "shrub_blob")
                     && let Some(VertexAttributeValues::Float32x2(uv)) = mesh.attribute(Mesh::ATTRIBUTE_UV_0)
                 {

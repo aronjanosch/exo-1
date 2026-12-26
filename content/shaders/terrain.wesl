@@ -465,6 +465,26 @@ fn fragment(in: VertexOutput, @if(!PREPASS_PIPELINE) @location(8) rocks: vec4<f3
             let sky_view = 0.50 + 0.25 * shelter + 0.25 * max(0.0, dot(pbr_input.N, up));
             pbr_input.diffuse_occlusion *= mix(1.0, sky_view * (0.32 + 0.68 * cavity), share);
         }
+        // Keep grains larger than a pixel at grazing angles. Sample in planet space
+        // so the texture stays fixed when the floating origin moves.
+        let footprint = max(length(dx), length(dy));
+        let near_detail = (1.0 - smoothstep(0.025, 0.16, footprint)) * dry;
+        if near_detail > 0.001 && badlands.shape.z < 0.5 {
+            let ice = cap_t * smoothstep(0.48, 0.78, min(look.cap.r, look.cap.b));
+            let loose = (1.0 - share) * (1.0 - cap_t);
+            let fine = value_noise(rel * 9.0) - 0.5;
+            let drift = dot(rel, vec3(6.4, -3.2, 4.7)) + grain * 9.0;
+            let ripple = sin(drift) * (0.5 + 0.5 * grain);
+            let grains = mix(fine * 0.78, fine * 0.42 + ripple * 0.13, sand);
+            col *= 1.0 + near_detail * (loose * grains + share * fine * 0.32);
+            let crust = smoothstep(0.38, 0.74, grain + fine * 0.3);
+            col *= mix(vec3(1.0), vec3(0.61, 0.79, 0.93), ice * crust * near_detail);
+            pbr_input.material.perceptual_roughness = mix(pbr_input.material.perceptual_roughness, 0.32, ice * crust * near_detail);
+            let grit = noise_slope(rel * 5.7) * (0.59 * loose + 0.28 * share + 0.19 * ice);
+            let bump = grit + vec3(0.11, -0.055, 0.081) * cos(drift) * sand * loose;
+            let surface = pbr_input.N;
+            pbr_input.N = normalize(surface + near_detail * (bump - surface * dot(surface, bump)));
+        }
     }
 
     // Where the mesh is coarser than the far maps, they take over colour, normal and water edge,

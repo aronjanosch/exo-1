@@ -349,9 +349,9 @@ def shrub(name, thin):
     p = Plant("shrub-2", (0.0, 0.0, 0.1), 0.85, thin)
     for i in range(9):
         a = i * GOLDEN
-        s = p.grow((0, 0, -0.05), around(a, 0.35 + 0.09 * i, 1.0), 0.55 + 0.05 * (i % 4), 2, pull=(0.25, 0, 0), wobble=0.15)
+        s = p.grow((0, 0, -0.05), around(a, 0.28 + 0.17 * i, 1.0), 0.82 - 0.035 * i, 2, pull=(0.25, 0, 0), wobble=0.15)
         p.stem(s, 0.028, 0.01, 3)
-        p.spray(s[-1], (s[-1] - s[0]) + UP * 0.2, 6, 0.46, 0.23, spread=1.65, droop=0.29, trail=0.36)
+        p.spray(s[-1], (s[-1] - s[0]) + UP * 0.2, 6, 0.41, 0.19, spread=1.88, droop=0.45, trail=0.31)
     return p.finish(name)
 
 
@@ -408,12 +408,12 @@ def tuft(rng):
     # Spend a single triangle on each blade. Bright tips read as a
     # continuous sunlit canopy while the roots disappear into the ground.
     for j in range(5):
-        root = around(j * GOLDEN, 0.10 * j, -0.065)
+        root = around(j * GOLDEN, 0.14 * j, -0.055)
         for i in range(8):
             a = i * GOLDEN + j
-            height = p.rng.uniform(0.19, 0.44) * (1.0 - 0.09 * j)
+            height = p.rng.uniform(0.16, 0.53) * (1.0 - 0.09 * j)
             base = root + around(a, 0.09, 0)
-            side = around(a + math.pi / 2, 0.025, 0)
+            side = around(a + math.pi / 2, p.rng.uniform(0.014, 0.036), 0)
             tip = base + around(a, height * (0.16 + 0.095 * i), height) + Vector((0.10, 0, 0))
             vs = [p.bm.verts.new(v) for v in (base - side, base + side, tip)]
             f = p.bm.faces.new(vs)
@@ -572,7 +572,7 @@ def grass_stalk(rng):
     p = Plant("grass-1", (0, 0, 0), 0.8)
     for i in range(7):
         a = i * GOLDEN
-        bent_blade(p, around(a, 0.04, -0.03), around(a, 0.12 + 0.05 * i, 1.0) + Vector((0.15, 0, 0)), p.rng.uniform(0.45, 0.8), 0.03, p.rng.uniform(0.3, 0.9), p.rng.uniform(0.75, 1.0))
+        bent_blade(p, around(a, 0.025 * i, -0.045), around(a, 0.10 + 0.10 * i, 1.0) + Vector((0.15, 0, 0)), p.rng.uniform(0.29, 0.86), 0.042, p.rng.uniform(0.3, 0.9), p.rng.uniform(0.75, 1.0))
     for i in range(2):
         s = p.grow((0, 0, 0), around(i * 2.4, 0.2, 1.0), 0.8, 2, pull=(0.4, 0, 0), wobble=0.05)
         p.blade((0, 0, 0), s[-1], s[-1].length, 0.022, droop=0.0, tone=0.8, mid=0.85)

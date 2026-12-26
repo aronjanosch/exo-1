@@ -238,12 +238,16 @@ fn build_cell(geoms: &HashMap<String, PropGeom>, props: &[(String, Option<String
         let at = Vec3::from_array(inst.pos);
         let mut tint = plant_tint(inst);
         let mut spread = 1.0;
+        let mut width = 1.0;
+        let mut lean = 0.0;
         if let Some(coords) = &g.canopy {
             uv.extend_from_slice(coords);
             // Small crowns have more fresh growth. Retain the local biome colour.
             let young = (1.8 - inst.scale).clamp(0.0, 1.0);
             // The same size and orientation drive both detail levels.
-            spread = 1.04 - 0.18 * young + 0.16 * x.x;
+            spread = 1.07 - 0.21 * young + 0.24 * x.x;
+            width = spread * (0.96 + 0.24 * z.z);
+            lean = 0.16 * x.z;
             tint[0] *= 1.24 + young * 0.26;
             tint[1] *= 1.18 + young * 0.12;
         } else {
@@ -254,19 +258,25 @@ fn build_cell(geoms: &HashMap<String, PropGeom>, props: &[(String, Option<String
         let grey = (tint[0] + tint[1] + tint[2]) / 3.0;
         let wood = tint.map(|t| 0.3 * t + 0.35 * grey + 0.12);
         for ((p, nm), c) in g.positions.iter().zip(&g.normals).zip(&g.colors) {
+            let height = p[1];
             let p = Vec3::from_array(*p) * inst.scale;
-            let w = at + x * (p.x * spread) + u * p.y + z * (p.z * spread);
+            let w = at + x * (p.x * width + p.y * lean) + u * p.y + z * (p.z * spread);
             lo = lo.min(w);
             hi = hi.max(w);
             pos.push(w.to_array());
             let mut n = Vec3::from_array(*nm);
             if g.canopy.is_some() {
-                n.y *= spread;
+                // Inverse transpose of the canopy stretch and lean.
+                n.x /= width;
+                n.y -= lean * n.x;
+                n.z /= spread;
                 n = n.normalize_or_zero();
             }
             nrm.push((x * n.x + u * n.y + z * n.z).to_array());
             let t = if g.rock { inst.tint.map(srgb_to_linear) } else if g.leafy && c[3] > 0.9 { wood } else { tint };
-            col.push([c[0] * t[0], c[1] * t[1], c[2] * t[2], if g.rock { 0.0 } else { c[3] }]);
+            // Bake shelter at the base in model space so it follows the prop at either LOD.
+            let shelter = if g.rock || g.leafy { 0.55 + 0.45 * (height * 2.8).clamp(0.0, 1.0) } else { 1.0 };
+            col.push([c[0] * t[0] * shelter, c[1] * t[1] * shelter, c[2] * t[2] * shelter, if g.rock { 0.0 } else { c[3] }]);
         }
         idx.extend(g.indices.iter().map(|i| i + base));
     }

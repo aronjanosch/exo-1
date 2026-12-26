@@ -17,7 +17,49 @@ const MEADOW_M: f64 = 75.0;
 const BAND_M: [f64; 2] = [90.0, 650.0];
 
 /// Slopes (degrees) over which soil, and with it forest and meadow, gives way to rock.
-pub(crate) const SOIL_DEG: [f64; 2] = [44.0, 56.0];
+const SOIL_DEG: [f64; 2] = [38.0, 48.0];
+/// The belts' colour goes by the ground's slope over twice this (m), not by the local one, so
+/// that a face is rock as a whole and a narrow ledge on it draws no stripe.
+const BROAD_STEP_M: f64 = 16.0;
+/// Vertices closer than this (m) need that; farther ones measure as broadly themselves.
+pub(crate) const BROAD_BELOW_M: f64 = 8.0;
+
+/// Slope and crest of the ground over a wide base, from nodes fixed on the cube face, so that
+/// chunks and levels of detail agree. One per chunk: the nodes are worked out on first use.
+pub(crate) struct Broadly {
+    face: usize,
+    step: f64,
+    nodes: std::collections::HashMap<(i32, i32), f64>,
+}
+
+impl Broadly {
+    pub(crate) fn new(planet: &Planet, face: usize) -> Broadly {
+        Broadly { face, step: BROAD_STEP_M / planet.radius, nodes: Default::default() }
+    }
+
+    /// (slope in degrees, crest 0..1) at face coordinates.
+    pub(crate) fn at(&mut self, planet: &Planet, a: f64, b: f64) -> (f64, f64) {
+        let (u, v) = (a / self.step, b / self.step);
+        let (i, j) = (u.floor() as i32, v.floor() as i32);
+        let (fu, fv) = (u - f64::from(i), v - f64::from(j));
+        let mut h = |i: i32, j: i32| {
+            *self.nodes.entry((i, j)).or_insert_with(|| planet.height_at(cube_to_sphere(self.face, f64::from(i) * self.step, f64::from(j) * self.step)))
+        };
+        let mut out = (0.0, 0.0);
+        for (di, dj, w) in [(0, 0, (1.0 - fu) * (1.0 - fv)), (1, 0, fu * (1.0 - fv)), (0, 1, (1.0 - fu) * fv), (1, 1, fu * fv)] {
+            let (x, y) = (i + di, j + dj);
+            let (l, r, d, up) = (h(x - 1, y), h(x + 1, y), h(x, y - 1), h(x, y + 1));
+            // (The cube's spacing on the ground shrinks away from the face's middle.)
+            let (ca, cb) = (f64::from(x) * self.step, f64::from(y) * self.step);
+            let here = cube_to_sphere(self.face, ca, cb);
+            let wide = (cube_to_sphere(self.face, ca + self.step, cb) - here).length() * planet.radius;
+            let high = (cube_to_sphere(self.face, ca, cb + self.step) - here).length() * planet.radius;
+            out.0 += w * ((r - l) / (2.0 * wide)).hypot((up - d) / (2.0 * high)).atan().to_degrees();
+            out.1 += w * smoothstep(0.06, 0.14, (h(x, y) - (l + r + d + up) / 4.0) / BROAD_STEP_M);
+        }
+        out
+    }
+}
 
 /// What the tree line makes of the ground at a point.
 pub(crate) struct Timber {
@@ -28,8 +70,9 @@ pub(crate) struct Timber {
     pub green: f32,
 }
 
-const FOREST: [f32; 3] = [0.13, 0.27, 0.12];
-const MEADOW: [f32; 3] = [0.56, 0.60, 0.28];
+// One olive, between the meadow biome's and the steppe's ground: the belts differ in tone.
+const FOREST: [f32; 3] = [0.24, 0.29, 0.17];
+const MEADOW: [f32; 3] = [0.40, 0.43, 0.26];
 const ROCK: [f32; 3] = [0.47, 0.45, 0.43];
 
 /// How far a slope faces the sun, -1..1: towards the equator. 0 on flat ground.
@@ -56,11 +99,11 @@ impl Planet {
         self.regions.place_at(dir, h).filter(|p| p.kind == Kind::Mountains)
     }
 
-    /// What the tree line makes of the ground here: a colour and how much of it. `crest` 0..1
-    /// keeps forest off sharp backs; `bare` 0..1 is ground that is something else (badlands,
+    /// What the tree line makes of the ground here: a colour and how much of it. `lie` gives the
+    /// slope (degrees) and crest (0..1, keeps forest off sharp backs), asked only where needed; `bare` 0..1 is ground that is something else (badlands,
     /// dune sand, snow is painted over it anyway).
     #[allow(clippy::too_many_arguments)]
-    pub(crate) fn timber(&self, dir: V3, h: f64, moist: f64, sunny: f64, slope: f64, crest: f64, bare: f64, region: Option<RegionPlace>) -> Option<Timber> {
+    pub(crate) fn timber(&self, dir: V3, h: f64, moist: f64, sunny: f64, lie: impl FnOnce() -> (f64, f64), bare: f64, region: Option<RegionPlace>) -> Option<Timber> {
         if !self.recipe.pieces.borders || bare >= 1.0 || h - self.sea < 2.0 {
             return None;
         }
@@ -76,6 +119,7 @@ impl Planet {
         if h < line - band {
             return None;
         }
+        let (slope, crest) = lie();
         // Forest needs water, except on a massif; nothing holds on a face.
         let wet = smoothstep(-0.45, -0.1, moist).max(massif.map_or(0.0, |p| p.weight));
         let soil = 1.0 - smoothstep(SOIL_DEG[0], SOIL_DEG[1], slope);

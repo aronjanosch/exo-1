@@ -154,6 +154,9 @@ impl Planet {
         out.uvs.reserve_exact(M * M);
         let smooth = self.recipe.pieces.bits() != 0;
         let mut nrms = vec![V3::default(); M * M];
+        // The slope the tree line goes by.
+        let mut slopes = vec![0.0f64; M * M];
+        let mut broadly = crate::treeline::Broadly::new(self, face);
         for j in 0..M {
             for i in 0..M {
                 let k = j * M + i;
@@ -270,11 +273,20 @@ impl Planet {
                     strata *= 1.0 - sand;
                 }
                 if alpha >= 0.0 {
-                    // Sharp backs carry no forest: the ground stands over its neighbours.
-                    let around = hs[ck - 1] + hs[ck + 1] + hs[ck - M] + hs[ck + M];
-                    let crest = smoothstep(0.06, 0.14, (hs[ck] - around / 4.0) / spacing);
-                    let slope = nrms[k].dot(dirs[k]).clamp(-1.0, 1.0).acos().to_degrees();
-                    if let Some(crate::treeline::Timber { colour: own, weight: w, .. }) = self.timber(dirs[k], hs[k], fields[k].moist, crate::treeline::sunny(dirs[k], nrms[k]), slope, crest, place.weight.max(fields[k].sand), place.region) {
+                    slopes[k] = nrms[k].dot(dirs[k]).clamp(-1.0, 1.0).acos().to_degrees();
+                    let lie = || {
+                        let (slope, crest) = if spacing < crate::treeline::BROAD_BELOW_M {
+                            let (a, b) = (a0 + (i as f64 - 1.0) * step, b0 + (j as f64 - 1.0) * step);
+                            broadly.at(self, a.clamp(-1.0, 1.0), b.clamp(-1.0, 1.0))
+                        } else {
+                            // Sharp backs carry no forest: the ground stands over its neighbours.
+                            let around = hs[ck - 1] + hs[ck + 1] + hs[ck - M] + hs[ck + M];
+                            (slopes[k], smoothstep(0.06, 0.14, (hs[ck] - around / 4.0) / spacing))
+                        };
+                        slopes[k] = slope;
+                        (slope, crest)
+                    };
+                    if let Some(crate::treeline::Timber { colour: own, weight: w, .. }) = self.timber(dirs[k], hs[k], fields[k].moist, crate::treeline::sunny(dirs[k], nrms[k]), lie, place.weight.max(fields[k].sand), place.region) {
                         for c in 0..3 {
                             ga[c] += (own[c] - ga[c]) * w;
                             gb[c] += (own[c] - gb[c]) * w;
@@ -341,6 +353,7 @@ impl Planet {
                     slope_deg: nrms[k].dot(dirs[k]).clamp(-1.0, 1.0).acos().to_degrees(),
                     convexity: convexity(hs[k], around, spacing),
                     sunny: crate::treeline::sunny(dirs[k], nrms[k]),
+                    soil_slope_deg: slopes[k],
                 })
                 .pack()
             })

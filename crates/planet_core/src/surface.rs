@@ -94,6 +94,8 @@ pub struct SurfaceAt<'a> {
     pub convexity: f64,
     /// How far the slope faces the sun, -1..1 (`treeline::sunny`).
     pub sunny: f64,
+    /// The slope the tree line goes by (`treeline::Broadly`).
+    pub soil_slope_deg: f64,
 }
 
 /// Moves the weights `share` of the way to all of `kind`.
@@ -209,7 +211,7 @@ impl Planet {
         // Under sand no rock paints its face: a dune's lee is steep enough to take it in spots.
         towards(&mut w, rock::SEDIMENT, at.fields.sand);
         // Nor under forest and meadow (`treeline.rs`): soil covers the rock.
-        if let Some(t) = self.timber(at.dir, at.h, at.fields.moist, at.sunny, at.slope_deg, 0.0, at.place.weight.max(at.fields.sand), at.place.region) {
+        if let Some(t) = self.timber(at.dir, at.h, at.fields.moist, at.sunny, || (at.soil_slope_deg, 0.0), at.place.weight.max(at.fields.sand), at.place.region) {
             towards(&mut w, rock::SEDIMENT, f64::from(t.green));
         }
         w
@@ -300,6 +302,7 @@ impl Planet {
         let nrm = (d - e * ((around[0] - around[1]) / (2.0 * SURFACE_STEP_M)) - n * ((around[2] - around[3]) / (2.0 * SURFACE_STEP_M))).normalized();
         self.surface(&SurfaceAt {
             sunny: crate::treeline::sunny(d, nrm),
+            soil_slope_deg: if self.recipe.pieces.borders { crate::treeline::Broadly::new(self, face).at(self, a, b).0 } else { slope },
             dir: d,
             h,
             fields: &fields,

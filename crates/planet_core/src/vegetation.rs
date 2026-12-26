@@ -184,7 +184,10 @@ impl Planet {
     /// The chance of a plant of entry `id` (its group entry in the recipe) at a spot of this
     /// habitat, per spot of its storey; `p` is the spot in metres.
     pub(crate) fn plant_weight(&self, id: &str, at: &Habitat, p: V3) -> f64 {
-        if at.biome == SEABED || (at.biome == SNOW && at.massif < 0.5) || at.above < 0.15 {
+        // (With `borders` the tree line says where trees end, not the snow biome, which begins
+        // under it on high ground.)
+        let timbered = self.recipe.pieces.borders && at.h < at.line + 80.0;
+        if at.biome == SEABED || (at.biome == SNOW && at.massif < 0.5 && !timbered) || at.above < 0.15 {
             return 0.0;
         }
         // Winding paths a few metres wide through trees and bushes: a walker finds a way and
@@ -195,8 +198,9 @@ impl Planet {
         // Trees thin out over the last 150 m under their line.
         // (With `borders` the line wavers by itself: forest closed up to 70 m under it, then
         // dwarfs, and none on sharp crests.)
+        // (With `borders` dense up to the line; over it only single dwarfs, below.)
         let alive = if self.recipe.pieces.borders {
-            (1.0 - smoothstep(at.line - 60.0, at.line + 5.0, at.h)) * (1.0 - 0.9 * smoothstep(1.5, 4.0, at.rise) * smoothstep(at.line - 250.0, at.line - 150.0, at.h))
+            (1.0 - smoothstep(at.line - 8.0, at.line + 8.0, at.h)) * (1.0 - 0.9 * smoothstep(1.5, 4.0, at.rise) * smoothstep(at.line - 250.0, at.line - 150.0, at.h))
         } else {
             1.0 - smoothstep(at.line - 150.0, at.line + 10.0, at.h + 25.0 * vnoise(p * (1.0 / 90.0)))
         };
@@ -214,17 +218,35 @@ impl Planet {
         // (More and wider glades among the needles: the towers stay in sight.)
         let glade = smoothstep(0.28 - 0.3 * needles, 0.45 - 0.3 * needles, vnoise(p * (1.0 / 55.0) + v3(13.0, 2.0, 29.0)));
         let forest = cover * (1.0 - glade);
+        // Under the tree line forest closes wherever there is water for it.
+        let forest = if self.recipe.pieces.borders {
+            let watered = smoothstep(-0.45, -0.1, at.wet).max(at.massif);
+            forest.max(watered * (1.0 - 0.3 * glade) * smoothstep(at.line - 150.0, at.line - 80.0, at.h))
+        } else {
+            forest
+        };
         // Along water trees stand even where the country is dry.
         let gallery = if at.biome == DESERT { 0.15 } else { 0.7 } * at.bank * smoothstep(0.5, 1.5, at.above) * smoothstep(-0.5, 0.1, patch + 0.2);
         // Bare rock and scree carry no forest, lava hardly.
         // (Mountain forest holds on steeper slopes.)
-        let steeper = if self.recipe.pieces.borders { 14.0 * at.massif } else { 10.0 * at.massif };
-        let soil = 1.0 - smoothstep(24.0 + steeper, 34.0 + steeper, at.slope_deg);
+        // (With `borders` forest holds up to about 35 degrees anywhere, more on a massif.)
+        let soil = if self.recipe.pieces.borders {
+            1.0 - smoothstep(36.0 + 2.0 * at.massif, 42.0 + 6.0 * at.massif, at.slope_deg)
+        } else {
+            1.0 - smoothstep(24.0 + 10.0 * at.massif, 34.0 + 10.0 * at.massif, at.slope_deg)
+        };
         // (Half as close among the needles: a walker sees the towers between the trunks.)
         let stand = (forest.max(gallery) * soil * (1.0 - 0.85 * at.basalt) * (1.0 - 0.55 * needles)) * alive * path * if needles > 0.0 { self.sight_lane(p) } else { 1.0 };
         // Single trees in the dry steppe's hollows.
         // (A few on lava too, and on the desert's damp floors, which `scatter.rs` picks.)
         let lone = (if at.wet < 0.1 && at.rise < -0.6 && at.biome != DESERT { 0.06 } else { 0.0 } + 0.02 * at.basalt + if at.biome == DESERT { 0.02 } else { 0.0 }) * alive * path * soil;
+
+        // Single dwarfs over the line, thinning out over 80 m.
+        let lone = lone + if self.recipe.pieces.borders {
+            0.05 * smoothstep(at.line - 8.0, at.line + 8.0, at.h) * (1.0 - smoothstep(at.line + 30.0, at.line + 80.0, at.h)) * soil * path
+        } else {
+            0.0
+        };
 
         // Which trees: round ones where it is warm and damp, conifers where it is cold and high,
         // crooked ones where it is dry and windy.

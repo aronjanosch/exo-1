@@ -108,7 +108,14 @@ fn update_compass(
     let inside = pl.ship.is_some() || pl.seated;
     let here = if inside { sp.0 } else { pl.w.pos };
     let r = reference(inside, ship.lag.landed, near(here));
-    let compass = if pl.seated { hud.nav.is_some() || view.is_some_and(|v| v.exterior.on) } else { !inside };
+    // The survey camera can be in orbit while the walker stays on the ground.
+    // Retire surface bearings once curvature dominates, or sooner in thin air.
+    let observer = view.as_ref().and_then(|v| v.look).map_or(here, |(eye, _)| eye);
+    let altitude = (observer - planet.centre).length() - planet.radius;
+    let horizon_limit = planet.radius * 0.10;
+    let air = planet.field.atmosphere_height;
+    let local = altitude < if air > 0.0 { air.min(horizon_limit) } else { horizon_limit };
+    let compass = local && if pl.seated { hud.nav.is_some() || view.is_some_and(|v| v.exterior.on) } else { !inside };
     if hud.compass != compass {
         hud.compass = compass;
     }

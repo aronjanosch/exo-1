@@ -55,6 +55,8 @@ pub struct ChunkOut {
     pub morph_normals: Vec<[f32; 3]>,
     pub min_h: f32,
     pub max_h: f32,
+    /// Dune crests run over it: the quadtree refines it from farther off, or they melt.
+    pub crests: bool,
 }
 
 impl ChunkOut {
@@ -278,6 +280,7 @@ impl Planet {
             }
         }
         out.biomes = rows;
+        out.crests = fields.iter().filter(|f| f.sand >= 1.0).count() >= M;
         out.lattice_nodes = lattice.as_ref().map_or(0, |l| l.filled());
         morph_targets(&mut out, &parent, &dirs, centre, skirt_depth, smooth);
         if (out.min_h as f64) < self.sea {

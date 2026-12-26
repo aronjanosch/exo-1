@@ -188,18 +188,27 @@ const LEE: f64 = 1.66;
 /// Where in a period the crest stands.
 const CREST: f64 = 0.72;
 
+/// A crest is rounded over this much to either side (m), the small dunes' over `RIPPLE_ROUND_M`: a
+/// sharp one that the mesh's grid crosses at a slant comes out as saw teeth.
+const ROUND_M: f64 = 9.0;
+const RIPPLE_ROUND_M: f64 = 2.5;
+
 /// A dune's cross-section `x` metres into its period: the height, and how far up the windward
 /// side the point lies (0 off it).
-fn section(x: f64, period: f64, height: f64) -> (f64, f64) {
+fn section(x: f64, period: f64, height: f64, round: f64) -> (f64, f64) {
     if height <= 0.0 {
         return (0.0, 0.0);
     }
     let crest = CREST * period;
+    // The two sides' slopes meet in a parabola.
+    let round = round.min(height);
+    let blunt = (round - (x - crest).abs()).max(0.0);
+    let off = (1.25 / WINDWARD + 1.0 / LEE) * blunt * blunt / (4.0 * round);
     if x < crest {
         let s = (1.0 - (crest - x) / (height * WINDWARD)).max(0.0);
-        (height * s * s.sqrt().sqrt(), s)
+        (height * s * s.sqrt().sqrt() - off, s)
     } else {
-        (height * (1.0 - (x - crest) / (height * LEE)).max(0.0), 0.0)
+        ((height * (1.0 - (x - crest) / (height * LEE)) - off).max(0.0), 0.0)
     }
 }
 
@@ -251,7 +260,7 @@ impl Shape {
                 let height = tall * rise * full * (0.85 + 0.3 * self.n(vk / 520.0, uk / 900.0, 17.5 + k as f64));
                 // Where a crest gets low its end runs ahead downwind: horns.
                 let x = (uk + warp - 160.0 * (1.0 - full)).rem_euclid(period);
-                let (h, up) = section(x, period, height);
+                let (h, up) = section(x, period, height, ROUND_M);
                 if h > dune {
                     (dune, windward) = (h, up);
                 }
@@ -263,7 +272,7 @@ impl Shape {
         if on > 0.0 && spacing[0].min(spacing[1]) < 14.0 {
             let x = (u + warp + 11.0 * self.n(v / 55.0, u / 90.0, 23.5)).rem_euclid(46.0);
             let tall = 3.4 * (1.0 + 0.6 * self.n(v / 140.0, u / 140.0, 29.5));
-            let h = on * section(x, 46.0, tall).0;
+            let h = on * section(x, 46.0, tall, RIPPLE_ROUND_M).0;
             ripple = spacing.map(|s| h * (1.0 - smoothstep(5.0, 14.0, s)));
         }
         Sand { cover, dune_m: dune, ripple_m: ripple }

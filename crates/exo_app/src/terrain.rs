@@ -49,6 +49,10 @@ const BOUND_PAD_EDGE: f64 = 0.05;
 const BEHIND_FACTOR: f64 = 3.0;
 const SPLIT_FACTOR: f64 = 1.5;
 const MERGE_FACTOR: f64 = 1.8;
+/// A chunk with dune crests splits and merges this many times as far off, while its edge is in
+/// the range (m): farther out the crests are too small to see, nearer the mesh is fine anyway.
+const CREST_SPLIT: f64 = 2.0;
+const CREST_EDGE_M: std::ops::Range<f64> = 300.0..3000.0;
 /// TODO(initiator): value and feel.
 const UPLOAD_BUDGET_MS: f64 = 1.5;
 /// Mesh bytes handed to the renderer per frame; the render thread's mesh allocator copies them
@@ -84,6 +88,7 @@ struct Meshes {
     mesh: Handle<Mesh>,
     water: Option<Handle<Mesh>>,
     inland: Option<Handle<Mesh>>,
+    crests: bool,
 }
 
 pub struct BuiltChunk {
@@ -92,6 +97,7 @@ pub struct BuiltChunk {
     mesh: Mesh,
     water: Option<Mesh>,
     inland: Option<Mesh>,
+    crests: bool,
     bytes: usize,
     done: Instant,
 }
@@ -132,6 +138,10 @@ struct Node {
     /// The real camera is near enough to split it (not only the projected one).
     split: bool,
     alive: bool,
+    /// What this node's split and merge distances are multiplied by, and its parent's: the
+    /// parent's sets when this chunk appears, so its morph range goes by that.
+    reach: f64,
+    parent_reach: f64,
 }
 
 /// Everything the terrain spawns for one planet (chunks, water, markers): despawned together
@@ -237,6 +247,7 @@ pub fn build_meshes(out: ChunkOut, indices: &[u16]) -> BuiltChunk {
     let nowater = std::env::var_os("EXO_NO_WATER").is_some();
     let water = out.water.as_ref().filter(|_| !nowater).map(|w| water_surface(&out, w, &out.water_tris));
     let inland = out.inland_water.as_ref().filter(|_| !nowater).map(|(w, tris)| water_surface(&out, w, tris).with_inserted_attribute(ATTRIBUTE_RIVER, VertexAttributeValues::Uint32x2(out.river.clone())));
+    let crests = out.crests;
     let mesh = Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::RENDER_WORLD)
         .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, out.verts)
         .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, out.normals)
@@ -252,7 +263,7 @@ pub fn build_meshes(out: ChunkOut, indices: &[u16]) -> BuiltChunk {
         }).collect()))
         .with_inserted_indices(Indices::U16(indices.to_vec()));
     let bytes = [Some(&mesh), water.as_ref(), inland.as_ref()].into_iter().flatten().map(|m| m.get_vertex_buffer_size() + m.get_index_buffer_bytes().map_or(0, |b| b.len())).sum();
-    BuiltChunk { centre: DVec3::from_array(out.center), h: (out.min_h as f64, out.max_h as f64), mesh, water, inland, bytes, done: Instant::now() }
+    BuiltChunk { centre: DVec3::from_array(out.center), h: (out.min_h as f64, out.max_h as f64), mesh, water, inland, crests, bytes, done: Instant::now() }
 }
 
 impl Terrain {
@@ -267,7 +278,7 @@ impl Terrain {
         let node = Node {
             face, a0, b0, size, depth, centre, edge_m,
             horiz: bound, h, mid: centre, bound,
-            children: Vec::new(), entity: None, meshes: None, job: Job::None, wanted: Instant::now(), shown: false, split: false, alive: true,
+            children: Vec::new(), entity: None, meshes: None, job: Job::None, wanted: Instant::now(), shown: false, split: false, alive: true, reach: 1.0, parent_reach: 1.0,
         };
         let i = if let Some(i) = self.free.pop() {
             self.nodes[i] = node;
@@ -402,7 +413,7 @@ impl Terrain {
     }
 
     fn add_meshes(meshes: &mut Assets<Mesh>, b: BuiltChunk) -> Meshes {
-        Meshes { centre: b.centre, h: b.h, mesh: meshes.add(b.mesh), water: b.water.map(|m| meshes.add(m)), inland: b.inland.map(|m| meshes.add(m)) }
+        Meshes { centre: b.centre, h: b.h, mesh: meshes.add(b.mesh), water: b.water.map(|m| meshes.add(m)), inland: b.inland.map(|m| meshes.add(m)), crests: b.crests }
     }
 
     fn spawn_chunk(&mut self, commands: &mut Commands, planet: &PlanetRes, i: usize, m: Meshes, visible: bool) -> Entity {
@@ -423,6 +434,8 @@ impl Terrain {
             commands.spawn((Mesh3d(h.clone()), MeshMaterial3d(self.water.clone()), Transform::default(), ChildOf(e)));
         }
         self.set_range(i, m.h);
+        let n = &mut self.nodes[i];
+        n.reach = if m.crests && CREST_EDGE_M.contains(&n.edge_m) { CREST_SPLIT } else { 1.0 };
         let tag = Self::morph_tag(&self.nodes[i], m.centre);
         commands.entity(e).insert(MeshTag::new(tag));
         let n = &mut self.nodes[i];
@@ -443,7 +456,7 @@ impl Terrain {
         // The quadtree measures from the middle of the height range; the shader from the origin.
         let bound = n.bound + n.mid.distance(origin);
         let q = |m: f64| (m.max(1.0).log2() * 4096.0).round().clamp(1.0, 65535.0) as u32;
-        q(n.edge_m) | (q(bound) << 16)
+        q(n.edge_m * n.parent_reach) | (q(bound) << 16)
     }
 
     fn set_shown(&mut self, commands: &mut Commands, i: usize, shown: bool) {
@@ -473,7 +486,7 @@ impl Terrain {
         let n = &self.nodes[i];
         let d_real = (self.cam.distance(n.mid) - n.bound).max(0.0);
         let d_pred = (self.pred.distance(n.mid) - n.bound).max(0.0);
-        let limit = n.edge_m * if n.children.is_empty() { SPLIT_FACTOR } else { MERGE_FACTOR };
+        let limit = n.edge_m * n.reach * if n.children.is_empty() { SPLIT_FACTOR } else { MERGE_FACTOR };
         let can_split = n.depth < self.max_depth;
         let want_split = can_split && d_real < limit;
         // The children are built (and kept) for the projected camera too, but shown for the real one.
@@ -486,6 +499,7 @@ impl Terrain {
             for j in 0..2 {
                 for k in 0..2 {
                     let c = self.make_node(planet, face, a0 + k as f64 * half, b0 + j as f64 * half, half, depth, h);
+                    self.nodes[c].parent_reach = self.nodes[i].reach;
                     self.want(c);
                     kids.push(c);
                 }

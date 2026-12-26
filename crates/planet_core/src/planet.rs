@@ -548,11 +548,11 @@ impl Planet {
         };
         let (stamps, tries, ok) = p.place_landforms();
         let mut stamps = stamps;
-        // With `borders` the strewn cones, the flat-topped discs and the short flat-floored
+        // With `borders` the strewn cones, the flat-topped discs and mesa fields and the short flat-floored
         // canyons are left out: they read as placed on the ground. Craters stay. Dropped after
         // the placement, so every other landform stays where it was.
         if p.recipe.pieces.borders {
-            stamps.retain(|s| !matches!(s.shape, ShapeRt::Spire { .. } | ShapeRt::Plateau { .. } | ShapeRt::Canyon { .. }));
+            stamps.retain(|s| !matches!(s.shape, ShapeRt::Spire { .. } | ShapeRt::Plateau { .. } | ShapeRt::Canyon { .. } | ShapeRt::Mesa { .. }));
         }
         p.stamps = stamps;
         p.index_stamps();

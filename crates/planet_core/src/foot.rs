@@ -1,9 +1,10 @@
 //! Spike 17 piece 4, mountain feet: a chain does not start on the plain. One field on the macro
-//! grid, the distance to the chains' high ground, and a rise in front of it. The rise goes into
+//! grid, the rise in front of the chains' high ground (by the distance to it). The rise goes into
 //! the coarse height before the drainage, so the rivers cut it.
 
 use crate::drainage::{MacroGrid, Mesh};
 use crate::math::*;
+use crate::planet::par_map;
 use crate::rivers::vnoise;
 
 /// Ground counts as a chain's mountain from this far over the sea (m) and this chain mask.
@@ -12,37 +13,49 @@ pub const MOUNTAIN_CHAIN: f64 = 0.12;
 /// The farthest a foothill stands from the mountains (m).
 const REACH_M: f64 = 4000.0;
 
-/// Distance (m) to the mountains per vertex (`(face * w + j) * w + i`).
+/// The rise per vertex (`(face * w + j) * w + i`) in `UNIT_M`, before the ground's own say.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct FootGrid {
     pub n: usize,
-    pub dist: Vec<u16>,
+    pub rise: Vec<u16>,
 }
+
+const UNIT_M: f64 = 0.01;
 
 impl FootGrid {
     pub fn is_empty(&self) -> bool {
-        self.dist.is_empty()
+        self.rise.is_empty()
     }
 
     pub fn bytes(&self) -> usize {
-        self.dist.len() * 2
+        self.rise.len() * 2
     }
 
-    pub fn dist_at(&self, face: usize, a: f64, b: f64) -> f64 {
+    /// The rise (m) at face coordinates: Catmull-Rom through the vertices, so no crease follows
+    /// the grid. Mesh and collision read this same function.
+    #[inline]
+    pub fn rise_at(&self, face: usize, a: f64, b: f64) -> f64 {
         let n = self.n;
         let u = ((a + 1.0) * 0.5 * n as f64).clamp(0.0, n as f64);
         let v = ((b + 1.0) * 0.5 * n as f64).clamp(0.0, n as f64);
         let (i, j) = ((u as usize).min(n - 1), (v as usize).min(n - 1));
-        let (fu, fv) = (u - i as f64, v - j as f64);
-        let k = (face * (n + 1) + j) * (n + 1) + i;
-        let g = |k: usize| f64::from(self.dist[k]);
-        let x0 = g(k) + (g(k + 1) - g(k)) * fu;
-        let x1 = g(k + n + 1) + (g(k + n + 2) - g(k + n + 1)) * fu;
-        x0 + (x1 - x0) * fv
+        let w = |t: f64| [((2.0 - t) * t - 1.0) * t * 0.5, ((3.0 * t - 5.0) * t * t + 2.0) * 0.5, ((4.0 - 3.0 * t) * t + 1.0) * t * 0.5, (t - 1.0) * t * t * 0.5];
+        let (wu, wv) = (w(u - i as f64), w(v - j as f64));
+        let columns = [i.saturating_sub(1), i, i + 1, (i + 2).min(n)];
+        let rows = [j.saturating_sub(1), j, j + 1, (j + 2).min(n)];
+        let first = face * (n + 1) * (n + 1);
+        let mut sum = 0.0;
+        for (row, wy) in rows.into_iter().zip(wv) {
+            let k = first + row * (n + 1);
+            for (column, wx) in columns.into_iter().zip(wu) {
+                sum += wy * wx * f64::from(self.rise[k + column]);
+            }
+        }
+        sum.max(0.0) * UNIT_M
     }
 
     /// `mountain` per node of `grid`.
-    pub fn lay(grid: &MacroGrid, n: usize, mountain: &[bool]) -> FootGrid {
+    pub fn lay(grid: &MacroGrid, n: usize, mountain: &[bool], radius: f64, seed: i32) -> FootGrid {
         let s: Vec<f32> = mountain.iter().map(|&m| if m { 1.0 } else { -1.0 }).collect();
         let (d, _) = crate::coast::distance(grid, &s, REACH_M);
         // Rounded off: the grid's own metric would show as straight edges.
@@ -50,13 +63,17 @@ impl FootGrid {
         for _ in 0..4 {
             crate::coast::soften(grid, &mut soft, |_| true);
         }
-        FootGrid { n, dist: (0..grid.len()).map(|k| soft[grid.canon(k)][0].round() as u16).collect() }
+        let rise = par_map(grid.len(), |k| {
+            let c = grid.canon(k);
+            (hill(f64::from(soft[c][0]), grid.dir(c), radius, seed) / UNIT_M).round() as u16
+        });
+        FootGrid { n, rise }
     }
 }
 
 /// The foothills' rise (m) `dist` from the mountains at `dir`: 40 to 200 m, lower and rounder
 /// with distance.
-pub fn hill(dist: f64, dir: V3, radius: f64, seed: i32) -> f64 {
+fn hill(dist: f64, dir: V3, radius: f64, seed: i32) -> f64 {
     if dist >= REACH_M {
         return 0.0;
     }

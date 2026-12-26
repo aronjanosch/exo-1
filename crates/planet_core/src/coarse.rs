@@ -12,7 +12,7 @@ use std::path::{Path, PathBuf};
 
 /// Bump when the bake's output changes for the same recipe, seed and radius: an old cache is then
 /// ignored and baked again.
-pub const CODE_VERSION: u32 = 9;
+pub const CODE_VERSION: u32 = 10;
 
 pub const UNIT_M: f32 = 0.1;
 /// Stored water level 0 = none; otherwise (level + WATER_OFFSET_M) / UNIT_M.
@@ -70,7 +70,7 @@ pub struct Coarse {
     pub shore: ShoreGrid,
     /// The dune seas, with the `dunes` piece.
     pub dunes: DuneGrid,
-    /// The distance to the mountains, with the `borders` piece.
+    /// The foothills' rise, with the `borders` piece.
     pub foot: FootGrid,
     /// The finished ground's statistics, once taken.
     pub ground: Option<GroundCache>,
@@ -340,7 +340,7 @@ impl Coarse {
         if !self.foot.is_empty() {
             w.0.extend(FEET);
             w.u64(self.foot.n as u64);
-            w.0.extend(self.foot.dist.iter().flat_map(|d| d.to_le_bytes()));
+            w.0.extend(self.foot.rise.iter().flat_map(|d| d.to_le_bytes()));
         }
         // At the end, after their marks: a layer without them stops above.
         if let (Some(g), Some(f)) = (&self.ground, &self.formations) {
@@ -508,7 +508,7 @@ impl Coarse {
             r.take(FEET.len())?;
             foot.n = r.u64()? as usize;
             let len = 6 * (foot.n + 1) * (foot.n + 1);
-            foot.dist = r.take(len * 2)?.chunks_exact(2).map(|c| u16::from_le_bytes([c[0], c[1]])).collect();
+            foot.rise = r.take(len * 2)?.chunks_exact(2).map(|c| u16::from_le_bytes([c[0], c[1]])).collect();
         }
         let (mut ground, mut formations) = (None, None);
         if r.1 < body.len() {

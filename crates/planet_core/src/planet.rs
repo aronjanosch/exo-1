@@ -830,7 +830,9 @@ impl Planet {
     fn detail_at(&self, face: usize, a: f64, b: f64, dir: V3, loc: Option<crate::regions::Loc>, f: &Fields, h: f64, relief: f64, spacing: [f64; 2]) -> [f64; 2] {
         use crate::layout::Code;
         let badlands = self.regions.weight_of(loc, Code::Badlands);
-        let keep = relief * (1.0 - badlands) * smoothstep(self.sea + 1.0, self.sea + 9.0, h);
+        // (The foothills are round backs of soil: no broken rock on them.)
+        let foot = if self.coarse.foot.is_empty() { 0.0 } else { smoothstep(2.0, 25.0, self.coarse.foot.rise_at(face, a, b)) };
+        let keep = relief * (1.0 - badlands) * (1.0 - foot) * smoothstep(self.sea + 1.0, self.sea + 9.0, h);
         // Nothing shows on a mesh this wide.
         if keep <= 0.0 || spacing[0].min(spacing[1]) > 75.0 {
             return [0.0; 2];
@@ -1173,7 +1175,7 @@ impl Planet {
         let base = self.shape_offset(&f);
         let g = self.calmed(base + ridge_lo + stamp_m + lo, base + ridge_lo * (1.0 - 0.92 * calm) + stamp_m + lo * (1.0 - 0.85 * calm));
         let (g, keep, side, shore) = self.shore_ground(face, a, b, dir, loc, plates.0, Some((&f, plates)), self.regional(loc, g));
-        let g = g + self.foot_rise(face, a, b, dir, loc, g);
+        let g = g + self.foot_rise(face, a, b, loc, g);
         let mut f = f;
         f.coast = shore.map_or_else(|| self.coast_cover(face, a, b, dir), |x| Some(Self::cover_of(x.0, &x.1)));
         // Under a dune sea the fine ground is buried: the flats between the dunes are firm and even.
@@ -2426,7 +2428,7 @@ impl Planet {
             let (face, a, b) = at(k);
             grid.is_node(k) && f64::from(h0[k]) - self.sea > crate::foot::MOUNTAIN_M && self.plates_ab(face, a, b).0 > crate::foot::MOUNTAIN_CHAIN
         });
-        self.coarse.foot = crate::foot::FootGrid::lay(grid, n, &mountain);
+        self.coarse.foot = crate::foot::FootGrid::lay(grid, n, &mountain, self.radius, self.recipe.seed);
         let rise = par_rows(grid.len(), threads, |r0, r1| {
             (r0..r1)
                 .map(|k| {
@@ -2435,7 +2437,7 @@ impl Planet {
                     }
                     let (face, a, b) = at(k);
                     let dir = cube_to_sphere(face, a, b);
-                    self.foot_rise(face, a, b, dir, self.regions.locate(dir), f64::from(h0[k])) as f32
+                    self.foot_rise(face, a, b, self.regions.locate(dir), f64::from(h0[k])) as f32
                 })
                 .collect::<Vec<_>>()
         });
@@ -2448,12 +2450,12 @@ impl Planet {
 
     /// The `borders` piece's foothills on the ground `g`: none in the sea, by the shore, high up
     /// or in a region with its own shape.
-    fn foot_rise(&self, face: usize, a: f64, b: f64, dir: V3, loc: Option<crate::regions::Loc>, g: f64) -> f64 {
+    fn foot_rise(&self, face: usize, a: f64, b: f64, loc: Option<crate::regions::Loc>, g: f64) -> f64 {
         let over = g - self.sea;
         if self.coarse.foot.is_empty() || !(0.0..450.0).contains(&over) {
             return 0.0;
         }
-        let hill = crate::foot::hill(self.coarse.foot.dist_at(face, a, b), dir, self.radius, self.recipe.seed);
+        let hill = self.coarse.foot.rise_at(face, a, b);
         if hill <= 0.0 {
             return 0.0;
         }

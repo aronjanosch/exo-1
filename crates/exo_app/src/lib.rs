@@ -646,6 +646,10 @@ pub fn build_app(o: &Options) -> App {
     app.insert_resource(frame_cost::FrameSpikes::with_threshold(o.spike_ms));
     app.insert_resource(frame_cost::FrameReport::for_run(o)).insert_resource(frame_cost::FrameMeterOn(o.frame_meter));
     app.add_systems(Startup, cluster_lights_on_cpu);
+    // Bevy 0.20.1's GPU-built draw calls read unmapped memory on Metal (page faults near address 0 in
+    // the macOS log); the system then drops whole command buffers: missing displays and materials,
+    // spikes, at last a black picture. Draw calls from the CPU do not fault and cost less here.
+    app.register_required_components::<Camera, bevy::render::view::NoIndirectDrawing>();
     app.add_plugins(frame_cost::plugin);
     app.add_plugins(controls_kit::plugin);
     app.add_plugins((phases::plugin, hot_reload::plugin(o.tuning_dir.clone().unwrap_or_else(hot_reload::HotReload::source_dir)), origin::plugin, daynight::plugin, ring::plugin));

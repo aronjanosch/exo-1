@@ -24,14 +24,14 @@ fn region_leg(planet: &PlanetRes, name: &'static str, code: Code) -> Option<Leg>
     Some(Leg { name, hold: 8.0, secs: REGION_SECS, start, heading, speed: REGION_SPEED, agl: |_, _| 120.0, level: None })
 }
 
-/// A level run into a wall, on a fixed line of Hearth (seed 1337, radius 30 km), so that runs
-/// compare across terrain changes: a search for the steepest wall moves with every few metres of
+/// A level run into a wall, on a fixed line of Hearth (seed 1337, radius 30 km) with a wall with
+/// and without `borders`, so that runs compare across terrain changes: a search for the steepest wall moves with every few metres of
 /// height. The leg ends where the ship's nose meets the ground; behind the wall nothing is flown.
 fn face_leg(planet: &PlanetRes, name: &'static str, speed: f64, back: f64) -> Leg {
-    const TOP: DVec3 = DVec3::new(0.2706923228752684, 0.12689122240370998, -0.9542663590493398);
-    const SIDE: DVec3 = DVec3::new(0.8755600318415862, 0.3795900638303718, 0.29884111846065436);
+    const TOP: DVec3 = DVec3::new(0.08085584785264363, -0.949637107165188, -0.30274031208770935);
+    const SIDE: DVec3 = DVec3::new(0.7988200641499733, -0.11991455099100157, 0.589497248146299);
     /// The run's distance from the planet's centre (m).
-    const LEVEL: f64 = 30_345.664198475708;
+    const LEVEL: f64 = 30_980.16413465101;
     const NOSE_M: f64 = 15.0;
     let at = |m: f64| (TOP * (m / planet.radius).cos() + SIDE * (m / planet.radius).sin()).normalize();
     let start = at(back);
@@ -42,12 +42,15 @@ fn face_leg(planet: &PlanetRes, name: &'static str, speed: f64, back: f64) -> Le
     Leg { name, hold: 4.0, secs: run / speed, start, heading, speed, agl: |_, _| 0.0, level: Some(LEVEL) }
 }
 
-/// A level run along the cliffs at the `coast_cliff` spot, offshore, if the planet has coasts.
+/// A level run along a cliff coast, offshore, if the planet has coasts: a fixed cliff of Hearth
+/// (seed 1337), so that runs compare across terrain changes (the `coast_cliff` spot moves).
 fn cliff_leg(planet: &PlanetRes) -> Option<Leg> {
     const SPEED: f64 = 350.0;
     const SECS: f64 = 6.0;
-    let spot = planet.pgen.recipe.pieces.coasts.then(|| planet.pgen.spot("coast_cliff")).flatten()?;
-    let (cliff, inland) = (crate::env::from_v3(spot.dir), crate::env::from_v3(spot.facing));
+    if !planet.pgen.recipe.pieces.coasts {
+        return None;
+    }
+    let (cliff, inland) = (DVec3::new(0.2378772260521656, 0.5448721882743595, 0.8040700987916652), DVec3::new(0.002352695136780728, 0.827507191931526, -0.5614501866837288));
     let at = |d: DVec3, side: DVec3, m: f64| (d * (m / planet.radius).cos() + side * (m / planet.radius).sin()).normalize();
     // Out to sea, then back along the shore by half the run.
     let off = at(cliff, -inland, 200.0);

@@ -24,46 +24,22 @@ fn region_leg(planet: &PlanetRes, name: &'static str, code: Code) -> Option<Leg>
     Some(Leg { name, hold: 8.0, secs: REGION_SECS, start, heading, speed: REGION_SPEED, agl: |_, _| 120.0, level: None })
 }
 
-/// A level run into the steepest wall any region has: the point that stands highest over the
-/// ground 60 to 300 m before it, approached from as far above that ground as its top allows.
-fn face_leg(planet: &PlanetRes, name: &'static str, speed: f64, back: f64) -> Option<Leg> {
-    let at = |d: DVec3, side: DVec3, m: f64| (d * (m / planet.radius).cos() + side * (m / planet.radius).sin()).normalize();
-    let mut tops: Vec<(f64, DVec3)> = Vec::new();
-    for code in [Code::Needles, Code::Badlands, Code::Mountains, Code::Basalt] {
-        let Some((_, centre, _)) = planet.pgen.regions.spots(code).max_by(|a, b| a.2.total_cmp(&b.2)) else { continue };
-        let centre = crate::env::from_v3(centre);
-        let east = DVec3::Y.cross(centre).normalize();
-        let north = centre.cross(east);
-        let mut here: Vec<(f64, DVec3)> = (-75..=75)
-            .flat_map(|i| (-75..=75).map(move |j| (i, j)))
-            .map(|(i, j)| {
-                let d = (centre + (east * f64::from(i) + north * f64::from(j)) * (8.0 / planet.radius)).normalize();
-                (planet.surface(d), d)
-            })
-            .collect();
-        here.sort_by(|a, b| b.0.total_cmp(&a.0));
-        tops.extend(here.into_iter().step_by(20).take(300));
-    }
-    // (rise over the approach, the approach's highest ground, top, side the run comes from)
-    let mut best = (f64::MIN, 0.0, DVec3::Y, DVec3::X);
-    for &(h, top) in &tops {
-        let e = DVec3::Y.cross(top).normalize();
-        let n = top.cross(e);
-        for k in 0..16 {
-            let a = f64::from(k) * std::f64::consts::PI / 8.0;
-            let side = e * a.cos() + n * a.sin();
-            let highest = (3..=15).map(|i| planet.surface(at(top, side, f64::from(i) * 20.0))).fold(f64::MIN, f64::max);
-            if h - highest > best.0 {
-                best = (h - highest, highest, top, side);
-            }
-        }
-    }
-    let (rise, ground, top, side) = best;
-    let level = ground + (rise - 10.0).min(130.0);
-    let start = at(top, side, back);
-    let heading = (top - start * start.dot(top)).normalize();
-    println!("face: top {rise:.0} m over the highest ground 60 to 300 m before it, run {:.0} m over that ground", level - ground);
-    Some(Leg { name, hold: 4.0, secs: 2.0 * back / speed, start, heading, speed, agl: |_, _| 0.0, level: Some(level) })
+/// A level run into a wall, on a fixed line of Hearth (seed 1337, radius 30 km), so that runs
+/// compare across terrain changes: a search for the steepest wall moves with every few metres of
+/// height. The leg ends where the ship's nose meets the ground; behind the wall nothing is flown.
+fn face_leg(planet: &PlanetRes, name: &'static str, speed: f64, back: f64) -> Leg {
+    const TOP: DVec3 = DVec3::new(0.2706923228752684, 0.12689122240370998, -0.9542663590493398);
+    const SIDE: DVec3 = DVec3::new(0.8755600318415862, 0.3795900638303718, 0.29884111846065436);
+    /// The run's distance from the planet's centre (m).
+    const LEVEL: f64 = 30_345.664198475708;
+    const NOSE_M: f64 = 15.0;
+    let at = |m: f64| (TOP * (m / planet.radius).cos() + SIDE * (m / planet.radius).sin()).normalize();
+    let start = at(back);
+    let heading = (TOP - start * start.dot(TOP)).normalize();
+    let contact = (0..=back as u32).rev().map(f64::from).find(|&m| planet.surface(at(m)) >= LEVEL);
+    let run = contact.map_or(back, |m| back - m - NOSE_M);
+    println!("face: {name}: wall {} m ahead of the start", contact.map_or("not met within".into(), |m| format!("{:.0}", back - m)));
+    Leg { name, hold: 4.0, secs: run / speed, start, heading, speed, agl: |_, _| 0.0, level: Some(LEVEL) }
 }
 
 /// A level run along the cliffs at the `coast_cliff` spot, offshore, if the planet has coasts.
@@ -415,7 +391,7 @@ pub(super) fn planet_flight_steps(s: &mut Vec<Step>, out_dir: &std::path::Path) 
         }
         fly(s, Box::new(|w| cliff_leg(&planet(w))), table.clone());
         for (name, speed, back) in [("wall 150 m/s", 150.0, 400.0), ("wall 350 m/s", 350.0, 700.0)] {
-            fly(s, Box::new(move |w| w.contains_resource::<FlightRegions>().then(|| face_leg(&planet(w), name, speed, back)).flatten()), table.clone());
+            fly(s, Box::new(move |w| w.contains_resource::<FlightRegions>().then(|| face_leg(&planet(w), name, speed, back))), table.clone());
         }
     }
     s.push(Box::new(move |_, c| {

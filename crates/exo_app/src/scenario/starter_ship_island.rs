@@ -1,14 +1,26 @@
 //! The floating island (terrain piece `islands`): the ship sets down on it and stays, the walker
 //! walks over the edge and falls to the ground below. The ship is put above the island by a test
-//! shortcut and flown down on Ctrl by the seated pilot.
+//! shortcut and flown down on Ctrl by the seated pilot. A crate set down on the island stays
+//! there while the ship is away, and the ship is driven around and under it at 100 m/s.
 use super::starter_ship::anchor;
 use super::starter_ship_physics::{put_in_cabin, tap_f_until, tilt_deg};
 use super::*;
+use crate::cargo::{Crate, crate_bundle};
 use crate::ship::basis_for_up;
 use crate::starter_ship::support::ShipSupport;
 
+/// What the steps hand on.
+#[derive(Resource)]
+struct Kept {
+    case: Entity,
+    park: DQuat,
+    last: Option<std::time::Instant>,
+    worst_ms: f64,
+    off: f64,
+}
+
 /// Where the walker starts: this far inside the edge (m).
-const BACK_M: f64 = 8.0;
+const BACK_M: f64 = 2.5;
 
 /// A point of the island's model in the world.
 fn island_point(w: &mut World, l: [f64; 3]) -> DVec3 {
@@ -25,6 +37,23 @@ fn island_local(w: &mut World, at: DVec3) -> [f64; 3] {
 /// The top's height under model (x, z).
 fn top(w: &mut World, x: f64, z: f64) -> Option<f64> {
     planet(w).pgen.islands[0].top_at(x, z)
+}
+
+/// The driven line in model coordinates: a ring round the keel, then straight under its tip.
+const RING_M: f64 = 260.0;
+const PATH_M: f64 = std::f64::consts::TAU * RING_M + 700.0;
+
+fn path(s: f64) -> [f64; 3] {
+    let ring = std::f64::consts::TAU * RING_M;
+    if s < ring {
+        let a = s / RING_M;
+        [a.cos() * RING_M, -90.0, a.sin() * RING_M]
+    } else {
+        // Down and across below the keel.
+        let t = ((s - ring) / 700.0).min(1.0);
+        let dip = (t * std::f64::consts::PI).sin().min(0.6) / 0.6;
+        [RING_M - 2.0 * RING_M * t, -90.0 - 150.0 * dip, 0.0]
+    }
 }
 
 pub(super) fn steps(s: &mut Vec<Step>) {
@@ -70,6 +99,77 @@ pub(super) fn steps(s: &mut Vec<Step>) {
         );
         true
     }));
+    // A case on the landing place, the ship 1 km away and back (test shortcut: moved there).
+    s.push(Box::new(|w, c| {
+        let at = island_point(w, [12.0, 0.8, -10.0]);
+        let table = w.resource::<crate::cargo::Crates>().0.clone();
+        let e = w.spawn(crate_bundle(&table, "medium", None, at, DVec3::X)).id();
+        let f = ship_frame_of(w);
+        c.p.insert("park", f.origin);
+        w.insert_resource(Kept { case: e, park: f.rot, last: None, worst_ms: 0.0, off: 0.0 });
+        true
+    }));
+    s.push(wait(4.0));
+    s.push(Box::new(|w, c| {
+        let case = w.resource::<Kept>().case;
+        let at = w.get::<Crate>(case).unwrap().body.pos;
+        c.p.insert("case", at);
+        let away = island_point(w, [900.0, 500.0, 0.0]);
+        let rot = w.resource::<Kept>().park;
+        teleport_ship(w, away, rot);
+        with_ship(w, |s| s.ground.release());
+        true
+    }));
+    s.push(wait(8.0));
+    s.push(Box::new(|w, c| {
+        let (park, rot) = (c.p["park"], w.resource::<Kept>().park);
+        let away = ship_frame_of(w).origin.distance(park);
+        check(c, away > 1000.0, format!("island: ship is {away:.0} m from its landing place"));
+        teleport_ship(w, park, rot);
+        true
+    }));
+    s.push(wait(4.0));
+    s.push(Box::new(|w, c| {
+        let case = w.resource::<Kept>().case;
+        let at = w.get::<Crate>(case).unwrap().body.pos;
+        let l = island_local(w, at);
+        let y = top(w, l[0], l[2]).unwrap_or(f64::NAN);
+        let moved = at.distance(c.p["case"]);
+        check(c, moved < 0.05 && (l[1] - y).abs() < 1.0, format!("island: case still there, moved {moved:.3} m, {:.2} m over the top", l[1] - y));
+        true
+    }));
+    // Around the island at the keel's height, then under its tip: the velocity set every step.
+    s.push(Box::new(|w, _| {
+        let at = island_point(w, path(0.0));
+        let rot = w.resource::<Kept>().park;
+        teleport_ship(w, at, rot);
+        true
+    }));
+    s.push(Box::new(|w, c| {
+        let want = island_point(w, path(c.t * 100.0));
+        let next = island_point(w, path(c.t * 100.0 + 1.0));
+        let at = ship_frame_of(w).origin;
+        let mut kept = w.resource_mut::<Kept>();
+        let now = std::time::Instant::now();
+        if let Some(last) = kept.last.replace(now) {
+            kept.worst_ms = kept.worst_ms.max((now - last).as_secs_f64() * 1000.0);
+        }
+        // (The first steps after the jump to the start of the line do not count.)
+        if c.t > 0.5 {
+            kept.off = kept.off.max(at.distance(want));
+        }
+        let (off, worst) = (kept.off, kept.worst_ms);
+        let e = ship_e(w);
+        w.get_mut::<LinearVelocity>(e).unwrap().0 = ((next - want) * 100.0 + (want - at) * 4.0).as_vec3();
+        if c.t * 100.0 < PATH_M {
+            return false;
+        }
+        check(c, off < 20.0, format!("island: {PATH_M:.0} m around and under it at 100 m/s in {:.1} s, at most {off:.1} m off the line, longest step {worst:.0} ms", c.t));
+        let (park, rot) = (c.p["park"], w.resource::<Kept>().park);
+        teleport_ship(w, park, rot);
+        true
+    }));
+    s.push(wait(4.0));
     s.extend(tap_f_until("stand up", false));
     s.push(Box::new(|w, c| {
         // Along the model's x to the edge.

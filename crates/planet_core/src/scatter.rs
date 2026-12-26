@@ -116,7 +116,7 @@ impl Planet {
         &self.scatter.storeys
     }
 
-    fn mask_weight(&self, mask: Option<usize>, p: [f32; 3]) -> f32 {
+    pub(crate) fn mask_weight(&self, mask: Option<usize>, p: [f32; 3]) -> f32 {
         let Some(m) = mask else { return 1.0 };
         let (n, thr, edge) = &self.scatter.masks[m];
         let v = nz(n, p);

@@ -84,11 +84,12 @@ fn island_view(planet: &PlanetRes, vp: &planet_core::Viewpoint) -> Option<(DVec3
     let island = planet.pgen.islands.first()?;
     let [_, up, south] = island.axes.map(from_v3);
     let (z, y) = if vp.spot == "island_edge" {
-        let mut edge: f64 = 40.0;
-        while island.top_at(0.0, -(edge + 1.0)).is_some() {
-            edge += 1.0;
+        // The northern brink on the middle line: from outside inwards, the first ground.
+        let mut edge: f64 = -260.0;
+        while edge < 0.0 && island.top_at(0.0, edge).is_none() {
+            edge += 0.25;
         }
-        let z = -(edge - vp.back_m);
+        let z = edge + vp.back_m;
         (z, island.top_at(0.0, z)? + vp.height_m)
     } else {
         (vp.back_m, vp.height_m)

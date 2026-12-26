@@ -8,6 +8,9 @@ import bevy_pbr::render::{
     pbr_functions::alpha_discard,
     mesh_view_bindings::{globals, lights, view},
 };
+// (The floating islands change to their far meshes; chunks have no such range.)
+@if(VISIBILITY_RANGE_DITHER)
+import bevy_pbr::render::pbr_functions::visibility_range_dither;
 @if(PREPASS_PIPELINE)
 import bevy_pbr::{
     prepass::io::{VertexOutput, FragmentOutput},
@@ -324,6 +327,8 @@ fn lava(rel: vec3<f32>, px: f32) -> vec3<f32> {
 @fragment
 fn fragment(in: VertexOutput, @if(!PREPASS_PIPELINE) @location(8) rocks: vec4<f32>,
     @if(!PREPASS_PIPELINE) @location(9) exposure: vec4<f32>, @builtin(front_facing) is_front: bool) -> FragmentOutput {
+@if(VISIBILITY_RANGE_DITHER)
+    visibility_range_dither(in.position, in.visibility_range_dither);
     var pbr_input = pbr_input_from_standard_material(in, is_front);
 
     let rel = in.world_position.xyz - look.centre.xyz;

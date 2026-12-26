@@ -189,7 +189,8 @@ fn measure(
     if near {
         let centre = pos.0 + rot * (feet.iter().copied().sum::<DVec3>() / feet.len().max(1) as f64);
         let (right, nose) = landing_aid::horizon_basis(rot, up);
-        let at = |p: DVec2| planet.surface(centre + (right * p.x + nose * p.y) - planet.centre) - planet.radius;
+        // An island's top where the ship is over one.
+        let at = |p: DVec2| planet.pgen.ground_under(crate::env::to_v3(centre + (right * p.x + nose * p.y) - planet.centre));
         let lowest = r.feet.iter().filter(|f| f.clearance.is_some()).min_by(|a, b| a.clearance.partial_cmp(&b.clearance).unwrap_or(std::cmp::Ordering::Equal));
         t.base = at(lowest.map_or(DVec2::ZERO, |f| f.at));
         if !t.awake {

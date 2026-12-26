@@ -42,7 +42,7 @@ const NEAR_SHARE: f64 = 0.24;
 const NEAR_KEEP: f64 = 1.2;
 type CellSpec = (usize, f64, f64, f64); // face, a0, b0, size
 
-pub struct PropGeom {
+pub(crate) struct PropGeom {
     positions: Vec<[f32; 3]>,
     normals: Vec<[f32; 3]>,
     colors: Vec<[f32; 4]>,
@@ -81,11 +81,11 @@ impl PropGeom {
     }
 }
 
-struct CellOut {
-    center: [f64; 3],
+pub(crate) struct CellOut {
+    pub(crate) center: [f64; 3],
     instances: usize,
     /// The cell's merged mesh (none when empty), with its bounds.
-    parts: Vec<(Mesh, Aabb)>,
+    pub(crate) parts: Vec<(Mesh, Aabb)>,
 }
 
 enum Cell {
@@ -172,6 +172,17 @@ impl ScatterView {
         self.props = Arc::new(props);
     }
 
+    /// The prop meshes, the entries' props and the shared material, once this planet's are read.
+    #[allow(clippy::type_complexity)]
+    pub(crate) fn kit(&mut self, planet: warp_core::PlanetId, mats: &mut Assets<RockMaterial>) -> Option<(Arc<HashMap<String, PropGeom>>, Arc<Vec<(String, Option<String>)>>, Handle<RockMaterial>)> {
+        if self.for_planet != Some(planet) {
+            return None;
+        }
+        let geoms = self.geoms.clone()?;
+        let material = self.material.get_or_insert_with(|| mats.add(new_rock(Color::WHITE, 0.92, false))).clone();
+        Some((geoms, self.props.clone(), material))
+    }
+
     /// Reads the vertex data of every prop once all their meshes are loaded.
     fn collect_geoms(&mut self, meshes: &Assets<Mesh>, assets: &AssetServer) {
         if self.geoms.is_some() {
@@ -212,7 +223,7 @@ fn plant_tint(inst: &Instance) -> [f32; 3] {
 /// Merges the instances of a cell into one mesh: every prop shares the white vertex-colour
 /// material, so one entity per cell is enough (every mesh entity is reprocessed by the
 /// renderer on an origin shift, so fewer entities mean shorter shift frames).
-fn build_cell(geoms: &HashMap<String, PropGeom>, props: &[(String, Option<String>)], center: [f64; 3], instances: &[Instance], far: bool) -> CellOut {
+pub(crate) fn build_cell(geoms: &HashMap<String, PropGeom>, props: &[(String, Option<String>)], center: [f64; 3], instances: &[Instance], far: bool) -> CellOut {
     let geom = |inst: &Instance| {
         let (plain, rare) = &props[inst.entry as usize];
         let prop = if inst.rare { rare.as_ref().unwrap_or(plain) } else { plain };
@@ -313,7 +324,8 @@ pub fn update_scatter(
     }
     view.collect_geoms(&meshes, &assets);
     let cam = origin.view - planet.centre;
-    let agl = planet.above_ground(origin.view).max(0.0);
+    // Over the planet's own ground, not an island's top: its plants are the ground's.
+    let agl = (cam.length() - planet.radius - planet.pgen.height_at(crate::env::to_v3(cam.normalize_or_zero()))).max(0.0);
     let walk = view.walked.is_none_or(|(p, h)| p.distance(cam) > WALK_MOVE_M || (h - agl).abs() > WALK_MOVE_M);
     if walk {
         view.walked = Some((cam, agl));

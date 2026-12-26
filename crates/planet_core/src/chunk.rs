@@ -391,6 +391,9 @@ const TINT_SPACING_M: f64 = 12.0;
 const RIBBON_SPACING_M: f64 = 250.0;
 /// Vertex spacing (m) above which the `coasts` piece lifts river water over the mesh.
 const CLEAR_SPACING_M: f64 = 8.0;
+/// The widest tidal channel (half width, m) the strip runs on over: a wider one is in the mesh, and
+/// its strip would lie on the sea as a pale rectangle.
+const TIDAL_HALF_M: f64 = 18.0;
 
 impl Planet {
     /// The rivers' water of one chunk: a strip along each curve piece whose middle lies in it,
@@ -471,7 +474,7 @@ impl Planet {
                     // A tidal stretch holds the sea's water, which shows only where the mesh
                     // lies under the sea: a coarse one misses the channel and leaves puddles.
                     // There the strip runs on over it, as far out as the shore.
-                    let tidal = clear && at_sea && !self.coarse.shore.is_empty() && self.coarse.shore.dist_at(face, fa.clamp(-1.0, 1.0), fb.clamp(-1.0, 1.0)) > 0.0;
+                    let tidal = clear && at_sea && half <= TIDAL_HALF_M && !self.coarse.shore.is_empty() && self.coarse.shore.dist_at(face, fa.clamp(-1.0, 1.0), fb.clamp(-1.0, 1.0)) > 0.0;
                     let level = if at_sea { self.sea - 0.02 } else { level };
                     let far = (spacing / half.max(1.0) - 0.5).clamp(0.0, 1.0);
                     let drawn = half.max((spacing * 0.12).min(2.5 * half));

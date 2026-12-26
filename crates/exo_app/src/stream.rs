@@ -1,6 +1,8 @@
 //! The jobs that stream the planet in share the async compute pool. A gate lets one job per
 //! pool thread through, collision first, then terrain, then plants: handed to the pool as they
-//! come, a collision patch waited behind every terrain and plant job already there.
+//! come, a collision patch waited behind every terrain and plant job already there. Collision the
+//! ship cannot reach yet leaves terrain every `TERRAIN_EVERY`th place, or on a slow machine that
+//! collision alone fills, the ground in sight never sharpens.
 //!
 //! Also how long each kind waits and works. `planet-flight` reads and clears that; a game nobody
 //! reads it in keeps at most `KEPT` samples per series.
@@ -17,6 +19,8 @@ use std::time::Instant;
 pub enum Kind {
     /// Collision ring patches: the ship may stand on one within a fraction of a second.
     Collision,
+    /// Ring patches to the sides, which it cannot reach that soon.
+    CollisionWide,
     /// Terrain chunk meshes.
     Terrain,
     /// Scatter cells.
@@ -29,6 +33,20 @@ pub enum Kind {
 pub const KINDS: [(Kind, &str); 4] = [(Kind::Collision, "collision"), (Kind::Terrain, "terrain"), (Kind::Plants, "plants"), (Kind::Other, "other")];
 
 const KEPT: usize = 100_000;
+/// TODO(initiator): value.
+const TERRAIN_EVERY: u32 = 4;
+
+impl Kind {
+    /// Its row in the log: both kinds of collision are one.
+    pub fn row(self) -> usize {
+        match self {
+            Kind::Collision | Kind::CollisionWide => 0,
+            Kind::Terrain => 1,
+            Kind::Plants => 2,
+            Kind::Other => 3,
+        }
+    }
+}
 
 #[derive(Default)]
 pub struct Log {
@@ -74,6 +92,8 @@ struct Line {
     running: usize,
     limit: usize,
     next: u64,
+    /// Places given out since terrain last got one.
+    passed: u32,
     /// The waker is there once the pool has polled the job.
     waiting: BTreeMap<Place, Option<Waker>>,
 }
@@ -83,7 +103,10 @@ impl Line {
     fn admit(&mut self) -> Vec<Waker> {
         let mut wake = Vec::new();
         while self.running < self.limit {
-            let Some((_, waker)) = self.waiting.pop_first() else { break };
+            let owed = self.passed + 1 >= TERRAIN_EVERY && self.waiting.first_key_value().is_some_and(|(p, _)| p.0 == Kind::CollisionWide);
+            let terrain = owed.then(|| self.waiting.range((Kind::Terrain, 0)..(Kind::Plants, 0)).next().map(|(p, _)| *p)).flatten();
+            let Some((place, waker)) = terrain.and_then(|p| self.waiting.remove_entry(&p)).or_else(|| self.waiting.pop_first()) else { break };
+            self.passed = if place.0 == Kind::Terrain { 0 } else { self.passed.saturating_add(1) };
             self.running += 1;
             wake.extend(waker);
         }
@@ -176,7 +199,7 @@ pub fn spawn<T: Send + 'static>(kind: Kind, job: impl Future<Output = T> + Send 
         let start = Instant::now();
         let out = job.await;
         let exec = ms_since(start);
-        note(|l| keep(&mut l.jobs[kind as usize], (wait, exec)));
+        note(|l| keep(&mut l.jobs[kind.row()], (wait, exec)));
         out
     })
 }
@@ -191,6 +214,29 @@ mod tests {
 
     /// Collision that waited behind other work would let the ship fall through the ground, and a
     /// place lost to a cancelled job would stop all streaming.
+    /// Terrain that never got a turn would leave the ground in sight coarse for good.
+    #[test]
+    fn terrain_gets_turns_while_wide_collision_never_runs_dry() {
+        let gate: Arc<Gate> = Arc::default();
+        let mut first = gate.enter(Kind::CollisionWide, 1);
+        let Poll::Ready(mut pass) = poll(&mut first) else { panic!("room for one") };
+        let mut terrain: Vec<Turn> = (0..3).map(|_| gate.enter(Kind::Terrain, 1)).collect();
+        let mut wide: Vec<Turn> = (0..12).map(|_| gate.enter(Kind::CollisionWide, 1)).collect();
+        let mut order = String::new();
+        for n in 0..12 {
+            // Urgent collision still goes before the turn terrain is owed.
+            let mut urgent = (n == 2).then(|| gate.enter(Kind::Collision, 1));
+            drop(pass);
+            let next = urgent.as_mut().and_then(|u| match poll(u) { Poll::Ready(p) => Some((p, 'u')), Poll::Pending => None });
+            let next = next.or_else(|| terrain.iter_mut().filter(|t| !t.taken).find_map(|t| match poll(t) { Poll::Ready(p) => Some((p, 't')), Poll::Pending => None }));
+            let next = next.or_else(|| wide.iter_mut().filter(|t| !t.taken).find_map(|t| match poll(t) { Poll::Ready(p) => Some((p, 'w')), Poll::Pending => None }));
+            let (p, c) = next.expect("someone's turn");
+            order.push(c);
+            pass = p;
+        }
+        assert_eq!(order, "wwutwwwtwwwt");
+    }
+
     #[test]
     fn collision_goes_first_and_cancelled_jobs_give_their_place_back() {
         let gate: Arc<Gate> = Arc::default();

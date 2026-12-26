@@ -230,7 +230,7 @@ pub fn cliff(h: f64, sea: f64, s: &Shore, dist_m: f64, soft: f64, p: V3) -> f64 
     }
     let height = height * (0.92 + 0.5 * vnoise(p * (1.0 / 310.0) + v3(1.0, 8.0, 2.0))).clamp(0.6, 1.1);
     let foot = 5.0 + 30.0 * smoothstep(0.0, 70.0, s.cove_m);
-    if dist_m > foot + 0.32 * height + 110.0 {
+    if dist_m > foot + 0.32 * height + 220.0 {
         let top = sea + height + 9.0 * vnoise(p * (1.0 / 70.0));
         return h + (top - h).max(0.0) * presence * (1.0 - smoothstep(CLIFF_BACK_M.0, CLIFF_BACK_M.1, dist_m));
     }
@@ -251,11 +251,10 @@ pub fn cliff(h: f64, sea: f64, s: &Shore, dist_m: f64, soft: f64, p: V3) -> f64 
     if soft < 1.0 {
         // A broad ledge, higher here, lower there, and in places none.
         let at = 0.5 + 0.6 * vnoise(p * (1.0 / 180.0) + v3(6.0, 6.0, 1.0));
-        let wide = smoothstep(-0.15, 0.25, vnoise(p * (1.0 / 130.0) + v3(2.0, 9.0, 4.0))) * (1.0 - soft);
+        // (Gone before the ledge would reach the top: switched off at a height it left a wall.)
+        let wide = smoothstep(-0.15, 0.25, vnoise(p * (1.0 / 130.0) + v3(2.0, 9.0, 4.0))) * (1.0 - soft) * (1.0 - smoothstep(0.55, 0.65, at));
         let step = if share < at { share } else if share < at + 0.3 { at + (share - at) * 0.1 } else { at + 0.03 + (share - at - 0.3) * (0.97 - at) / (0.7 - at).max(0.05) };
-        if at < 0.65 {
-            share += (step - share) * wide;
-        }
+        share += (step - share) * wide;
     }
     if soft > 0.0 {
         // Bed by bed.
@@ -265,6 +264,8 @@ pub fn cliff(h: f64, sea: f64, s: &Shore, dist_m: f64, soft: f64, p: V3) -> f64 
     }
     // Gullies that eat down from the edge.
     let gully = (1.0 - smoothstep(0.0, 0.16, vnoise(p * (1.0 / 160.0) + v3(8.0, 2.0, 7.0)).abs())) * smoothstep(0.35, 1.0, share) * 0.28;
+    // They run out before the ground behind, which has none: cut off there, each ended in a wall.
+    let gully = gully * (1.0 - smoothstep(0.32 * height + 40.0, 0.32 * height + 220.0, dist_m - foot));
     let top = sea + 7.0 + (height - 7.0) * (share - gully).clamp(0.0, 1.0) + 9.0 * vnoise(p * (1.0 / 70.0)) * t;
     h + (top - h).max(0.0) * presence * (1.0 - smoothstep(CLIFF_BACK_M.0, CLIFF_BACK_M.1, dist_m))
 }

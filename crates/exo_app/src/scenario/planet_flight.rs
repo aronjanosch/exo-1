@@ -137,7 +137,7 @@ fn job_rows(name: &str, secs: f64, log: &crate::stream::Log, miss: &Missing) -> 
     let mut out = Vec::new();
     let mut busy = 0.0;
     for (kind, label) in crate::stream::KINDS {
-        let jobs = &log.jobs[kind as usize];
+        let jobs = &log.jobs[kind.row()];
         let work: f64 = jobs.iter().map(|j| f64::from(j.1)).sum();
         busy += work;
         out.push(format!(

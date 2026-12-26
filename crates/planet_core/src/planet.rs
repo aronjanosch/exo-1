@@ -269,7 +269,9 @@ pub struct Planet {
 }
 
 const PATCH_MAX_STEPS: usize = 8;
-const PATCH_SETTLED_M: f64 = 1e-3;
+/// How far to the side of its place a patch point may read its height (m): on a slope of 10 that
+/// is 1 mm of height.
+const PATCH_SETTLED_M: f64 = 1e-4;
 
 /// What the noise alone says at a vertex of the macro grid: the passes of the coarse bake all
 /// start from it, so it is worked out once.
@@ -1429,14 +1431,24 @@ impl Planet {
             for i in 0..n {
                 let x = i as f64 - half;
                 let flat = c + t * x + b * z;
-                // The fixed point y = f(y) settles in a few steps; stop once a step moves less
-                // than a millimetre, with a cap for ground that never settles.
-                let mut y = 0.0;
+                // The fixed point y = f(y) starts from the ground beside it, run on by its
+                // slope. A guess that is wrong by dy reads the ground x * dy / r to the side, so
+                // near the patch's middle even a rough one will do: a little over one height per
+                // point instead of three. Capped for ground that never settles.
+                let at = out.len();
+                let near = |back: usize| f64::from(out[at - back]);
+                let mut y = match (i, j) {
+                    (0, 0) => 0.0,
+                    (0, _) => near(n),
+                    (_, 0) => near(1),
+                    _ => near(1) + near(n) - near(n + 1),
+                };
+                let settled_m = PATCH_SETTLED_M * r / x.hypot(z).max(1.0);
                 for _ in 0..PATCH_MAX_STEPS {
                     let dir = (flat + up * y).normalized();
                     let surface = r + self.height_at(dir);
                     let next = (surface * surface - x * x - z * z).sqrt() - r;
-                    let settled = (next - y).abs() < PATCH_SETTLED_M;
+                    let settled = (next - y).abs() < settled_m;
                     y = next;
                     if settled {
                         break;

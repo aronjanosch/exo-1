@@ -30,10 +30,12 @@ pub struct CameraTuning {
     pub bump_damping: f64,
     /// Approach speed (m/s) below which a touchdown gives no bump.
     pub bump_threshold: f64,
-    /// Trauma (0..1) added per s while boosting.
+    /// Trauma (0..1) a boost holds.
     pub shake_trauma_boost: f64,
-    /// Trauma per s at full thrust (the thrust share scales it).
+    /// Trauma full thrust holds (the thrust share scales it).
     pub shake_trauma_thrust: f64,
+    /// Trauma the roughest air holds (`FxInput::turbulence` scales it).
+    pub shake_trauma_air: f64,
     /// Trauma per m/s of approach speed at a touchdown (only above `bump_threshold`).
     pub shake_trauma_touchdown: f64,
     /// Trauma lost per s at rest (linear decay).
@@ -44,9 +46,13 @@ pub struct CameraTuning {
     pub shake_max_offset: f64,
     /// Largest shake rotation (degrees) at full trauma.
     pub shake_max_angle_deg: f64,
-    /// Share of the shake the seated chase camera gets, and the walker in a flying cabin.
+    /// Share of the shake the seated chase camera gets, the pilot's eye in a cockpit (the console is an
+    /// arm's length away: centimetres there look like metres outside), and the walker in a flying cabin.
     pub shake_scale_chase: f64,
+    pub shake_scale_cockpit: f64,
     pub shake_scale_cabin: f64,
+    /// The same for a blow (touchdown, crash), in the cockpit and the cabin.
+    pub shake_scale_blow: f64,
     /// Chase camera lag per g of felt acceleration (m per g, opposite to it).
     pub lag_per_g: f64,
     /// Spring of the chase camera: stiffness (1/s²) and damping (1/s). Damping ratio 0.7 at the
@@ -86,13 +92,16 @@ impl CameraTuning {
             ("bump_threshold", self.bump_threshold),
             ("shake_trauma_boost", self.shake_trauma_boost),
             ("shake_trauma_thrust", self.shake_trauma_thrust),
+            ("shake_trauma_air", self.shake_trauma_air),
             ("shake_trauma_touchdown", self.shake_trauma_touchdown),
             ("shake_decay", self.shake_decay),
             ("shake_frequency", self.shake_frequency),
             ("shake_max_offset", self.shake_max_offset),
             ("shake_max_angle_deg", self.shake_max_angle_deg),
             ("shake_scale_chase", self.shake_scale_chase),
+            ("shake_scale_cockpit", self.shake_scale_cockpit),
             ("shake_scale_cabin", self.shake_scale_cabin),
+            ("shake_scale_blow", self.shake_scale_blow),
             ("lag_per_g", self.lag_per_g),
             ("lag_stiffness", self.lag_stiffness),
             ("lag_damping", self.lag_damping),
@@ -127,15 +136,18 @@ impl Default for CameraTuning {
             bump_frequency: 3.0,
             bump_damping: 6.0,
             bump_threshold: 0.3,
-            shake_trauma_boost: 0.8,
+            shake_trauma_boost: 0.5,
             shake_trauma_thrust: 0.0,
+            shake_trauma_air: 0.7,
             shake_trauma_touchdown: 0.1,
             shake_decay: 0.5,
             shake_frequency: 6.0,
             shake_max_offset: 0.15,
             shake_max_angle_deg: 0.6,
             shake_scale_chase: 1.0,
-            shake_scale_cabin: 0.4,
+            shake_scale_cockpit: 0.12,
+            shake_scale_cabin: 0.12,
+            shake_scale_blow: 0.5,
             lag_per_g: 0.5,
             lag_stiffness: 16.0,
             lag_damping: 5.6,
@@ -161,10 +173,14 @@ pub struct FxInput {
     /// Thrust share 0..1 (the thrusters' ramp output).
     pub thrust: f64,
     pub boost: bool,
-    /// Turbulence: trauma per s, 0..1. No source yet, so 0.
+    /// 0..1: how rough the air is (`ScStatus::turbulence`).
     pub turbulence: f64,
+    /// m/s: a crash this step, the change of the ship's speed.
+    pub blow: f64,
     /// The walker in a flying ship's cabin: shake only, no lag, no G field of view.
     pub cabin: bool,
+    /// The pilot's eye in a cockpit rather than the chase camera.
+    pub cockpit: bool,
     /// The player's `camera_shake` setting, 0..1.
     pub shake_scale: f64,
     /// Fixed-step length (s).
@@ -187,8 +203,11 @@ pub struct CameraFx {
     /// the solver has cut the approach.
     approach: f64,
     grounded: bool,
-    /// Trauma 0..1: the shake's strength (its square scales the offset).
+    /// Trauma 0..1: the shake's strength (its square scales the offset), of what goes on and of blows.
     pub trauma: f64,
+    /// The two parts: what goes on, and blows.
+    held: f64,
+    blow: f64,
     /// Shake offset (m, camera space) and rotation (rad: x pitch, y yaw), already scaled.
     pub shake_offset: DVec3,
     pub shake_angle: DVec2,
@@ -215,6 +234,8 @@ impl Default for CameraFx {
             approach: 0.0,
             grounded: false,
             trauma: 0.0,
+            held: 0.0,
+            blow: 0.0,
             shake_offset: DVec3::ZERO,
             shake_angle: DVec2::ZERO,
             shake_time: 0.0,
@@ -230,6 +251,8 @@ impl Default for CameraFx {
 const APPROACH_MEMORY: f64 = 0.1;
 /// s: time constant of the smoothed felt acceleration (one solver step does not spike it).
 const ACCEL_SMOOTH: f64 = 0.05;
+/// 1/s: how fast the trauma rises to what a boost or rough air holds.
+const TRAUMA_RISE: f64 = 1.5;
 /// s: longest spring substep, so the spring is stable at any frame rate.
 const SPRING_STEP: f64 = 1.0 / 240.0;
 /// Seed of the shake noise: the same inputs give the same offsets.
@@ -282,6 +305,8 @@ impl CameraFx {
         let forward_g = (-self.felt.z / G0).max(0.0);
         if !self.enabled {
             self.trauma = 0.0;
+            self.held = 0.0;
+            self.blow = 0.0;
             self.shake_offset = DVec3::ZERO;
             self.shake_angle = DVec2::ZERO;
             self.lag = DVec3::ZERO;
@@ -295,13 +320,13 @@ impl CameraFx {
 
     fn step_effects(&mut self, t: &CameraTuning, i: &FxInput, touchdown: bool, forward_g: f64) {
         let dt = i.dt;
-        // Trauma: sources add, the level decays at a constant rate (Eiserloh, GDC 2016).
-        let rate = if i.boost { t.shake_trauma_boost } else { 0.0 } + i.thrust.clamp(0.0, 1.0) * t.shake_trauma_thrust + i.turbulence.clamp(0.0, 1.0);
-        self.trauma = (self.trauma + rate * dt).clamp(0.0, 1.0);
-        if touchdown {
-            self.trauma = (self.trauma + self.approach * t.shake_trauma_touchdown).min(1.0);
-        }
-        self.trauma = (self.trauma - t.shake_decay * dt).max(0.0);
+        // Trauma: a blow adds and decays at a constant rate (Eiserloh, GDC 2016). What goes on holds a
+        // level of its own strength; as a rate it ran up to full trauma as soon as it beat the decay.
+        let held = if i.boost { t.shake_trauma_boost } else { 0.0 }.max(i.thrust.clamp(0.0, 1.0) * t.shake_trauma_thrust).max(i.turbulence.clamp(0.0, 1.0) * t.shake_trauma_air).min(1.0);
+        self.held = if self.held < held { (self.held + TRAUMA_RISE * dt).min(held) } else { (self.held - t.shake_decay * dt).max(held) };
+        let hit = i.blow.max(if touchdown { self.approach } else { 0.0 });
+        self.blow = ((self.blow + hit * t.shake_trauma_touchdown).min(1.0) - t.shake_decay * dt).max(0.0);
+        self.trauma = self.held.max(self.blow);
         let target = if i.cabin { DVec3::ZERO } else { -(self.felt / G0) * t.lag_per_g };
         let n = (dt / SPRING_STEP).ceil().max(1.0);
         let h = dt / n;
@@ -317,8 +342,9 @@ impl CameraFx {
         self.g_fov = if i.cabin { 0.0 } else { t.g_fov_curve.eval(forward_g) };
         self.shake_time += dt;
         let u = self.shake_time * t.shake_frequency;
-        let scale = if i.cabin { t.shake_scale_cabin } else { t.shake_scale_chase } * i.shake_scale.clamp(0.0, 1.0);
-        let amp = self.trauma * self.trauma * scale;
+        let sway = if i.cabin { t.shake_scale_cabin } else if i.cockpit { t.shake_scale_cockpit } else { t.shake_scale_chase };
+        let jar = if i.cabin || i.cockpit { t.shake_scale_blow } else { t.shake_scale_chase };
+        let amp = (self.held * self.held * sway).max(self.blow * self.blow * jar) * i.shake_scale.clamp(0.0, 1.0);
         let v = DVec3::new(noise(u, 0), noise(u, 1), noise(u, 2));
         let v = if v.length() > 1.0 { v / v.length() } else { v };
         self.shake_offset = v * t.shake_max_offset * amp;

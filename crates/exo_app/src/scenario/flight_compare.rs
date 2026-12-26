@@ -148,7 +148,7 @@ fn walker_to_stand(w: &mut World) {
 }
 
 /// Sit with F (the walker put at the stand spot first); checks the seat took.
-fn sit_with_f(name: &'static str) -> Vec<Step> {
+pub(super) fn sit_with_f(name: &'static str) -> Vec<Step> {
     vec![
         Box::new(|w, _| {
             walker_to_stand(w);

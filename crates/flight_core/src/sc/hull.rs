@@ -112,13 +112,16 @@ impl HullAir {
         (force, torque)
     }
 
-    /// 0..1: how far the ship is into a stall, from the angle of its belly to the air.
+    /// 0..1: how far the ship is into a stall, from the angle of its belly to the air. Only a ship that
+    /// flies on its air can stall: rising or sinking flat, the air just meets the plates.
     pub fn stall(&self, v: DVec3) -> f64 {
         let speed = v.length();
         if speed < 1.0 {
             return 0.0;
         }
-        smoothstep(0.8 * self.stall_deg, self.stall_deg + STALL_FADE_DEG, (v.y / speed).clamp(-1.0, 1.0).asin().abs().to_degrees())
+        let angle = (v.y / speed).clamp(-1.0, 1.0).asin().abs().to_degrees();
+        let flies = smoothstep(0.5, 0.8, -v.z / speed);
+        smoothstep(0.8 * self.stall_deg, self.stall_deg + STALL_FADE_DEG, angle) * flies
     }
 
     /// m/s² for a force in the airflow `v`: the part across the flow levels off at `max_lift_g`, the drag
@@ -164,8 +167,12 @@ pub fn step(t: &HullAir, f: &StepState, wind: DVec3, wind_comp: bool, mass: f64,
     let (force, torque) = t.forces(air, f.w_local, f.density);
     let own = if wind_comp { force } else { t.forces(f.lv, f.w_local, f.density).0 };
     let turn = torque / DVec3::new(inertia.pitch, inertia.yaw, inertia.roll);
-    // Below this pressure the stall is no event: a slow hover falls through every angle.
-    let pressure = smoothstep(25.0, 60.0, air.length() * f.density.sqrt());
+    // The air shakes as hard as it could carry: `carries` is the lift it has to give against the ship's
+    // weight, so a heavy ship rides thin air calmly at any speed.
+    let q = 0.5 * RHO * f.density * air.length_squared();
+    let belly: f64 = t.plates.iter().map(|p| p.area * DVec3::from(p.normal).normalize().y.abs()).sum();
+    let carries = q * t.lift * t.stall_deg.to_radians().sin() * belly / (mass * G0);
+    let pressure = smoothstep(0.3, 2.0, carries);
     let known = t.accel(own, if wind_comp { air } else { f.lv }, mass);
     HullOut { known, push: t.accel(force, air, mass) - known, turn_hold: turn * (1.0 - t.felt_turn), turn_felt: turn * t.felt_turn, buffet: t.stall(air) * pressure * t.buffet }
 }

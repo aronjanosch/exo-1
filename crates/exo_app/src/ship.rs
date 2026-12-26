@@ -38,6 +38,10 @@ pub struct Ship {
     /// Landing gear and drive release; only the starter ship has the keys for them (`starter_ship::gear`).
     pub gear: flight_core::gear::Gear,
     pub drive: flight_core::gear::DriveRelease,
+    /// m/s, world: the velocity `ship_control` last gave the body; `None` while it does not fly.
+    pub flown: Option<DVec3>,
+    /// m/s: a crash the camera has not shown yet.
+    pub blow: f64,
 }
 
 impl Ship {
@@ -252,6 +256,8 @@ pub fn spawn_ship_body(commands: &mut Commands, tuning: &crate::tuning::Tuning, 
                 ground: GroundRules::new(tuning.ground.clone()),
                 gear: default(),
                 drive: flight_core::gear::DriveRelease { on: true },
+                flown: None,
+                blow: 0.0,
             },
             Name::new(definition.model.name.clone()),
             RigidBody::Static,
@@ -413,12 +419,19 @@ pub fn ship_control(
                 ship.stick = VirtualStick::default();
             }
             ship.sc.skip_step(dt);
+            ship.flown = None;
             if let Some(p) = trial_power.as_deref_mut()
                 && linked
             {
                 p.effort = 0.0;
             }
             continue;
+        }
+        // Gravity and thrust are in the velocity this system writes, so whatever changed it since is a
+        // contact.
+        let struck = ship.flown.take().map_or(0.0, |v| (lv.0.wide() - v).length());
+        if ship.grounded && ship.sc.strike(struck) {
+            ship.blow = ship.blow.max(struck);
         }
         let mut cmds = ModeCmds::default();
         let input = if ship.piloted {
@@ -459,7 +472,7 @@ pub fn ship_control(
         // compensation on and no thrust but down, the ground rules (settle, hold on a slope,
         // turning on the ground) keep the ship in place.
         let still = input.thrust.x.abs() < 1e-5 && input.thrust.z.abs() < 1e-5 && input.thrust.y <= 1e-5;
-        let ground = input.grounded && still && lv.0.wide().length() < GroundRules::GROUND_HOLD_SPEED && ship.sc.modes.grav_comp;
+        let ground = input.grounded && still && lv.0.wide().length() < GroundRules::GROUND_HOLD_SPEED && ship.sc.modes.grav_comp && !ship.sc.knocked();
         // Cargo locked on this ship's plates is part of the ship: its mass and inertia
         // count in the SC model. The locks of the last step (the crates step after the ship).
         let (v, w) = if ground {
@@ -479,6 +492,7 @@ pub fn ship_control(
         };
         lv.0 = v.as_vec3();
         av.0 = w.as_vec3();
+        ship.flown = Some(lv.0.wide());
         if let Some(p) = trial_power.as_deref_mut()
             && linked
         {
@@ -502,12 +516,13 @@ pub fn camera_fx(
     mut fx: ResMut<CameraEffects>,
     mut prev_vel: Local<Option<DVec3>>,
     players: Query<&crate::walker::Player>,
-    q: Query<(&Ship, &Position, &Rotation, &LinearVelocity, &AngularVelocity)>,
+    mut q: Query<(&mut Ship, &Position, &Rotation, &LinearVelocity, &AngularVelocity, Has<crate::starter_ship::helm::HelmView>)>,
+    view: Option<Res<crate::view::ViewState>>,
 ) {
     if actions.take_tap(Tap::CameraFx) {
         fx.0.enabled = !fx.0.enabled;
     }
-    let Ok((ship, pos, rot, lv, av)) = q.single() else { return };
+    let Ok((mut ship, pos, rot, lv, av, helm_view)) = q.single_mut() else { return };
     let dt = time.delta_secs_f64();
     let up = planet.up(pos.0);
     let local = rot.0.inverse() * av.0;
@@ -526,7 +541,9 @@ pub fn camera_fx(
         thrust: ship.thrust_signal().length().min(1.0),
         boost: ship.boost_active(),
         turbulence: ship.sc.status.turbulence,
+        blow: std::mem::take(&mut ship.blow),
         cabin,
+        cockpit: helm_view && !view.is_some_and(|v| v.exterior.on),
         shake_scale: settings.camera_shake,
         dt,
     };

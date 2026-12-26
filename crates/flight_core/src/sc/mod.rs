@@ -10,6 +10,7 @@ pub mod angular;
 mod budget;
 pub mod drive;
 pub mod hull;
+pub mod knock;
 pub mod linear;
 pub mod modes;
 pub mod tuning;
@@ -165,6 +166,7 @@ pub struct ScShip {
     power: f64,
     /// Whether a short supply serves the lift before everything else (`set_lift_first`).
     lift_first: bool,
+    knock: knock::Knock,
 }
 
 impl Default for ScShip {
@@ -187,6 +189,7 @@ impl ScShip {
             cargo_inertia: Rot { pitch: 0.0, yaw: 0.0, roll: 0.0 },
             power: 1.0,
             lift_first: false,
+            knock: Default::default(),
         }
     }
 
@@ -230,6 +233,17 @@ impl ScShip {
         Rot { pitch: i.pitch + c.pitch, yaw: i.yaw + c.yaw, roll: i.roll + c.roll }
     }
 
+    /// The ship struck something that changed its speed by `dv` (m/s): a hard blow takes the engines and
+    /// the attitude control away for a while. Returns whether it was one.
+    pub fn strike(&mut self, dv: f64) -> bool {
+        self.tuning.ship.knock.is_some_and(|t| self.knock.hit(dv, &t))
+    }
+
+    /// The engines are out, or not whole again, after a crash.
+    pub fn knocked(&self) -> bool {
+        self.knock.out()
+    }
+
     pub fn reset_state(&mut self) {
         let t = self.tuning.clone();
         *self = ScShip::new(t);
@@ -238,6 +252,7 @@ impl ScShip {
     /// A step the caller does not fly (parked, the quantum drive holds the ship): the boost is
     /// released and its meter runs on.
     pub fn skip_step(&mut self, dt: f64) {
+        self.knock.step(dt);
         drive::begin(&mut self.drive, false, false, &self.tuning.drive, dt);
         self.status.boost_active = false;
         self.status.boost_charge = self.drive.boost.charge;
@@ -390,6 +405,14 @@ impl ScShip {
             if lift > 0.0 {
                 shaped.linear += up * (lift.min(thrust_box.support(up) * self.lift_power()) - asked.dot(up) * self.power).max(0.0);
             }
+        }
+
+        // Down here everything the engines and the attitude control do is known, the supply's share included.
+        self.knock.step(dt);
+        if let Some(t) = &self.tuning.ship.knock {
+            let authority = self.knock.authority(t);
+            shaped.linear *= authority;
+            shaped.angular *= authority;
         }
 
         let (mass, inertia) = (self.mass(), self.inertia());

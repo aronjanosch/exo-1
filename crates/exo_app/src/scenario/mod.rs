@@ -38,6 +38,7 @@ mod dev_menu;
 mod figure;
 mod flight;
 mod flight_compare;
+mod ship_crash;
 mod help;
 mod home_run;
 mod engine_room;
@@ -703,6 +704,7 @@ pub fn build(name: &str, out_dir: &std::path::Path, windowed: bool, swap_rounds:
         "dev-menu" => dev_menu::dev_menu_steps(&mut s),
         "sc-linear" => sc_linear::sc_linear_steps(&mut s),
         "flight_compare" => flight_compare::steps(&mut s),
+        "ship_crash" => ship_crash::steps(&mut s),
         "sc-flight-hud" => sc_flight_hud::sc_flight_hud_steps(&mut s),
         "camera-g" => camera_g::camera_g_steps(&mut s),
         "slope-landing" => landing::slope_landing_steps(&mut s),

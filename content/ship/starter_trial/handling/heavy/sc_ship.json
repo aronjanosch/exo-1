@@ -1,5 +1,5 @@
 {
-  "_comment": "Starter-ship trial with --handling=heavy. Fields as in kackfass_1/sc_ship.json. 60 t is our guess from the density of comparable ships; the inertia comes from the hull's boxes (radius of gyration 8.0, 8.2, 3.3 m). Thrust at 60 t: 3.5 g forward and up, 2.5 g back, 1.5 g to the sides and down; about 60 % of it in thick air. weak_lift_gain: on batteries the lift gets this many times the share the batteries give, so the ship sinks about as fast as the light one. TODO(initiator): every value, by feel.",
+  "_comment": "Starter-ship trial with --handling=heavy. Fields as in kackfass_1/sc_ship.json. 60 t is our guess from the density of comparable ships; the inertia comes from the hull's boxes (radius of gyration 8.0, 8.2, 3.3 m). Thrust at 60 t: 4 g forward, 3.5 g up, 2.5 g back, to the sides and down (times to full speed and to rest near cheap freighters of this length); about 60 % of it in thick air. weak_lift_gain: on batteries the lift gets this many times the share the batteries give, so the ship sinks about as fast as the light one. knock: a crash that changes the speed by from to full (m/s) takes the engines for up to time (s), back (s) until they are whole. TODO(initiator): every value, by feel.",
   "mass": 60000.0,
   "inertia": {
     "pitch": 3852000.0,
@@ -7,19 +7,25 @@
     "roll": 642000.0
   },
   "thrust": {
-    "forward": 2060100,
+    "forward": 2354400,
     "backward": 1471500,
-    "left": 882900,
-    "right": 882900,
+    "left": 1471500,
+    "right": 1471500,
     "up": 2060100,
-    "down": 882900
+    "down": 1471500
   },
   "torque": {
-    "pitch": 6200000,
-    "yaw": 5700000,
-    "roll": 2100000
+    "pitch": 7700000,
+    "yaw": 7300000,
+    "roll": 2600000
   },
   "weak_lift_gain": 1.61,
+  "knock": {
+    "from": 7.0,
+    "full": 35.0,
+    "time": 3.0,
+    "back": 1.0
+  },
   "cargo_point": [
     0.0,
     -1.8,

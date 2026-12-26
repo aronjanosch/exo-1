@@ -1,5 +1,5 @@
 //! The SC model's tuning: one file per stage in each `content/ship/<type>/` folder. All values TODO(initiator); none are taken from Star Citizen.
-use super::{air::AirTuning, angular::AngularTuning, drive::DriveTuning, linear::LinearTuning, modes::ModeTuning};
+use super::{air::AirTuning, angular::AngularTuning, drive::DriveTuning, knock::KnockTuning, linear::LinearTuning, modes::ModeTuning};
 use crate::limits::{Dirs, Rot};
 use serde::Deserialize;
 
@@ -22,6 +22,9 @@ pub struct ShipBody {
     /// heavy ship has less thrust to spare per weight and would drop like a stone on batteries.
     #[serde(default = "one")]
     pub weak_lift_gain: f64,
+    /// What a crash does to the engines. Without it: nothing.
+    #[serde(default)]
+    pub knock: Option<KnockTuning>,
 }
 
 fn one() -> f64 {
@@ -35,6 +38,9 @@ impl ShipBody {
         }
         if !(self.weak_lift_gain >= 1.0 && self.weak_lift_gain.is_finite()) {
             return Err(format!("weak_lift_gain {} out of range", self.weak_lift_gain));
+        }
+        if let Some(k) = &self.knock {
+            k.validate()?;
         }
         self.inertia.validate("inertia")?;
         self.thrust.validate("thrust")?;
@@ -58,6 +64,7 @@ impl Default for ShipBody {
             torque: Rot { pitch: 8.0 * inertia.pitch, yaw: 8.0 * inertia.yaw, roll: 14.0 * inertia.roll },
             cargo_point: [0.0, -1.2, 0.0],
             weak_lift_gain: 1.0,
+            knock: None,
         }
     }
 }

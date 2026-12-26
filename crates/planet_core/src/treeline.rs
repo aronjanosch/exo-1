@@ -60,16 +60,17 @@ impl Planet {
     /// keeps forest off sharp backs; `bare` 0..1 is ground that is something else (badlands,
     /// dune sand, snow is painted over it anyway).
     #[allow(clippy::too_many_arguments)]
-    pub(crate) fn timber(&self, dir: V3, h: f64, moist: f64, sunny: f64, slope: f64, crest: f64, bare: f64) -> Option<Timber> {
+    pub(crate) fn timber(&self, dir: V3, h: f64, moist: f64, sunny: f64, slope: f64, crest: f64, bare: f64, region: Option<RegionPlace>) -> Option<Timber> {
         if !self.recipe.pieces.borders || bare >= 1.0 || h - self.sea < 2.0 {
             return None;
         }
         // (Cheap first: most of the land lies far under any line.)
         let lowest = self.sea + self.recipe.material.cap_height_m as f64 * self.look_scale() - GAP_M[0] - 130.0 - BAND_M[0];
-        if h < lowest && self.regions.is_empty() {
+        if h < lowest && region.is_none() {
             return None;
         }
-        let massif = self.massif_at(dir, h);
+        // (The caller already knows the region: asking again is dear.)
+        let massif = region.filter(|p| p.kind == Kind::Mountains);
         let line = self.tree_line(dir, moist, sunny, massif.as_ref());
         let band = BAND_M[0] + (BAND_M[1] - BAND_M[0]) * massif.map_or(0.0, |p| p.weight);
         if h < line - band {

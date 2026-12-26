@@ -131,7 +131,7 @@ impl Planet {
             }
         }
         let place = self.badlands.place(s.dir);
-        if let Some(crate::treeline::Timber { colour: own, weight: w, .. }) = self.timber(s.dir, s.h, s.fields.moist, crate::treeline::sunny(s.dir, nrm), slope_deg, 0.0, place.weight.max(s.fields.sand)) {
+        if let Some(crate::treeline::Timber { colour: own, weight: w, .. }) = self.timber(s.dir, s.h, s.fields.moist, crate::treeline::sunny(s.dir, nrm), slope_deg, 0.0, place.weight.max(s.fields.sand), place.region) {
             let snow = smooth(m.cap_height_m * k, (m.cap_height_m + m.cap_fade_m) * k, ha as f32) * mix(pa.cap, pb.cap, t);
             for c in 0..3 {
                 out[c] = mix(out[c], to_linear(own[c]), w * (1.0 - snow));

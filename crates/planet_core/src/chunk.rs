@@ -274,7 +274,7 @@ impl Planet {
                     let around = hs[ck - 1] + hs[ck + 1] + hs[ck - M] + hs[ck + M];
                     let crest = smoothstep(0.06, 0.14, (hs[ck] - around / 4.0) / spacing);
                     let slope = nrms[k].dot(dirs[k]).clamp(-1.0, 1.0).acos().to_degrees();
-                    if let Some(crate::treeline::Timber { colour: own, weight: w, .. }) = self.timber(dirs[k], hs[k], fields[k].moist, crate::treeline::sunny(dirs[k], nrms[k]), slope, crest, place.weight.max(fields[k].sand)) {
+                    if let Some(crate::treeline::Timber { colour: own, weight: w, .. }) = self.timber(dirs[k], hs[k], fields[k].moist, crate::treeline::sunny(dirs[k], nrms[k]), slope, crest, place.weight.max(fields[k].sand), place.region) {
                         for c in 0..3 {
                             ga[c] += (own[c] - ga[c]) * w;
                             gb[c] += (own[c] - gb[c]) * w;

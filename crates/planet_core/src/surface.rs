@@ -209,7 +209,7 @@ impl Planet {
         // Under sand no rock paints its face: a dune's lee is steep enough to take it in spots.
         towards(&mut w, rock::SEDIMENT, at.fields.sand);
         // Nor under forest and meadow (`treeline.rs`): soil covers the rock.
-        if let Some(t) = self.timber(at.dir, at.h, at.fields.moist, at.sunny, at.slope_deg, 0.0, at.place.weight.max(at.fields.sand)) {
+        if let Some(t) = self.timber(at.dir, at.h, at.fields.moist, at.sunny, at.slope_deg, 0.0, at.place.weight.max(at.fields.sand), at.place.region) {
             towards(&mut w, rock::SEDIMENT, f64::from(t.green));
         }
         w

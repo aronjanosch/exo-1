@@ -480,17 +480,28 @@ impl Cinder {
         }
         let broken = smoothstep(0.55, 0.92, (th - b.broken).cos());
         let rim = b.rim_m * (1.0 - broken);
-        let mut h = if rho >= 1.0 {
-            // Thrown-out rock, lumpy, thinning outwards.
-            let t = smoothstep(1.9, 1.0, rho);
-            rim * t * t * (1.0 + 0.5 * vnoise(p * (1.0 / 330.0) + b.salt) * smoothstep(1.0, 1.25, rho))
+        // The crest: the outer flank and the wall's top meet in an edge a few dozen metres wide.
+        // The wall falls steepest right below it and flattens downwards, its two terraces too
+        // shallow to rise into the line of sight: from the crest the floor and the peak lie open.
+        let drop = b.depth_m + rim;
+        let wall_m = 0.45 * b.radius_m;
+        let beyond = (rho - 1.0) * b.radius_m;
+        let lumps = 1.0 + 0.5 * vnoise(p * (1.0 / 330.0) + b.salt) * smoothstep(1.0, 1.25, rho);
+        // Thrown-out rock, thinning outwards.
+        let outer = if rho >= 1.0 { rim * ((1.9 - rho) / 0.9).powf(3.0) * lumps } else { rim - 3.0 * rim / (0.9 * b.radius_m) * beyond };
+        let x = (1.0 - rho) / 0.45;
+        let inner = if x <= 0.0 {
+            rim + 1.8 * drop / wall_m * beyond
         } else {
-            // The wall slumped into two terraces.
-            let q = (rho - 0.55) / 0.45;
-            let q3 = (q + 0.1 * vnoise(v3(th.cos() * 3.5, th.sin() * 3.5, 1.0) + b.salt)).clamp(0.0, 1.0);
-            let up = 1.0 - blocks(1.0 - (q3 + (q.min(1.0) - q3) * smoothstep(0.82, 0.98, q)), 3.0);
-            -b.depth_m + (b.depth_m + rim) * up.clamp(0.0, 1.0)
+            let x = x.min(1.0);
+            let shift = 1.3 * vnoise(v3(th.cos() * 3.5, th.sin() * 3.5, 1.0) + b.salt);
+            let terraces = 0.06 * (std::f64::consts::TAU * 2.0 * x + shift).sin() * smoothstep(0.08, 0.3, x) * smoothstep(1.0, 0.75, x);
+            rim - drop * (1.0 - (1.0 - x).powf(1.8) + terraces)
         };
+        // (The lower of the two, rounded over a few metres.)
+        const ROUND_M: f64 = 10.0;
+        let near = ((ROUND_M - (outer - inner).abs()) / ROUND_M).max(0.0);
+        let mut h = outer.min(inner) - near * near * ROUND_M * 0.25 * smoothstep(0.0, 40.0, rim);
         if broken > 0.0 && rho < 1.3 {
             // The broken side collapsed into one long slope with debris on it.
             let slope = -b.depth_m * (1.0 - smoothstep(0.5, 1.2, rho)) + k * 45.0 * vnoise(p * (1.0 / 260.0) + b.salt) * smoothstep(1.2, 0.8, rho) * smoothstep(0.5, 0.7, rho);

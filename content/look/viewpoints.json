@@ -121,6 +121,7 @@
     { "id": "cinder-rift-floor", "spot": "rift_floor", "height_m": 3.0, "pitch_deg": 6.0, "sun_elevation_deg": 45.0 },
     { "id": "cinder-rift-fly", "spot": "rift_fly", "height_m": 140.0, "pitch_deg": -5.0, "sun_elevation_deg": 40.0 },
     { "id": "cinder-basin-rim", "spot": "impact_rim", "height_m": 700.0, "back_m": 1200.0, "pitch_deg": -20.0, "sun_elevation_deg": 25.0 },
+    { "id": "cinder-basin-eye", "spot": "impact_rim", "height_m": 1.8, "pitch_deg": -9.0, "sun_elevation_deg": 25.0 },
     { "id": "cinder-basin-peak", "spot": "impact_peak", "height_m": 12.0, "pitch_deg": -8.0, "sun_elevation_deg": 25.0 },
     { "id": "cinder-plain", "spot": "rift_plain", "height_m": 12.0, "pitch_deg": -2.0, "sun_elevation_deg": 30.0 },
     { "id": "site-crash", "spot": "site:crash", "height_m": 12.0, "pitch_deg": -20.0 },

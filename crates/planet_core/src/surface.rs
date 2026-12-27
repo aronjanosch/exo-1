@@ -272,7 +272,14 @@ impl Planet {
 
     /// The surface at a point. The only source of this data.
     pub fn surface(&self, at: &SurfaceAt) -> Surface {
-        let rock = self.rock_weights(at);
+        let mut rock = self.rock_weights(at);
+        // Cinder: sediment, and dark basalt where its forms have walls.
+        let zones = self.cinder.as_ref().map(|c| c.zones(at.dir));
+        if let Some(z) = zones {
+            rock = [0.0; rock::COUNT];
+            rock[rock::SEDIMENT] = 1.0;
+            towards(&mut rock, rock::BASALT, z.wall);
+        }
         let above_sea = at.h - self.sea;
         let water = at.water.unwrap_or(f64::MIN).max(self.water_sea());
         let above = at.h - water;
@@ -288,7 +295,7 @@ impl Planet {
             above_water_m: above.clamp(0.0, ABOVE_WATER_MAX_M as f64) as f32,
             slope_deg: at.slope_deg as f32,
             convexity: at.convexity as f32,
-            bed_offset_m: self.bed_offset(at.dir, &rock, at.place.weight),
+            bed_offset_m: zones.map_or_else(|| self.bed_offset(at.dir, &rock, at.place.weight), |z| z.bed_offset_m as f32),
         }
     }
 

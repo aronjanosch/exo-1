@@ -38,6 +38,8 @@ struct Out {
     @location(8) rocks: vec4<f32>,
     // Bare rock, scree, wetness, convexity. Unpack before interpolation (Surface::pack).
     @location(9) exposure: vec4<f32>,
+    // How far the rock's beds are moved (m).
+    @location(10) bed: f32,
 }
 
 struct MorphParams {
@@ -110,6 +112,8 @@ fn vertex(v: TerrainVertex) -> Out {
     out.rocks = unpack4x8unorm(v.surface.x);
     @if(!PREPASS_PIPELINE)
     out.exposure = vec4(unpack4x8unorm(v.surface.y).xy, unpack4x8unorm(v.surface.z).zw);
+    @if(!PREPASS_PIPELINE)
+    out.bed = (f32(v.surface.w >> 24u) - 128.0) * 2.0;
     @if(VERTEX_NORMALS && PREPASS_PIPELINE && NORMAL_PREPASS_OR_DEFERRED_PREPASS)
     out.world_normal = mesh_functions::mesh_normal_local_to_world(normalize(mix(v.normal, v.morph_normal.xyz, m)), v.instance_index);
     @if(VERTEX_NORMALS && !PREPASS_PIPELINE)

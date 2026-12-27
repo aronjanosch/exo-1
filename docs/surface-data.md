@@ -38,7 +38,7 @@ Each word is four bytes, little endian; in the far maps one word is the r, g, b,
 - Ids are never interpolated as numbers. Rock is weights. The biome pair is read flat (provoking vertex) or one texel (`textureGather`); the share interpolates. Where three biomes meet the share of one vertex can meet the pair of another.
 - Slope is not sent: use the vertex normal or the far normal map. Cover turns to scree over 24° to 32° and to bare rock over 36° to 46°. Today's colours turn to rock from 12°.
 - Height above water knows a lake or river only inside it and on its shore; elsewhere it counts from the sea.
-- With the terrain piece `cinder`, on a planet with data for it, there is no water at all: height above water reads its maximum, wetness 0, and no shore sand or seabed biome, also below the level heights are measured from (the rift goes under it). Rift and basins have no channel of their own: their walls show as slope.
+- With the terrain piece `cinder`, on a planet with data for it, there is no water at all: height above water reads its maximum, wetness 0, and no shore sand or seabed biome, also below the level heights are measured from (the rift goes under it). Rock is sediment, with basalt in the walls of rift and basins; the bed offset is the rift's own (bends and fault blocks).
 - Bed offset: draw bands by `height + offset`, height above the planet's base radius. Flat in granite and basalt, gentle in sediment, folded in slate, the badlands' own tilt and faults there. Today's slate grain in `terrain.wesl` does not use it.
 - Vertex data does not morph between detail levels.
 

@@ -272,7 +272,21 @@ impl Planet {
                     }
                     strata *= 1.0 - sand;
                 }
-                if alpha >= 0.0 {
+                // Cinder's ground goes by its forms, not by climate: no snow, no forest, and the
+                // mark (4 + how much the beds show) that makes the shader draw its rock.
+                if let Some(c) = &self.cinder {
+                    let z = c.zones(dirs[k]);
+                    let paint = c.paint(dirs[k], &z);
+                    let sand = fields[k].sand as f32;
+                    for n in 0..3 {
+                        ga[n] = paint.ground[n] + (crate::dunes::SAND[n] - paint.ground[n]) * sand;
+                        gb[n] = ga[n];
+                        rock[n] = paint.rock[n] + (ga[n] - paint.rock[n]) * sand;
+                    }
+                    alpha = 0.0;
+                    strata = 4.0 + 0.99 * z.bed_show as f32;
+                }
+                if alpha >= 0.0 && self.cinder.is_none() {
                     slopes[k] = nrms[k].dot(dirs[k]).clamp(-1.0, 1.0).acos().to_degrees();
                     let lie = || {
                         let (slope, crest) = if spacing < crate::treeline::BROAD_BELOW_M {

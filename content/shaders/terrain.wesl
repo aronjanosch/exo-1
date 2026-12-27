@@ -119,6 +119,27 @@ fn badlands_rock(rel: vec3<f32>, h: f32, slope: f32) -> vec3<f32> {
     return mix(c, badlands.talus.rgb, scree * 0.6);
 }
 
+// Cinder's wall: dark rock, nearly uniform, a few beds of unequal thickness where they show
+// (`badlands.layers`, two entries a bed: colour, bottom then top; `talus.w` of them).
+fn cinder_rock(rel: vec3<f32>, above: f32, offset: f32, show: f32, rock: vec3<f32>) -> vec3<f32> {
+    let px = fwidth(above);
+    let across = rel - normalize(rel) * above;
+    let z = above + offset + (value_noise(rel * 0.008) - 0.5) * 22.0;
+    var c = rock;
+    for (var i = 0; i < i32(badlands.talus.w); i++) {
+        let lo = badlands.layers[i * 2];
+        let hi = badlands.layers[i * 2 + 1];
+        let soft = max(px, 1.5);
+        let inside = smoothstep(lo.w - soft, lo.w + soft, z) * (1.0 - smoothstep(hi.w - soft, hi.w + soft, z));
+        c = mix(c, lo.rgb, inside * show);
+    }
+    // Broad faces of their own shade, dark streaks running down, and grain close by.
+    c *= 0.88 + 0.24 * value_noise(across * 0.012 + vec3(above * 0.002));
+    c *= 1.0 - 0.25 * smoothstep(0.55, 0.8, value_noise(across * 0.06)) * (1.0 - smoothstep(3.0, 14.0, px));
+    c *= mix(1.0, 0.86 + 0.28 * value_noise(rel * 0.21), 1.0 - smoothstep(0.8, 3.5, px));
+    return c;
+}
+
 struct Far {
     // x, y: camera distance where the far maps start and are all (m; y 0 = none), z normal
     // exaggeration, w occlusion strength
@@ -326,7 +347,7 @@ fn lava(rel: vec3<f32>, px: f32) -> vec3<f32> {
 
 @fragment
 fn fragment(in: VertexOutput, @if(!PREPASS_PIPELINE) @location(8) rocks: vec4<f32>,
-    @if(!PREPASS_PIPELINE) @location(9) exposure: vec4<f32>, @builtin(front_facing) is_front: bool) -> FragmentOutput {
+    @if(!PREPASS_PIPELINE) @location(9) exposure: vec4<f32>, @if(!PREPASS_PIPELINE) @location(10) bed: f32, @builtin(front_facing) is_front: bool) -> FragmentOutput {
 @if(VISIBILITY_RANGE_DITHER)
     visibility_range_dither(in.position, in.visibility_range_dither);
     var pbr_input = pbr_input_from_standard_material(in, is_front);
@@ -361,6 +382,16 @@ fn fragment(in: VertexOutput, @if(!PREPASS_PIPELINE) @location(8) rocks: vec4<f3
     rock = vec3(in.uv.x, in.uv.y, in.uv_b.x);
     strata_share = in.uv_b.y;
 }
+
+    // Cinder marks its ground with 4 + how much the beds show: its own rock, no strata bands
+    // and no water.
+    let cinder = strata_share > 3.5;
+    var bed_show = 0.0;
+    if cinder {
+        bed_show = clamp(strata_share - 4.0, 0.0, 1.0);
+        strata_share = 0.0;
+        inland = 1.0;
+    }
 
     // Rock on steep faces; a little noise so the line between them is not a contour.
     let wobble = (value_noise(rel * 0.08) - 0.5) * 8.0;
@@ -399,6 +430,10 @@ fn fragment(in: VertexOutput, @if(!PREPASS_PIPELINE) @location(8) rocks: vec4<f3
     let rock_col = mix(rock, layer * (rock / max(max(rock.r, max(rock.g, rock.b)), 0.05) * 0.35 + 0.65), strata_share * strata_steep * broken * bedded * look.counts.z);
 
     var col = mix(ground, rock_col, rock_t);
+    @if(!PREPASS_PIPELINE)
+    if cinder {
+        col = mix(ground, cinder_rock(rel, h - badlands.shape.w, bed, bed_show, rock), rock_t);
+    }
     let above_sea = h - look.shape.x;
     var basalt = 0.0;
     @if(!PREPASS_PIPELINE)

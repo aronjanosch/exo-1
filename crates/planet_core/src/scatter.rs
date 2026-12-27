@@ -279,6 +279,18 @@ impl Planet {
                         }
                     }
                 }
+                // Cinder: little loose rock in the open, heaps at the foot of walls and round young
+                // craters.
+                if let Some(c) = self.cinder.as_ref().filter(|_| mine.iter().any(|&i| is_rock(specs[i]))) {
+                    let heap = 0.04 + 1.6 * c.zones(dir).rubble;
+                    total = 0.0;
+                    for (k, &i) in mine.iter().enumerate() {
+                        if is_rock(specs[i]) {
+                            w[k] *= heap as f32;
+                        }
+                        total += w[k];
+                    }
+                }
                 // With the `regions` piece loose rock lies in clumps, and most under cliffs.
                 let mut below = 0.0;
                 if self.recipe.pieces.regions && mine.iter().any(|&i| is_rock(specs[i])) {

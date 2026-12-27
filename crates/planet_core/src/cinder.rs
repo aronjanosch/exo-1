@@ -24,6 +24,53 @@ pub struct CinderSpec {
     pub rift: RiftSpec,
     pub basins: BasinSpec,
     pub craters: CraterSpec,
+    pub look: LookSpec,
+}
+
+#[derive(Deserialize, Clone, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct LookSpec {
+    #[serde(rename = "_comment", default)]
+    pub comment: String,
+    pub plain: [[f32; 3]; 2],
+    pub plain_wavelength_m: f64,
+    pub floor: [f32; 3],
+    pub dust: [f32; 3],
+    pub rock: [f32; 3],
+    /// Slopes over which the ground takes the rock's colour.
+    pub rock_slope_deg: [f32; 2],
+    pub beds: Vec<BedSpec>,
+    /// Share of the rift's wall that shows the beds.
+    pub bed_share: f64,
+}
+
+#[derive(Deserialize, Clone, Copy, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct BedSpec {
+    pub top_m: f64,
+    pub thick_m: f64,
+    pub tone: f32,
+}
+
+/// Where a point lies among the forms, 0..1 each.
+#[derive(Clone, Copy, Default, Debug)]
+pub struct Zones {
+    /// Floor of the rift or of a basin.
+    pub floor: f64,
+    /// In the rift or a basin, between brink and floor.
+    pub wall: f64,
+    /// Where broken rock lies: at the foot of walls and round young craters.
+    pub rubble: f64,
+    /// How much the rift's beds show, and how far they are moved (m).
+    pub bed_show: f64,
+    pub bed_offset_m: f64,
+}
+
+/// What the ground and its bare rock look like at a point (sRGB).
+#[derive(Clone, Copy, Debug)]
+pub struct Paint {
+    pub ground: [f32; 3],
+    pub rock: [f32; 3],
 }
 
 #[derive(Deserialize, Clone, Copy, Debug)]
@@ -369,9 +416,7 @@ impl Cinder {
         if s > 0.0 && s < rift.len {
             let (half, depth) = self.section(s);
             let side = if u < 0.0 { 0.0 } else { 17.0 };
-            // Whole stretches of rim stand further in or out.
-            let step = stretch(s, 2300.0 * k, salt, side) - 0.5;
-            let edge = (half * (1.0 + 0.34 * step) + k * ragged).max(1.0);
+            let edge = self.edge(d, s, side, half);
             let x = u.abs() / edge;
             if x < 1.0 {
                 // How far in the floor begins; each side on its own.
@@ -494,6 +539,82 @@ impl Cinder {
             }
         }
         h
+    }
+
+    pub fn zones(&self, dir: V3) -> Zones {
+        let mut z = Zones::default();
+        let k = self.scale;
+        let rift = &self.rift;
+        let p = dir * (self.radius / k);
+        let salt = rift.salt;
+        if dir.dot(rift.pole).abs() <= rift.reach_sin {
+            let (s, v) = self.frame(dir);
+            if s > 0.0 && s < rift.len {
+                let (half, depth) = self.section(s);
+                let u = v - self.meander(s);
+                let side = if u < 0.0 { 0.0 } else { 17.0 };
+                let edge = self.edge(dir, s, side, half);
+                let x = u.abs() / edge;
+                if x < 1.2 {
+                    let foot = 0.47 + 0.13 * vnoise(v3(s / (3500.0 * k), side, 5.0) + salt);
+                    // (Nothing to see where the rift has faded out.)
+                    let deep = smoothstep(40.0 * k, 160.0 * k, depth);
+                    z.floor = smoothstep(foot + 0.1, foot - 0.03, x) * deep;
+                    z.wall = smoothstep(1.06, 0.98, x) * (1.0 - z.floor) * deep;
+                    z.rubble = smoothstep(foot - 0.28, foot - 0.05, x) * smoothstep(foot + 0.14, foot + 0.02, x) * deep;
+                    let n = vnoise(v3(s / (2400.0 * k), side, 63.0) + salt) + 0.3 * vnoise(p * (1.0 / 700.0) + salt);
+                    let from = 0.4 * (0.5 - self.spec.look.bed_share) - 0.07;
+                    z.bed_show = smoothstep(from, from + 0.14, n) * z.wall.min(1.0);
+                    z.bed_offset_m = k * (130.0 * (stretch(s, 1500.0 * k, salt, side + 1.0) - 0.5) + 45.0 * vnoise(p * (1.0 / 900.0) + salt));
+                }
+            }
+        }
+        for b in &self.basins {
+            let c = dir.dot(b.centre);
+            if c <= b.cos_reach {
+                continue;
+            }
+            let rho = self.radius * c.clamp(-1.0, 1.0).acos() / b.radius_m + 0.04 * vnoise(p * (1.0 / 500.0) + b.salt);
+            z.floor = z.floor.max(smoothstep(0.66, 0.5, rho));
+            z.wall = z.wall.max(smoothstep(0.52, 0.62, rho) * smoothstep(1.05, 0.95, rho));
+            z.rubble = z.rubble.max(smoothstep(0.42, 0.53, rho) * smoothstep(0.66, 0.56, rho));
+        }
+        for &n in &self.bins[bin_of(dir)] {
+            let c = &self.craters[n as usize];
+            let rho = (dir - c.centre).length() * self.radius / c.radius_m;
+            if c.worn < 0.4 && rho < 1.8 {
+                z.rubble = z.rubble.max((1.0 - c.worn / 0.4) * smoothstep(1.8, 1.1, rho) * smoothstep(0.6, 0.95, rho));
+            }
+        }
+        z
+    }
+
+    pub fn paint(&self, dir: V3, z: &Zones) -> Paint {
+        let l = &self.spec.look;
+        let p = dir * (self.radius / self.scale);
+        let salt = self.rift.salt;
+        let mix = |a: [f32; 3], b: [f32; 3], t: f64| std::array::from_fn(|c| a[c] + (b[c] - a[c]) * t as f32);
+        let wide = vnoise(p * (1.0 / l.plain_wavelength_m) + salt) + 0.35 * vnoise(p * (2.9 / l.plain_wavelength_m) + salt);
+        let tone = 1.0 + 0.16 * vnoise(p * (1.0 / 1100.0) + salt) as f32;
+        let plain: [f32; 3] = mix(l.plain[0], l.plain[1], smoothstep(-0.12, 0.2, wide));
+        let dust = smoothstep(0.05, 0.3, vnoise(p * (1.0 / 420.0) + salt) + 0.4 * vnoise(p * (1.0 / 130.0) + salt));
+        let floor: [f32; 3] = mix(l.floor, l.dust, dust);
+        let ground = mix(plain, floor, z.floor).map(|c| c * tone);
+        Paint { ground, rock: l.rock.map(|c| c * (1.0 + 0.5 * (tone - 1.0))) }
+    }
+
+    pub fn look(&self) -> &LookSpec {
+        &self.spec.look
+    }
+
+    /// The rift's rim, `u` side `side`: whole stretches stand further in or out, ragged.
+    fn edge(&self, d: V3, s: f64, side: f64, half: f64) -> f64 {
+        let k = self.scale;
+        let p = d * (self.radius / k);
+        let salt = self.rift.salt;
+        let ragged = 170.0 * vnoise(p * (1.0 / 800.0) + salt) + 70.0 * vnoise(p * (1.0 / 260.0) + salt) + 25.0 * vnoise(p * (1.0 / 90.0) + salt);
+        let step = stretch(s, 2300.0 * k, salt, side) - 0.5;
+        (half * (1.0 + 0.34 * step) + k * ragged).max(1.0)
     }
 
     /// The deepest and highest the forms reach (m), for the planet's height range.

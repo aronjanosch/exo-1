@@ -11,6 +11,7 @@ pub mod ground;
 pub mod hud;
 pub mod landing_aid;
 pub mod limits;
+pub mod ridge;
 pub mod sc;
 pub mod ship_type;
 pub mod support;

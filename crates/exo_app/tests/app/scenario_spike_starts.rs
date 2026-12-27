@@ -9,10 +9,16 @@ use walker_core::Frame;
 use exo_app::{build_app, env::PlanetRes, ship::Ship, walker::{ship_frame, Player, WalkStats}, Options};
 
 fn stands(start: Option<&str>, pieces: &str) {
-    let name = format!("spike-{}-{}", start.unwrap_or("default"), if pieces.is_empty() { "off" } else if pieces.ends_with("badlands") { "badlands" } else if pieces.ends_with("regions") { "regions" } else { "on" });
+    stands_with(start, pieces, &[]);
+}
+
+/// `stands` with more of the game's own options.
+fn stands_with(start: Option<&str>, pieces: &str, more: &[&str]) {
+    let name = format!("spike-{}-{}", start.unwrap_or("default"), if pieces.is_empty() { "off" } else if pieces.ends_with("badlands") { "badlands" } else if pieces.ends_with("regions") { "regions" } else if pieces.ends_with("islands") { "islands" } else { "on" });
     let dir = crate::common::out_dir(&name);
     let mut args = vec!["--headless".to_string(), "--radius=30000".into(), "--atmosphere=10000".into(), format!("--terrain-pieces={pieces}"), format!("--out={}", dir.display()), format!("--profile={}", dir.display())];
     args.extend(start.map(|s| format!("--start={s}")));
+    args.extend(more.iter().map(|s| s.to_string()));
     let o: Options = Options::from_args(args.into_iter());
     let mut app = build_app(&o);
     app.finish();
@@ -48,12 +54,14 @@ fn takes_off(app: &mut bevy::app::App, name: &str) {
     let w = app.world_mut();
     let (ship, pos, rot) = w.query_filtered::<(bevy::prelude::Entity, &Position, &Rotation), bevy::prelude::With<Ship>>().iter(w).next().unwrap();
     let frame = ship_frame(pos, rot);
+    // The starter ship says where its seat is taken from.
+    let seat = w.get_resource::<exo_app::starter_ship::StarterShip>().map_or(DVec3::new(0.0, 0.32, -2.5), |s| s.geo.anchor("seat_stand").at + DVec3::Y * 0.05);
     for mut p in w.query::<&mut Player>().iter_mut(w) {
         if p.ship.is_none() {
             p.w.change_frame(&Frame::IDENTITY, &frame, DVec3::ZERO);
             p.ship = Some(ship);
         }
-        p.w.pos = DVec3::new(0.0, 0.32, -2.5);
+        p.w.pos = seat;
         p.w.halt();
     }
     w.resource_mut::<Controls>().scripted = true;
@@ -92,4 +100,10 @@ fn the_spike_s_starts_stand_on_their_ground() {
     for start in ["needles", "massif", "basalt"] {
         stands(Some(start), &format!("{PIECES},badlands,regions"));
     }
+}
+
+/// What `scripts/play` starts with the islands on.
+#[test]
+fn the_play_start_with_the_islands_stands_under_heavy_handling() {
+    stands_with(None, &format!("{PIECES},badlands,regions,coasts,dunes,borders,islands"), &["--trial=starter_ship", "--delivery", "--handling=heavy"]);
 }

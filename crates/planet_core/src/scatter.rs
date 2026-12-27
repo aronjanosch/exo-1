@@ -284,13 +284,17 @@ impl Planet {
                     }
                 }
                 // Cinder: little loose rock in the open, heaps at the foot of walls and round young
-                // craters.
-                if let Some(c) = self.cinder.as_ref().filter(|_| mine.iter().any(|&i| is_rock(specs[i]))) {
-                    let heap = 0.04 + 1.6 * c.zones(dir).rubble;
+                // craters. Plants stand in odd patches with long empty stretches between, the
+                // umbrellas among them rare.
+                if let Some(c) = &self.cinder {
+                    let heap = if mine.iter().any(|&i| is_rock(specs[i])) { 0.04 + 1.6 * c.zones(dir).rubble } else { 0.0 };
+                    let patch = smoothstep(0.12, 0.34, crate::rivers::vnoise(dir * (self.radius / 700.0)));
                     total = 0.0;
                     for (k, &i) in mine.iter().enumerate() {
                         if is_rock(specs[i]) {
                             w[k] *= heap as f32;
+                        } else {
+                            w[k] *= (patch * if specs[i].mesh == "tree_a" { 0.15 } else { 1.0 }) as f32;
                         }
                         total += w[k];
                     }

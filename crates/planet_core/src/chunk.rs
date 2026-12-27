@@ -55,6 +55,8 @@ pub struct ChunkOut {
     pub morph_normals: Vec<[f32; 3]>,
     pub min_h: f32,
     pub max_h: f32,
+    /// Dune crests run over it: the quadtree refines it from farther off, or they melt.
+    pub crests: bool,
 }
 
 impl ChunkOut {
@@ -115,6 +117,7 @@ impl Planet {
         let mut lakes = vec![f64::NAN; M * M];
         // With the `regions` piece the smooth inputs come from a coarser grid (`lattice.rs`).
         let mut lattice = self.recipe.pieces.regions.then(|| crate::lattice::Lattice::new(face, a0, b0, size, GRID)).flatten();
+        let mut zones = vec![None; M * M];
         for j in 0..M {
             for i in 0..M {
                 let a = a0 + (i as f64 - 1.0) * step;
@@ -126,6 +129,8 @@ impl Planet {
                 let mut river = None;
                 let (h, f, lf, place, up, own) = self.height_spaced(face, a.clamp(-1.0, 1.0), b.clamp(-1.0, 1.0), dir, [spacing, coarser], broad, &mut river);
                 let k = j * M + i;
+                // (Cinder: right after the height, which has worked out most of it.)
+                zones[k] = self.cinder.as_ref().map(|c| c.zones(dir));
                 let (ca, cb) = (a.clamp(-1.0, 1.0), b.clamp(-1.0, 1.0));
                 // (Off the face's edge the height was read at `dir`, the water is not.)
                 let (level, lake) = self.water_ab(face, ca, cb, river.filter(|_| ca == a && cb == b));
@@ -152,6 +157,9 @@ impl Planet {
         out.uvs.reserve_exact(M * M);
         let smooth = self.recipe.pieces.bits() != 0;
         let mut nrms = vec![V3::default(); M * M];
+        // The slope the tree line goes by.
+        let mut slopes = vec![0.0f64; M * M];
+        let mut broadly = crate::treeline::Broadly::new(self, face);
         for j in 0..M {
             for i in 0..M {
                 let k = j * M + i;
@@ -255,6 +263,54 @@ impl Planet {
                         strata = 2.0 + w;
                     }
                 }
+                // A dune's steep side is sand, not rock: the slope's rock takes the ground's colour.
+                let sand = fields[k].sand as f32;
+                if sand > 0.0 && self.cinder.is_none() {
+                    for c in 0..3 {
+                        ga[c] += (crate::dunes::SAND[c] - ga[c]) * sand;
+                        gb[c] += (crate::dunes::SAND[c] - gb[c]) * sand;
+                    }
+                    for c in 0..3 {
+                        rock[c] += (mix(ga[c], gb[c]) - rock[c]) * sand;
+                    }
+                    strata *= 1.0 - sand;
+                }
+                // Cinder's ground goes by its forms, not by climate: no snow, no forest, and the
+                // mark (4 + how much the beds show) that makes the shader draw its rock.
+                if let Some(c) = &self.cinder {
+                    let z = zones[k].expect("asked with the height");
+                    let paint = c.paint(dirs[k], hs[k], &z);
+                    let sand = fields[k].sand as f32;
+                    for n in 0..3 {
+                        ga[n] = paint.ground[n] + (c.look().sand[n] - paint.ground[n]) * sand;
+                        gb[n] = ga[n];
+                        rock[n] = paint.rock[n] + (ga[n] - paint.rock[n]) * sand;
+                    }
+                    alpha = 0.0;
+                    strata = 4.0 + 0.99 * z.bed_show as f32;
+                }
+                if alpha >= 0.0 && self.cinder.is_none() {
+                    slopes[k] = nrms[k].dot(dirs[k]).clamp(-1.0, 1.0).acos().to_degrees();
+                    let lie = || {
+                        let (slope, crest) = if spacing < crate::treeline::BROAD_BELOW_M {
+                            let (a, b) = (a0 + (i as f64 - 1.0) * step, b0 + (j as f64 - 1.0) * step);
+                            broadly.at(self, a.clamp(-1.0, 1.0), b.clamp(-1.0, 1.0))
+                        } else {
+                            // Sharp backs carry no forest: the ground stands over its neighbours.
+                            let around = hs[ck - 1] + hs[ck + 1] + hs[ck - M] + hs[ck + M];
+                            (slopes[k], smoothstep(0.06, 0.14, (hs[ck] - around / 4.0) / spacing))
+                        };
+                        slopes[k] = slope;
+                        (slope, crest)
+                    };
+                    if let Some(crate::treeline::Timber { colour: own, weight: w, .. }) = self.timber(dirs[k], hs[k], fields[k].moist, crate::treeline::sunny(dirs[k], nrms[k]), lie, place.weight.max(fields[k].sand), place.region) {
+                        for c in 0..3 {
+                            ga[c] += (own[c] - ga[c]) * w;
+                            gb[c] += (own[c] - gb[c]) * w;
+                            rock[c] += (own[c] - rock[c]) * w;
+                        }
+                    }
+                }
                 out.colors.push([ga[0], ga[1], ga[2], alpha]);
                 out.ground_b.push([gb[0], gb[1], gb[2], t]);
                 out.rock.push([rock[0], rock[1], rock[2], strata]);
@@ -266,9 +322,10 @@ impl Planet {
             }
         }
         out.biomes = rows;
+        out.crests = fields.iter().filter(|f| f.sand >= 1.0).count() >= M;
         out.lattice_nodes = lattice.as_ref().map_or(0, |l| l.filled());
         morph_targets(&mut out, &parent, &dirs, centre, skirt_depth, smooth);
-        if (out.min_h as f64) < self.sea {
+        if (out.min_h as f64) < self.water_sea() {
             let mut w = Vec::with_capacity(M * M);
             for j in 0..M {
                 for i in 0..M {
@@ -312,6 +369,9 @@ impl Planet {
                     water: Some(levels[k]).filter(|l| l.is_finite()),
                     slope_deg: nrms[k].dot(dirs[k]).clamp(-1.0, 1.0).acos().to_degrees(),
                     convexity: convexity(hs[k], around, spacing),
+                    sunny: crate::treeline::sunny(dirs[k], nrms[k]),
+                    soil_slope_deg: slopes[k],
+                    zones: zones[k],
                 })
                 .pack()
             })
@@ -375,7 +435,10 @@ pub fn river_words(flow: V3, speed: f64, depth: f64, width: f64, bank: f64, flag
 const TINT_SPACING_M: f64 = 12.0;
 const RIBBON_SPACING_M: f64 = 250.0;
 /// Vertex spacing (m) above which the `coasts` piece lifts river water over the mesh.
-const CLEAR_SPACING_M: f64 = 12.0;
+const CLEAR_SPACING_M: f64 = 8.0;
+/// The widest tidal channel (half width, m) the strip runs on over: a wider one is in the mesh, and
+/// its strip would lie on the sea as a pale rectangle.
+const TIDAL_HALF_M: f64 = 18.0;
 
 impl Planet {
     /// The rivers' water of one chunk: a strip along each curve piece whose middle lies in it,
@@ -453,6 +516,10 @@ impl Planet {
                     if at_sea && !self.recipe.pieces.coasts || lake.is_some_and(|l| l >= level - 0.05) {
                         return None;
                     }
+                    // A tidal stretch holds the sea's water, which shows only where the mesh
+                    // lies under the sea: a coarse one misses the channel and leaves puddles.
+                    // There the strip runs on over it, as far out as the shore.
+                    let tidal = clear && at_sea && half <= TIDAL_HALF_M && !self.coarse.shore.is_empty() && self.coarse.shore.dist_at(face, fa.clamp(-1.0, 1.0), fb.clamp(-1.0, 1.0)) > 0.0;
                     let level = if at_sea { self.sea - 0.02 } else { level };
                     let far = (spacing / half.max(1.0) - 0.5).clamp(0.0, 1.0);
                     let drawn = half.max((spacing * 0.12).min(2.5 * half));
@@ -471,7 +538,8 @@ impl Planet {
                         let mid = 1.0 - s.abs();
                         river_words(along.normalized(), speed(depth) * (0.5 + 0.5 * mid), depth * mid, 2.0 * half, half * mid, flags)
                     });
-                    Some((points, data, over_sea))
+                    // (Counts as wet: drawn.)
+                    Some((points, data, if tidal { 1.0 } else { over_sea }))
                 })
                 .collect();
             for pair in rows.windows(2) {

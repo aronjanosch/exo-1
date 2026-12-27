@@ -242,6 +242,15 @@ pub struct Pieces {
     pub regions: bool,
     /// Coasts (`coast.rs`): a cleaned map, a shore field and coast types. Needs `rain`.
     pub coasts: bool,
+    /// Spike 17, piece 3: the dune sea. Not one of `bits`, as `coasts`.
+    pub dunes: bool,
+    /// Spike 17, piece 4: living borders and mountain feet. Not one of `bits`, as `coasts`.
+    pub borders: bool,
+    /// Spike 17, piece 5: floating islands (`islands.rs`). Models over the ground; no terrain.
+    pub islands: bool,
+    /// Spike 17, piece 6: the large forms of a dry world (`cinder.rs`). Only a recipe with data
+    /// for it changes.
+    pub cinder: bool,
     /// Far relief maps. Needs no other piece. View only, so it is not part of `bits`.
     pub farmap: bool,
 }
@@ -262,7 +271,11 @@ impl Pieces {
                 "regions" => p.regions = true,
                 "farmap" => p.farmap = true,
                 "coasts" => p.coasts = true,
-                _ => return Err(format!("unknown terrain piece '{name}' (known: relief, plates, rain, valleys, alpine, canyons, badlands, regions, farmap, coasts)")),
+                "dunes" => p.dunes = true,
+                "borders" => p.borders = true,
+                "islands" => p.islands = true,
+                "cinder" => p.cinder = true,
+                _ => return Err(format!("unknown terrain piece '{name}' (known: relief, plates, rain, valleys, alpine, canyons, badlands, regions, farmap, coasts, dunes, borders, islands, cinder)")),
             }
         }
         if p.plates && !p.relief {
@@ -270,6 +283,12 @@ impl Pieces {
         }
         if p.rain && !p.plates {
             return Err("terrain piece 'rain' needs 'plates'".into());
+        }
+        if p.dunes && !p.rain {
+            return Err("terrain piece 'dunes' needs 'rain'".into());
+        }
+        if p.borders && !p.rain {
+            return Err("terrain piece 'borders' needs 'rain'".into());
         }
         if p.valleys && !p.plates {
             return Err("terrain piece 'valleys' needs 'plates'".into());
@@ -303,6 +322,9 @@ impl Pieces {
 pub struct PieceData {
     #[serde(rename = "_comment", default)]
     pub comment: String,
+    /// Piece `cinder`.
+    #[serde(default)]
+    pub cinder: Option<crate::cinder::CinderSpec>,
     /// Piece `regions`.
     #[serde(default)]
     pub regions: Option<RegionsSpec>,
@@ -1322,6 +1344,9 @@ pub struct Recipe {
     /// The pieces switched on for this planet (`for_planet_with`).
     #[serde(skip)]
     pub pieces: Pieces,
+    /// The `cinder` piece's data when its switch is on and this recipe has some.
+    #[serde(skip)]
+    pub cinder: Option<crate::cinder::CinderSpec>,
     /// The rock types of `surface.rs`, by id.
     #[serde(default)]
     pub rock_types: Vec<RockType>,
@@ -1338,6 +1363,11 @@ impl Recipe {
     pub fn for_planet_with(s: &str, seed: i32, radius: f64, pieces: Pieces) -> Result<Recipe, String> {
         let mut r = Recipe::from_json(s)?;
         r.pieces = pieces;
+        // (The switch is set for every planet; only one with data for it changes.)
+        r.cinder = r.piece_data.cinder.clone().filter(|_| pieces.cinder);
+        if let Some(c) = &r.cinder {
+            r.landforms.kinds.retain(|k| c.keep_landforms.iter().any(|id| *id == k.id));
+        }
         if pieces.plates {
             let p = r.piece_data.plates.as_ref().ok_or("pieces.plates: this recipe has no data for the piece")?;
             if let Some(d) = &mut r.drainage {

@@ -79,7 +79,7 @@ impl Planet {
 
     /// The ground colour as the terrain shader draws it from far away: the two biomes, rock on
     /// steep ground, strata at their mean, the cap on the heights. Linear.
-    fn far_colour(&self, s: &Sample, slope_deg: f64) -> [f32; 3] {
+    fn far_colour(&self, s: &Sample, nrm: V3, slope_deg: f64) -> [f32; 3] {
         let m = &self.recipe.material;
         let ha = s.h - self.sea;
         let pair = self.biome_pair(ha.max(0.0), &s.fields, s.forced_landform);
@@ -95,15 +95,28 @@ impl Planet {
             strata *= if s.fields.moist < 0.0 { g.desert_strata } else { 0.0 };
         }
         let k = self.look_scale() as f32;
+        strata *= 1.0 - s.fields.sand as f32;
         let cap = smooth(m.cap_height_m * k, (m.cap_height_m + m.cap_fade_m) * k, ha as f32) * mix(pa.cap, pb.cap, t) * (1.0 - m.cap_steep_cut * rock_t);
         let mut rock = [0.0f32; 3];
         for c in 0..3 {
             rock[c] = mix(to_linear(pa.rock[c]), to_linear(pb.rock[c]), t);
         }
+        if let Some(c) = &self.cinder {
+            let paint = c.paint(s.dir, s.h, &c.zones(s.dir));
+            let [from, to] = c.look().rock_slope_deg;
+            let steep = smooth(from, to, slope);
+            let sand = s.fields.sand as f32;
+            return std::array::from_fn(|n| {
+                let ground = mix(to_linear(paint.ground[n]), to_linear(c.look().sand[n]), sand);
+                mix(ground, to_linear(paint.rock[n]), steep * (1.0 - sand))
+            });
+        }
         let brightest = rock[0].max(rock[1]).max(rock[2]).max(0.05);
         let mut out = [0.0f32; 3];
         for c in 0..3 {
             let ground = mix(to_linear(pa.ground[c]), to_linear(pb.ground[c]), pick);
+            let ground = mix(ground, to_linear(crate::dunes::SAND[c]), s.fields.sand as f32);
+            rock[c] = mix(rock[c], ground, s.fields.sand as f32);
             let layer = m.strata_colors.iter().map(|s| to_linear(s[c])).sum::<f32>() / m.strata_colors.len().max(1) as f32;
             let banded = mix(rock[c], layer * (rock[c] / brightest * 0.35 + 0.65), strata);
             out[c] = mix(mix(ground, banded, rock_t), to_linear(m.cap_color[c]), cap);
@@ -128,6 +141,12 @@ impl Planet {
             }
         }
         let place = self.badlands.place(s.dir);
+        if let Some(crate::treeline::Timber { colour: own, weight: w, .. }) = self.timber(s.dir, s.h, s.fields.moist, crate::treeline::sunny(s.dir, nrm), || (slope_deg, 0.0), place.weight.max(s.fields.sand), place.region) {
+            let snow = smooth(m.cap_height_m * k, (m.cap_height_m + m.cap_fade_m) * k, ha as f32) * mix(pa.cap, pb.cap, t);
+            for c in 0..3 {
+                out[c] = mix(out[c], to_linear(own[c]), w * (1.0 - snow));
+            }
+        }
         if let (Some(b), true) = (&self.recipe.piece_data.badlands, place.weight > 0.0) {
             let layer = self.badlands.layer_at(s.h).map_or(b.ground_color, |l| l.color);
             let steep = smooth(18.0, 32.0, slope);
@@ -185,7 +204,7 @@ impl Planet {
                             nrm = -nrm;
                         }
                         let slope = nrm.dot(d).clamp(-1.0, 1.0).acos().to_degrees();
-                        let c = self.far_colour(&samples[k], slope);
+                        let c = self.far_colour(&samples[k], nrm, slope);
                         // The ramp is at least as wide as the depth changes per texel: a narrower one is all
                         // wet or all dry texels, and filtering those draws the shore in stair steps.
                         let wet = |i: usize, j: usize| samples[j * w + i].wet;
@@ -208,6 +227,9 @@ impl Planet {
                                 water: s.water,
                                 slope_deg: slope,
                                 convexity: convexity(s.h, around, across),
+                                sunny: crate::treeline::sunny(d, nrm),
+                                soil_slope_deg: slope,
+                                zones: None,
                             })
                             .pack();
                         out.push((

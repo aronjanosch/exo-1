@@ -1,4 +1,5 @@
 import package::shaders::relief::cliff_surface;
+import package::shaders::relief::cliff_layer;
 import package::shaders::landscape::{sky_fill, low_air};
 // Terrain material (#66): StandardMaterial lighting with our own base colour.
 // Ground on flats, rock on steep faces (radial up per fragment), strata bands on rock keyed by
@@ -10,6 +11,9 @@ import bevy_pbr::render::{
     pbr_functions::alpha_discard,
     mesh_view_bindings::{globals, lights, view},
 };
+// (The floating islands change to their far meshes; chunks have no such range.)
+@if(VISIBILITY_RANGE_DITHER)
+import bevy_pbr::render::pbr_functions::visibility_range_dither;
 @if(PREPASS_PIPELINE)
 import bevy_pbr::{
     prepass::io::{VertexOutput, FragmentOutput},
@@ -57,7 +61,7 @@ struct Rock {
     north: vec4<f32>,
     // two faults: normal (east, north), distance along it, step (m)
     faults: array<vec4<f32>, 2>,
-    // x the planet's radius (m), y enables surface relief, z the astra look, w atmosphere height (m)
+    // x badlands radius or Cinder datum (m), y enables surface relief, z the astra look, w atmosphere height (m)
     shape: vec4<f32>,
     // per painted rock (granite, basalt, slate): rgb light, w 1 to paint; rgb dark
     paint: array<vec4<f32>, 6>,
@@ -77,10 +81,12 @@ fn badlands_lift(up: vec3<f32>) -> f32 {
 @group(constants::MATERIAL_BIND_GROUP) @binding(107) var<uniform> badlands: Rock;
 @group(constants::MATERIAL_BIND_GROUP) @binding(108) var basalt_map: texture_2d<f32>;
 @group(constants::MATERIAL_BIND_GROUP) @binding(109) var basalt_sampler: sampler;
+@group(constants::MATERIAL_BIND_GROUP) @binding(110) var earth_map: texture_2d<f32>;
+@group(constants::MATERIAL_BIND_GROUP) @binding(111) var sand_map: texture_2d<f32>;
 
 // The badlands' rock at height `h`: its layer, thin darker seams, dark varnish streaked down the
 // cliffs and lighter scree on the slopes under them. Far away the layers fade to their mean.
-fn badlands_rock(rel: vec3<f32>, h: f32, slope: f32) -> vec3<f32> {
+fn badlands_rock(rel: vec3<f32>, h: f32, slope: f32, px: f32) -> vec3<f32> {
     let n = i32(badlands.talus.w);
     let z = h - badlands_lift(normalize(rel)) + (value_noise(rel * 0.006) - 0.5) * 7.0 + (value_noise(rel * 0.04) - 0.5) * 1.6;
     var k = 0;
@@ -92,31 +98,62 @@ fn badlands_rock(rel: vec3<f32>, h: f32, slope: f32) -> vec3<f32> {
     var c = badlands.layers[k].rgb;
     // Seams a few metres thick inside a layer.
     // Stepped, so their edges are sharp at any distance they can be told apart.
-    let seam = value_noise(vec3(floor(z / 2.6) * 0.7 + 0.5, 5.3, 1.7));
-    c *= mix(1.0, 0.82 + 0.36 * seam, 1.0 - smoothstep(0.8, 3.0, fwidth(h)));
+    if px < 3.0 {
+        let seam = value_noise(vec3(floor(z / 2.6) * 0.7 + 0.5, 5.3, 1.7));
+        c *= mix(1.0, 0.82 + 0.36 * seam, 1.0 - smoothstep(0.8, 3.0, px));
+    }
     // A border a pixel wide to the layer below.
     if k > 0 {
-        c = mix(badlands.layers[k - 1].rgb, c, smoothstep(0.0, max(fwidth(h), 0.15), z - below));
+        c = mix(badlands.layers[k - 1].rgb, c, smoothstep(0.0, max(px, 0.15), z - below));
     }
     var mean = vec3(0.0);
     for (var i = 0; i < n; i++) {
         mean += badlands.layers[i].rgb;
     }
-    c = mix(c, mean / f32(max(n, 1)), smoothstep(8.0, 30.0, fwidth(h)));
+    c = mix(c, mean / f32(max(n, 1)), smoothstep(8.0, 30.0, px));
     // Joints: the face breaks into blocks some metres across, and into grain.
-    let block = value_noise(vec3(rel.x * 0.16, rel.y * 0.16, rel.z * 0.16) + vec3(floor(z / 5.5) * 7.3));
-    c *= mix(1.0, 0.84 + 0.32 * block, 1.0 - smoothstep(1.0, 4.0, fwidth(h)));
-    c *= mix(1.0, 0.9 + 0.2 * value_noise(rel * 0.55), 1.0 - smoothstep(0.3, 1.2, fwidth(h)));
+    if px < 4.0 {
+        let block = value_noise(vec3(rel.x * 0.16, rel.y * 0.16, rel.z * 0.16) + vec3(floor(z / 5.5) * 7.3));
+        c *= mix(1.0, 0.84 + 0.32 * block, 1.0 - smoothstep(1.0, 4.0, px));
+    }
+    if px < 1.2 {
+        c *= mix(1.0, 0.9 + 0.2 * value_noise(rel * 0.55), 1.0 - smoothstep(0.3, 1.2, px));
+    }
     let cliff = smoothstep(48.0, 66.0, slope);
     // Streaks run down: the noise hardly changes with height.
     let across = rel - normalize(rel) * h;
-    let streak = smoothstep(0.45, 0.75, value_noise(across * 0.11 + vec3(h * 0.004)) * 0.6 + value_noise(across * 0.031 + 7.0 + vec3(h * 0.006)) * 0.4);
-    c *= 1.0 - 0.42 * cliff * streak;
+    if cliff > 0.0 {
+        let streak = smoothstep(0.45, 0.75, value_noise(across * 0.11 + vec3(h * 0.004)) * 0.6 + value_noise(across * 0.031 + 7.0 + vec3(h * 0.006)) * 0.4);
+        c *= 1.0 - 0.42 * cliff * streak;
+    }
     let scree = smoothstep(20.0, 30.0, slope) * (1.0 - cliff);
     // Close by, upright cracks in the rock faces.
-    let crack = smoothstep(0.03, 0.0, abs(value_noise(across * 0.3 + vec3(h * 0.012)) - 0.5));
-    c *= 1.0 - 0.25 * crack * cliff * (1.0 - smoothstep(0.1, 0.6, fwidth(h)));
+    if cliff > 0.0 && px < 0.6 {
+        let crack = smoothstep(0.03, 0.0, abs(value_noise(across * 0.3 + vec3(h * 0.012)) - 0.5));
+        c *= 1.0 - 0.25 * crack * cliff * (1.0 - smoothstep(0.1, 0.6, px));
+    }
     return mix(c, badlands.talus.rgb, scree * 0.6);
+}
+
+// Cinder's wall: dark rock, nearly uniform, a few beds of unequal thickness where they show
+// (`badlands.layers`, two entries a bed: colour, bottom then top; `talus.w` of them).
+fn cinder_rock(rel: vec3<f32>, above: f32, offset: f32, show: f32, rock: vec3<f32>) -> vec3<f32> {
+    let px = fwidth(above);
+    let across = rel - normalize(rel) * above;
+    let z = above + offset + (value_noise(rel * 0.008) - 0.5) * 22.0;
+    var c = rock;
+    for (var i = 0; i < i32(badlands.talus.w); i++) {
+        let lo = badlands.layers[i * 2];
+        let hi = badlands.layers[i * 2 + 1];
+        let soft = max(px, 1.5);
+        let inside = smoothstep(lo.w - soft, lo.w + soft, z) * (1.0 - smoothstep(hi.w - soft, hi.w + soft, z));
+        c = mix(c, lo.rgb, inside * show);
+    }
+    // Broad faces of their own shade, dark streaks running down, and grain close by.
+    c *= 0.88 + 0.24 * value_noise(across * 0.012 + vec3(above * 0.002));
+    c *= 1.0 - 0.25 * smoothstep(0.55, 0.8, value_noise(across * 0.06)) * (1.0 - smoothstep(3.0, 14.0, px));
+    c *= mix(1.0, 0.86 + 0.28 * value_noise(rel * 0.21), 1.0 - smoothstep(0.8, 3.5, px));
+    return c;
 }
 
 struct Far {
@@ -132,7 +169,7 @@ struct Far {
 @group(constants::MATERIAL_BIND_GROUP) @binding(105) var far_normal: texture_cube<f32>;
 
 // Equal-angle cube map, as planet_core::farmap::cube_dir bakes it.
-// A rock face at `rel` (height `h`): 1 granite, 2 basalt, 3 slate.
+// A rock face at `rel` (height `h`): 1 granite, 2 basalt, 3 slate, 4 slate cut by gullies.
 fn region_rock(rel: vec3<f32>, h: f32, kind: f32, light: vec3<f32>, dark: vec3<f32>) -> vec3<f32> {
     // `across` hardly changes with height: what is drawn from it runs upright.
     let across = rel - normalize(rel) * h;
@@ -159,6 +196,31 @@ fn region_rock(rel: vec3<f32>, h: f32, kind: f32, light: vec3<f32>, dark: vec3<f
         let cell = across * 0.42;
         let column = value_noise(floor(cell) * 7.31 + 0.5);
         c = mix(dark, light, mix(0.5, column, 1.0 - smoothstep(0.8, 3.0, px)));
+    } else if kind > 3.5 {
+        // Gullies run down, wide ones far apart and narrow ones between, none of one width.
+        c = mix(dark, light, 0.6) * (0.8 + 0.4 * value_noise(across * 0.022 + vec3(h * 0.003)));
+        let bend = vec3(value_noise(rel * 0.012), value_noise(rel * 0.012 + 3.0), value_noise(rel * 0.012 + 7.0)) * 2.2;
+        let wide = value_noise(across * 0.028 + bend + vec3(h * 0.002));
+        let narrow = value_noise(across * 0.09 + bend * 1.7 + vec3(h * 0.004));
+        c = mix(c, dark, 0.6 * smoothstep(0.56, 0.76, wide));
+        c = mix(c, dark, 0.45 * smoothstep(0.62, 0.78, narrow) * (1.0 - smoothstep(1.5, 6.0, px)));
+        // Ledges: few broad shelves at uneven heights, lit on top and shaded under, each broken
+        // off, so that no line runs over the face, and gone with distance before they read as
+        // wrinkles.
+        let lift = h + 30.0 * value_noise(across * 0.008) + 3.0 * value_noise(rel * 0.05);
+        for (var j = 0; j < 2; j++) {
+            let size = select(24.0, 55.0, j == 1);
+            let z = lift / size + f32(j) * 0.37;
+            let cell = floor(z);
+            let here = smoothstep(0.66, 0.78, value_noise(across * (1.2 / size) + vec3(cell * 7.7)));
+            let at = fract(z);
+            let top = smoothstep(0.70, 0.78, at) * (1.0 - smoothstep(0.86, 0.9, at));
+            let shade = smoothstep(0.52, 0.66, at) * (1.0 - smoothstep(0.68, 0.72, at));
+            let seen = here * (1.0 - smoothstep(0.012 * size, 0.05 * size, px));
+            c = mix(c, light * 1.25, 0.35 * top * seen);
+            c = mix(c, dark * 0.7, 0.45 * shade * seen);
+        }
+        c *= mix(1.0, 0.86 + 0.28 * value_noise(rel * 0.5), near);
     } else {
         // Slate and gneiss: a tilted, folded grain.
         let z = h * 0.55 + rel.x * 0.6 + rel.z * 0.3 + value_noise(rel * 0.004) * 30.0 + value_noise(rel * 0.03) * 7.0;
@@ -239,6 +301,14 @@ fn noise_slope(p: vec3<f32>) -> vec3<f32> {
     return vec3(value_noise(p + vec3(0.35, 0.0, 0.0)), value_noise(p + vec3(0.0, 0.35, 0.0)), value_noise(p + vec3(0.0, 0.0, 0.35))) - vec3(n);
 }
 
+fn rock_slope(rel: vec3<f32>, dist: f32, coarse: f32, fine: f32) -> vec3<f32> {
+    var slope = noise_slope(rel * coarse) * 0.45 * (1.0 - smoothstep(250.0, 900.0, dist));
+    if dist < 220.0 {
+        slope += noise_slope(rel * fine) * 0.3 * (1.0 - smoothstep(60.0, 220.0, dist));
+    }
+    return slope;
+}
+
 // Lava in cracks of the ash plains (the astra look): x how much of it is molten, y its heat,
 // z the scorched rim. The crack is a contour of bent noise; a dark crust drifts on top.
 fn lava(rel: vec3<f32>, px: f32) -> vec3<f32> {
@@ -264,7 +334,10 @@ fn lava(rel: vec3<f32>, px: f32) -> vec3<f32> {
 @fragment
 fn fragment(in: VertexOutput, @if(!PREPASS_PIPELINE) @location(8) rocks: vec4<f32>,
     @if(!PREPASS_PIPELINE) @location(9) exposure: vec4<f32>,
-    @if(!PREPASS_PIPELINE) @location(10) sunlit: vec3<f32>, @builtin(front_facing) is_front: bool) -> FragmentOutput {
+    @if(!PREPASS_PIPELINE) @location(10) sunlit: vec3<f32>,
+    @if(!PREPASS_PIPELINE) @location(11) bed: f32, @builtin(front_facing) is_front: bool) -> FragmentOutput {
+@if(VISIBILITY_RANGE_DITHER)
+    visibility_range_dither(in.position, in.visibility_range_dither);
     var pbr_input = pbr_input_from_standard_material(in, is_front);
 
     let rel = in.world_position.xyz - look.centre.xyz;
@@ -302,6 +375,16 @@ fn fragment(in: VertexOutput, @if(!PREPASS_PIPELINE) @location(8) rocks: vec4<f3
     strata_share = in.uv_b.y;
 }
 
+    // Cinder marks its ground with 4 + how much the beds show: its own rock, no strata bands
+    // and no water.
+    let cinder = strata_share > 3.5;
+    var bed_show = 0.0;
+    if cinder {
+        bed_show = clamp(strata_share - 4.0, 0.0, 1.0);
+        strata_share = 0.0;
+        inland = 1.0;
+    }
+
     // Rock on steep faces; a little noise so the line between them is not a contour.
     let wobble = (value_noise(rel * 0.08) - 0.5) * 8.0;
     let rock_t = smoothstep(look.shape.y, look.shape.z, slope + wobble);
@@ -311,6 +394,11 @@ fn fragment(in: VertexOutput, @if(!PREPASS_PIPELINE) @location(8) rocks: vec4<f3
     // bands over a whole hillside read as contour lines (playtest #236). TODO(initiator): the
     // slopes (30 to 45 degrees), the wander and the strength (0.6).
     let strata_steep = smoothstep(30.0, 45.0, slope + wobble);
+    var bedded = 1.0;
+    @if(!PREPASS_PIPELINE)
+    if badlands.paint[1].w > 0.5 && strata_share <= 1.5 {
+        bedded = smoothstep(0.25, 0.75, rocks.x);
+    }
     var rock_col = rock;
     if strata_share * strata_steep * rock_t * look.counts.z > 0.0 {
         let wander = (value_noise(rel * 0.003) - 0.5) * 8.0 * look.shape.w;
@@ -332,10 +420,14 @@ fn fragment(in: VertexOutput, @if(!PREPASS_PIPELINE) @location(8) rocks: vec4<f3
         let mean = (look.strata0.rgb + look.strata1.rgb + look.strata2.rgb + look.strata3.rgb) * 0.25;
         let resolved = 1.0 - smoothstep(0.25, 0.75, fwidth(h) / max(look.shape.w, 0.1));
         let layer = mix(mean, mix(strata_color(k - 1), strata_color(k), edge), resolved);
-        rock_col = mix(rock, layer * (rock / max(max(rock.r, max(rock.g, rock.b)), 0.05) * 0.35 + 0.65), strata_share * strata_steep * broken * look.counts.z);
+        rock_col = mix(rock, layer * (rock / max(max(rock.r, max(rock.g, rock.b)), 0.05) * 0.35 + 0.65), strata_share * strata_steep * broken * bedded * look.counts.z);
     }
 
     var col = mix(ground, rock_col, rock_t);
+    @if(!PREPASS_PIPELINE)
+    if cinder {
+        col = mix(ground, cinder_rock(rel, h - badlands.shape.x, bed, bed_show, rock), rock_t);
+    }
     let above_sea = h - look.shape.x;
     var basalt = 0.0;
     @if(!PREPASS_PIPELINE)
@@ -348,20 +440,30 @@ fn fragment(in: VertexOutput, @if(!PREPASS_PIPELINE) @location(8) rocks: vec4<f3
         basalt = max(basalt, 0.88 * badlands.shape.z * smoothstep(0.0, 0.18, above_sea) * (1.0 - inland));
     }
 
+    let height_px = fwidth(h);
     if strata_share > 1.5 {
         let steep = smoothstep(16.0, 30.0, slope + wobble);
-        // Flats are not one colour: sand, pale gravel and darker stony patches.
-        let patchy = value_noise(rel * 0.028) * 0.65 + value_noise(rel * 0.11 + 3.0) * 0.35;
-        var flat_col = ground * mix(0.86, 1.12, smoothstep(0.25, 0.75, patchy));
-        // Pebbles near the camera.
-        let near = 1.0 - smoothstep(30.0, 140.0, length(in.world_position.xyz - view.world_position));
-        let stone = value_noise(rel * 1.3);
-        flat_col *= 1.0 + near * (0.2 * smoothstep(0.68, 0.74, stone) - 0.18 * smoothstep(0.68, 0.74, value_noise(rel * 0.9 + 11.0)) + 0.18 * (value_noise(rel * 4.0) - 0.5));
-        col = mix(col, mix(flat_col, badlands_rock(rel, h, slope), steep), clamp(strata_share - 2.0, 0.0, 1.0));
-        // Rough rock finer than the mesh: the normal breaks into knobs and blocks.
         let dist = length(in.world_position.xyz - view.world_position);
-        let rough = steep * (noise_slope(rel * 0.11) * 0.45 * (1.0 - smoothstep(250.0, 900.0, dist)) + noise_slope(rel * 0.43) * 0.3 * (1.0 - smoothstep(60.0, 220.0, dist)));
-        pbr_input.N = normalize(pbr_input.N + rough - pbr_input.N * dot(rough, pbr_input.N));
+        if strata_share > 2.0 {
+            var layer = ground;
+            if steep < 1.0 {
+                let patchy = value_noise(rel * 0.028) * 0.65 + value_noise(rel * 0.11 + 3.0) * 0.35;
+                layer *= mix(0.86, 1.12, smoothstep(0.25, 0.75, patchy));
+                if dist < 140.0 {
+                    let near = 1.0 - smoothstep(30.0, 140.0, dist);
+                    let stone = value_noise(rel * 1.3);
+                    layer *= 1.0 + near * (0.2 * smoothstep(0.68, 0.74, stone) - 0.18 * smoothstep(0.68, 0.74, value_noise(rel * 0.9 + 11.0)) + 0.18 * (value_noise(rel * 4.0) - 0.5));
+                }
+            }
+            if steep > 0.0 {
+                layer = mix(layer, badlands_rock(rel, h, slope, height_px), steep);
+            }
+            col = mix(col, layer, min(strata_share - 2.0, 1.0));
+        }
+        if steep > 0.0 && dist < 900.0 {
+            let rough = steep * rock_slope(rel, dist, 0.11, 0.43);
+            pbr_input.N = normalize(pbr_input.N + rough - pbr_input.N * dot(rough, pbr_input.N));
+        }
     }
 
     // The `regions` piece: every rock type but sediment has its own face on steep ground, by
@@ -373,14 +475,16 @@ fn fragment(in: VertexOutput, @if(!PREPASS_PIPELINE) @location(8) rocks: vec4<f3
         for (var i = 0; i < 3; i++) {
             let w = smoothstep(0.25, 0.75, rocks[i + 1]);
             if steep * w > 0.0 && !(i == 1 && basalt > 0.999) {
-                col = mix(col, region_rock(rel, h, f32(i + 1), badlands.paint[i * 2].rgb, badlands.paint[i * 2 + 1].rgb), steep * w);
+                // (4: slate with `borders`.)
+                let face = f32(i + 1) + select(0.0, 1.0, i == 2 && badlands.paint[1].w > 0.5);
+                col = mix(col, region_rock(rel, h, face, badlands.paint[i * 2].rgb, badlands.paint[i * 2 + 1].rgb), steep * w);
                 painted += w;
             }
         }
         let dist = length(in.world_position.xyz - view.world_position);
         // Baked relief replaces the generic rock normals rather than stacking both.
-        if badlands.shape.y < 0.5 && steep * painted > 0.0 {
-            let rough = steep * min(painted, 1.0) * (1.0 - basalt) * (noise_slope(rel * 0.13) * 0.45 * (1.0 - smoothstep(250.0, 900.0, dist)) + noise_slope(rel * 0.47) * 0.3 * (1.0 - smoothstep(60.0, 220.0, dist)));
+        if badlands.shape.y < 0.5 && steep * painted > 0.0 && basalt < 1.0 && dist < 900.0 {
+            let rough = steep * min(painted, 1.0) * (1.0 - basalt) * rock_slope(rel, dist, 0.13, 0.47);
             pbr_input.N = normalize(pbr_input.N + rough - pbr_input.N * dot(rough, pbr_input.N));
         }
     }
@@ -420,10 +524,13 @@ fn fragment(in: VertexOutput, @if(!PREPASS_PIPELINE) @location(8) rocks: vec4<f3
         }
         let cover = field * 0.60 + blotch * 0.55 + (grain - 0.5) * 0.36
             + clump * 0.32 * (1.0 - smoothstep(90.0, 240.0, dist)) + detail * 0.22;
-        let open = smoothstep(0.02, 0.26, cover + slope * 0.006);
+        // Break the edge of the turf into soil pockets and exposed ribs.
+        let edge = cover + slope * 0.006 + close * (clump * 0.19 + detail * 0.31);
+        let open = smoothstep(0.02 + close * 0.05, 0.26 - close * 0.05, edge);
+        let ribs = smoothstep(0.18, 0.38, edge + detail * 0.26) * smoothstep(3.0, 19.0, slope);
         let moss = col * mix(vec3(0.52, 0.70, 0.65), vec3(1.64, 1.29, 0.81), smoothstep(-0.30, 0.12, cover));
         let soil = mix(ground * vec3(1.13, 0.52, 0.61), rock * vec3(0.80, 0.66, 0.50), 0.44);
-        col = mix(col, mix(moss, soil, open) * (1.0 + detail * 0.74), turf);
+        col = mix(col, mix(moss, mix(soil, rock, ribs), open) * (1.0 + detail * 0.74), turf);
         if close > 0.0 && badlands.shape.y < 0.5 {
             let grit = noise_slope(rel * 6.5) * (0.68 * close * turf);
             pbr_input.N = normalize(pbr_input.N + grit - pbr_input.N * dot(grit, pbr_input.N));
@@ -461,15 +568,23 @@ fn fragment(in: VertexOutput, @if(!PREPASS_PIPELINE) @location(8) rocks: vec4<f3
         // Exposed stone holds relief at flight altitude. Soil fills the
         // hollows and grass softens the smaller ridges.
         let exposure_mix = max(rock_t, smoothstep(0.04, 0.34, blotch + (grain - 0.5) * fade * 0.4) * 0.6);
+        // Fine sediment buries the ridges on warm, level ground.
+        let sand = smoothstep(0.02, 0.28, (ground.r - ground.b) / max(ground.r, 0.001))
+            * (1.0 - smoothstep(4.0, 18.0, slope)) * (1.0 - turf) * (1.0 - badlands.shape.z);
         let soil = dry * (1.0 - cap_t) * fade_out * (1.0 - share)
             * mix(0.46, 0.95, exposure_mix) * (1.0 - 0.48 * turf);
         if share + soil > 0.001 {
             let slab = cliff_surface(basalt_map, basalt_sampler, badlands.shape.z, rel, n, dx, dy, dist);
             let base = pbr_input.N;
             let gradient = slab.gradient - base * dot(base, slab.gradient);
-            pbr_input.N = normalize(base - 1.55 * gradient * (share + soil));
+            pbr_input.N = normalize(base - 1.55 * gradient * (share + soil * (1.0 - 0.72 * sand)));
+            // Ground cover survives in sheltered cracks between bare ridges.
+            let crest = smoothstep(0.54, 0.86, slab.cavity + (grain - 0.5) * 0.42);
+            let exposed = turf * exposure_mix * crest * (1.0 - smoothstep(24.0, 105.0, dist));
+            col = mix(col, rock * (0.66 + slab.tone), exposed * 0.72);
             let weather = clamp((slab.tone - 0.34) * 1.1 + (slab.cavity - 0.53) * 0.68, -0.62, 0.75);
-            col *= 1.0 + soil * weather;
+            let sediment = (grain - 0.5) * 0.42 + blotch * 0.35;
+            col *= 1.0 + soil * mix(weather, sediment, 0.78 * sand);
             pbr_input.diffuse_occlusion *= 1.0 - soil * 0.38 * (1.0 - smoothstep(0.04, 0.58, slab.cavity));
             let wet = exposure.z;
             let tone = clamp(0.06 + 0.94 * slab.tone + 0.41 * blotch, 0.0, 1.0);
@@ -486,6 +601,48 @@ fn fragment(in: VertexOutput, @if(!PREPASS_PIPELINE) @location(8) rocks: vec4<f3
             let shelter = smoothstep(0.16, 0.65, exposure.w);
             let sky_view = 0.50 + 0.25 * shelter + 0.25 * max(0.0, dot(pbr_input.N, up));
             pbr_input.diffuse_occlusion *= mix(1.0, sky_view * (0.32 + 0.68 * cavity), share);
+        }
+        // Keep grains larger than a pixel at grazing angles. Sample in planet space
+        // so the texture stays fixed when the floating origin moves.
+        let footprint = max(length(dx), length(dy));
+        let near_detail = (1.0 - smoothstep(0.025, 0.16, footprint)) * dry;
+        if near_detail > 0.001 && badlands.shape.z < 0.5 {
+            let ice = cap_t * smoothstep(0.48, 0.78, min(look.cap.r, look.cap.b));
+            let loose = (1.0 - share) * (1.0 - cap_t);
+            // Project both tiles in metres. Sediment packs roughness in the
+            // channel occupied by cavity in the basalt tile.
+            let square = n * n;
+            let weights = square * square / dot(square, square);
+            var bump = vec3(0.0);
+            if loose > 0.001 {
+                let sandy = smoothstep(0.34, 0.88, sand * (0.92 + 0.35 * blotch));
+                var tone = 0.0;
+                var rough = 0.0;
+                if near_detail * loose * (1.0 - sandy) > 0.001 {
+                    let soil_patch = cliff_layer(earth_map, basalt_sampler, rel / 2.37, dx / 2.37, dy / 2.37, weights);
+                    tone += (1.0 - sandy) * (soil_patch.tone - 0.47);
+                    rough += (1.0 - sandy) * soil_patch.cavity;
+                    bump -= (1.0 - sandy) * soil_patch.gradient * 1.85;
+                }
+                if near_detail * loose * sandy > 0.001 {
+                    let dune = cliff_layer(sand_map, basalt_sampler, rel / 3.71, dx / 3.71, dy / 3.71, weights);
+                    tone += sandy * (dune.tone - 0.49);
+                    rough += sandy * dune.cavity;
+                    bump -= sandy * dune.gradient * 2.1;
+                }
+                col *= 1.0 + near_detail * loose * tone * 1.42;
+                pbr_input.material.perceptual_roughness = mix(pbr_input.material.perceptual_roughness, rough, near_detail * loose);
+                bump *= loose;
+            }
+            if ice + share > 0.001 {
+                let fine = value_noise(rel * 9.0) - 0.5;
+                let crust = smoothstep(0.38, 0.74, grain + fine * 0.3);
+                col *= (1.0 + near_detail * share * fine * 0.32) * mix(vec3(1.0), vec3(0.61, 0.79, 0.93), ice * crust * near_detail);
+                pbr_input.material.perceptual_roughness = mix(pbr_input.material.perceptual_roughness, 0.32, ice * crust * near_detail);
+                bump += noise_slope(rel * 5.7) * (0.28 * share + 0.19 * ice);
+            }
+            let surface = pbr_input.N;
+            pbr_input.N = normalize(surface + near_detail * (bump - surface * dot(surface, bump)));
         }
     }
 

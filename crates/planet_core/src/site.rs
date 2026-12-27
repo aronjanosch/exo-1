@@ -246,9 +246,9 @@ impl Planet {
         let mut generated: Vec<(u32, V3, f64, f64)> = Vec::new();
         let mut place_misses = Vec::new();
         for pl in &self.places {
-            let (level, depth) = self.place_level(pl);
-            if depth > 0.0 {
-                place_misses.push(format!("place {}: stands in water ({depth:.1} m deep), raised above it", pl.id));
+            let (level, wet) = self.place_level(pl);
+            if wet > 0.0 {
+                place_misses.push(format!("place {}: stands in water ({wet:.1} m deep), raised above it", pl.id));
             }
             placed.push(pl.site(level, self.radius));
         }
@@ -416,12 +416,25 @@ impl Planet {
         }
     }
 
-    /// The height a hand-placed place is levelled to, and how deep its ground lies under water. The
-    /// place is fixed and the terrain is not: in water its ground becomes an island.
+    /// The height a hand-placed place's ground is levelled to, and the water's depth over the
+    /// spot: the fresh bake and the cached one must agree on it.
     fn place_level(&self, pl: &crate::place::Place) -> (f64, f64) {
         let smp = self.sample(pl.dir());
+        // The place is fixed and the terrain is not: in water its levelled ground is an island.
         let raise = if smp.water_depth > 0.0 { smp.water_depth + WET_PLACE_CLEAR_M } else { 0.0 };
-        (smp.height + raise, smp.water_depth)
+        let mut level = smp.height + raise;
+        // With `borders` the whole levelled ground of a landing place stands clear of lakes and
+        // rivers, not only its centre.
+        if self.recipe.pieces.borders && crate::room::is_landing_place(pl) {
+            for d in self.levelled_points(&pl.id) {
+                let face = face_of(d);
+                let (a, b) = sphere_to_face_ab(face, d);
+                if let Some(water) = self.water_level_ab(face, a, b) {
+                    level = level.max(water + WET_PLACE_CLEAR_M);
+                }
+            }
+        }
+        (level, smp.water_depth.max(0.0))
     }
 
     /// The sites of a cache: the hand-placed places (cheap, on the noise ground), then the generated

@@ -145,11 +145,13 @@ class Plant:
     sided sheets (the game draws both sides) with normals that point out of the crown, so a
     crown is lit as one volume instead of as confetti.
 
-    `thin` > 1 builds the far version: the same plant with every n-th blade, made larger.
+    Far trees retain a stratified sample of blades. Shrubs keep every n-th blade.
     """
 
     def __init__(self, seed, crown, reach, thin=1):
         self.rng = random.Random(seed)
+        self.far_tree = thin > 1 and seed in ("umbrella-7", "spire-3", "crooked-9", "fountain-4")
+        self.leaves = []
         self.bm = bmesh.new()
         self.col = self.bm.loops.layers.color.new("Col")
         self.nrm = self.bm.verts.layers.float_vector.new("leaf_normal")
@@ -170,7 +172,11 @@ class Plant:
         return pts
 
     def stem(self, pts, r1, r2, sides=5, rgb=BARK, taper=0.8):
-        if self.thin > 1:
+        if self.far_tree:
+            if r1 < 0.152:
+                return
+            pts, sides = [pts[0], pts[-1]], 3
+        elif self.thin > 1:
             if r1 < 0.09 or len(pts) < 4:
                 return
             pts, sides = pts[::2] + ([pts[-1]] if len(pts) % 2 == 0 else []), 3
@@ -183,7 +189,7 @@ class Plant:
             rings.append([self.bm.verts.new(p + q @ Vector((math.cos(a) * r, math.sin(a) * r, 0)))
                           for a in (k / sides * math.tau for k in range(sides))])
         for i in range(n):
-            shade = 0.62 + 0.38 * min(1.0, pts[i + 1].z / 1.5)
+            shade = 1.0 - (0.60 if self.cards else 0.38) * (1.0 - min(1.0, pts[i + 1].z / 1.5))
             for k in range(sides):
                 f = self.bm.faces.new((rings[i][k], rings[i][(k + 1) % sides], rings[i + 1][(k + 1) % sides], rings[i + 1][k]))
                 for loop, (u, v) in zip(f.loops, ((k, i), (k+1, i), (k+1, i+1), (k, i+1))):
@@ -197,10 +203,11 @@ class Plant:
         jitter = self.rng.uniform(0.78, 1.08)
         warm = self.rng.uniform(-0.07, 0.07)
         roll = self.rng.uniform(-0.6, 0.6)
-        if self.count % self.thin:
+        if not self.far_tree and self.count % self.thin:
             return
-        grow = self.thin ** 0.5
-        length, width = length * min(grow, 1.7), width * grow * 1.15 if self.thin > 1 else width
+        if self.thin > 1 and not self.far_tree:
+            grow = self.thin ** 0.5
+            length, width = length * min(grow, 1.7), width * grow * 1.15
         d = Vector(direction).normalized()
         side = d.cross(UP)
         side = side.normalized() if side.length > 0.05 else Vector((1, 0, 0))
@@ -216,6 +223,8 @@ class Plant:
         vs = [self.bm.verts.new(p) for p in pts]
         base = rgb or tuple(min(1.0, tone * jitter * (0.92 + w)) for w in (warm, 0.0, -warm))
         f = self.bm.faces.new(vs)
+        if self.far_tree:
+            self.leaves.append(f)
         if self.cards:
             for loop, uv in zip(f.loops, ((0, 0), (0.49, 0), (0.49, 1), (0, 1))):
                 loop[self.uv].uv = uv
@@ -223,7 +232,7 @@ class Plant:
         for v, loop, tint in zip(vs, f.loops, shades):
             out = v.co - self.crown
             open_ = max(0.0, min(1.0, out.length / self.reach + 0.25 * out.z / self.reach))
-            v[self.nrm] = (out.normalized() + UP * 0.35 + d * 0.25).normalized()
+            v[self.nrm] = (out.normalized() + UP * 0.35 + d * (0.58 if self.cards and self.reach > 2.0 else 0.25)).normalized()
             loop[self.col] = (*(c * tint for c in base), 0.3 + 0.5 * open_ if alpha is None else alpha)
 
     def spray(self, at, direction, n, length, width, spread=0.9, lift=0.0, droop=0.15, tone=1.0, trail=0.0):
@@ -259,7 +268,28 @@ class Plant:
                 self.blade(pts[i], side * s + along * 0.75, size, width, droop=0.22, tone=tone, mid=0.35)
         self.blade(pts[-2], pts[-1] - pts[-2], leaf * 0.9, width, droop=0.15, tone=tone)
 
+    def simplify_crown(self, name):
+        # Stratify in growth order so every limb or tier gets a chance.
+        rng = random.Random(name)
+        leaves = self.leaves
+        wood = len(self.bm.faces) - len(leaves)
+        count = 30 - wood
+        n = len(leaves)
+        chosen = [rng.choice(leaves[i*n//count:(i+1)*n//count]) for i in range(count)]
+        area = sum(f.calc_area() for f in leaves)
+        scale = math.sqrt(area / sum(f.calc_area() for f in chosen))
+        keep = set(chosen)
+        discard = [v for f in leaves if f not in keep for v in f.verts]
+        bmesh.ops.delete(self.bm, geom=discard, context="VERTS")
+        for f in chosen:
+            centre = f.calc_center_median()
+            for v in f.verts:
+                v.co = centre + (v.co - centre) * scale
+        print(f"{name} leaf area {area:.2f} -> {sum(f.calc_area() for f in chosen):.2f}")
+
     def finish(self, name):
+        if self.far_tree:
+            self.simplify_crown(name)
         bm = self.bm
         bm.normal_update()
         leaf = self.nrm
@@ -292,18 +322,18 @@ def umbrella(name, thin):
         a = i * GOLDEN + 0.6
         k = (3, 4, 3, 5, 4, 5, 6, 6)[i]
         lee = 0.5 + 0.5 * math.cos(a)  # 1 = downwind (+X)
-        limb = p.grow(trunk[k], around(a, 1.0, 0.48 + 0.08 * i), 1.45 + 1.05 * lee + rng.uniform(-0.2, 0.3), 3, pull=(0.55, 0, -0.15), wobble=0.14)
+        limb = p.grow(trunk[k], around(a, 1.0, 0.22 + 0.12 * i), 1.68 + 1.18 * lee + rng.uniform(-0.2, 0.3), 3, pull=(0.55, 0, -0.15), wobble=0.14)
         p.stem(limb, 0.085, 0.025, 3)
         ends = [limb[3], limb[2]]
         for s in (-1, 1):
             d = (limb[2] - limb[1]).normalized()
-            twig = p.grow(limb[2] if s > 0 else limb[1], d + d.cross(UP) * 1.15 * s + UP * (0.21 + 0.30 * s), 0.98, 2, wobble=0.1)
+            twig = p.grow(limb[2] if s > 0 else limb[1], d + d.cross(UP) * 1.15 * s + UP * (0.42 + 0.52 * s), 1.18, 2, wobble=0.1)
             p.stem([twig[0], twig[-1]], 0.044, 0.012, 3)
             ends.append(twig[-1])
         for e in ends:
-            p.spray(e, UP * 0.35 + Vector((0.5, 0, 0)) + (e - trunk[-1]) * 0.35, 9, 0.64, 0.31, spread=1.70, droop=0.26, trail=0.46)
+            p.spray(e, UP * 0.35 + Vector((0.5, 0, 0)) + (e - trunk[-1]) * 0.35, 9, 0.84, 0.39, spread=2.28, droop=0.29, trail=0.32, tone=0.92 + 0.12 * math.sin(a))
         # Overlapping skirts close the crown around the forks. Keep gaps between limbs.
-        p.spray(limb[1], around(a, 0.85, 0.32), 4, 0.85, 0.43, spread=1.1, droop=0.42, tone=0.78)
+        p.spray(limb[1], around(a, 0.85, 0.32), 4, 1.04, 0.54, spread=1.64, droop=0.53, tone=0.78)
     return p.finish(name)
 
 
@@ -331,7 +361,7 @@ def spire(name, thin):
         for k in range(5 if t < 9 else 4):
             a = k * math.tau / 5 + t * 1.1 + rng.uniform(-0.3, 0.3)
             torn = rng.uniform(0.78, 1.2) * (0.95 + 0.18 * math.cos(a))
-            p.frond(at, around(a, 1.0, 0.35 + 0.5 * h), size * torn, 3, 0.41 + 0.30 * size, 0.32, 0.55 + 0.32 * h, tone=0.82 + 0.18 * h)
+            p.frond(at, around(a, 1.0, 0.35 + 0.5 * h), size * torn, 3, 0.42 + 0.34 * size, 0.34, 0.55 + 0.32 * h, tone=0.82 + 0.18 * h)
     p.spray(mast[-1], UP, 3, 0.4, 0.07, spread=0.3, droop=0.0, tone=0.95)
     return p.finish(name)
 
@@ -349,9 +379,9 @@ def shrub(name, thin):
     p = Plant("shrub-2", (0.0, 0.0, 0.1), 0.85, thin)
     for i in range(9):
         a = i * GOLDEN
-        s = p.grow((0, 0, -0.05), around(a, 0.35 + 0.09 * i, 1.0), 0.55 + 0.05 * (i % 4), 2, pull=(0.25, 0, 0), wobble=0.15)
+        s = p.grow((0, 0, -0.05), around(a, 0.28 + 0.17 * i, 1.0), 0.82 - 0.035 * i, 2, pull=(0.25, 0, 0), wobble=0.15)
         p.stem(s, 0.028, 0.01, 3)
-        p.spray(s[-1], (s[-1] - s[0]) + UP * 0.2, 6, 0.46, 0.23, spread=1.65, droop=0.29, trail=0.36)
+        p.spray(s[-1], (s[-1] - s[0]) + UP * 0.2, 6, 0.41, 0.19, spread=1.88, droop=0.45, trail=0.31)
     return p.finish(name)
 
 
@@ -363,25 +393,74 @@ def shrub_blob_far(rng):
     return shrub("shrub_blob_far", 4)
 
 
-def rock_round(rng):
-    """A lumpy boulder, flatter at the bottom (sinks into the ground a little)."""
+def outcrop(rng, name, rx, ry, height, tilt):
+    """A split bed with a recessed seam and a fan of broken fragments."""
     bm = bmesh.new()
-    vs = add_blob(bm, 2, 1.0, (0, 0, 0.35), (1.2, 1.0, 0.75), (0.78, 0.78, 0.78), 0.22, rng)
-    for v in vs:
-        v.co.z = max(v.co.z, -0.1)
-    return finish(bm, "rock_round")
+    count = 9
+    rim = [around((i + rng.uniform(-0.23, 0.23)) * math.tau / count,
+                  rng.uniform(0.83, 1.12), rng.uniform(-0.09, 0.09)) for i in range(count)]
+    previous = []
+    split = rng.uniform(0.34, 0.59)
+    # A joint dies out against the intact shoulder on the opposite side.
+    strike = around(rng.uniform(0, math.tau), 1, 0)
+    cut = [max(0.0, min(1.0, v.dot(strike) + 0.33)) for v in rim]
+    for z, radius, tone in [(-0.24, 0.89, 0.54), (0.18, 1, 0.73), (split, 0.96, 0.75),
+                            (split + 0.045, 0.96, 0.74), (split + 0.09, 0.94, 0.71),
+                            (0.84, 0.81, 0.81), (1, 0.63, 0.86)]:
+        ring = []
+        seam = z == split + 0.045
+        for v, depth in zip(rim, cut):
+            r = radius * rng.uniform(0.94, 1.04)
+            if seam:
+                r -= 0.16 * depth
+            x = rx * (r * v.x - z * 0.12)
+            rise = v.z + 0.12 * v.y
+            if split <= z <= split + 0.09:
+                rise += 0.15 * v.x - 0.08 * v.y
+            ring.append(bm.verts.new((x, ry * r * v.y, height * (z + rise) - x * tilt)))
+        if previous:
+            for i in range(count):
+                face = bm.faces.new([previous[i-1], previous[i], ring[i], ring[i-1]])
+                shade = tone * rng.uniform(0.84, 1.06)
+                if seam:
+                    shade *= 1.0 - 0.23 * (cut[i-1] + cut[i])
+                paint(bm, [face], (shade, shade, shade * 0.98))
+        else:
+            paint(bm, [bm.faces.new(ring[::-1])], (0.45,) * 3)
+        previous = ring
+    paint(bm, [bm.faces.new(previous)], (0.83,) * 3)
+    # Keep debris embedded in the foot of the same mesh even on tilted ground.
+    for i in range(5):
+        a = i * GOLDEN if i < 2 else rng.uniform(-0.65, 0.92)
+        radius = rx * rng.uniform(0.07, 0.23)
+        offset = rng.uniform(1.03, 1.39)
+        at = (rx * math.cos(a) * offset, ry * math.sin(a) * offset, radius * 0.14)
+        add_blob(bm, 1, radius, at, (1.1, 0.78, 0.69), (rng.uniform(0.61, 0.91),) * 3, 0.18, rng)
+    return finish(bm, name)
+
+
+def rock_round(rng):
+    return outcrop(rng, "rock_round", 1.22, 1.05, 1.09, -0.09)
 
 
 def rock_slab(rng):
-    """A tilted slab with chipped corners."""
+    return outcrop(rng, "rock_slab", 0.94, 0.61, 0.54, 0.18)
+
+
+def distant_stone(name, rng, rx, ry, height, tilt):
     bm = bmesh.new()
-    m = Matrix.Rotation(0.18, 4, "Y") @ Matrix.Translation((0, 0, 0.3)) @ Matrix.Diagonal((1.6, 1.0, 0.45, 1.0))
-    res = bmesh.ops.create_cube(bm, size=1.0, matrix=m)
-    bmesh.ops.subdivide_edges(bm, edges=bm.edges[:], cuts=1, use_grid_fill=True)
-    for v in bm.verts:
-        v.co += Vector((rng.uniform(-1, 1), rng.uniform(-1, 1), rng.uniform(-1, 1))) * 0.08
-    paint(bm, bm.faces, (0.72, 0.72, 0.74))
-    return finish(bm, "rock_slab")
+    vs = add_blob(bm, 1, 1.0, (0, 0, 0.4 * height), (rx, ry, height * 0.61), (0.73,) * 3, 0.045, rng)
+    for v in vs:
+        v.co.z -= tilt * v.co.x
+    return finish(bm, name)
+
+
+def rock_round_far(rng):
+    return distant_stone("rock_round_far", rng, 1.27, 1.08, 1.09, -0.09)
+
+
+def rock_slab_far(rng):
+    return distant_stone("rock_slab_far", rng, 0.98, 0.65, 0.54, 0.18)
 
 
 def bent_blade(p, at, direction, length, width, bend, tone):
@@ -408,12 +487,12 @@ def tuft(rng):
     # Spend a single triangle on each blade. Bright tips read as a
     # continuous sunlit canopy while the roots disappear into the ground.
     for j in range(5):
-        root = around(j * GOLDEN, 0.10 * j, -0.065)
+        root = around(j * GOLDEN, 0.14 * j, -0.055)
         for i in range(8):
             a = i * GOLDEN + j
-            height = p.rng.uniform(0.19, 0.44) * (1.0 - 0.09 * j)
+            height = p.rng.uniform(0.16, 0.53) * (1.0 - 0.09 * j)
             base = root + around(a, 0.09, 0)
-            side = around(a + math.pi / 2, 0.025, 0)
+            side = around(a + math.pi / 2, p.rng.uniform(0.014, 0.036), 0)
             tip = base + around(a, height * (0.16 + 0.095 * i), height) + Vector((0.10, 0, 0))
             vs = [p.bm.verts.new(v) for v in (base - side, base + side, tip)]
             f = p.bm.faces.new(vs)
@@ -572,7 +651,7 @@ def grass_stalk(rng):
     p = Plant("grass-1", (0, 0, 0), 0.8)
     for i in range(7):
         a = i * GOLDEN
-        bent_blade(p, around(a, 0.04, -0.03), around(a, 0.12 + 0.05 * i, 1.0) + Vector((0.15, 0, 0)), p.rng.uniform(0.45, 0.8), 0.03, p.rng.uniform(0.3, 0.9), p.rng.uniform(0.75, 1.0))
+        bent_blade(p, around(a, 0.025 * i, -0.045), around(a, 0.10 + 0.10 * i, 1.0) + Vector((0.15, 0, 0)), p.rng.uniform(0.29, 0.86), 0.042, p.rng.uniform(0.3, 0.9), p.rng.uniform(0.75, 1.0))
     for i in range(2):
         s = p.grow((0, 0, 0), around(i * 2.4, 0.2, 1.0), 0.8, 2, pull=(0.4, 0, 0), wobble=0.05)
         p.blade((0, 0, 0), s[-1], s[-1].length, 0.022, droop=0.0, tone=0.8, mid=0.85)
@@ -641,7 +720,7 @@ def crooked(name, thin):
             p.stem(twig, 0.05, 0.015, 3)
             tips.append((twig[-1], twig[-1] - twig[-2]))
         for t, d in tips:
-            p.spray(t, d.normalized() + UP * 0.5, 13, 0.66, 0.11 if thin == 1 else 0.17, spread=1.25, droop=0.05, tone=0.95)
+            p.spray(t, d.normalized() + UP * 0.5, 13, 0.66, 0.11, spread=1.25, droop=0.05, tone=0.95)
     return p.finish(name)
 
 
@@ -697,17 +776,16 @@ def landing_pad(rng):
     return finish(bm, "landing_pad")
 
 
-PROPS = [tree_lolly, tree_lolly_far, tree_stack, tree_stack_far, shrub_blob, shrub_blob_far, rock_round, rock_slab, tuft,
+PROPS = [tree_lolly, tree_lolly_far, tree_stack, tree_stack_far, shrub_blob, shrub_blob_far, rock_round, rock_slab, rock_round_far, rock_slab_far, tuft,
          mushroom_giant, crystal, hull_broken, debris_panel, debris_strut, wall_broken, pillar_stub, mast, arch_giant,
          grass_stalk, flower_bud, shrub_spiky, shrub_spiky_far, wrack_pile, tree_crooked, tree_crooked_far,
          tree_round, tree_round_far, landing_pad]
 
-# Triangle budgets (guide values, DECISIONS.md); props with one also get review renders. The
-# trees went from 450-500 to 1,000 and their far versions from 60 to 220 with the leaf-blade
-# plants of #404: the game draws the full tree only near the camera. TODO(initiator): values.
-BUDGETS = {"grass_stalk": 40, "flower_bud": 80, "tuft": 40, "shrub_spiky": 150, "wrack_pile": 150, "shrub_blob": 220,
+# Full trees are only drawn near the camera. Distant crowns also cast their own shadows.
+BUDGETS = {"rock_round_far": 40, "rock_slab_far": 40,
+           "grass_stalk": 40, "flower_bud": 80, "tuft": 40, "shrub_spiky": 150, "wrack_pile": 150, "shrub_blob": 220,
            "tree_lolly": 1000, "tree_stack": 1000, "tree_crooked": 1000, "tree_round": 1000,
-           "tree_lolly_far": 220, "tree_stack_far": 220, "tree_crooked_far": 220, "tree_round_far": 220,
+           "tree_lolly_far": 60, "tree_stack_far": 60, "tree_crooked_far": 60, "tree_round_far": 60,
            "mushroom_giant": 500, "shrub_blob_far": 50, "shrub_spiky_far": 50, "landing_pad": 1500}
 
 
@@ -765,26 +843,31 @@ def canopy_atlas(path):
                 if not 0 < t < 1:
                     continue
                 side = ((i - x) * dy - (j - y) * dx) / length
-                if abs(side) < width * math.sin(math.pi * t) ** 0.72:
+                # A curved midrib and a toothed margin on broad leaves.
+                if width > 3:
+                    side += width * 0.22 * math.sin(t * math.pi)
+                edge = 1.0 if width <= 3 else 0.96 + 0.07 * math.sin(39 * t + abs(side))
+                if abs(side) < width * edge * math.sin(math.pi * t) ** 0.72:
                     c = min(255, int(light * (0.64 + 0.28 * t + (0.18 if side > 0 else 0.0) + 0.17 * (abs(side) < 0.75))))
-                    pixels[j * size + i] = (c, c, int(c * 0.83), 255)
+                    # Sunlit tips are warmer than the shaded base.
+                    pixels[j * size + i] = (int(c * (0.78 + 0.22 * t)), c, int(c * (0.94 - 0.26 * t)), 255)
 
     # Stagger short shoots along the stem. The tips break up the silhouette
     # while overlapping inner leaves preserve cover at a distance.
     leaf(64, 261, 0, -241, 3.0, 165)
     for k in range(13):
         side = (-1) ** k
-        y = 236 - 14 * k
+        y = 238 - 15 * k + rng.uniform(-5, 5)
         dx = side * rng.uniform(29, 38) * min(1, y / 105)
         dy = -rng.uniform(26, 42)
         leaf(64, y, dx, dy, 1.8, 170)
-        for j in range(7):
-            t = (j + 1) / 8
+        for j in range(6):
+            t = (j + 1) / 7
             x0, y0 = 64 + dx * t, y + dy * t
             angle = rng.uniform(0.55, 1.36) - (1.42 if j % 2 else 0)
             length = rng.uniform(22, 34)
             leaf(x0, y0, side * length * math.sin(angle), -length * math.cos(angle),
-                 rng.uniform(5, 8.5), rng.randrange(160, 256))
+                 rng.uniform(3.8, 7.4), rng.randrange(127, 256))
     leaf(64, 54, 5, -49, 9, 255)
     with open(path, "wb") as out:
         while size >= 4:

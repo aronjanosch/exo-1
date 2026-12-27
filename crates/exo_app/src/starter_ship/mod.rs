@@ -150,9 +150,24 @@ pub(crate) fn on_ground(planet: &PlanetRes, pos: DVec3, rot: DQuat, p: DVec3, li
     planet.centre + dir * (planet.surface(dir) + lift)
 }
 
-pub fn spawn(mut commands: Commands, planet: Res<PlanetRes>, tuning: Res<crate::tuning::Tuning>, handling: Option<Res<handling::Handling>>, crates: Res<Crates>, mut trial: ResMut<StarterShip>) {
-    let up = DVec3::Y;
-    let rot = basis_for_up(up) * DQuat::from_rotation_y(trial.heading_deg.to_radians());
+/// Where on the planet the trial's plot lies (from its centre): the pole, or the start of
+/// `--planet=cinder`.
+#[derive(Resource)]
+pub struct StartUp {
+    pub up: DVec3,
+    /// Where the ship's nose points (level), else as the trial parks it.
+    pub facing: Option<DVec3>,
+}
+
+pub fn spawn(mut commands: Commands, start: Option<Res<StartUp>>, planet: Res<PlanetRes>, tuning: Res<crate::tuning::Tuning>, handling: Option<Res<handling::Handling>>, crates: Res<Crates>, mut trial: ResMut<StarterShip>) {
+    let up = start.as_ref().map_or(DVec3::Y, |s| s.up);
+    let level = basis_for_up(up);
+    // (A turn about the ship's up: its nose is -Z, and a positive turn goes left.)
+    let turn = start.and_then(|s| s.facing).map(|f| {
+        let f = level.inverse() * f;
+        (-f.x).atan2(-f.z)
+    });
+    let rot = level * DQuat::from_rotation_y(turn.unwrap_or(trial.heading_deg.to_radians()));
     let geo = trial.geo.clone();
     // Support plane on the highest ground under the feet.
     let ground = geo

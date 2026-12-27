@@ -1186,10 +1186,17 @@ impl Planet {
         let (lo, hi) = self.bands_split(self.p32(dir), &f, plates.0, broad.map(|x| x.band_warp));
         let split = self.river_idx.near(dir * self.radius);
         let (ridge_lo, ridge_hi) = self.relief_ridge(self.p32(dir), &f, plates, split);
-        let hi = hi + ridge_hi;
+        // Near a river the ridge comes in two parts, so that a valley can damp the upper one, and
+        // "near" goes by the river index's cells. All that bends the ground therefore bends it
+        // with the whole ridge, the upper part set aside again before the river's cut: else the
+        // ground steps at the cells' edges. (With spike 17's pieces; the older planet as it was.)
+        let pieces = &self.recipe.pieces;
+        let seamless = pieces.coasts || pieces.dunes || pieces.borders || pieces.islands;
+        let (hi, ridge_lo, aside) = if seamless { (hi, ridge_lo + ridge_hi, ridge_hi) } else { (hi + ridge_hi, ridge_lo, 0.0) };
         let massif = self.regions.weight_of(loc, crate::layout::Code::Mountains);
         let calm = self.regions.calm_of(loc, broad.map_or_else(|| self.regions.calm_noise(dir), |x| x.calm), plates.0);
         let hi = hi * (1.0 - 0.75 * calm);
+        let aside = aside * (1.0 - 0.92 * calm);
         let base = self.shape_offset(&f);
         let g = self.calmed(base + ridge_lo + stamp_m + lo, base + ridge_lo * (1.0 - 0.92 * calm) + stamp_m + lo * (1.0 - 0.85 * calm));
         let (g, keep, side, shore) = self.shore_ground(face, a, b, dir, loc, plates.0, Some((&f, plates)), self.regional(loc, g));
@@ -1225,6 +1232,7 @@ impl Planet {
             }
             None => (g, hi),
         };
+        let (g, hi) = (g - aside, hi + aside);
         if self.river_idx.is_empty() {
             return (self.fjords(g + hi + fine, dir) + sand.dune_m, f, floor, 1.0);
         }

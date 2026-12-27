@@ -504,6 +504,12 @@ impl Cinder {
         (-deep, high)
     }
 
+    /// A straight run of `len` metres through the rift's widest, deepest stretch: its two ends.
+    pub fn run(&self, len: f64) -> (V3, V3) {
+        let s = self.showpiece();
+        (self.point(s - 0.5 * len, 0.0).0, self.point(s + 0.5 * len, 0.0).0)
+    }
+
     /// The `s` of the rift's deepest and widest stretch, away from the ends.
     fn showpiece(&self) -> f64 {
         let n = 200;

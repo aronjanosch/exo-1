@@ -77,6 +77,15 @@ fn islands_leg(planet: &PlanetRes, name: &'static str, speed: f64) -> Option<Leg
     Some(Leg { name, hold: 8.0, secs: 2.0 * HALF_M / speed, start, heading, speed, agl: |_, _| 0.0, level: Some(level) })
 }
 
+/// Through the rift of a planet with the `cinder` piece, 40 m over whatever is under the ship.
+fn rift_leg(planet: &PlanetRes, name: &'static str, speed: f64) -> Option<Leg> {
+    const LEN_M: f64 = 6000.0;
+    let (from, to) = planet.pgen.cinder.as_ref()?.run(LEN_M);
+    let (start, to) = (crate::env::from_v3(from), crate::env::from_v3(to));
+    let heading = (to - start * start.dot(to)).normalize();
+    Some(Leg { name, hold: 8.0, secs: LEN_M / speed, start, heading, speed, agl: |_, _| 40.0, level: None })
+}
+
 /// One line of the closing table: the leg's frames and the chunks built during it.
 fn row(name: &str, frames: &[FrameRec], builds: &[(f32, u32)]) -> String {
     let dt: Vec<f64> = frames.iter().map(|f| f.dt_ms).collect();
@@ -410,6 +419,9 @@ pub(super) fn planet_flight_steps(s: &mut Vec<Step>, out_dir: &std::path::Path) 
         fly(s, Box::new(|w| cliff_leg(&planet(w))), table.clone());
         for (name, speed) in [("islands 150 m/s", 150.0), ("islands 350 m/s", 350.0)] {
             fly(s, Box::new(move |w| islands_leg(&planet(w), name, speed)), table.clone());
+        }
+        for (name, speed) in [("rift 150 m/s, 40 m", 150.0), ("rift 350 m/s, 40 m", 350.0)] {
+            fly(s, Box::new(move |w| rift_leg(&planet(w), name, speed)), table.clone());
         }
         for (name, speed, back) in [("wall 150 m/s", 150.0, 400.0), ("wall 350 m/s", 350.0, 700.0)] {
             fly(s, Box::new(move |w| w.contains_resource::<FlightRegions>().then(|| face_leg(&planet(w), name, speed, back))), table.clone());

@@ -5,7 +5,7 @@
 use crate::Layer;
 use crate::env::{PlanetRes, from_v3};
 use crate::origin::WorldPos;
-use crate::scatter::{ScatterView, build_cell};
+use crate::scatter::ScatterView;
 use crate::terrain::{PlanetScene, Terrain};
 use crate::terrain_material::{ATTRIBUTE_MORPH_DELTA, ATTRIBUTE_MORPH_NORMAL, ATTRIBUTE_SURFACE, TerrainMaterial, srgb_to_linear};
 use avian3d::prelude::*;
@@ -19,15 +19,6 @@ use planet_core::islands::{Island, prop_solids};
 
 /// The model changes to its far mesh over this range of the camera's distance (m).
 const FAR_FROM_M: [f32; 2] = [1400.0, 1600.0];
-/// Props are merged per tile of this width (m), so near ones can be drawn alone; ground cover,
-/// which is many and only near, in smaller ones.
-const TILE_M: f64 = 80.0;
-const GROUND_TILE_M: f64 = 40.0;
-/// Ground cover ends here, bushes here, and trees change to their far models here (m, from a
-/// tile's middle: about the planet's own ranges).
-const GROUND_END_M: f32 = 70.0;
-const SHRUB_END_M: f32 = 300.0;
-const TREE_FAR_M: f32 = 130.0;
 /// The soil under the turf, and how much a crack darkens the rock.
 const SOIL: [f32; 3] = [0.36, 0.27, 0.18];
 const CRACK_DARK: f32 = 0.55;
@@ -90,8 +81,8 @@ struct IslandModel {
 #[derive(Resource, Default)]
 struct IslandView {
     material: Option<Handle<TerrainMaterial>>,
-    /// Which planet's props are spawned.
-    props_of: Option<warp_core::PlanetId>,
+    /// Which planet's crowns are spawned.
+    crowns_of: Option<warp_core::PlanetId>,
 }
 
 /// What the terrain's vertices carry, read off the ground under the island.
@@ -226,53 +217,22 @@ fn dress_models(
     }
 }
 
-/// The islands' props, once the scatter has its meshes: per storey and tile one merged mesh.
-fn spawn_props(mut commands: Commands, planet: Res<PlanetRes>, mut view: ResMut<IslandView>, mut scatter: ResMut<ScatterView>, mut meshes: ResMut<Assets<Mesh>>, mut rocks: ResMut<Assets<crate::terrain_material::RockMaterial>>) {
-    if view.props_of == Some(planet.id) {
+/// Per island the crowns that stand for its trees beyond the range the trees are drawn to (the
+/// plants themselves are the planet's scatter's work, `scatter.rs`).
+fn spawn_crowns(mut commands: Commands, planet: Res<PlanetRes>, mut view: ResMut<IslandView>, mut scatter: ResMut<ScatterView>, mut meshes: ResMut<Assets<Mesh>>, mut rocks: ResMut<Assets<crate::terrain_material::RockMaterial>>) {
+    if view.crowns_of == Some(planet.id) {
         return;
     }
-    let Some((geoms, props, material)) = scatter.kit(planet.id, &mut rocks) else { return };
-    view.props_of = Some(planet.id);
+    let Some(material) = scatter.material(planet.id, &mut rocks) else { return };
+    view.crowns_of = Some(planet.id);
+    let Some((storey, (_, spec))) = planet.pgen.storeys().iter().enumerate().find(|(_, (name, _))| name == "tree") else { return };
+    // Crossfading with the trees where those thin out.
+    let range = spec.range_m as f32;
+    let range = VisibilityRange { start_margin: range * crate::scatter::FADE_FROM_REGIONS..range, end_margin: 1.0e7..1.1e7, use_aabb: false };
     for island in &planet.pgen.islands {
-        let origin = planet.centre + from_v3(island.origin);
-        for (storey, (name, _)) in planet.pgen.storeys().iter().enumerate() {
-            let cell = planet.pgen.island_scatter(island, storey);
-            let mut tiles: std::collections::BTreeMap<(i32, i32), Vec<planet_core::Instance>> = Default::default();
-            let width = if name == "ground" { GROUND_TILE_M } else { TILE_M };
-            for inst in cell.instances {
-                let l = island.local(island.origin + planet_core::v3(f64::from(inst.pos[0]), f64::from(inst.pos[1]), f64::from(inst.pos[2])));
-                tiles.entry(((l[0] / width).floor() as i32, (l[2] / width).floor() as i32)).or_default().push(inst);
-            }
-            let tree = name == "tree";
-            if tree {
-                let all: Vec<planet_core::Instance> = tiles.values().flatten().cloned().collect();
-                if let Some((mesh, aabb)) = far_crowns(&all) {
-                    let [a, b] = FAR_FROM_M;
-                    let range = VisibilityRange { start_margin: a..b, end_margin: 1.0e7..1.1e7, use_aabb: false };
-                    commands.spawn((Mesh3d(meshes.add(mesh)), MeshMaterial3d(material.clone()), aabb, range, Transform::default(), WorldPos(origin), PlanetScene(planet.id)));
-                }
-            }
-            // (The ranges of VisibilityRange are from the camera to the mesh's origin.)
-            let near = |end: f32| VisibilityRange { start_margin: 0.0..0.0, end_margin: end * 0.85..end, use_aabb: false };
-            let ranges: Vec<(bool, VisibilityRange)> = match name.as_str() {
-                "ground" => vec![(false, near(GROUND_END_M))],
-                "shrub" => vec![(false, near(SHRUB_END_M))],
-                _ if tree => vec![
-                    (false, near(TREE_FAR_M)),
-                    (true, VisibilityRange { start_margin: TREE_FAR_M * 0.85..TREE_FAR_M, end_margin: FAR_FROM_M[0]..FAR_FROM_M[1], use_aabb: false }),
-                ],
-                _ => vec![(false, near(SHRUB_END_M))],
-            };
-            for instances in tiles.values() {
-                for (far, range) in &ranges {
-                    let out = build_cell(&geoms, &props, cell.center, instances, *far);
-                    let at = planet.centre + DVec3::from_array(out.center);
-                    for (mesh, aabb) in out.parts {
-                        commands.spawn((Mesh3d(meshes.add(mesh)), MeshMaterial3d(material.clone()), aabb, range.clone(), Transform::default(), WorldPos(at), PlanetScene(planet.id)));
-                    }
-                }
-            }
-            info!("island props on {}: {} of storey {name} in {} tiles (biome {}), around {origin:.0?}", island.model, tiles.values().map(Vec::len).sum::<usize>(), tiles.len(), planet.pgen.island_biome(island));
+        if let Some((mesh, aabb)) = far_crowns(&planet.pgen.island_scatter(island, storey).instances) {
+            let origin = planet.centre + from_v3(island.origin);
+            commands.spawn((Mesh3d(meshes.add(mesh)), MeshMaterial3d(material.clone()), aabb, range.clone(), Transform::default(), WorldPos(origin), PlanetScene(planet.id)));
         }
     }
 }
@@ -320,5 +280,5 @@ pub fn plugin(app: &mut App) {
 /// The models and props: where scenery is drawn.
 pub fn view_plugin(app: &mut App) {
     app.init_resource::<IslandView>();
-    app.add_systems(Update, (follow_material, spawn_models, dress_models, spawn_props).chain().after(crate::terrain::update_terrain).in_set(crate::phases::Frame::World));
+    app.add_systems(Update, (follow_material, spawn_models, dress_models, spawn_crowns).chain().after(crate::terrain::update_terrain).in_set(crate::phases::Frame::World));
 }

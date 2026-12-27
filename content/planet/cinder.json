@@ -9,8 +9,8 @@
       "basins": { "count": [2, 3], "diameter_m": [4000.0, 8000.0], "depth_share": 0.07, "rim_share": 0.026 },
       "craters": { "count": 520, "diameter_m": [180.0, 1600.0] },
       "pans": { "count": 3, "area_km2": [0.8, 5.0], "fill_m": 30.0 },
-      "valleys": { "per_pan": 0, "length_m": [2500.0, 6000.0], "depth_m": 40.0, "floor_m": 90.0, "wall_m": 200.0 },
-      "dunes": { "count": 0, "radius_m": [2200.0, 3400.0], "size": 1.4 },
+      "valleys": { "per_pan": 2, "length_m": [2500.0, 6000.0], "depth_m": 40.0, "floor_m": 90.0, "wall_m": 200.0 },
+      "dunes": { "count": 2, "radius_m": [2200.0, 3400.0], "size": 1.4 },
       "look": {
         "_comment": "Colours (sRGB) by form, not by climate: rust and brown plains varied over kilometres, dark floors with dust in the hollows, dark uniform rock. Beds: top and thickness in metres against the datum, tone against the rock; they show on `bed_share` of the rift's wall.",
         "plain": [[0.60, 0.26, 0.15], [0.40, 0.25, 0.17]], "plain_wavelength_m": 4500.0,

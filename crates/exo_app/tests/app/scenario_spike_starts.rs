@@ -86,6 +86,12 @@ fn takes_off(app: &mut bevy::app::App, name: &str) {
     run(app, 40);
     let w = app.world_mut();
     assert!(w.query::<&Player>().iter(w).all(|p| p.seated), "{name}: the player does not get the seat");
+    // The ship stays on its feet under a seated pilot: its ramp is not locked.
+    if name.ends_with("cinder") {
+        run(app, 300);
+        assert!(app.world().resource::<exo_app::starter_ship::support::ShipSupport>().landed(), "{name}: the ship does not count as landed");
+    }
+    let w = app.world_mut();
     w.query::<&mut Ship>().iter_mut(w).for_each(|mut s| s.sc.modes.grav_comp = true);
     w.resource_mut::<Controls>().held.insert(KeyCode::Space);
     run(app, 600);

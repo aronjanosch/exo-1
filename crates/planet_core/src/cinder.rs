@@ -845,7 +845,8 @@ impl Cinder {
                 e * cos + n * sin
             };
             let at = |i: u32, m: f64| ground(crate::look::walk(d, way(i), m, self.radius));
-            (0..16).all(|i| [15.0, 30.0].iter().all(|&m| (at(i, m) - h).abs() < 1.5))
+            // (The ship is parked level: ground that slopes under it leaves feet in the air.)
+            (0..16).all(|i| [(5.0, 0.15), (10.0, 0.25), (15.0, 0.4), (30.0, 1.5)].iter().all(|&(m, off)| (at(i, m) - h).abs() < off))
                 && (0..16).all(|i| [350.0, 500.0].iter().all(|&m| at(i, m) - h < SAFE_M * steep))
                 && (0..16).all(|i| {
                     let mut last = h;

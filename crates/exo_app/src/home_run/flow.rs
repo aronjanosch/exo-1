@@ -34,6 +34,12 @@ pub struct TrialCase {
     pub picked: bool,
 }
 
+/// A find at a wreck, independent of the order. The flag identifies this find across loads.
+#[derive(Component)]
+pub struct Salvage(pub gameplay_core::Flag);
+
+const SALVAGE_PRICE: i64 = 300;
+
 /// A request from F (or from a screen button) for the flow.
 #[derive(Message, Clone, Copy, Debug, PartialEq, Eq)]
 pub enum FlowRequest {
@@ -61,6 +67,7 @@ pub struct Flow {
     pub refused: HashMap<CrateId, RejectReason>,
     pub desk: DeskAction,
     pub bay: Bay,
+    pub salvage_offer: i64,
     /// Where F works (world space), once the places exist on this planet.
     pub desk_at: Option<DVec3>,
     pub receiver_at: Option<DVec3>,
@@ -147,7 +154,7 @@ fn desk_action(gp: &Gameplay, flow: &Flow) -> DeskAction {
     trial_offer(gp).map_or(DeskAction::None, |j| DeskAction::Accept(j.0))
 }
 
-type CaseData<'a> = (Entity, &'a Crate, Option<&'a Goods>, Option<&'a CaseLook>, Option<&'a TrialCase>, Has<Secured>, Has<RemoteHeld>);
+type CaseData<'a> = (Entity, &'a Crate, Option<&'a Goods>, Option<&'a CaseLook>, Option<&'a TrialCase>, Has<Secured>, Has<RemoteHeld>, Option<&'a Salvage>);
 
 /// One crate resting in the receiver bay.
 struct BayItem {
@@ -156,6 +163,7 @@ struct BayItem {
     kind: CaseKind,
     condition: f64,
     verdict: Result<(), RejectReason>,
+    salvage: Option<gameplay_core::Flag>,
 }
 
 /// Whether a world point lies inside the receiver's box (its own turned frame, half extents
@@ -176,22 +184,24 @@ fn refusal(r: DeliveryRefusal) -> RejectReason {
 
 /// Every loose crate resting in the bay, with the verdict the jobs rules give it. The jobs' own
 /// check decides; held and secured cases are turned away first (they are not handed in yet).
-fn bay_items<'a>(rw: &RelayWorld, gp: &Gameplay, held: Option<Entity>, crates: impl Iterator<Item = (Entity, &'a Crate, Option<&'a Goods>, Option<&'a CaseLook>, Option<&'a TrialCase>, bool, bool)>) -> Vec<BayItem> {
+fn bay_items<'a>(rw: &RelayWorld, gp: &Gameplay, held: Option<Entity>, crates: impl Iterator<Item = (Entity, &'a Crate, Option<&'a Goods>, Option<&'a CaseLook>, Option<&'a TrialCase>, bool, bool, Option<&'a Salvage>)>) -> Vec<BayItem> {
     let dest = LocationId::new(RELAY_PLACE);
     crates
         .filter(|(_, c, ..)| !c.item && c.ship.is_none() && (c.body.asleep || c.body.grounded) && in_bay(rw, c.body.pos))
-        .map(|(entity, c, goods, look, case, secured, remote_held)| {
+        .map(|(entity, c, goods, look, case, secured, remote_held, salvage)| {
             let verdict = if held == Some(entity) || remote_held {
                 Err(RejectReason::StillHeld)
             } else if secured {
                 Err(RejectReason::StillSecured)
+            } else if salvage.is_some_and(|s| !gp.progress.has_flag(&s.0)) {
+                Ok(())
             } else {
                 match (goods, case) {
                     (Some(g), Some(_)) if c.condition.is_finite() => gp.jobs.check_delivery(g.job, g.id, &dest).map_err(refusal),
                     _ => Err(RejectReason::WrongJob),
                 }
             };
-            BayItem { entity, id: goods.filter(|_| case.is_some()).map(|g| g.id), kind: look.map_or(CaseKind::Hardware, |l| l.kind), condition: c.condition, verdict }
+            BayItem { entity, salvage: salvage.map(|s| s.0.clone()), id: goods.filter(|_| case.is_some()).map(|g| g.id), kind: look.map_or(CaseKind::Hardware, |l| l.kind), condition: c.condition, verdict }
         })
         .collect()
 }
@@ -211,6 +221,18 @@ pub(crate) fn flow_requests(
     let mut own: Vec<FlowRequest> = requests.read().copied().collect();
     // The screen's buttons do what F does.
     own.extend(clicks.read().filter(|c| c.panel == DISPATCH_PANEL && (c.action == view::ACCEPT || c.action == view::NEXT)).map(|_| FlowRequest::Desk));
+    // An independent sale also works before accepting an order and after its receipt.
+    if own.contains(&FlowRequest::Receiver) && let Some(rw) = relay.as_deref() {
+        let gp = &mut *gp;
+        for it in bay_items(rw, gp, grab.held.map(|h| h.crate_e), crates.iter()) {
+            if let (Ok(()), Some(flag)) = (it.verdict, it.salvage)
+                && gp.progress.sell_salvage(&gp.kernel, &flag, SALVAGE_PRICE)
+            {
+                gp.save_wanted = true;
+                commands.entity(it.entity).despawn();
+            }
+        }
+    }
     let desk = desk_action(&gp, &flow);
     let paid = flow.paid.map(|j| j.0);
     let running = trial_active(&gp).map(|j| j.0);
@@ -357,7 +379,8 @@ pub(crate) fn flow_views(
     let held = grab.held.map(|h| h.crate_e);
     let bay = relay.as_deref().map(|rw| bay_items(rw, &gp, held, crates.iter())).unwrap_or_default();
     let active = trial_active(&gp);
-    flow.bay = Bay { valid: bay.iter().filter(|b| b.verdict.is_ok()).count(), rejected: bay.iter().filter(|b| b.verdict.is_err()).count(), job: active.is_some() };
+    flow.salvage_offer = bay.iter().filter(|b| b.salvage.is_some() && b.verdict.is_ok()).count() as i64 * SALVAGE_PRICE;
+    flow.bay = Bay { valid: bay.iter().filter(|b| b.verdict.is_ok()).count(), rejected: bay.iter().filter(|b| b.verdict.is_err()).count(), job: active.is_some() || flow.salvage_offer > 0 };
 
     // The physical state of one manifest row.
     let row = |id: CrateId, commodity: &CommodityId, fragile: bool, mark: CrateMark| -> CaseRow {
@@ -370,7 +393,7 @@ pub(crate) fn flow_views(
         };
         let state = match (mark, found) {
             (CrateMark::Delivered { .. }, _) => CaseState::Received,
-            (_, Some((e, .., secured, remote_held))) => {
+            (_, Some((e, .., secured, remote_held, _))) => {
                 if held == Some(e) || remote_held {
                     CaseState::Carried
                 } else if secured {

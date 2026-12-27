@@ -234,7 +234,7 @@ pub fn interaction(
     remotes: Query<(&Position, &Rotation), With<crate::ship::RemoteShip>>,
     crates: Query<(Entity, &Crate), Without<LooseItem>>,
     mut gp: ResMut<crate::gameplay::Gameplay>,
-    (mut active, displays, spatial, restraints, case_q, mut secure_out, flow, mut flow_out, usables, mut use_out): (ResMut<ActiveDisplay>, Query<(Entity, &DisplayPanel, Option<&Aboard>), Without<crate::displays::ReadOnly>>, SpatialQuery, Query<&ShipRestraint>, Query<(Option<&CaseLook>, Has<Secured>, Has<crate::crate_net::RemoteHeld>)>, MessageWriter<SecureRequest>, Option<Res<Flow>>, MessageWriter<FlowRequest>, Query<(Entity, &Usable)>, MessageWriter<UseRequest>),
+    (mut active, displays, spatial, restraints, case_q, salvage, mut secure_out, flow, mut flow_out, usables, mut use_out): (ResMut<ActiveDisplay>, Query<(Entity, &DisplayPanel, Option<&Aboard>), Without<crate::displays::ReadOnly>>, SpatialQuery, Query<&ShipRestraint>, Query<(Option<&CaseLook>, Has<Secured>, Has<crate::crate_net::RemoteHeld>)>, Query<(), With<crate::home_run::flow::Salvage>>, MessageWriter<SecureRequest>, Option<Res<Flow>>, MessageWriter<FlowRequest>, Query<(Entity, &Usable)>, MessageWriter<UseRequest>),
     (time, mut items, loose, door, doors, bridge_door, bridge_doors, rails): (Res<Time>, ResMut<Items>, Query<(Entity, &Crate, &LooseItem)>, Option<Res<EngineDoor>>, Query<&Position, With<Slab>>, Option<Res<BridgeDoor>>, Query<&BridgeSlab>, Query<&ShipRails>),
     (boxes, supply, airlock_doors, equip_door, equip_doors, mut cw, mut ui, specs, reactor_rooms, junction_rooms, fab_machines, tubs, dispatch_machines): (Query<(&DevBox, &Position)>, Option<Res<crate::dev_area::fire::extinguisher::Supply>>, Query<(&crate::dev_area::hull::airlock::AirlockSlab, &Position)>, Option<Res<EquipDoor>>, Query<&Position, With<EquipSlab>>, ResMut<crate::container_window::ContainerWindow>, ResMut<crate::items::InventoryUi>, Res<crate::container_window::ContainerSpecs>, Query<(&crate::dev_area::engineering::reactor_room::ReactorRoom, &crate::controls_kit::Machine)>, Query<&crate::dev_area::engineering::junction_boxes::JunctionRoom>, Query<&crate::dev_area::fabricator::FabMachine>, Res<crate::ore_tub::TubSpots>, Query<&crate::dev_area::dispatch::DispatchMachine>),
 ) {
@@ -521,6 +521,13 @@ pub fn interaction(
         Some(Target::Container { rack, .. }) => container_pos(*rack),
         _ => None,
     };
+    let case_label = |e: Entity| {
+        if salvage.contains(e) {
+            Some("Salvage · sell at Ridge Relay")
+        } else {
+            case_q.get(e).ok().and_then(|(l, ..)| l).map(|l| restraint::name_of(l.kind))
+        }
+    };
     inter.prompt = match &target {
         None => String::new(),
         Some(t) => {
@@ -529,7 +536,7 @@ pub fn interaction(
                 _ => String::new(),
             };
             let case = match t {
-                Target::Crate(e, _) | Target::Drop(e) => case_q.get(*e).ok().and_then(|(l, ..)| l).map(|l| restraint::name_of(l.kind)),
+                Target::Crate(e, _) | Target::Drop(e) => case_label(*e),
                 _ => None,
             };
             let mut p = format!("[{}] {}", key_label(&bindings, Tap::Interact), verb(t, &size, case));
@@ -605,7 +612,7 @@ pub fn interaction(
                 v.verb = verb.into();
                 v.name = name;
             };
-            let case_name = |e: Entity| case_q.get(e).ok().and_then(|(l, ..)| l).map_or("case", |l| restraint::name_of(l.kind)).to_string();
+            let case_name = |e: Entity| case_label(e).unwrap_or("case").to_string();
             let mut note = (String::new(), Tone::Normal);
             match t {
                 Target::Seat => set("Sit", "Pilot seat".into()),
@@ -730,7 +737,9 @@ pub fn interaction(
                 Target::Receiver => {
                     set("Hand in", display_core::home_run::RECEIVER_TITLE.into());
                     if let Some(f) = flow.as_deref() {
-                        note = if let Some(display_core::home_run::ReceiverView::Receipt(rv)) = f.receiver().filter(|_| !f.bay.job) {
+                        note = if f.salvage_offer > 0 {
+                            (format!("{} ready · salvage +{}", f.bay.valid, f.salvage_offer), Tone::Normal)
+                        } else if let Some(display_core::home_run::ReceiverView::Receipt(rv)) = f.receiver().filter(|_| !f.bay.job) {
                             // The paid receipt is still on the screen: say where to go next, not that nothing runs.
                             (format!("Return to {}", rv.return_to), Tone::Normal)
                         } else if !f.bay.job {

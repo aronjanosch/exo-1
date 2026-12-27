@@ -57,6 +57,10 @@ impl PlanetRes {
         Self::load_with_stats(id, def).0
     }
     pub fn load_with_stats(id: PlanetId, def: &PlanetDef) -> (PlanetRes, BakeStats) {
+        Self::load_for_run(id, def, false)
+    }
+
+    pub fn load_for_run(id: PlanetId, def: &PlanetDef, ridge: bool) -> (PlanetRes, BakeStats) {
         let recipe = recipe_for(def).unwrap_or_else(|e| panic!("{e}"));
         let mut p = Planet::new(recipe);
         p.ceiling_m = def.terrain_ceiling_m.map_or(f64::INFINITY, |c| p.recipe.terrain_ceiling(c));
@@ -64,6 +68,9 @@ impl PlanetRes {
             println!("alpine: {} has a terrain ceiling of {:.0} m", def.name, p.ceiling_m);
         }
         p.set_places(places_for(&def.recipe)).unwrap_or_else(|e| panic!("content/place: {e}"));
+        if ridge {
+            crate::starter_ship::wreck::place_sites(&mut p);
+        }
         let st = p.bake_with(0, Some(&cache_dir()), false);
         if let Some(e) = p.placement_error() {
             panic!("content/planet/{}.json: bake: {e}", def.recipe);

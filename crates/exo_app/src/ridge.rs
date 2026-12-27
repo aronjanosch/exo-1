@@ -52,8 +52,7 @@ fn build(
     }
     *tried = Some(planet.id);
     state.site = None;
-    let Some(frame) = crate::home_run::anchors::PlaceFrame::of(&planet, "ridge_watch") else { return };
-    let site = frame.spot(&planet, crate::home_run::anchors::SitePose { at: DVec3::ZERO, heading_deg: 0.0 });
+    let Some(site) = crate::starter_ship::wreck::tower(&planet) else { return };
     state.site = Some((planet.id, site));
     state.aim = site.rot;
     let iron = mats.add(Color::srgb(0.16, 0.2, 0.24));

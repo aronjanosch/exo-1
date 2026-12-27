@@ -34,6 +34,7 @@ mod shove;
 pub mod sound;
 pub mod support;
 pub mod terrain_table;
+pub mod wreck;
 
 use crate::cargo::{crate_bundle, Crates};
 use crate::env::PlanetRes;
@@ -135,6 +136,7 @@ pub fn window_plugin(app: &mut App) {
     hold_fire_view::window_plugin(app);
     junction_box_view::window_plugin(app);
     delivery::window_plugin(app);
+    wreck::window_plugin(app);
     sound::window_plugin(app);
 }
 

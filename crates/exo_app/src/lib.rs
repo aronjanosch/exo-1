@@ -577,7 +577,8 @@ pub fn build_app(o: &Options) -> App {
         }
     }
     let home = warp_core::PlanetId(0);
-    let (planet, st) = env::PlanetRes::load_with_stats(home, sys.planet(home));
+    let ridge = o.delivery && matches!(o.scenario.as_deref(), None | Some("starter_ship_delivery_ridge_shots"));
+    let (planet, st) = env::PlanetRes::load_for_run(home, sys.planet(home), ridge);
     println!("planet: radius {} m, sea {:.2} m, bake {:.0} ms (coarse layer {:.0}{}, sites {:.0}, height range {:.0})", planet.radius, planet.sea, planet.bake_ms, st.coarse_ms, if st.coarse_from_cache { " cached" } else { "" }, st.sites_ms, st.stats_ms);
     // Spike 15: `--start=canyon|canyon_rim|chain` begins at a spot searched on the planet.
     let spike = spike_start(o).map(|kind| {
@@ -678,6 +679,9 @@ pub fn build_app(o: &Options) -> App {
     if starter {
         app.insert_resource(o.handling);
         app.add_plugins(starter_ship::StarterShipPlugin { airborne: o.airborne, heading_deg: starter_ship::scenario_heading(o.scenario.as_deref()), delivery: o.delivery, cold_start: o.cold_start });
+    }
+    if ridge && o.net.is_none() {
+        starter_ship::wreck::plugin(&mut app);
     }
     if let Some(ls_mode) = o.living_ship_active() {
         let src = if o.scenario.is_some() {

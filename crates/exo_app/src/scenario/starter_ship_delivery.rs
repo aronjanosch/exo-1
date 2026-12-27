@@ -1214,3 +1214,36 @@ pub fn rules_steps(s: &mut Vec<Step>) {
         true
     }));
 }
+
+/// Camera-only site inspection. The player's ship stays parked at home.
+pub fn ridge_shots(s: &mut Vec<Step>, dir: &std::path::Path, windowed: bool) {
+    use crate::starter_ship::wreck::{tower, wreck};
+    let dir = dir.to_path_buf();
+    s.push(Box::new(move |w, _| {
+        if windowed {
+            w.insert_resource(Shots { dir: dir.clone(), approach_taken: false });
+        }
+        true
+    }));
+    snap(s, "ridge_overview", |w| {
+        let p = w.resource::<PlanetRes>();
+        let a = tower(p).unwrap().pos;
+        let b = wreck(p).unwrap().pos;
+        let mid = (a + b) * 0.5;
+        let up = p.up(mid);
+        let eye = mid + up * 125. + (b - a).cross(up).normalize() * 175.;
+        w.resource_mut::<ViewState>().look = Some((eye, walker_core::look_rot((mid - eye).normalize(), up)));
+    });
+    snap(s, "ridge_salvage", |w| {
+        let spot = wreck(w.resource::<PlanetRes>()).unwrap();
+        let eye = spot.pos + spot.rot * DVec3::new(6., 3., 9.);
+        let aim = spot.pos + spot.rot * DVec3::new(0., 1., -5.);
+        w.resource_mut::<ViewState>().look = Some((eye, walker_core::look_rot((aim - eye).normalize(), spot.rot * DVec3::Y)));
+    });
+    snap(s, "ridge_tower", |w| {
+        let spot = tower(w.resource::<PlanetRes>()).unwrap();
+        let eye = spot.pos + spot.rot * DVec3::new(12., 6., 22.);
+        let aim = spot.pos + spot.rot * DVec3::Y * 8.;
+        w.resource_mut::<ViewState>().look = Some((eye, walker_core::look_rot((aim - eye).normalize(), spot.rot * DVec3::Y)));
+    });
+}

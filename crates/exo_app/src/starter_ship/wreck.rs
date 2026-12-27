@@ -9,8 +9,8 @@ use bevy::math::{DQuat, DVec3};
 use bevy::prelude::*;
 use planet_core::{Place, Planet, recipe::Edit};
 
-pub(crate) const TOWER: &str = "ridge_watch";
-pub(crate) const WRECK: &str = "ridge_hulk";
+const TOWER: &str = "ridge_watch";
+const WRECK: &str = "ridge_hulk";
 
 /// The relay is relative to Drip Rock but the trial starts at the pole. Take the midpoint
 /// after resolving the relay so that both planet sizes put the gun beside the flight path.

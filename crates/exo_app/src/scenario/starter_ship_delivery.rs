@@ -1215,24 +1215,35 @@ pub fn rules_steps(s: &mut Vec<Step>) {
     }));
 }
 
-/// Inspect the sites at local noon. Put the walker below each camera for the terrain
-/// ring and let the mesh and scatter queues drain before capturing the frame.
+/// Camera-only site inspection. The player's ship stays parked at home.
 pub fn ridge_shots(s: &mut Vec<Step>, dir: &std::path::Path, windowed: bool) {
-    use crate::home_run::look::{shoot, View};
-    use crate::starter_ship::wreck::{TOWER, WRECK};
-    s.push(settle());
-    // Place coordinates are east, north, height above ground.
-    let views = [
-        ("ridge_overview", TOWER, [-185., 80., 146.], [0., 88., 5.]),
-        ("ridge_salvage", WRECK, [6., -9., 3.], [0., 5., 1.]),
-        ("ridge_tower", TOWER, [11., -17., 5.], [0., 0., 6.]),
-    ];
-    for (i, (id, place, at, look_at)) in views.into_iter().enumerate() {
-        let view = View {
-            id: id.into(), place: place.into(), at, look_at, toward: None, hud: false, hold_s: None,
-            fov_deg: None, time_of_day: None, track: None, seat: false,
-        };
-        s.push(shoot(dir.to_path_buf(), view, i + 1, windowed));
-    }
-    s.push(wait(1.0));
+    use crate::starter_ship::wreck::{tower, wreck};
+    let dir = dir.to_path_buf();
+    s.push(Box::new(move |w, _| {
+        if windowed {
+            w.insert_resource(Shots { dir: dir.clone(), approach_taken: false });
+        }
+        true
+    }));
+    snap(s, "ridge_overview", |w| {
+        let p = w.resource::<PlanetRes>();
+        let a = tower(p).unwrap().pos;
+        let b = wreck(p).unwrap().pos;
+        let mid = (a + b) * 0.5;
+        let up = p.up(mid);
+        let eye = mid + up * 125. + (b - a).cross(up).normalize() * 175.;
+        w.resource_mut::<ViewState>().look = Some((eye, walker_core::look_rot((mid - eye).normalize(), up)));
+    });
+    snap(s, "ridge_salvage", |w| {
+        let spot = wreck(w.resource::<PlanetRes>()).unwrap();
+        let eye = spot.pos + spot.rot * DVec3::new(6., 3., 9.);
+        let aim = spot.pos + spot.rot * DVec3::new(0., 1., -5.);
+        w.resource_mut::<ViewState>().look = Some((eye, walker_core::look_rot((aim - eye).normalize(), spot.rot * DVec3::Y)));
+    });
+    snap(s, "ridge_tower", |w| {
+        let spot = tower(w.resource::<PlanetRes>()).unwrap();
+        let eye = spot.pos + spot.rot * DVec3::new(12., 6., 22.);
+        let aim = spot.pos + spot.rot * DVec3::Y * 8.;
+        w.resource_mut::<ViewState>().look = Some((eye, walker_core::look_rot((aim - eye).normalize(), spot.rot * DVec3::Y)));
+    });
 }

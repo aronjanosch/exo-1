@@ -62,6 +62,21 @@ fn cliff_leg(planet: &PlanetRes) -> Option<Leg> {
     Some(Leg { name: "cliff coast 350 m/s", hold: 8.0, secs: SECS, start, heading, speed: SPEED, agl: |_, _| 0.0, level: Some(level) })
 }
 
+/// The straight line through the middle of the island group, level at the islands' mean height.
+fn islands_leg(planet: &PlanetRes, name: &'static str, speed: f64) -> Option<Leg> {
+    /// How far before and past the middle the leg runs (m).
+    const HALF_M: f64 = 1500.0;
+    let site = planet.pgen.island_site?;
+    let islands = &planet.pgen.islands;
+    let middle = crate::env::from_v3(site.dir);
+    let line = crate::env::from_v3(planet_core::islands::line_of(planet.pgen.recipe.seed as u64, site.dir));
+    let back = -HALF_M / planet.radius;
+    let start = middle * back.cos() + line * back.sin();
+    let heading = line * back.cos() - middle * back.sin();
+    let level = islands.iter().map(|i| crate::env::from_v3(i.origin).length()).sum::<f64>() / islands.len().max(1) as f64;
+    Some(Leg { name, hold: 8.0, secs: 2.0 * HALF_M / speed, start, heading, speed, agl: |_, _| 0.0, level: Some(level) })
+}
+
 /// One line of the closing table: the leg's frames and the chunks built during it.
 fn row(name: &str, frames: &[FrameRec], builds: &[(f32, u32)]) -> String {
     let dt: Vec<f64> = frames.iter().map(|f| f.dt_ms).collect();
@@ -393,6 +408,9 @@ pub(super) fn planet_flight_steps(s: &mut Vec<Step>, out_dir: &std::path::Path) 
             fly(s, Box::new(move |w| w.contains_resource::<FlightRegions>().then(|| region_leg(&planet(w), name, code)).flatten()), table.clone());
         }
         fly(s, Box::new(|w| cliff_leg(&planet(w))), table.clone());
+        for (name, speed) in [("islands 150 m/s", 150.0), ("islands 350 m/s", 350.0)] {
+            fly(s, Box::new(move |w| islands_leg(&planet(w), name, speed)), table.clone());
+        }
         for (name, speed, back) in [("wall 150 m/s", 150.0, 400.0), ("wall 350 m/s", 350.0, 700.0)] {
             fly(s, Box::new(move |w| w.contains_resource::<FlightRegions>().then(|| face_leg(&planet(w), name, speed, back))), table.clone());
         }

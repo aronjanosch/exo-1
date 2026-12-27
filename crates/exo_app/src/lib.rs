@@ -63,6 +63,7 @@ pub mod scatter;
 pub mod scenario;
 pub mod settings;
 pub mod sites;
+pub mod islands;
 pub mod sky;
 pub mod surface_show;
 pub mod ship;
@@ -171,6 +172,8 @@ pub struct Options {
     pub delivery: bool,
     /// `--cold-start`: the starter-ship trial's reactor is off at the start (#394).
     pub cold_start: bool,
+    /// `--planet=cinder`: begin there, at the rim of the rift. Flying and walking only.
+    pub cinder: bool,
 }
 
 impl Default for Options {
@@ -219,6 +222,7 @@ impl Default for Options {
             airborne: false,
             handling: Default::default(),
             delivery: false,
+            cinder: false,
             cold_start: false,
         }
     }
@@ -287,6 +291,10 @@ impl Options {
                 "--airborne" => o.airborne = true,
                 "--handling" => o.handling = starter_ship::handling::Handling::parse(v).unwrap_or_else(|| panic!("--handling: stock, freighter or heavy, not '{v}'")),
                 "--delivery" => o.delivery = true,
+                "--planet" => match v {
+                    "cinder" => o.cinder = true,
+                    _ => panic!("--planet: cinder, not '{v}' (without it the game begins on Hearth)"),
+                },
                 "--cold-start" => o.cold_start = true,
                 "--perf-baseline" => o.perf.get_or_insert_default().baseline = PathBuf::from(v),
                 "--perf-save-baseline" => o.perf.get_or_insert_default().save_baseline = true,
@@ -318,6 +326,9 @@ impl Options {
         o.delivery |= o.scenario.as_deref().is_some_and(|n| n.starts_with("starter_ship_delivery") || n.starts_with("starter_ship_crew_delivery"));
         if o.delivery && o.trial.as_deref() != Some(starter_ship::TRIAL) {
             panic!("--delivery: only with --trial={}", starter_ship::TRIAL);
+        }
+        if o.cinder && (o.delivery || o.start.is_some() || o.system_seed.is_some()) {
+            panic!("--planet=cinder: flying and walking only; drop --delivery, --start and --system-seed");
         }
         o.airborne |= matches!(o.scenario.as_deref(), Some("starter_ship_reactor_fall" | "starter_ship_reactor_shots"));
         o.cold_start |= o.scenario.as_deref().is_some_and(|n| n.starts_with("starter_ship_crew_reactor"));
@@ -486,6 +497,8 @@ pub fn save_dir(o: &Options, player_run: bool) -> std::path::PathBuf {
         None if spike_start(o).is_some() => base.join("spike15"),
         None => base,
     };
+    // (Another planet: its save is its own.)
+    let base = if o.cinder && player_run { base.join("cinder") } else { base };
     match o.trial.as_deref() {
         Some(t) => base.join(format!("trial-{t}{}", if o.delivery { "-delivery" } else { "" })),
         None => base,
@@ -550,6 +563,12 @@ pub fn build_app(o: &Options) -> App {
         }
     }
     // (obstruction and arrival radius) with it, or the warp checks refuse the planet.
+    // `--planet=cinder`: Cinder takes the home slot, and all that goes with it (`--radius`,
+    // `--atmosphere`, `--terrain-pieces`); Hearth takes its place in the system.
+    if o.cinder {
+        let at = sys.planets.iter().position(|p| p.recipe == "cinder").expect("system.json has Cinder");
+        sys.planets.swap(0, at);
+    }
     let n_planets = if o.all_planets { sys.planets.len() } else { 1 };
     for p in sys.planets.iter_mut().take(n_planets).filter(|_| o.radius.is_some() || o.atmosphere.is_some()) {
         let r = o.radius.unwrap_or(p.radius);
@@ -588,10 +607,13 @@ pub fn build_app(o: &Options) -> App {
         let lookout = planet.pgen.lookout(&s).filter(|_| kind != "start_chain").map(env::from_v3);
         (up, (ahead - up * ahead.dot(up)).normalize(), lookout)
     });
+    // On Cinder the rift's flank, a few hundred metres behind the brink, nose across it (`Cinder::start`).
+    // (Without the `cinder` piece there is no rift, and the start is the pole.)
+    let by_rift = planet.pgen.cinder.as_ref().filter(|_| o.cinder).and_then(|c| c.start(|d| planet.pgen.height_at(d))).map(|(up, facing)| (env::from_v3(up), env::from_v3(facing)));
     // The start direction: the pole, or 15 m south of a place's main pad, so the ship (parked 15 m
     let start_up = match &o.start {
         _ if spike.is_some() => spike.map_or(DVec3::Y, |s| s.0),
-        None => DVec3::Y,
+        None => by_rift.map_or(DVec3::Y, |s| s.0),
         Some(place) => {
             let pad = planet.pgen.pad(place, "main").unwrap_or_else(|| panic!("--start: no place '{place}' with a pad 'main' on this planet"));
             (env::from_v3(pad.up) * planet.radius + DVec3::new(0.0, 0.0, 15.0)).normalize()
@@ -643,7 +665,7 @@ pub fn build_app(o: &Options) -> App {
         }
         app.insert_resource(scenario::Script {
             name: name.clone(),
-            steps: scenario::build(name, &o.out_dir, !o.headless, o.swap_rounds),
+            steps: scenario::build(name, &o.out_dir, !o.headless, o.swap_rounds, &app.world().resource::<warp::SystemRes>().0),
             i: 0,
             ctx: Default::default(),
             out_dir: o.out_dir.clone(),
@@ -660,7 +682,7 @@ pub fn build_app(o: &Options) -> App {
     app.register_required_components::<Camera, bevy::render::view::NoIndirectDrawing>();
     app.add_plugins(frame_cost::plugin);
     app.add_plugins(controls_kit::plugin);
-    app.add_plugins((phases::plugin, hot_reload::plugin(o.tuning_dir.clone().unwrap_or_else(hot_reload::HotReload::source_dir)), origin::plugin, daynight::plugin, ring::plugin));
+    app.add_plugins((phases::plugin, hot_reload::plugin(o.tuning_dir.clone().unwrap_or_else(hot_reload::HotReload::source_dir)), origin::plugin, daynight::plugin, ring::plugin, islands::plugin));
     app.add_plugins((controls::plugin, warp::plugin, ship::plugin, interact::plugin, walker::plugin, grab::plugin, avian_crates::plugin, cargo::plugin, hud::plugin, net_live::plugin));
     app.add_plugins(ore_tub::plugin);
     app.add_plugins(crate_net::plugin);
@@ -677,6 +699,7 @@ pub fn build_app(o: &Options) -> App {
     let starter = o.trial.as_deref() == Some(starter_ship::TRIAL);
     if starter {
         app.insert_resource(o.handling);
+        app.insert_resource(starter_ship::StartUp { up: start_up, facing: by_rift.map(|s| s.1) });
         app.add_plugins(starter_ship::StarterShipPlugin { airborne: o.airborne, heading_deg: starter_ship::scenario_heading(o.scenario.as_deref()), delivery: o.delivery, cold_start: o.cold_start });
     }
     if let Some(ls_mode) = o.living_ship_active() {
@@ -710,7 +733,7 @@ pub fn build_app(o: &Options) -> App {
     if o.scenario.is_none() && (o.terrain_pieces.is_some() || spike_start(o).is_some()) {
         app.add_systems(Startup, gameplay::grant_starting_licences);
     }
-    if spike_start(o).is_some() {
+    if spike_start(o).is_some() || o.cinder {
         app.add_systems(PostStartup, spike_morning);
     }
     if let Some(name) = &o.scenario {
@@ -752,7 +775,7 @@ pub fn build_app(o: &Options) -> App {
         if let Some(show) = o.show_surface {
             app.insert_resource(show).add_plugins(surface_show::plugin);
         }
-        app.add_plugins((audio::plugin, scatter::plugin, terrain_material::plugin, sky::plugin, farmap::plugin, sites::plugin, town::window_plugin, named_material::window_plugin, gameplay::window_plugin, notices::window_plugin, map::window_plugin, help::window_plugin, dev::window_plugin));
+        app.add_plugins((audio::plugin, scatter::plugin, terrain_material::plugin, sky::plugin, farmap::plugin, sites::plugin, islands::view_plugin, town::window_plugin, named_material::window_plugin, gameplay::window_plugin, notices::window_plugin, map::window_plugin, help::window_plugin, dev::window_plugin));
         app.add_plugins((displays::window_plugin, items::window_plugin, container_window::window_plugin, crew_hud::window_plugin, items_net::window_plugin, health::window_plugin, repair_hud::window_plugin, effects::window_plugin, public_status::window_plugin, health_view::window_plugin, gameover::window_plugin, hand_lamp::window_plugin));
         if o.crew_approach.is_some() {
             app.add_plugins(crew_trial::window_plugin);
@@ -782,7 +805,7 @@ pub fn build_app(o: &Options) -> App {
     } else if matches!(o.scenario.as_deref(), Some("planet-flight" | "home_run_flight")) {
         app.init_asset::<StandardMaterial>().init_asset::<terrain_material::TerrainMaterial>().init_asset::<sky::WaterMaterial>();
         app.init_asset::<bevy::world_serialization::WorldAsset>().init_asset::<terrain_material::RockMaterial>();
-        app.add_plugins((terrain::plugin, scatter::plugin, sites::plugin));
+        app.add_plugins((terrain::plugin, scatter::plugin, sites::plugin, islands::view_plugin));
     }
     if o.flight_regions {
         app.insert_resource(scenario::FlightRegions);

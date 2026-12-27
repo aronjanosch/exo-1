@@ -62,10 +62,13 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         let n = pbr_input.N;
         let slab = cliff_surface(rock_map, rock_sampler, 0.0, rel, n, dx, dy, dist);
         let gradient = slab.gradient - n * dot(n, slab.gradient);
-        pbr_input.N = normalize(n - 1.55 * gradient * share);
+        pbr_input.N = normalize(n - 2.12 * gradient * share);
         let cavity = clamp(slab.cavity, 0.0, 1.0);
         let tone = clamp(0.1 + slab.tone, 0.0, 1.0);
-        let stone = pbr_input.material.base_color.rgb * mix(0.62, 1.38, tone) * (0.56 + 0.64 * cavity);
+        // Iron staining collects in joints, leaving pale exposed lips.
+        let joint = (1.0 - smoothstep(0.14, 0.48, cavity)) * (1.0 - smoothstep(35.0, 140.0, dist));
+        let mineral = mix(vec3(1.04, 1.02, 1.0), vec3(0.61, 0.48, 0.39), joint);
+        let stone = pbr_input.material.base_color.rgb * mineral * mix(0.49, 1.57, tone) * (0.56 + 0.64 * cavity);
         pbr_input.material.base_color = vec4(mix(pbr_input.material.base_color.rgb, stone, share), 1.0);
         pbr_input.material.perceptual_roughness = mix(pbr_input.material.perceptual_roughness, 0.95 - 0.25 * tone, share);
         let sky_view = 0.7 + 0.3 * max(0.0, dot(pbr_input.N, up));
@@ -76,7 +79,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     if look.params.y < 0.5 && in.color.a > 0.15 && in.color.a < 0.9 {
         let open = saturate((in.color.a - 0.3) * 2.0);
         // Neighbouring blades hide light from the inside of a crown, sun and sky alike.
-        let depth = mix(0.7, 1.6, open);
+        let depth = mix(0.85, 1.78, open);
         let base = pbr_input.material.base_color.rgb;
         // Light that passed a leaf is yellower than light off its face.
         let sun = look.sky.xyz;
@@ -85,7 +88,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         pbr_input.material.diffuse_transmission = mix(0.12, 0.55, open) * (0.55 + 0.45 * through);
         pbr_input.material.perceptual_roughness = 0.78;
         pbr_input.material.reflectance = vec3(0.3);
-        pbr_input.diffuse_occlusion *= mix(0.6, 1.0, open);
+        pbr_input.diffuse_occlusion *= mix(0.74, 1.0, open);
     }
     pbr_input.diffuse_occlusion *= mix(vec3(1.0), sky_fill(pbr_input.N, up, look.sky.xyz), look.sky.w);
     pbr_input.material.base_color = alpha_discard(pbr_input.material.flags, pbr_input.material.alpha_cutoff, pbr_input.material.base_color);

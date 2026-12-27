@@ -62,7 +62,7 @@ impl StepState {
             up,
             density: env.density_at(body.pos),
             altitude,
-            clearance: altitude - env.height_at(up),
+            clearance: altitude - env.ground_under(env.to_planet(body.pos)),
             dt,
         }
     }

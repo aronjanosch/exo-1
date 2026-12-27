@@ -79,6 +79,10 @@ pub struct TerrainExt {
     #[texture(108)]
     #[sampler(109)]
     pub basalt: Option<Handle<Image>>,
+    #[texture(110)]
+    pub earth: Option<Handle<Image>>,
+    #[texture(111)]
+    pub sand: Option<Handle<Image>>,
 }
 
 /// The badlands' talus colour and rock layers (`terrain.wesl`); zero layers without the piece.
@@ -89,7 +93,7 @@ pub struct RockUniform {
     pub east: Vec4,
     pub north: Vec4,
     pub faults: [Vec4; 2],
-    /// x planet radius in metres, y surface relief, z volcanic palette, w atmosphere height in metres.
+    /// x badlands radius or Cinder datum in metres, y surface relief, z volcanic palette, w atmosphere height in metres.
     pub shape: Vec4,
     /// With the `regions` piece, the faces of granite, basalt and slate: light colour (w 1),
     /// dark colour.
@@ -150,10 +154,8 @@ pub(crate) fn basalt_enabled() -> bool {
     std::env::var("EXO_BASALT").as_deref() == Ok("1")
 }
 
-// scripts/bake_basalt.rs stores linear surface gradients, cavity and tone.
-// One chain shared by all views, including after a change of planet.
-fn basalt_image() -> Image {
-    const DATA: &[u8; 1_398_100] = include_bytes!("../../../content/planet/basalt.rgba");
+// Linear RGBA8 mip chains from scripts/bake_basalt.rs share one repeat sampler.
+fn surface_image(data: &[u8; 1_398_100]) -> Image {
     let mut image = Image::new_uninit(
         Extent3d { width: 512, height: 512, depth_or_array_layers: 1 },
         TextureDimension::D2,
@@ -161,7 +163,7 @@ fn basalt_image() -> Image {
         RenderAssetUsages::RENDER_WORLD,
     );
     image.texture_descriptor.mip_level_count = 10;
-    image.data = Some(DATA.to_vec());
+    image.data = Some(data.to_vec());
     image.sampler = ImageSampler::Descriptor(ImageSamplerDescriptor {
         address_mode_u: ImageAddressMode::Repeat,
         address_mode_v: ImageAddressMode::Repeat,
@@ -195,6 +197,21 @@ fn rock_uniform(planet: &PlanetRes) -> RockUniform {
             out.paint[i * 2] = lin(rock.color);
             out.paint[i * 2 + 1] = lin(rock.dark);
         }
+        // Tells the shader about `borders`: gullies and ledges for slate, bands on sediment only.
+        out.paint[1].w = f32::from(planet.pgen.recipe.pieces.borders);
+    }
+    // Cinder's beds take the layers' place, two entries each: colour, and bottom then top.
+    if let Some(c) = &planet.pgen.cinder {
+        let l = c.look();
+        for (to, b) in out.layers.chunks_exact_mut(2).zip(&l.beds) {
+            let colour = lin(l.rock.map(|v| (v * b.tone).min(1.0)));
+            to[0] = colour.truncate().extend((b.top_m - b.thick_m) as f32);
+            to[1] = colour.truncate().extend(b.top_m as f32);
+        }
+        out.talus.w = l.beds.len().min(16) as f32;
+        // The beds are counted from the true datum: `PlanetRes::sea` lies under all ground here.
+        out.shape.x = planet.pgen.sea as f32;
+        return out;
     }
     let region = &planet.pgen.badlands;
     let Some(spec) = planet.pgen.recipe.piece_data.badlands.as_ref().filter(|_| !region.is_empty()) else { return out };
@@ -257,9 +274,10 @@ pub fn look_uniform(planet: &PlanetRes, centre_render: Vec3) -> TerrainLookUnifo
     let s = |i: usize| lin(m.strata_colors[i.min(m.strata_colors.len() - 1)]);
     // The recipe's metres are for the radius it was tuned on; a taller relief stretches them.
     let k = planet.pgen.look_scale() as f32;
+    let rock_slope = planet.pgen.cinder.as_ref().map_or(m.rock_slope_deg, |c| c.look().rock_slope_deg);
     TerrainLookUniform {
         centre: centre_render.extend(planet.radius as f32),
-        shape: Vec4::new(planet.sea as f32, m.rock_slope_deg[0], m.rock_slope_deg[1], m.strata_band_m * k),
+        shape: Vec4::new(planet.sea as f32, rock_slope[0], rock_slope[1], m.strata_band_m * k),
         strata0: s(0),
         strata1: s(1),
         strata2: s(2),
@@ -285,7 +303,7 @@ pub fn follow_origin(
     terrain: Option<Res<crate::terrain::Terrain>>,
     mut mats: ResMut<Assets<TerrainMaterial>>,
     mut images: ResMut<Assets<Image>>,
-    mut basalt: Local<Option<Handle<Image>>>,
+    mut tiles: Local<Option<[Handle<Image>; 3]>>,
 ) {
     let Some(t) = terrain else { return };
     let c = (planet.centre - origin.origin).as_vec3();
@@ -295,7 +313,16 @@ pub fn follow_origin(
         if let Some(mut m) = mats.get_mut(&t.material) {
             m.extension.look = look_uniform(&planet, c);
             if needs_texture {
-                m.extension.basalt = Some(basalt.get_or_insert_with(|| images.add(basalt_image())).clone());
+                let [rock, earth, sand] = tiles.get_or_insert_with(|| {
+                    [
+                        include_bytes!("../../../content/planet/basalt.rgba"),
+                        include_bytes!("../../../content/planet/earth.rgba"),
+                        include_bytes!("../../../content/planet/sand.rgba"),
+                    ].map(|data| images.add(surface_image(data)))
+                });
+                m.extension.basalt = Some(rock.clone());
+                m.extension.earth = Some(earth.clone());
+                m.extension.sand = Some(sand.clone());
             }
         }
     }

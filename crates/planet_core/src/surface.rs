@@ -92,6 +92,12 @@ pub struct SurfaceAt<'a> {
     pub water: Option<f64>,
     pub slope_deg: f64,
     pub convexity: f64,
+    /// How far the slope faces the sun, -1..1 (`treeline::sunny`).
+    pub sunny: f64,
+    /// The slope the tree line goes by (`treeline::Broadly`).
+    pub soil_slope_deg: f64,
+    /// Where it lies among Cinder's forms, if the caller has asked already (else asked here).
+    pub zones: Option<crate::cinder::Zones>,
 }
 
 /// Moves the weights `share` of the way to all of `kind`.
@@ -204,6 +210,16 @@ impl Planet {
             towards(&mut w, p.kind.rock_type(), p.weight);
         }
         towards(&mut w, rock::SEDIMENT, at.place.weight);
+        // Under sand no rock paints its face: a dune's lee is steep enough to take it in spots.
+        towards(&mut w, rock::SEDIMENT, at.fields.sand);
+        // Nor under forest and meadow (`treeline.rs`): soil covers the rock.
+        if let Some(t) = self.timber(at.dir, at.h, at.fields.moist, at.sunny, || (at.soil_slope_deg, 0.0), at.place.weight.max(at.fields.sand), at.place.region) {
+            towards(&mut w, rock::SEDIMENT, f64::from(t.green));
+        }
+        // The islands' rock, half beds and half cut faces, in the walls of their basin.
+        let wall = self.basin_wall(at.dir);
+        towards(&mut w, rock::SEDIMENT, wall);
+        towards(&mut w, rock::SLATE, 0.5 * wall);
         w
     }
 
@@ -226,15 +242,16 @@ impl Planet {
         let slope = at.slope_deg;
         let above_sea = at.h - self.sea;
         // Physical slopes, not the look's `rock_slope_deg` (which paints rock colour early).
-        let rock = smooth(ROCK_SLOPE_DEG[0], ROCK_SLOPE_DEG[1], slope);
+        // (A dune's lee is as steep as sand lies, and is neither rock nor scree.)
+        let rock = smooth(ROCK_SLOPE_DEG[0], ROCK_SLOPE_DEG[1], slope) * (1.0 - at.fields.sand);
         let gravel = self.dry_bed(at.dir).0 as f64;
         // Fallen rock lies at a cliff's foot whatever the slope there.
         let foot = at.fields.coast.map_or(0.0, |c| c.1);
-        let scree = smooth(SCREE_SLOPE_DEG[0], SCREE_SLOPE_DEG[1], slope).max(gravel).max(0.8 * foot) * (1.0 - rock);
+        let scree = smooth(SCREE_SLOPE_DEG[0], SCREE_SLOPE_DEG[1], slope).max(gravel).max(0.8 * foot) * (1.0 - rock) * (1.0 - at.fields.sand);
         let rest = (1.0 - rock - scree).max(0.0);
         let shore = match at.fields.coast {
             Some((beach, _)) => beach * (1.0 - smooth(crate::coast::BEACH_HEIGHT_M - 2.0, crate::coast::BEACH_HEIGHT_M, above_sea)),
-            None => 1.0 - smooth(1.0, 3.0, above_sea),
+            None => 1.0 - smooth(1.0, 3.0, at.h - self.water_sea()),
         };
         let sand = rest * shore.max(smooth(-0.1, -0.45, at.fields.moist));
         // Snow: the biomes' cap over the snow height, and a mountain region's own line; none
@@ -257,9 +274,19 @@ impl Planet {
 
     /// The surface at a point. The only source of this data.
     pub fn surface(&self, at: &SurfaceAt) -> Surface {
-        let rock = self.rock_weights(at);
+        // Cinder: sediment, and dark basalt where its forms have walls.
+        let zones = self.cinder.as_ref().map(|c| at.zones.unwrap_or_else(|| c.zones(at.dir)));
+        let rock = match zones {
+            Some(z) => {
+                let mut rock = [0.0; rock::COUNT];
+                rock[rock::SEDIMENT] = 1.0;
+                towards(&mut rock, rock::BASALT, z.wall);
+                rock
+            }
+            None => self.rock_weights(at),
+        };
         let above_sea = at.h - self.sea;
-        let water = at.water.unwrap_or(f64::MIN).max(self.sea);
+        let water = at.water.unwrap_or(f64::MIN).max(self.water_sea());
         let above = at.h - water;
         let [cold, hot] = TEMPERATURE_RANGE;
         Surface {
@@ -273,7 +300,7 @@ impl Planet {
             above_water_m: above.clamp(0.0, ABOVE_WATER_MAX_M as f64) as f32,
             slope_deg: at.slope_deg as f32,
             convexity: at.convexity as f32,
-            bed_offset_m: self.bed_offset(at.dir, &rock, at.place.weight),
+            bed_offset_m: zones.map_or_else(|| self.bed_offset(at.dir, &rock, at.place.weight), |z| z.bed_offset_m as f32),
         }
     }
 
@@ -287,7 +314,11 @@ impl Planet {
         let (e, n) = crate::look::tangent_frame(d);
         let around = [(e, 1.0), (e, -1.0), (n, 1.0), (n, -1.0)].map(|(t, s)| self.height_at(crate::look::walk(d, t * s, SURFACE_STEP_M, self.radius)));
         let slope = ((around[0] - around[1]).hypot(around[2] - around[3]) / (2.0 * SURFACE_STEP_M)).atan().to_degrees();
+        // The slope's face, for the side it turns to the sun.
+        let nrm = (d - e * ((around[0] - around[1]) / (2.0 * SURFACE_STEP_M)) - n * ((around[2] - around[3]) / (2.0 * SURFACE_STEP_M))).normalized();
         self.surface(&SurfaceAt {
+            sunny: crate::treeline::sunny(d, nrm),
+            soil_slope_deg: if self.recipe.pieces.borders { crate::treeline::Broadly::new(self, face).at(self, a, b).0 } else { slope },
             dir: d,
             h,
             fields: &fields,
@@ -297,6 +328,7 @@ impl Planet {
             water: self.water_level_ab(face, a, b),
             slope_deg: slope,
             convexity: convexity(h, around, SURFACE_STEP_M),
+            zones: None,
         })
     }
 }

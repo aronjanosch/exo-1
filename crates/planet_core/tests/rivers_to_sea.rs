@@ -192,6 +192,68 @@ fn check(seed: i32, pieces: &str) {
     }
 }
 
+/// From a river's last node there is a way under the water's level out to open sea: a rim of
+/// land round a mouth would shut a boat, and the water, in.
+fn mouths_open(seed: i32) {
+    let text = include_str!("../../../content/planet/hearth.json");
+    let pieces = Pieces::parse(&format!("{PIECES},coasts")).unwrap();
+    let mut p = Planet::new(Recipe::for_planet_with(text, seed, 30_000.0, pieces).unwrap());
+    p.ceiling_m = p.recipe.terrain_ceiling(Ceilings::with_atmosphere(30_000.0, 10_000.0).terrain_max);
+    p.bake_with(4, None, false);
+    let rivers = p.rivers();
+    let offshore = |d: V3| {
+        let face = face_of(d);
+        let (a, b) = sphere_to_face_ab(face, d);
+        p.coarse.shore.dist_at(face, a, b)
+    };
+    let mut mouths: Vec<usize> = (0..rivers.len()).filter(|&i| rivers[i].next == Mouth::Sea && rivers[i].wet >= 1.0 && rivers[i].level_m < p.sea_m() + 2.0).collect();
+    mouths.sort_by(|&a, &b| rivers[b].catchment_km2.total_cmp(&rivers[a].catchment_km2));
+    // The drainage also ends rivers in enclosed basins under the sea's level far inland. Those are
+    // no mouths, and most have no way out: they are not asked for one.
+    let all = mouths.len();
+    mouths.retain(|&m| offshore(p.river_point(m, 1.0)) < 900.0);
+    println!("seed {seed}: {} mouths, {} ends in inland basins", mouths.len(), all - mouths.len());
+    assert!(mouths.len() >= 10, "seed {seed}: {} mouths", mouths.len());
+    let mut shut = Vec::new();
+    for &m in mouths.iter().take(20) {
+        // Steps of 3 m on the tangent plane, the one farthest out to sea first.
+        let from = p.river_point(m, 0.0);
+        let east = from.cross(planet_core::math::v3(0.0, 1.0, 0.0)).normalized();
+        let north = east.cross(from);
+        let at = |x: i32, y: i32| (from + east * (f64::from(x) * 3.0 / 30_000.0) + north * (f64::from(y) * 3.0 / 30_000.0)).normalized();
+        let key = |x: i32, y: i32| ((offshore(at(x, y)) * 100.0) as i64, x, y);
+        let mut next = std::collections::BinaryHeap::from([std::cmp::Reverse(key(0, 0))]);
+        let mut seen = std::collections::HashSet::from([(0, 0)]);
+        let mut out = false;
+        while let Some(std::cmp::Reverse((_, x, y))) = next.pop() {
+            if offshore(at(x, y)) < -300.0 {
+                out = true;
+                break;
+            }
+            if seen.len() > 200_000 {
+                break;
+            }
+            for (dx, dy) in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
+                let (x, y) = (x + dx, y + dy);
+                if seen.insert((x, y)) && p.height_at(at(x, y)) < p.sea_m() {
+                    next.push(std::cmp::Reverse(key(x, y)));
+                }
+            }
+        }
+        if !out {
+            shut.push((m, offshore(from).round(), (p.height_at(from) - p.sea_m()) as f32));
+        }
+    }
+    assert!(shut.is_empty(), "seed {seed}: no way out to sea from (river, offshore m, ground over sea m) {shut:?}");
+}
+
+#[test]
+fn river_mouths_are_open_to_the_sea() {
+    for seed in [1337, 7, 1338] {
+        mouths_open(seed);
+    }
+}
+
 #[test]
 fn rivers_end_and_stay_in_their_beds_1337() {
     check(1337, PIECES);

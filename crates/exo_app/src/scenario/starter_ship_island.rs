@@ -1,4 +1,5 @@
-//! The floating island (terrain piece `islands`): the ship sets down on it and stays, the walker
+//! The floating island (terrain piece `islands`): the ship sets down on it and on the two middle
+//! ones and stays, the walker
 //! walks over the edge and falls to the ground below. The ship is put above the island by a test
 //! shortcut and flown down on Ctrl by the seated pilot. A crate set down on the island stays
 //! there while the ship is away, and the ship is driven around and under it at 100 m/s.
@@ -14,6 +15,7 @@ use crate::starter_ship::support::ShipSupport;
 struct Kept {
     case: Entity,
     park: DQuat,
+    park_at: DVec3,
     last: Option<std::time::Instant>,
     worst_ms: f64,
     off: f64,
@@ -54,6 +56,44 @@ fn path(s: f64) -> [f64; 3] {
         let dip = (t * std::f64::consts::PI).sin().min(0.6) / 0.6;
         [RING_M - 2.0 * RING_M * t, -90.0 - 150.0 * dip, 0.0]
     }
+}
+
+/// Set the ship 6 m over island `k`'s landing place, fly it down on Ctrl and see that it stands.
+fn middle_island(s: &mut Vec<Step>, k: usize, name: &'static str) {
+    s.push(Box::new(move |w, _| {
+        let pl = planet(w);
+        let above = pl.centre + crate::env::from_v3(pl.pgen.islands[k].point([0.0, 6.0, 0.0]));
+        let up = pl.up(above);
+        teleport_ship(w, above, basis_for_up(up));
+        with_ship(w, |s| {
+            s.sc.reset_state();
+            s.ground.release();
+        });
+        true
+    }));
+    s.push(land(name));
+    s.push(wait(3.0));
+    s.push(Box::new(|w, c| {
+        c.p.insert("rest", ship_frame_of(w).origin);
+        true
+    }));
+    s.push(wait(5.0));
+    s.push(Box::new(move |w, c| {
+        let at = ship_frame_of(w).origin;
+        let pl = planet(w);
+        let island = &pl.pgen.islands[k];
+        let (l, model) = (island.local(crate::env::to_v3(at - pl.centre)), island.model);
+        let agl = pl.above_ground(at);
+        let moved = at.distance(c.p["rest"]);
+        let landed = w.resource::<ShipSupport>().landed();
+        let tilt = tilt_deg(w);
+        check(
+            c,
+            landed && l[1].abs() < 0.6 && agl.abs() < 0.6 && moved < 0.02 && tilt < 2.0,
+            format!("island {k} ({model}): ship stands, landed {landed}, {:.2} m over the island's origin, height over ground {agl:.2} m, moved {moved:.3} m in 5 s, tilt {tilt:.1} deg", l[1]),
+        );
+        true
+    }));
 }
 
 pub(super) fn steps(s: &mut Vec<Step>) {
@@ -106,7 +146,7 @@ pub(super) fn steps(s: &mut Vec<Step>) {
         let e = w.spawn(crate_bundle(&table, "medium", None, at, DVec3::X)).id();
         let f = ship_frame_of(w);
         c.p.insert("park", f.origin);
-        w.insert_resource(Kept { case: e, park: f.rot, last: None, worst_ms: 0.0, off: 0.0 });
+        w.insert_resource(Kept { case: e, park: f.rot, park_at: f.origin, last: None, worst_ms: 0.0, off: 0.0 });
         true
     }));
     s.push(wait(4.0));
@@ -166,6 +206,15 @@ pub(super) fn steps(s: &mut Vec<Step>) {
         }
         check(c, off < 20.0, format!("island: {PATH_M:.0} m around and under it at 100 m/s in {:.1} s, at most {off:.1} m off the line, longest step {worst:.0} ms", c.t));
         let (park, rot) = (c.p["park"], w.resource::<Kept>().park);
+        teleport_ship(w, park, rot);
+        true
+    }));
+    s.push(wait(4.0));
+    // The two middle islands after the large one.
+    middle_island(s, 1, "middle island 1: down on Ctrl");
+    middle_island(s, 2, "middle island 2: down on Ctrl");
+    s.push(Box::new(|w, _| {
+        let (park, rot) = (w.resource::<Kept>().park_at, w.resource::<Kept>().park);
         teleport_ship(w, park, rot);
         true
     }));

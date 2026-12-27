@@ -37,6 +37,8 @@ pub struct LookSpec {
     #[serde(rename = "_comment", default)]
     pub comment: String,
     pub plain: [[f32; 3]; 2],
+    /// The plain round the rift.
+    pub plain_near: [f32; 3],
     pub plain_wavelength_m: f64,
     pub floor: [f32; 3],
     pub dust: [f32; 3],
@@ -70,6 +72,10 @@ pub struct Zones {
     /// How much the rift's beds show, and how far they are moved (m).
     pub bed_show: f64,
     pub bed_offset_m: f64,
+    /// From the rift's axis (m), and how much the rift counts here: 0 away from it, fading
+    /// towards its ends.
+    pub axis_m: f64,
+    pub by_rift: f64,
 }
 
 /// What the ground and its bare rock look like at a point (sRGB).
@@ -645,6 +651,8 @@ impl Cinder {
         if dir.dot(rift.pole).abs() <= rift.reach_sin {
             let Across { s, u, depth, side, edge, foot, .. } = self.across(dir);
             if s > 0.0 && s < rift.len {
+                z.by_rift = smoothstep(0.0, 5000.0 * k, s) * smoothstep(0.0, 5000.0 * k, rift.len - s);
+                z.axis_m = u.abs();
                 let x = u.abs() / edge;
                 if x < 1.2 {
                     // (Nothing to see where the rift has faded out.)
@@ -689,15 +697,20 @@ impl Cinder {
         let p = dir * (self.radius / self.scale);
         let salt = self.rift.salt;
         let mix = |a: [f32; 3], b: [f32; 3], t: f64| std::array::from_fn(|c| a[c] + (b[c] - a[c]) * t as f32);
-        let tone = 1.0 + 0.16 * vnoise(p * (1.0 / 1100.0) + salt) as f32;
+        let patch = vnoise(p * (1.0 / 1100.0) + salt) as f32;
+        let tone = 1.0 + 0.16 * patch;
         // (Not asked where nothing of the plain shows.)
         let plain: [f32; 3] = if z.floor < 1.0 && z.wall < 1.0 {
             let wide = vnoise(p * (1.0 / l.plain_wavelength_m) + salt) + 0.35 * vnoise(p * (2.9 / l.plain_wavelength_m) + salt);
-            mix(l.plain[0], l.plain[1], smoothstep(-0.12, 0.2, wide))
+            // Calm, and lightest round the rift, which it sets off. (The halo's edge is ragged:
+            // a band beside the rift would read as a stripe.)
+            let k = self.scale;
+            let near = z.by_rift * smoothstep(12_000.0 * k, 3500.0 * k, z.axis_m - k * 3500.0 * wide);
+            mix(mix(l.plain[0], l.plain[1], smoothstep(-0.12, 0.2, wide)), l.plain_near, near).map(|c| c * (1.0 + 0.06 * patch) / tone)
         } else {
             l.floor
         };
-        let floor: [f32; 3] = if z.floor > 0.0 { mix(l.floor, l.dust, smoothstep(0.05, 0.3, vnoise(p * (1.0 / 420.0) + salt) + 0.4 * vnoise(p * (1.0 / 130.0) + salt))) } else { l.floor };
+        let floor: [f32; 3] = if z.floor > 0.0 { mix(l.floor, l.dust, smoothstep(0.35, 0.6, vnoise(p * (1.0 / 180.0) + salt) + 0.4 * vnoise(p * (1.0 / 70.0) + salt))) } else { l.floor };
         // Ledges inside a wall carry dust near the rock's own colour: the plain's rust on a narrow
         // tread drew every vertex of its edge.
         let ledge = mix(l.rock, l.floor, 0.6);
@@ -752,62 +765,112 @@ impl Cinder {
             .unwrap_or(0.5 * self.rift.len)
     }
 
-    /// Where `--planet=cinder` begins and the way to look there, at the rift: a level plain with
-    /// room to fly, 4 to 8 km from the rim and clear of the split ends; if the seed has none so,
-    /// the nearest distance that does. `ground` is the finished ground.
+    /// How far ahead of `d` the ground breaks away, looking along `facing` (m); `None` within
+    /// `reach_m`. A break falls steeper than about 30 degrees and goes on falling.
+    pub fn break_ahead(&self, ground: impl Fn(V3) -> f64, d: V3, facing: V3, reach_m: f64) -> Option<f64> {
+        let at = |m: f64| ground(crate::look::walk(d, facing, m, self.radius));
+        (0..(reach_m / 10.0) as u32).map(|i| 10.0 * f64::from(i)).find(|&m| {
+            let h = at(m);
+            h - at(m + 10.0) > 6.0 && h - at(m + 60.0) > 25.0
+        })
+    }
+
+    /// How much of the rift's opposite wall an eye `eye_m` over `d` sees, looking along
+    /// `facing` or a little aside: the height of the wall in view (degrees).
+    pub fn far_wall_deg(&self, ground: impl Fn(V3) -> f64, d: V3, facing: V3, eye_m: f64) -> f64 {
+        let r = self.radius;
+        let eye = r + ground(d) + eye_m;
+        let right = facing.cross(d);
+        [0.0f64, -0.26, 0.26].iter().map(|&turn| {
+            let way = facing * turn.cos() + right * turn.sin();
+            let line: Vec<(f64, V3)> = (1..500).map(|i| 12.0 * f64::from(i)).map(|m| (m / r, crate::look::walk(d, way, m, r))).collect();
+            // (The wall beyond the rift's middle.)
+            let middle = line.iter().enumerate().min_by(|a, b| self.rift_distance(a.1 .1).total_cmp(&self.rift_distance(b.1 .1))).map_or(0, |x| x.0);
+            let (mut top, mut seen) = (-std::f64::consts::FRAC_PI_2, 0.0);
+            for (i, &(a, p)) in line.iter().enumerate() {
+                let h = r + ground(p);
+                let up = ((h * a.cos() - eye) / (h * a.sin())).atan();
+                if up > top {
+                    let (s, _) = self.frame(p);
+                    if i > middle && self.rift_distance(p) < self.section(s.clamp(0.0, self.rift.len)).0 {
+                        seen += up - top;
+                    }
+                    top = up;
+                }
+            }
+            seen.to_degrees()
+        })
+        .fold(0.0, f64::max)
+    }
+
+    /// Where `--planet=cinder` begins and the way to look there: on the rift's raised flank, as
+    /// near the brink as is safe, nose across it. At least 250 m of gentle ground every way, the
+    /// opposite wall in view from the pilot's seat (else from 50 m up), room to fly, clear of the
+    /// split ends. `ground` is the finished ground.
     pub fn start(&self, ground: impl Fn(V3) -> f64) -> Option<(V3, V3)> {
         let k = self.scale;
         let show = self.showpiece();
         // (The ends split into fingers from 7 km in.)
         let (from, to) = (10_000.0 * k, self.rift.len - 10_000.0 * k);
         const STEP_M: f64 = 250.0;
-        let (near, far) = (4000.0 * k, 8000.0 * k);
-        // Rings of rim distance, the range itself first, then ever further outside it.
-        let inside = (0..).map(|i| near + STEP_M * f64::from(i)).take_while(|&m| m <= far).map(|m| (0.0, m));
-        let outside = (1..48).flat_map(|i| {
-            let off = STEP_M * f64::from(i);
-            [(off, far + off), (off, near - off)]
-        });
-        let mut rings: Vec<(f64, f64)> = inside.chain(outside.filter(|&(_, m)| m > 500.0)).collect();
-        rings.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.total_cmp(&b.1)));
+        /// The ground the ship keeps between itself and any break (m).
+        const SAFE_M: f64 = 250.0;
+        /// The pilot's eye over level ground with the ship parked (m).
+        const SEAT_M: f64 = 5.5;
         let mut alongs: Vec<f64> = (0..).map(|i| from + STEP_M * f64::from(i)).take_while(|&s| s <= to).collect();
-        // (By the deepest stretch first: its raised flanks show furthest.)
+        // (By the deepest and widest stretch first.)
         alongs.sort_by(|a, b| (a - show).abs().total_cmp(&(b - show).abs()));
+        // Every place on both rims: a point well outside, the way in and how far the brink is.
+        let brinks: Vec<std::cell::OnceCell<Option<(V3, V3, f64)>>> = (0..2 * alongs.len()).map(|_| Default::default()).collect();
+        let brink = |i: usize| {
+            *brinks[i].get_or_init(|| {
+                let (s, side) = (alongs[i / 2], [-1.0, 1.0][i % 2]);
+                let out = self.point(s, side * (self.section(s).0 + 1200.0 * k)).0;
+                let axis = self.point(s, 0.0).0;
+                let way = (axis - out * out.dot(axis)).normalized();
+                self.break_ahead(&ground, out, way, 2400.0 * k).map(|m| (out, way, m))
+            })
+        };
+        // Level under the ship and the cargo, gentle ground out to the safe distance, and
+        // nothing rising more than 20 degrees beyond it, as at the landing places.
         let fits = |d: V3| {
             if self.laid.sand(d, self.radius, self.spec.dunes.size, 0, [0.0; 2]).cover > 0.0 {
                 return false;
             }
             let (e, n) = tangent_frame(d);
             let h = ground(d);
-            // Level under the ship and the cargo, a plain around it, and the ground rising at
-            // most 20 degrees out to 250 m, fading by 500 m, as at the landing places.
-            let ring = |m: f64, of: &dyn Fn(f64) -> bool| (0..16).all(|i| {
+            let steep = 20f64.to_radians().tan();
+            let way = |i: u32| {
                 let (sin, cos) = (f64::from(i) * std::f64::consts::TAU / 16.0).sin_cos();
-                of(ground(crate::look::walk(d, e * cos + n * sin, m, self.radius)) - h)
-            });
-            [15.0, 30.0, 60.0].iter().all(|&m| ring(m, &|r| r.abs() < 1.5))
-                && [120.0, 250.0].iter().all(|&m| ring(m, &|r| r.abs() < 15.0))
-                && [350.0, 500.0].iter().all(|&m| ring(m, &|r| r < 250.0 * 20f64.to_radians().tan()))
+                e * cos + n * sin
+            };
+            let at = |i: u32, m: f64| ground(crate::look::walk(d, way(i), m, self.radius));
+            (0..16).all(|i| [15.0, 30.0].iter().all(|&m| (at(i, m) - h).abs() < 1.5))
+                && (0..16).all(|i| [350.0, 500.0].iter().all(|&m| at(i, m) - h < SAFE_M * steep))
+                && (0..16).all(|i| {
+                    let mut last = h;
+                    (1..=(SAFE_M / 10.0) as u32).all(|j| {
+                        let next = at(i, 10.0 * f64::from(j));
+                        let gentle = (next - last).abs() < 10.0 * steep;
+                        last = next;
+                        gentle
+                    })
+                })
         };
-        for &(_, off) in &rings {
-            for &s in &alongs {
-                let half = self.section(s).0;
-                for side in [-1.0, 1.0] {
-                    let d = self.point(s, side * (half + off)).0;
-                    if fits(d) {
-                        let rim = self.point(s, side * half).0;
-                        return Some((d, (rim - d * d.dot(rim)).normalized()));
+        for eye_m in [SEAT_M, 50.0] {
+            for back in (0..9).map(|i| SAFE_M + 25.0 * f64::from(i)) {
+                for i in 0..2 * alongs.len() {
+                    let Some((out, way, at)) = brink(i) else { continue };
+                    let d = crate::look::walk(out, way, at - back, self.radius);
+                    let axis = self.point(alongs[i / 2], 0.0).0;
+                    let facing = (axis - d * d.dot(axis)).normalized();
+                    if fits(d) && self.break_ahead(&ground, d, facing, back + 100.0).is_some_and(|m| m >= SAFE_M) && self.far_wall_deg(&ground, d, facing, eye_m) > 1.0 {
+                        return Some((d, facing));
                     }
                 }
             }
         }
         None
-    }
-
-    /// Metres from `d` to the rift's rim, straight across.
-    pub fn rim_distance(&self, d: V3) -> f64 {
-        let (s, _) = self.frame(d);
-        self.rift_distance(d) - self.section(s.clamp(0.0, self.rift.len)).0
     }
 
     /// Viewpoints: `cinder_start`, `rift_high`, `rift_rim`, `rift_floor`, `rift_fly`, `impact_rim`,

@@ -234,8 +234,9 @@ fn the_cinder_switch_leaves_hearth_alone_and_makes_cinder_dry() {
     }
     assert!(below > 10, "the rift goes below the old sea level: {below} of 60");
 
-    let (start, _) = c.start(|d| p.height_at(d)).expect("a start");
-    assert!(c.rim_distance(start) > 3000.0, "the start is {:.0} m from the rim", c.rim_distance(start));
+    let (start, nose) = c.start(|d| p.height_at(d)).expect("a start");
+    let brink = c.break_ahead(|d| p.height_at(d), start, nose, 600.0).expect("the rift ahead of the start");
+    assert!(brink >= 250.0, "the start is {brink:.0} m from the break");
 
     // What the bake lays on the ground tears nothing, and a pan is level to land on.
     let laid = &c.laid;

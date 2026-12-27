@@ -52,13 +52,14 @@ fn stands_with(start: Option<&str>, pieces: &str, more: &[&str]) {
         let c = planet.pgen.cinder.as_ref().expect("cinder");
         let up = (at - planet.centre).normalize();
         let v = |d: DVec3| planet_core::v3(d.x, d.y, d.z);
-        let (rim, nose) = (c.rim_distance(v(up)), rot * DVec3::NEG_Z);
-        // Three hundred metres along the nose the rim is that much nearer.
-        let ahead = (up + nose * (300.0 / planet.radius)).normalize();
-        let nearer = rim - c.rim_distance(v(ahead));
-        println!("{name}: rim {rim:.0} m away, {nearer:.0} m nearer 300 m along the nose");
-        assert!((3500.0..8500.0).contains(&rim), "{name}: {rim:.0} m from the rim");
-        assert!(nearer > 250.0, "{name}: the nose does not point at the rift");
+        let ground = |d| planet.pgen.height_at(d);
+        let (nose, at_v) = (v(rot * DVec3::NEG_Z), v(up));
+        let nose = (nose - at_v * at_v.dot(nose)).normalized();
+        let brink = c.break_ahead(ground, at_v, nose, 600.0).expect("the rift ahead");
+        let wall = c.far_wall_deg(ground, at_v, nose, 5.5);
+        println!("{name}: break {brink:.0} m ahead, {wall:.1} deg of the far wall from the seat");
+        assert!(brink >= 240.0, "{name}: only {brink:.0} m to the break");
+        assert!(wall > 0.5, "{name}: the far wall is not in view");
     }
     takes_off(&mut app, &name);
 }

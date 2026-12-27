@@ -124,9 +124,9 @@ fn the_play_start_with_the_islands_stands_under_heavy_handling() {
     stands_with(None, &format!("{PIECES},badlands,regions,coasts,dunes,borders,islands"), &["--trial=starter_ship", "--delivery", "--handling=heavy"]);
 }
 
-/// What `scripts/play cinder` starts: the ship on a plain by Cinder's rift, without the delivery.
+/// What `scripts/play cinder` starts: the ship at the rim of Cinder's rift, without the delivery.
 #[test]
-fn the_cinder_start_stands_on_its_pan_and_takes_off() {
+fn the_cinder_start_stands_at_the_rim_and_takes_off() {
     stands_with(None, "cinder", &["--trial=starter_ship", "--handling=heavy", "--planet=cinder"]);
 }
 

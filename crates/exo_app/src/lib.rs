@@ -169,7 +169,7 @@ pub struct Options {
     pub delivery: bool,
     /// `--cold-start`: the starter-ship trial's reactor is off at the start (#394).
     pub cold_start: bool,
-    /// `--planet=cinder`: begin there, on a plain by the rift. Flying and walking only.
+    /// `--planet=cinder`: begin there, at the rim of the rift. Flying and walking only.
     pub cinder: bool,
 }
 
@@ -599,7 +599,7 @@ pub fn build_app(o: &Options) -> App {
         let lookout = planet.pgen.lookout(&s).filter(|_| kind != "start_chain").map(env::from_v3);
         (up, (ahead - up * ahead.dot(up)).normalize(), lookout)
     });
-    // On Cinder a level plain a few kilometres from the rift, nose to it (`Cinder::start`).
+    // On Cinder the rift's flank, a few hundred metres behind the brink, nose across it (`Cinder::start`).
     // (Without the `cinder` piece there is no rift, and the start is the pole.)
     let by_rift = planet.pgen.cinder.as_ref().filter(|_| o.cinder).and_then(|c| c.start(|d| planet.pgen.height_at(d))).map(|(up, facing)| (env::from_v3(up), env::from_v3(facing)));
     // The start direction: the pole, or 15 m south of a place's main pad, so the ship (parked 15 m

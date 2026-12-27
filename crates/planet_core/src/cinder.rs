@@ -205,7 +205,9 @@ fn blocks(q: f64, n: f64) -> f64 {
     let q = q.clamp(0.0, 1.0) * n;
     let i = q.floor().min(n - 1.0);
     let r = q - i;
-    let d = if r < 0.42 { 1.14 * smoothstep(0.0, 0.42, r) } else { 1.14 - 0.14 * (r - 0.42) / 0.58 };
+    // (A scarp no steeper than the mesh can hold, about 75 degrees on the rift's walls, and a
+    // low lip: a high narrow one crossed by the grid at a slant came out as teeth.)
+    let d = if r < 0.58 { 1.05 * smoothstep(0.0, 0.58, r) } else { 1.05 - 0.05 * (r - 0.58) / 0.42 };
     (i + d) / n
 }
 
@@ -409,7 +411,7 @@ impl Cinder {
         let p = d * (self.radius / k);
         let salt = rift.salt;
         // Ragged rims: spurs and bays.
-        let ragged = 170.0 * vnoise(p * (1.0 / 800.0) + salt) + 70.0 * vnoise(p * (1.0 / 260.0) + salt) + 25.0 * vnoise(p * (1.0 / 90.0) + salt);
+        let ragged = 170.0 * vnoise(p * (1.0 / 800.0) + salt) + 70.0 * vnoise(p * (1.0 / 260.0) + salt) + 9.0 * vnoise(p * (1.0 / 90.0) + salt);
         let u = v - self.meander(s);
         let mut cut: f64 = 0.0;
         let mut up = 0.0;
@@ -424,7 +426,7 @@ impl Cinder {
                 let q = (1.0 - x) / (1.0 - foot);
                 // The fault blocks change along the rift.
                 let own = 0.62 * (stretch(s, 1500.0 * k, salt, side + 1.0) - 0.5) + 0.1 * vnoise(p * (1.0 / 500.0) + salt);
-                let shift = own * smoothstep(0.0, 0.15, q) * smoothstep(1.0, 0.85, q);
+                let shift = own * smoothstep(0.0, 0.34, q) * smoothstep(1.0, 0.66, q);
                 cut = depth * blocks(q + shift, 3.0);
                 let floor = smoothstep(0.92, 1.08, q);
                 if floor > 0.0 {
@@ -599,7 +601,10 @@ impl Cinder {
         let plain: [f32; 3] = mix(l.plain[0], l.plain[1], smoothstep(-0.12, 0.2, wide));
         let dust = smoothstep(0.05, 0.3, vnoise(p * (1.0 / 420.0) + salt) + 0.4 * vnoise(p * (1.0 / 130.0) + salt));
         let floor: [f32; 3] = mix(l.floor, l.dust, dust);
-        let ground = mix(plain, floor, z.floor).map(|c| c * tone);
+        // Ledges inside a wall carry dust near the rock's own colour: the plain's rust on a narrow
+        // tread drew every vertex of its edge.
+        let ledge = mix(l.rock, l.floor, 0.6);
+        let ground: [f32; 3] = mix(mix(plain, ledge, z.wall), floor, z.floor).map(|c| c * tone);
         Paint { ground, rock: l.rock.map(|c| c * (1.0 + 0.5 * (tone - 1.0))) }
     }
 
@@ -612,7 +617,7 @@ impl Cinder {
         let k = self.scale;
         let p = d * (self.radius / k);
         let salt = self.rift.salt;
-        let ragged = 170.0 * vnoise(p * (1.0 / 800.0) + salt) + 70.0 * vnoise(p * (1.0 / 260.0) + salt) + 25.0 * vnoise(p * (1.0 / 90.0) + salt);
+        let ragged = 170.0 * vnoise(p * (1.0 / 800.0) + salt) + 70.0 * vnoise(p * (1.0 / 260.0) + salt) + 9.0 * vnoise(p * (1.0 / 90.0) + salt);
         let step = stretch(s, 2300.0 * k, salt, side) - 0.5;
         (half * (1.0 + 0.34 * step) + k * ragged).max(1.0)
     }

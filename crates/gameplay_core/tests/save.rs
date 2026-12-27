@@ -130,3 +130,20 @@ fn damaged_input_is_an_error_not_a_panic() {
     let e = env.get::<i64>("a", 1).unwrap_err();
     assert!(matches!(e, SaveError::Parse(_)), "{e:?}");
 }
+
+#[test]
+fn salvage_sale_survives_reload_and_cannot_pay_twice() {
+    let c = content();
+    let mut k = KernelState::new(&c);
+    let initial = k.progress.wallet();
+    let left = Flag::new("salvage:ridge:left");
+    let right = Flag::new("salvage:ridge:right");
+    assert!(k.progress.sell_salvage(&c, &left, 300));
+    assert!(!k.progress.sell_salvage(&c, &left, 300));
+    let mut env = Envelope::new();
+    k.save(&mut env);
+    let mut restored = KernelState::load(&Envelope::from_json(&env.to_json()).unwrap()).unwrap().unwrap();
+    assert!(!restored.progress.sell_salvage(&c, &left, 300));
+    assert!(restored.progress.sell_salvage(&c, &right, 300));
+    assert_eq!(restored.progress.wallet(), initial + 600);
+}

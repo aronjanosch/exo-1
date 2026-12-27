@@ -51,6 +51,18 @@ impl Progress {
         self.crew.get(&TrackId::new(WALLET)).copied().unwrap_or(0)
     }
 
+    /// One physical find can be sold once per save, independent of freight jobs.
+    pub fn sell_salvage(&mut self, content: &Content, sold: &Flag, price: i64) -> bool {
+        if price <= 0 || self.has_flag(sold) || self.wallet().checked_add(price).is_none() {
+            return false;
+        }
+        if self.change(content, &TrackId::new(WALLET), price, None).is_err() {
+            return false;
+        }
+        self.flags.insert(sold.clone());
+        true
+    }
+
     pub fn has_tag(&self, t: &Tag) -> bool {
         self.tags.contains(t)
     }

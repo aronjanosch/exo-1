@@ -47,7 +47,7 @@ pub fn wreck(p: &PlanetRes) -> Option<WorldSpot> {
 }
 
 pub fn plugin(app: &mut App) {
-    app.add_systems(FixedUpdate, build.run_if(playing));
+    app.add_systems(FixedUpdate, build.run_if(playing).run_if(not(resource_exists::<crate::savefile::PendingLoad>)));
 }
 
 pub fn window_plugin(app: &mut App) {
@@ -76,10 +76,11 @@ fn panels() -> [(DVec3, DVec3, DQuat); 4] {
     ]
 }
 
-fn build(mut commands: Commands, p: Res<PlanetRes>, mut built: Local<bool>) {
+fn build(mut commands: Commands, p: Res<PlanetRes>, table: Res<crate::cargo::Crates>, gp: Res<crate::gameplay::Gameplay>, mut built: Local<bool>) {
     if *built { return }
     *built = true;
     let Some(site) = wreck(&p) else { return };
+    super::delivery::spawn_salvage(&mut commands, &p, site, &table, &gp);
     let body = hulk(site);
     let mut block = |pos: DVec3, rot: DQuat, size: DVec3| {
         commands.spawn((RigidBody::Static, Collider::cuboid(size.x as f32, size.y as f32, size.z as f32),

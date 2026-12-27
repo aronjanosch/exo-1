@@ -76,6 +76,24 @@ pub fn plugin(app: &mut App) {
     order_net::plugin(app);
 }
 
+/// Load only unsold finds when the wreck enters play.
+pub(super) fn spawn_salvage(commands: &mut Commands, planet: &PlanetRes, spot: WorldSpot, table: &Crates, gp: &Gameplay) {
+    let half = table.0.get("small").expect("crate size").extents[1] * 0.5;
+    for (x, key) in [(-1.5, "salvage:ridge:left"), (1.5, "salvage:ridge:right")] {
+        let sold = gameplay_core::Flag::new(key);
+        if gp.progress.has_flag(&sold) {
+            continue;
+        }
+        let at = on_ground(planet, spot.pos, spot.rot, DVec3::X * x, half + 0.02);
+        commands.spawn((
+            crate_bundle(&table.0, "small", None, at, spot.rot * DVec3::Z),
+            CaseLook { kind: CaseKind::Hardware },
+            Sturdy,
+            flow::Salvage(sold),
+        ));
+    }
+}
+
 /// Window runs: the counter, the relay, the apron ring and the work lights.
 pub fn window_plugin(app: &mut App) {
     app.add_systems(Startup, build_window.after(build).run_if(resource_exists::<Delivery>));

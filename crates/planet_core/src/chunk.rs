@@ -117,6 +117,7 @@ impl Planet {
         let mut lakes = vec![f64::NAN; M * M];
         // With the `regions` piece the smooth inputs come from a coarser grid (`lattice.rs`).
         let mut lattice = self.recipe.pieces.regions.then(|| crate::lattice::Lattice::new(face, a0, b0, size, GRID)).flatten();
+        let mut zones = vec![None; M * M];
         for j in 0..M {
             for i in 0..M {
                 let a = a0 + (i as f64 - 1.0) * step;
@@ -128,6 +129,8 @@ impl Planet {
                 let mut river = None;
                 let (h, f, lf, place, up, own) = self.height_spaced(face, a.clamp(-1.0, 1.0), b.clamp(-1.0, 1.0), dir, [spacing, coarser], broad, &mut river);
                 let k = j * M + i;
+                // (Cinder: right after the height, which has worked out most of it.)
+                zones[k] = self.cinder.as_ref().map(|c| c.zones(dir));
                 let (ca, cb) = (a.clamp(-1.0, 1.0), b.clamp(-1.0, 1.0));
                 // (Off the face's edge the height was read at `dir`, the water is not.)
                 let (level, lake) = self.water_ab(face, ca, cb, river.filter(|_| ca == a && cb == b));
@@ -275,7 +278,7 @@ impl Planet {
                 // Cinder's ground goes by its forms, not by climate: no snow, no forest, and the
                 // mark (4 + how much the beds show) that makes the shader draw its rock.
                 if let Some(c) = &self.cinder {
-                    let z = c.zones(dirs[k]);
+                    let z = zones[k].expect("asked with the height");
                     let paint = c.paint(dirs[k], hs[k], &z);
                     let sand = fields[k].sand as f32;
                     for n in 0..3 {
@@ -368,6 +371,7 @@ impl Planet {
                     convexity: convexity(hs[k], around, spacing),
                     sunny: crate::treeline::sunny(dirs[k], nrms[k]),
                     soil_slope_deg: slopes[k],
+                    zones: zones[k],
                 })
                 .pack()
             })

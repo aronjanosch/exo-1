@@ -295,7 +295,12 @@ impl Valley {
         // (The most of any stretch, not the nearest one's: where the line folds back, the nearest
         // jumps from one stretch to another and the ground would step.)
         let (mut cut, mut bed) = (0.0f64, 0.0f64);
+        // (No stretch is longer than 300 m.)
+        let far = (spec.wall_m + 310.0) / radius;
         for (i, w) in self.line.windows(2).enumerate() {
+            if (d - w[0]).dot(d - w[0]) > far * far {
+                continue;
+            }
             let ab = w[1] - w[0];
             let t = ((d - w[0]).dot(ab) / ab.dot(ab).max(1e-18)).clamp(0.0, 1.0);
             let near = (d - w[0] - ab * t).length() * radius;

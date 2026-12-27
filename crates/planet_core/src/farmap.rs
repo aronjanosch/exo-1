@@ -229,6 +229,7 @@ impl Planet {
                                 convexity: convexity(s.h, around, across),
                                 sunny: crate::treeline::sunny(d, nrm),
                                 soil_slope_deg: slope,
+                                zones: None,
                             })
                             .pack();
                         out.push((

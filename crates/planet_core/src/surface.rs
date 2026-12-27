@@ -96,6 +96,8 @@ pub struct SurfaceAt<'a> {
     pub sunny: f64,
     /// The slope the tree line goes by (`treeline::Broadly`).
     pub soil_slope_deg: f64,
+    /// Where it lies among Cinder's forms, if the caller has asked already (else asked here).
+    pub zones: Option<crate::cinder::Zones>,
 }
 
 /// Moves the weights `share` of the way to all of `kind`.
@@ -272,14 +274,17 @@ impl Planet {
 
     /// The surface at a point. The only source of this data.
     pub fn surface(&self, at: &SurfaceAt) -> Surface {
-        let mut rock = self.rock_weights(at);
         // Cinder: sediment, and dark basalt where its forms have walls.
-        let zones = self.cinder.as_ref().map(|c| c.zones(at.dir));
-        if let Some(z) = zones {
-            rock = [0.0; rock::COUNT];
-            rock[rock::SEDIMENT] = 1.0;
-            towards(&mut rock, rock::BASALT, z.wall);
-        }
+        let zones = self.cinder.as_ref().map(|c| at.zones.unwrap_or_else(|| c.zones(at.dir)));
+        let rock = match zones {
+            Some(z) => {
+                let mut rock = [0.0; rock::COUNT];
+                rock[rock::SEDIMENT] = 1.0;
+                towards(&mut rock, rock::BASALT, z.wall);
+                rock
+            }
+            None => self.rock_weights(at),
+        };
         let above_sea = at.h - self.sea;
         let water = at.water.unwrap_or(f64::MIN).max(self.water_sea());
         let above = at.h - water;
@@ -323,6 +328,7 @@ impl Planet {
             water: self.water_level_ab(face, a, b),
             slope_deg: slope,
             convexity: convexity(h, around, SURFACE_STEP_M),
+            zones: None,
         })
     }
 }

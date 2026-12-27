@@ -164,6 +164,30 @@ struct Crater {
     worn: f64,
 }
 
+/// A point as the rift sees it: what the ground's height and its colour both need.
+#[derive(Clone, Copy, Default)]
+struct Across {
+    /// Along the rift from one end, and across from its meandering axis (m).
+    s: f64,
+    u: f64,
+    ragged: f64,
+    /// Half the width and the depth here; 0 beyond the ends.
+    half: f64,
+    depth: f64,
+    /// 0 on the side u is below 0, else 17 (the noises' second coordinate).
+    side: f64,
+    /// The rim's distance from the axis (m), and how far in the floor begins (a share of it);
+    /// next to nothing and 0 far from any rim, so that the share `u / edge` says "outside".
+    edge: f64,
+    foot: f64,
+}
+
+thread_local! {
+    /// The last point asked about, and the planet's salt: a chunk asks for a vertex's colour
+    /// right after its height.
+    static LAST: std::cell::Cell<([u64; 4], Across)> = std::cell::Cell::new(([0; 4], Across::default()));
+}
+
 #[derive(Clone, Debug)]
 pub struct Cinder {
     spec: CinderSpec,
@@ -238,7 +262,8 @@ fn slab(at: [f64; 2], cell: f64, salt: V3) -> f64 {
             let c = [base[0] + f64::from(i), base[1] + f64::from(j)];
             let mut dice = Dice((c[0] as i64 as u64).wrapping_mul(0xA24B_AED4_963E_E407) ^ (c[1] as i64 as u64).wrapping_mul(0x9FB2_1C65_1E98_DF25) ^ salt.x.to_bits());
             let q = [(c[0] + 0.15 + 0.7 * dice.next()) * cell, (c[1] + 0.15 + 0.7 * dice.next()) * cell];
-            let d = (at[0] - q[0]).hypot(at[1] - q[1]);
+            let (dx, dy) = (at[0] - q[0], at[1] - q[1]);
+            let d = dx * dx + dy * dy;
             if d < first {
                 (first, second, own) = (d, first, (dice.0, [at[0] - q[0], at[1] - q[1]]));
             } else {
@@ -247,6 +272,7 @@ fn slab(at: [f64; 2], cell: f64, salt: V3) -> f64 {
         }
     }
     let (state, from) = own;
+    let (first, second) = (first.sqrt(), second.sqrt());
     let mut dice = Dice(state);
     if dice.next() < 0.45 {
         return 0.0;
@@ -405,32 +431,56 @@ impl Cinder {
         (0.5 * pick(r.width_m, 9000.0, 11.3) * (0.3 + 0.7 * end), pick(r.depth_m, 13_000.0, 23.7) * end)
     }
 
+    fn across(&self, d: V3) -> Across {
+        let salt = self.rift.salt;
+        let key = [d.x.to_bits(), d.y.to_bits(), d.z.to_bits(), salt.x.to_bits() ^ self.radius.to_bits()];
+        let (last, held) = LAST.get();
+        if last == key {
+            return held;
+        }
+        let k = self.scale;
+        let (s, v) = self.frame(d);
+        let p = d * (self.radius / k);
+        // Ragged rims: spurs and bays.
+        let ragged = 170.0 * vnoise(p * (1.0 / 800.0) + salt) + 70.0 * vnoise(p * (1.0 / 260.0) + salt) + 9.0 * vnoise(p * (1.0 / 90.0) + salt);
+        let u = v - self.meander(s);
+        let side = if u < 0.0 { 0.0 } else { 17.0 };
+        let mut a = Across { s, u, ragged, side, edge: 1e-6, ..Default::default() };
+        if s > 0.0 && s < self.rift.len {
+            (a.half, a.depth) = self.section(s);
+            // (The rim never stands further out than 1.2 half widths and the ragged part, and
+            // nothing reaches beyond 2.2 of it.)
+            if u.abs() < 2.2 * (1.2 * a.half + 280.0 * k) {
+                // Whole stretches of rim stand further in or out.
+                let step = stretch(s, 2300.0 * k, salt, side) - 0.5;
+                a.edge = (a.half * (1.0 + 0.34 * step) + k * ragged).max(1.0);
+                // How far in the floor begins; each side on its own.
+                a.foot = 0.47 + 0.13 * vnoise(v3(s / (3500.0 * k), side, 5.0) + salt);
+            }
+        }
+        LAST.set((key, a));
+        a
+    }
+
     /// The rift's part of the ground at `d` (m, mostly below 0).
     fn rift_cut(&self, d: V3) -> f64 {
         let rift = &self.rift;
         if d.dot(rift.pole).abs() > rift.reach_sin {
             return 0.0;
         }
-        let (s, v) = self.frame(d);
         let k = self.scale;
-        if s < -5000.0 * k || s > rift.len + 5000.0 * k {
+        let (along, _) = self.frame(d);
+        if along < -5000.0 * k || along > rift.len + 5000.0 * k {
             return 0.0;
         }
+        let Across { s, u, ragged, half, depth, side, edge, foot } = self.across(d);
         let p = d * (self.radius / k);
         let salt = rift.salt;
-        // Ragged rims: spurs and bays.
-        let ragged = 170.0 * vnoise(p * (1.0 / 800.0) + salt) + 70.0 * vnoise(p * (1.0 / 260.0) + salt) + 9.0 * vnoise(p * (1.0 / 90.0) + salt);
-        let u = v - self.meander(s);
         let mut cut: f64 = 0.0;
         let mut up = 0.0;
         if s > 0.0 && s < rift.len {
-            let (half, depth) = self.section(s);
-            let side = if u < 0.0 { 0.0 } else { 17.0 };
-            let edge = self.edge(d, s, side, half);
             let x = u.abs() / edge;
             if x < 1.0 {
-                // How far in the floor begins; each side on its own.
-                let foot = 0.47 + 0.13 * vnoise(v3(s / (3500.0 * k), side, 5.0) + salt);
                 let q = (1.0 - x) / (1.0 - foot);
                 // The fault blocks change along the rift.
                 let own = 0.62 * (stretch(s, 1500.0 * k, salt, side + 1.0) - 0.5) + 0.1 * vnoise(p * (1.0 / 500.0) + salt);
@@ -593,24 +643,21 @@ impl Cinder {
         let p = dir * (self.radius / k);
         let salt = rift.salt;
         if dir.dot(rift.pole).abs() <= rift.reach_sin {
-            let (s, v) = self.frame(dir);
+            let Across { s, u, depth, side, edge, foot, .. } = self.across(dir);
             if s > 0.0 && s < rift.len {
-                let (half, depth) = self.section(s);
-                let u = v - self.meander(s);
-                let side = if u < 0.0 { 0.0 } else { 17.0 };
-                let edge = self.edge(dir, s, side, half);
                 let x = u.abs() / edge;
                 if x < 1.2 {
-                    let foot = 0.47 + 0.13 * vnoise(v3(s / (3500.0 * k), side, 5.0) + salt);
                     // (Nothing to see where the rift has faded out.)
                     let deep = smoothstep(40.0 * k, 160.0 * k, depth);
                     z.floor = smoothstep(foot + 0.1, foot - 0.03, x) * deep;
                     z.wall = smoothstep(1.06, 0.98, x) * (1.0 - z.floor) * deep;
                     z.rubble = smoothstep(foot - 0.28, foot - 0.05, x) * smoothstep(foot + 0.14, foot + 0.02, x) * deep;
-                    let n = vnoise(v3(s / (2400.0 * k), side, 63.0) + salt) + 0.3 * vnoise(p * (1.0 / 700.0) + salt);
-                    let from = 0.4 * (0.5 - self.spec.look.bed_share) - 0.07;
-                    z.bed_show = smoothstep(from, from + 0.14, n) * z.wall.min(1.0);
-                    z.bed_offset_m = k * (130.0 * (stretch(s, 1500.0 * k, salt, side + 1.0) - 0.5) + 45.0 * vnoise(p * (1.0 / 900.0) + salt));
+                    if z.wall > 0.0 {
+                        let n = vnoise(v3(s / (2400.0 * k), side, 63.0) + salt) + 0.3 * vnoise(p * (1.0 / 700.0) + salt);
+                        let from = 0.4 * (0.5 - self.spec.look.bed_share) - 0.07;
+                        z.bed_show = smoothstep(from, from + 0.14, n) * z.wall.min(1.0);
+                        z.bed_offset_m = k * (130.0 * (stretch(s, 1500.0 * k, salt, side + 1.0) - 0.5) + 45.0 * vnoise(p * (1.0 / 900.0) + salt));
+                    }
                 }
             }
         }
@@ -642,11 +689,15 @@ impl Cinder {
         let p = dir * (self.radius / self.scale);
         let salt = self.rift.salt;
         let mix = |a: [f32; 3], b: [f32; 3], t: f64| std::array::from_fn(|c| a[c] + (b[c] - a[c]) * t as f32);
-        let wide = vnoise(p * (1.0 / l.plain_wavelength_m) + salt) + 0.35 * vnoise(p * (2.9 / l.plain_wavelength_m) + salt);
         let tone = 1.0 + 0.16 * vnoise(p * (1.0 / 1100.0) + salt) as f32;
-        let plain: [f32; 3] = mix(l.plain[0], l.plain[1], smoothstep(-0.12, 0.2, wide));
-        let dust = smoothstep(0.05, 0.3, vnoise(p * (1.0 / 420.0) + salt) + 0.4 * vnoise(p * (1.0 / 130.0) + salt));
-        let floor: [f32; 3] = mix(l.floor, l.dust, dust);
+        // (Not asked where nothing of the plain shows.)
+        let plain: [f32; 3] = if z.floor < 1.0 && z.wall < 1.0 {
+            let wide = vnoise(p * (1.0 / l.plain_wavelength_m) + salt) + 0.35 * vnoise(p * (2.9 / l.plain_wavelength_m) + salt);
+            mix(l.plain[0], l.plain[1], smoothstep(-0.12, 0.2, wide))
+        } else {
+            l.floor
+        };
+        let floor: [f32; 3] = if z.floor > 0.0 { mix(l.floor, l.dust, smoothstep(0.05, 0.3, vnoise(p * (1.0 / 420.0) + salt) + 0.4 * vnoise(p * (1.0 / 130.0) + salt))) } else { l.floor };
         // Ledges inside a wall carry dust near the rock's own colour: the plain's rust on a narrow
         // tread drew every vertex of its edge.
         let ledge = mix(l.rock, l.floor, 0.6);
@@ -661,16 +712,6 @@ impl Cinder {
         &self.spec.look
     }
 
-    /// The rift's rim, `u` side `side`: whole stretches stand further in or out, ragged.
-    fn edge(&self, d: V3, s: f64, side: f64, half: f64) -> f64 {
-        let k = self.scale;
-        let p = d * (self.radius / k);
-        let salt = self.rift.salt;
-        let ragged = 170.0 * vnoise(p * (1.0 / 800.0) + salt) + 70.0 * vnoise(p * (1.0 / 260.0) + salt) + 9.0 * vnoise(p * (1.0 / 90.0) + salt);
-        let step = stretch(s, 2300.0 * k, salt, side) - 0.5;
-        (half * (1.0 + 0.34 * step) + k * ragged).max(1.0)
-    }
-
     /// The deepest and highest the forms reach (m), for the planet's height range.
     pub fn range(&self) -> (f64, f64) {
         let k = self.scale;
@@ -683,6 +724,17 @@ impl Cinder {
     pub fn run(&self, len: f64) -> (V3, V3) {
         let s = self.showpiece();
         (self.point(s - 0.5 * len, 0.0).0, self.point(s + 0.5 * len, 0.0).0)
+    }
+
+    /// From the largest pan across the nearest dune sea and a way beyond: the two ends. `None`
+    /// before the bake, or on a planet with no pan or no sea.
+    pub fn pan_run(&self) -> Option<(V3, V3)> {
+        let pan = self.laid.pans.iter().max_by(|a, b| a.area_km2.total_cmp(&b.area_km2))?;
+        let sea = self.laid.seas.iter().max_by(|a, b| pan.centre.dot(a.sea.centre).total_cmp(&pan.centre.dot(b.sea.centre)))?;
+        let to = sea.sea.centre;
+        let way = (to - pan.centre * pan.centre.dot(to)).normalized();
+        let len = self.radius * pan.centre.dot(to).clamp(-1.0, 1.0).acos() + sea.radius_m;
+        Some((pan.centre, crate::look::walk(pan.centre, way * len, 1.0, self.radius)))
     }
 
     /// The `s` of the rift's deepest and widest stretch, away from the ends.
@@ -883,5 +935,14 @@ mod tests {
             }
         }
         assert!(worst.0 < 0.5, "a step of {:.2} m within 1 cm: {}", worst.0, worst.1);
+
+        // Far from the rift it cuts nothing.
+        let c = cinder(4242);
+        for i in 0..2000 {
+            let d = Dice(i).dir();
+            if c.rift_distance(d) > 15_000.0 {
+                assert_eq!(c.rift_cut(d), 0.0, "cut {:.0} m from the rift", c.rift_distance(d));
+            }
+        }
     }
 }

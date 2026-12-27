@@ -81,6 +81,8 @@ struct IslandModel {
 #[derive(Resource, Default)]
 struct IslandView {
     material: Option<Handle<TerrainMaterial>>,
+    /// The meshes dressed so far, one per model and distance, and their planet.
+    meshes: (Option<warp_core::PlanetId>, std::collections::HashMap<(&'static str, bool), Handle<Mesh>>),
     /// Which planet's crowns are spawned.
     crowns_of: Option<warp_core::PlanetId>,
 }
@@ -195,7 +197,8 @@ fn spawn_models(mut commands: Commands, planet: Res<PlanetRes>, assets: Res<Asse
             } else {
                 VisibilityRange { start_margin: 0.0..0.0, end_margin: a..b, use_aabb: false }
             };
-            commands.spawn((IslandModel { island: index, far, source }, range, Transform::from_rotation(rot.as_quat()), Visibility::default(), WorldPos(at), PlanetScene(planet.id)));
+            let transform = Transform::from_rotation(rot.as_quat()).with_scale(Vec3::splat(island.scale as f32));
+            commands.spawn((IslandModel { island: index, far, source }, range, transform, Visibility::default(), WorldPos(at), PlanetScene(planet.id)));
         }
     }
 }
@@ -204,16 +207,30 @@ fn spawn_models(mut commands: Commands, planet: Res<PlanetRes>, assets: Res<Asse
 fn dress_models(
     mut commands: Commands,
     planet: Res<PlanetRes>,
-    view: Res<IslandView>,
+    mut view: ResMut<IslandView>,
     mut meshes: ResMut<Assets<Mesh>>,
     bare: Query<(Entity, &IslandModel), Without<Mesh3d>>,
 ) {
     let Some(material) = view.material.clone() else { return };
+    if view.meshes.0 != Some(planet.id) {
+        view.meshes = (Some(planet.id), default());
+    }
+    // The group wears the colours of the ground under its large island.
+    let Some(main) = planet.pgen.islands.first() else { return };
     for (e, model) in &bare {
         let Some(island) = planet.pgen.islands.get(model.island) else { continue };
-        let Some(mesh) = meshes.get(&model.source).and_then(|m| terrain_mesh(m, &ground_below(&planet, island))) else { continue };
-        commands.entity(e).insert((Mesh3d(meshes.add(mesh)), MeshMaterial3d(material.clone())));
-        debug!("island model {} (far {}) is up", island.model, model.far);
+        let key = (island.model, model.far);
+        let mesh = match view.meshes.1.get(&key) {
+            Some(mesh) => mesh.clone(),
+            None => {
+                let Some(mesh) = meshes.get(&model.source).and_then(|m| terrain_mesh(m, &ground_below(&planet, main))) else { continue };
+                let mesh = meshes.add(mesh);
+                view.meshes.1.insert(key, mesh.clone());
+                debug!("island model {} (far {}) is up", island.model, model.far);
+                mesh
+            }
+        };
+        commands.entity(e).insert((Mesh3d(mesh), MeshMaterial3d(material.clone())));
     }
 }
 

@@ -59,7 +59,7 @@ fn path(s: f64) -> [f64; 3] {
 pub(super) fn steps(s: &mut Vec<Step>) {
     s.push(Box::new(|w, c| {
         let n = planet(w).pgen.islands.len();
-        check(c, n == 1, format!("{n} island placed"));
+        check(c, (5..=9).contains(&n), format!("{n} islands placed"));
         let at = anchor(w, "seat_stand");
         put_in_cabin(w, at);
         true

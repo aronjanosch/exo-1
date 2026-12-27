@@ -53,6 +53,9 @@ pub fn camera_pose(planet: &PlanetRes, vp: &Viewpoint) -> Option<(DVec3, DQuat, 
         return Some((pos, rot, from));
     }
     let spot = planet.pgen.spot(&spot_kind(vp))?;
+    if vp.spot.starts_with("group") {
+        return group_view(planet, vp);
+    }
     if vp.spot.starts_with("island") {
         return island_view(planet, vp);
     }
@@ -74,6 +77,43 @@ pub fn camera_pose(planet: &PlanetRes, vp: &Viewpoint) -> Option<(DVec3, DQuat, 
         return Some((pos, walker_core::look_rot(look, up), spot_dir));
     }
     Some((pos, walker_core::look_rot(look, up), from_v3(spot.dir)))
+}
+
+/// The views of the island group. `group`: `back_m` from its middle against the bearing
+/// `turn_deg` off the line through it, `height_m` over the ground there (`aim`: at the islands'
+/// mean height) or over that mean height (else: looking level). `group_from`: on the large
+/// island, `back_m` inside the brink that faces the others, looking at them.
+fn group_view(planet: &PlanetRes, vp: &planet_core::Viewpoint) -> Option<(DVec3, DQuat, DVec3)> {
+    let site = planet.pgen.island_site?;
+    let islands = &planet.pgen.islands;
+    let main = islands.first()?;
+    let dir = from_v3(site.dir);
+    let height = islands.iter().map(|i| from_v3(i.origin).length()).sum::<f64>() / islands.len() as f64;
+    let (pos, at) = if vp.spot == "group_from" {
+        let others = islands.iter().skip(1).map(|i| from_v3(i.origin)).sum::<DVec3>() / (islands.len() - 1).max(1) as f64;
+        let l = main.local(crate::env::to_v3(others));
+        let (x, z) = (l[0] / l[0].hypot(l[2]), l[2] / l[0].hypot(l[2]));
+        let mut edge: f64 = 260.0;
+        while edge > 0.0 && main.top_at(x * edge, z * edge).is_none() {
+            edge -= 0.25;
+        }
+        let r = edge - vp.back_m;
+        let top = main.top_at(x * r, z * r)?;
+        (planet.centre + from_v3(main.point([x * r, top + vp.height_m, z * r])), planet.centre + others)
+    } else {
+        let line = from_v3(planet_core::islands::line_of(planet.pgen.recipe.seed as u64, site.dir));
+        let line = DQuat::from_axis_angle(dir, -vp.turn_deg.to_radians()) * line;
+        let cam = from_v3(walk(site.dir, crate::env::to_v3(-line), vp.back_m, planet.radius));
+        if vp.aim {
+            (planet.centre + cam * (planet.surface(cam) + vp.height_m), planet.centre + dir * height)
+        } else {
+            let pos = planet.centre + cam * (height + vp.height_m);
+            let ahead = (line - cam * line.dot(cam)).normalize();
+            (pos, pos + ahead)
+        }
+    };
+    let up = (pos - planet.centre).normalize();
+    Some((pos, walker_core::look_rot((at - pos).normalize(), up), dir))
 }
 
 /// The spot a viewpoint stands at. `EXO_LOOK_PLAIN=<index>:<bearing>` pins the landing plain.

@@ -265,6 +265,8 @@ pub struct Planet {
     /// Room to fly around the landing places (`room.rs`), laid with the sites.
     pub(crate) rooms: Vec<crate::room::Room>,
     pub islands: Vec<crate::islands::Island>,
+    /// The island group's middle, chosen before the drainage is laid out.
+    pub island_site: Option<crate::islands::IslandSite>,
     /// Hand-placed places, set before the bake (`set_places`).
     pub places: Vec<crate::place::Place>,
     pub baked: bool,
@@ -544,6 +546,7 @@ impl Planet {
             sites: Vec::new(),
             rooms: Vec::new(),
             islands: Vec::new(),
+            island_site: None,
             places: Vec::new(),
             baked: false,
             ceiling_m: f64::INFINITY,
@@ -1138,7 +1141,7 @@ impl Planet {
         full - (full - damped).clamp(-keep, keep)
     }
 
-    fn regional(&self, loc: Option<crate::regions::Loc>, g: f64) -> f64 {
+    pub(crate) fn regional(&self, loc: Option<crate::regions::Loc>, g: f64) -> f64 {
         if loc.is_none() {
             return g;
         }
@@ -1337,6 +1340,7 @@ impl Planet {
                     && this.canyons.dryness(dir) <= 0.0
                     && (this.coarse.shore.is_empty() || this.coarse.shore.dist_at(face, a, b) > 500.0)
                     && this.water_level_ab(face, a, b).is_none()
+                    && this.island_site.is_none_or(|s| (s.dir - dir).length() * this.radius > s.apart_m + 900.0)
                     && this.places.iter().all(|p| (p.dir() - dir).length() * this.radius > p.site(0.0, this.radius).reach_m + 900.0);
                 (over, may)
             })
@@ -1397,7 +1401,7 @@ impl Planet {
 
     /// The noise ground alone (shape, stamps, bands) and the regions' broad shapes: what the
     /// drainage starts from.
-    fn noise_height_ab(&self, face: usize, a: f64, b: f64) -> (f64, Fields) {
+    pub(crate) fn noise_height_ab(&self, face: usize, a: f64, b: f64) -> (f64, Fields) {
         let dir = cube_to_sphere(face, a, b);
         let f = self.fields_on(dir, Some((face, a, b)));
         let plates = self.plates_ab(face, a, b);
@@ -1655,7 +1659,8 @@ impl Planet {
         let key = coarse::cache_key(r.source_hash, r.seed, self.radius, r.macro_.resolution, places_hash);
         let key = match r.pieces.bits() {
             0 => key,
-            bits => coarse::fnv(&self.ceiling_m.to_bits().to_le_bytes(), coarse::fnv(&[bits], key)),
+            // (The dune seas keep away from the island group.)
+            bits => coarse::fnv(&self.ceiling_m.to_bits().to_le_bytes(), coarse::fnv(&[bits, r.pieces.islands as u8], key)),
         };
         // (Not one of `bits`: its eight are taken, and the other planets keep their keys.)
         let key = if r.pieces.coasts { coarse::fnv(b"coasts", key) } else { key };
@@ -1683,11 +1688,13 @@ impl Planet {
             self.sea = c.sea;
             self.coarse = c;
             self.index_rivers();
+            self.island_site = self.choose_island_site();
             st.coarse_from_cache = true;
             st.sea_level_m = self.sea;
         } else {
             self.bake_coarse(threads, &mut st);
             self.index_rivers();
+            self.island_site = self.choose_island_site();
             if self.recipe.pieces.dunes {
                 let t = Instant::now();
                 self.lay_dunes(threads);

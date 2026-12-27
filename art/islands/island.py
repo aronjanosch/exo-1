@@ -5,7 +5,7 @@ This script is the only source of the island models. Blender units are metres, u
 (glTF +Y). The origin lies on the level landing place on top, at its height.
 
 Each island is written three times: `<id>.glb` to look at, `<id>_far.glb` (at most 5,000
-triangles) for far off, and `<id>.col.json`, the seen mesh again in glTF axes, which the game
+triangles) for far off, and `<id>.col`, the seen mesh again (binary, glTF axes), which the game
 uses for collision and for the height of the ground on top: what is seen is what is solid.
 
 A vertex colour marks what the game cannot tell from the shape: red the soil under the turf,
@@ -15,10 +15,10 @@ Run headless:
     blender -b -P art/islands/island.py -- --out content/islands [--renders DIR]
 """
 
-import json
 import math
 import os
 import random
+import struct
 import sys
 
 import bmesh
@@ -28,16 +28,26 @@ from mathutils import Vector, kdtree, noise
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "props"))
 import props  # noqa: E402
 
-# id: radius, depth of the keel under the top, half width of the level place, seed.
-ISLANDS = {"island_main": {"radius": 160.0, "depth": 195.0, "level": 32.0, "seed": 11}}
-# Voxel widths (m) of the remesh: seen, collision, far.
-VOXEL = {"seen": 3.6, "far": 13.0}
+# Per model: radius, depth of the keel under the top, half width of the level place, seed, how
+# much longer than wide, and the voxel widths (m) of the remesh: seen and far. The game turns
+# and scales them by 0.8 to 1.25. `level` is what the landing places need at the smallest scale
+# (60 x 60 m on the main one at 0.8, 40 x 40 m on the two middle ones).
+ISLANDS = {
+    "island_main": {"radius": 160.0, "depth": 195.0, "level": 38.0, "seed": 11, "long": 1.0, "voxel": (3.6, 13.0)},
+    "island_mid_a": {"radius": 80.0, "depth": 100.0, "level": 26.0, "seed": 23, "long": 1.0, "voxel": (2.8, 7.0)},
+    "island_mid_b": {"radius": 74.0, "depth": 92.0, "level": 26.0, "seed": 37, "long": 1.0, "voxel": (2.8, 7.0)},
+    "island_small": {"radius": 36.0, "depth": 58.0, "level": 6.0, "seed": 41, "long": 1.3, "voxel": (2.0, 4.0)},
+}
 ANGLES = 192
 
 
 class Shape:
-    def __init__(self, radius, depth, level, seed):
+    def __init__(self, radius, depth, level, seed, long, voxel):
         self.radius, self.depth, self.level, self.seed = radius, depth, level, seed
+        self.long, self.voxel = long, dict(zip(("seen", "far"), voxel))
+        # Lengths below are written for the main island; `k` brings them to this one's size, and
+        # `deep` those down the keel.
+        self.k, self.deep = radius / 160.0, depth / 195.0
         self.off = Vector((seed * 17.3, seed * 5.1, seed * 9.7))
         # The keel's tip, off centre.
         self.tip = Vector((0.26 * radius, -0.16 * radius, -depth))
@@ -48,16 +58,18 @@ class Shape:
     def rim(self, a):
         """Radius of the edge at angle `a`: lobes, bites and a fine break."""
         c, s = math.cos(a), math.sin(a)
-        return self.radius * (1.0 + 0.20 * self.n(c, s, 0.0, 0.55) + 0.09 * self.n(c, s, 3.0, 0.2) + 0.04 * self.n(c, s, 7.0, 0.07) + 0.028 * self.n(c, s, 9.0, 0.025))
+        oval = 1.0 / math.hypot(c / math.sqrt(self.long), s * math.sqrt(self.long))
+        return oval * self.radius * (1.0 + 0.20 * self.n(c, s, 0.0, 0.55) + 0.09 * self.n(c, s, 3.0, 0.2) + 0.04 * self.n(c, s, 7.0, 0.07) + 0.028 * self.n(c, s, 9.0, 0.025))
 
     def top(self, x, y):
         """Height of the top: rolling, one rise and one hollow, level in the middle. It runs
         out to the edge without falling off, so that the break is sudden."""
-        rise = 7.5 * math.exp(-((x + 78.0) ** 2 + (y - 62.0) ** 2) / 48.0 ** 2)
-        hollow = -5.5 * math.exp(-((x - 72.0) ** 2 + (y + 58.0) ** 2) / 40.0 ** 2)
-        h = rise + hollow + 3.2 * self.n(x, y, 0.0, 70.0) + 0.8 * self.n(x, y, 5.0, 26.0)
+        k = self.k
+        rise = 7.5 * k * math.exp(-((x + 78.0 * k) ** 2 + (y - 62.0 * k) ** 2) / (48.0 * k) ** 2)
+        hollow = -5.5 * k * math.exp(-((x - 72.0 * k) ** 2 + (y + 58.0 * k) ** 2) / (40.0 * k) ** 2)
+        h = rise + hollow + 3.2 * k * self.n(x, y, 0.0, 70.0 * k) + 0.8 * self.n(x, y, 5.0, 26.0)
         out = max(abs(x), abs(y)) - self.level
-        w = min(1.0, max(0.0, out / 30.0))
+        w = min(1.0, max(0.0, out / (30.0 * k)))
         return h * w * w * (3.0 - 2.0 * w)
 
 
@@ -101,17 +113,17 @@ def slab(shape):
 
     def over(a):
         # How far the face stands back under the lip.
-        return 4.0 + 7.0 * max(0.0, shape.n(math.cos(a), math.sin(a), 11.0, 0.12) + 0.35)
+        return (4.0 + 7.0 * max(0.0, shape.n(math.cos(a), math.sin(a), 11.0, 0.12) + 0.35)) * max(0.5, shape.k)
 
     rings = [ring(k / 14.0, shape.top) for k in range(1, 15)]
     rings.reverse()
     rings = [rings[0]] + [
         ring(1.0, lambda x, y: shape.top(x, y) - 4.0),
-        ring(1.0, lambda x, y: shape.top(x, y) - 9.0, over),
-        ring(0.93, lambda x, y: -24.0 + 8.0 * shape.n(x, y, 23.0, 40.0), over),
-        ring(0.72, lambda x, y: -44.0 + 12.0 * shape.n(x, y, 29.0, 50.0)),
+        ring(1.0, lambda x, y: shape.top(x, y) - max(6.0, 9.0 * shape.deep), over),
+        ring(0.93, lambda x, y: (-24.0 + 8.0 * shape.n(x, y, 23.0, 40.0)) * max(0.45, shape.deep), over),
+        ring(0.72, lambda x, y: (-44.0 + 12.0 * shape.n(x, y, 29.0, 50.0)) * max(0.45, shape.deep)),
     ]
-    verts, faces = closed(rings, bottom_point=(0.0, 0.0, -56.0))
+    verts, faces = closed(rings, bottom_point=(0.0, 0.0, -56.0 * max(0.45, shape.deep)))
     # The top is its own grid inside the outer ring.
     n = ANGLES
     faces = [f for f in faces if f != tuple(range(n))]
@@ -136,25 +148,27 @@ def slab(shape):
 
 def keel(shape, sides=32):
     """One great mass hanging off centre, narrowing in steps to its tip."""
-    levels = [(-16.0, 0.70), (-48.0, 0.56), (-66.0, 0.52), (-78.0, 0.38), (-112.0, 0.30), (-124.0, 0.21), (-160.0, 0.15), (-shape.depth + 8.0, 0.075)]
+    levels = [(-16.0, 0.70), (-48.0, 0.56), (-66.0, 0.52), (-78.0, 0.38), (-112.0, 0.30), (-124.0, 0.21), (-160.0, 0.15), (-187.0, 0.075)]
     rings = []
     for z, wide in levels:
+        z *= shape.deep
         down = min(1.0, -z / shape.depth)
         centre = Vector((shape.tip.x * down, shape.tip.y * down, 0.0))
         ring = []
         for i in range(sides):
             a = math.tau * i / sides
             r = shape.radius * wide * (1.0 + 0.36 * shape.n(math.cos(a), math.sin(a), z * 0.006, 0.6) + 0.14 * shape.n(math.cos(a), math.sin(a), z * 0.02, 0.25))
-            ring.append((centre.x + math.cos(a) * r, centre.y + math.sin(a) * r, z + 9.0 * shape.n(math.cos(a), math.sin(a), z * 0.03, 0.5)))
+            ring.append((centre.x + math.cos(a) * r, centre.y + math.sin(a) * r, z + 9.0 * shape.deep * shape.n(math.cos(a), math.sin(a), z * 0.03, 0.5)))
         rings.append(ring)
     return closed(rings, bottom_point=(shape.tip.x * 1.04, shape.tip.y * 1.04, shape.tip.z))
 
 
 def rib(shape, angle, reach, low, wide, sides=12):
     """A ridge that runs from under the edge down into the keel."""
-    start = Vector((math.cos(angle), math.sin(angle), 0.0)) * (shape.rim(angle) * reach) + Vector((0.0, 0.0, -26.0))
+    wide *= shape.k
+    start = Vector((math.cos(angle), math.sin(angle), 0.0)) * (shape.rim(angle) * reach) + Vector((0.0, 0.0, -26.0 * shape.deep))
     end = Vector((shape.tip.x * low, shape.tip.y * low, -shape.depth * low))
-    bend = start.lerp(end, 0.45) + Vector((0.0, 0.0, -18.0))
+    bend = start.lerp(end, 0.45) + Vector((0.0, 0.0, -18.0 * shape.deep))
     path = [start, start.lerp(bend, 0.5), bend, bend.lerp(end, 0.5), end]
     thick = [0.4, 0.8, 1.0, 1.0, 0.8]
     across = (end - start).cross(Vector((0.0, 0.0, 1.0))).normalized()
@@ -215,12 +229,14 @@ def ledges(shape, obj):
         if under <= 0.0:
             continue
         # Bed number by height, the beds tilted and uneven.
-        z = p.z + 0.10 * p.x - 0.06 * p.y + 9.0 * shape.n(p.x, p.y, 41.0, 90.0)
-        bed = math.floor(z / 19.0)
-        inside = z / 19.0 - bed
+        size = max(0.5, shape.k)
+        z = p.z + 0.10 * p.x - 0.06 * p.y + 9.0 * size * shape.n(p.x, p.y, 41.0, 90.0 * size)
+        bed = math.floor(z / (19.0 * size))
+        inside = z / (19.0 * size) - bed
         out = 10.0 * shape.n(bed * 3.1, math.atan2(p.y, p.x) * 3.5, 43.0, 1.0)
         out -= 6.0 * max(0.0, 1.0 - inside / 0.3)
-        out += 7.0 * shape.n(p.x, p.y, p.z, 46.0) + 2.0 * shape.n(p.x, p.y, p.z + 47.0, 13.0)
+        out += 7.0 * shape.n(p.x, p.y, p.z, 46.0 * size) + 2.0 * shape.n(p.x, p.y, p.z + 47.0, 13.0)
+        out *= size
         flat = Vector((v.normal.x, v.normal.y, v.normal.z * 0.35))
         moves.append((v, flat * out * under))
     for v, d in moves:
@@ -231,10 +247,11 @@ def ledges(shape, obj):
         for level, deep, turn in ((-0.20, 11.0, 0.4), (-0.42, 9.0, 2.9), (-0.66, 8.0, 5.0)):
             z0 = level * shape.depth + 0.07 * p.x - 0.05 * p.y
             below = z0 - p.z
-            if 0.0 < below < 16.0:
+            deep *= max(0.5, shape.k)
+            if 0.0 < below < 16.0 * max(0.5, shape.k):
                 side = 0.5 + 0.5 * math.cos(math.atan2(p.y - shape.tip.y * -level, p.x - shape.tip.x * -level) - turn)
                 flat = Vector((v.normal.x, v.normal.y, 0.0))
-                p -= flat * (deep * side * (1.0 - below / 16.0))
+                p -= flat * (deep * side * (1.0 - below / (16.0 * max(0.5, shape.k))))
         # The keel ends in a break, not in a knob.
         floor = max(-0.90 * shape.depth + 0.55 * (p.x - shape.tip.x), -0.93 * shape.depth - 0.45 * (p.y - shape.tip.y))
         if p.z < floor:
@@ -258,7 +275,7 @@ def snap_top(shape, obj, voxel):
 
 
 def build(shape, kind):
-    voxel = VOXEL[kind]
+    voxel = shape.voxel[kind]
     verts, faces = [], []
     for part_v, part_f in solids(shape):
         base = len(verts)
@@ -461,7 +478,10 @@ def main():
     out = argv[argv.index("--out") + 1]
     renders = argv[argv.index("--renders") + 1] if "--renders" in argv else None
     os.makedirs(out, exist_ok=True)
+    only = argv[argv.index("--only") + 1] if "--only" in argv else None
     for name, spec in ISLANDS.items():
+        if only and name != only:
+            continue
         props.clear()
         shape = Shape(**spec)
         seen, far = build(shape, "seen"), build(shape, "far")
@@ -480,13 +500,15 @@ def main():
         export(seen, os.path.join(out, f"{name}.glb"))
         export(far, os.path.join(out, f"{name}_far.glb"))
         # glTF axes: Blender (x, y, z) is (x, z, -y). The top's triangles come first.
-        flat = {
-            "verts": [[round(v.co.x, 2), round(v.co.z, 2), round(-v.co.y, 2)] for v in mesh.vertices],
-            "tris": [t for t, top in tris if top] + [t for t, top in tris if not top],
-            "top": sum(1 for _, top in tris if top),
-        }
-        with open(os.path.join(out, f"{name}.col.json"), "w") as f:
-            json.dump(flat, f, separators=(",", ":"))
+        # Little endian: vertex, triangle and ground triangle counts, then three f32 per vertex
+        # and three u32 per triangle.
+        ordered = [t for t, top in tris if top] + [t for t, top in tris if not top]
+        with open(os.path.join(out, f"{name}.col"), "wb") as f:
+            f.write(struct.pack("<3I", len(mesh.vertices), len(ordered), sum(1 for _, top in tris if top)))
+            for v in mesh.vertices:
+                f.write(struct.pack("<3f", v.co.x, v.co.z, -v.co.y))
+            for t in ordered:
+                f.write(struct.pack("<3I", *t))
         if renders:
             os.makedirs(renders, exist_ok=True)
             seen.data.materials.clear()

@@ -3,22 +3,15 @@
 //! height of the ground on top is read off the same triangles.
 use crate::look::{tangent_frame, walk};
 use crate::math::*;
+use crate::layout::Code;
 use crate::planet::Planet;
 use crate::scatter::{Instance, ScatterCell};
 
-/// The underside's lowest point stands this high over the highest ground under the island (m).
-const CLEAR_M: f64 = 400.0;
 /// A point this far under the top still counts as standing on it (m): a foot or a skid sinks a
 /// little into the contact.
 const SINK_M: f64 = 3.0;
 /// Width of a cell of the grid over the top's triangles (m).
 const CELL_M: f64 = 12.0;
-/// Where the main island stands, from the pole where the game starts (m east, m north).
-/// Placed by hand; TODO: by seed (piece 5, step 4).
-const MAIN_AT_M: [f64; 2] = [-1100.0, 1300.0];
-
-/// Half width of the level landing place kept clear of trees, bushes and rocks (m).
-const LANDING_HALF_M: f64 = 34.0;
 /// Trees, bushes and rocks stand at least this far inside the break (m).
 const BRINK_M: f64 = 3.0;
 /// Loose rock on an island: smallest and largest (m).
@@ -51,21 +44,208 @@ pub fn prop_solids(prop: &str) -> &'static [Solid] {
     }
 }
 
-const MAIN_MESH: &str = include_str!("../../../content/islands/island_main.col.json");
+/// One of the four models of `art/islands/island.py`.
+struct Model {
+    name: &'static str,
+    col: &'static [u8],
+    /// Half width of the level place in the model (m).
+    level_m: f64,
+    /// The range it is scaled by: 0.8 to 1.25, narrowed to the sizes the design asks for.
+    scale: [f64; 2],
+}
+
+macro_rules! model {
+    ($name:literal, $level:expr, $scale:expr) => {
+        Model { name: $name, col: include_bytes!(concat!("../../../content/islands/", $name, ".col")), level_m: $level, scale: $scale }
+    };
+}
+
+/// One large, two middle, one small.
+const MODELS: [Model; 4] = [model!("island_main", 38.0, [0.8, 1.0]), model!("island_mid_a", 26.0, [0.8, 1.18]), model!("island_mid_b", 26.0, [0.85, 1.25]), model!("island_small", 6.0, [0.8, 1.15])];
+
+/// At least this far between any two islands, and this far off the line through the middle (m).
+const BETWEEN_M: f64 = 90.0;
+const LINE_M: f64 = 110.0;
+/// What the outline's straight pieces may cut off the true one (m).
+const OUTLINE_M: f64 = 3.0;
+const SECTORS: usize = 72;
+/// The lowest and highest an underside stands over the ground under it (m).
+const UNDER_M: [f64; 2] = [250.0, 670.0];
+/// How far the group's middle keeps from the massif and the badlands (and the dune seas from
+/// it), and what it settles for where a planet has no such spot (m).
+pub const APART_M: [f64; 4] = [6000.0, 4000.0, 2000.0, 0.0];
+/// The group's middle keeps this far from a hand-placed place beyond that place's own reach,
+/// and from the pole where the game starts (m).
+const PLACE_M: f64 = 1500.0;
+const START_M: f64 = 2500.0;
 
 /// A collision mesh in the model's axes (glTF: +y up). The first `top` triangles are the ground
 /// on top.
-#[derive(serde::Deserialize, Debug)]
+#[derive(Debug, Clone)]
 pub struct Mesh {
     pub verts: Vec<[f64; 3]>,
     pub tris: Vec<[u32; 3]>,
     pub top: usize,
 }
 
+/// The four meshes as written: counts of vertices, triangles and ground triangles, then three
+/// `f32` per vertex and three `u32` per triangle, little endian.
+fn meshes() -> &'static [Mesh; 4] {
+    static MESHES: std::sync::OnceLock<[Mesh; 4]> = std::sync::OnceLock::new();
+    MESHES.get_or_init(|| {
+        MODELS.each_ref().map(|m| {
+            let word = |k: usize| <[u8; 4]>::try_from(&m.col[4 * k..4 * k + 4]).expect("an island's collision mesh");
+            let [nv, nt, top] = [0, 1, 2].map(|k| u32::from_le_bytes(word(k)) as usize);
+            let verts = (0..nv).map(|v| [0, 1, 2].map(|c| f64::from(f32::from_le_bytes(word(3 + 3 * v + c))))).collect();
+            let tris = (0..nt).map(|t| [0, 1, 2].map(|c| u32::from_le_bytes(word(3 + 3 * nv + 3 * t + c)))).collect();
+            Mesh { verts, tris, top }
+        })
+    })
+}
+
+/// Each model seen from above: per sector round its origin the farthest vertex's distance, in
+/// the model's x and -z.
+fn outlines() -> &'static [[f64; SECTORS]; 4] {
+    static OUTLINES: std::sync::OnceLock<[[f64; SECTORS]; 4]> = std::sync::OnceLock::new();
+    OUTLINES.get_or_init(|| {
+        meshes().each_ref().map(|mesh| {
+            let mut out = [0.0f64; SECTORS];
+            for v in &mesh.verts {
+                let turn = (-v[2]).atan2(v[0]) / std::f64::consts::TAU;
+                let k = (turn.rem_euclid(1.0) * SECTORS as f64) as usize % SECTORS;
+                out[k] = out[k].max(v[0].hypot(v[2]));
+            }
+            out
+        })
+    })
+}
+
+/// An island of the group before there is ground under it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Spec {
+    /// Index of the model: 0 the large one, 1 and 2 the middle ones, 3 the small one.
+    pub model: usize,
+    pub scale: f64,
+    pub yaw: f64,
+    /// Metres from the group's middle (east, north).
+    pub at: [f64; 2],
+    /// The underside's lowest point over the highest ground under it (m).
+    pub under_m: f64,
+}
+
+impl Spec {
+    /// The outline round the island, metres from the group's middle.
+    pub fn outline(&self) -> Vec<[f64; 2]> {
+        let radii = &outlines()[self.model];
+        (0..SECTORS)
+            .map(|k| {
+                let a = (k as f64 + 0.5) / SECTORS as f64 * std::f64::consts::TAU + self.yaw;
+                let r = radii[k] * self.scale;
+                [self.at[0] + r * a.cos(), self.at[1] + r * a.sin()]
+            })
+            .collect()
+    }
+}
+
+/// The least distance between two outlines that do not overlap (m).
+fn apart(a: &[[f64; 2]], b: &[[f64; 2]]) -> f64 {
+    let to_edges = |points: &[[f64; 2]], edges: &[[f64; 2]]| {
+        let mut least = f64::MAX;
+        for k in 0..edges.len() {
+            let (p, q) = (edges[k], edges[(k + 1) % edges.len()]);
+            let e = [q[0] - p[0], q[1] - p[1]];
+            let len = (e[0] * e[0] + e[1] * e[1]).max(1e-9);
+            for x in points {
+                let t = (((x[0] - p[0]) * e[0] + (x[1] - p[1]) * e[1]) / len).clamp(0.0, 1.0);
+                least = least.min((x[0] - p[0] - e[0] * t).hypot(x[1] - p[1] - e[1] * t));
+            }
+        }
+        least
+    };
+    to_edges(a, b).min(to_edges(b, a))
+}
+
+/// The group of a seed: five to nine islands, the large one first, beside a straight line
+/// through the middle that stays clear at every height. Returns that line's direction too.
+pub fn arrange(seed: u64) -> (Vec<Spec>, [f64; 2]) {
+    let key = hash(seed as u32, 9, 0x6973, 0x6c65, 0);
+    let pick = |i: u32, salt: u32| f64::from(hash01(key, 2, i, 0, salt));
+    let count = 5 + (pick(0, 1) * 5.0) as usize;
+    let middles = 2 + (pick(0, 2) * 2.0) as usize;
+    let bearing = pick(0, 3) * std::f64::consts::TAU;
+    let line = [bearing.cos(), bearing.sin()];
+    let cross = [-line[1], line[0]];
+    let first_side = if pick(0, 4) < 0.5 { 1.0 } else { -1.0 };
+    let mut group: Vec<(Spec, Vec<[f64; 2]>, f64)> = Vec::new();
+    for i in 0..count {
+        let model = match i {
+            0 => 0,
+            i if i <= middles => 1 + i % 2,
+            _ => 3,
+        };
+        let [lo, hi] = MODELS[model].scale;
+        let n = i as u32;
+        let mut spec = Spec { model, scale: lo + (hi - lo) * pick(n, 5), yaw: pick(n, 6) * std::f64::consts::TAU, at: [0.0; 2], under_m: 0.0 };
+        // How far it reaches towards the line, from its own outline.
+        let around = spec.outline();
+        let reach = around.iter().map(|p| (p[0] * cross[0] + p[1] * cross[1]).abs()).fold(0.0, f64::max);
+        for attempt in 0..4000u32 {
+            let h = |salt: u32| f64::from(hash01(key, 3, n, attempt, salt));
+            // Room grows when it runs out; the large one and the first middle one face each
+            // other across the line.
+            let wide = 1.0 + f64::from(attempt / 500) * 0.25;
+            let side = match i {
+                0 => first_side,
+                1 => -first_side,
+                _ if h(0) < 0.5 => 1.0,
+                _ => -1.0,
+            };
+            let along = (h(1) - 0.5) * if i == 0 { 200.0 } else { 900.0 * wide };
+            let off = reach + LINE_M + OUTLINE_M + h(2) * if i == 0 { 40.0 } else { 260.0 * wide };
+            spec.at = [line[0] * along + cross[0] * side * off, line[1] * along + cross[1] * side * off];
+            let mine = spec.outline();
+            let clear = group.iter().all(|(other, theirs, _)| (spec.at[0] - other.at[0]).hypot(spec.at[1] - other.at[1]) > 150.0 && apart(&mine, theirs) >= BETWEEN_M + OUTLINE_M);
+            if clear {
+                group.push((spec.clone(), mine, along));
+                break;
+            }
+        }
+    }
+    // Heights in even steps, rising along the line, so that one is flown to from the next; the
+    // large one a third up.
+    let n = group.len();
+    let step = |k: usize| UNDER_M[0] + (UNDER_M[1] - UNDER_M[0]) * k as f64 / (n - 1).max(1) as f64;
+    let mut order: Vec<usize> = (1..n).collect();
+    order.sort_by(|&a, &b| group[a].2.total_cmp(&group[b].2));
+    order.insert(n / 3, 0);
+    for (k, i) in order.into_iter().enumerate() {
+        group[i].0.under_m = step(k);
+    }
+    (group.into_iter().map(|g| g.0).collect(), line)
+}
+
+/// The direction of the line through the group's middle (planet space).
+pub fn line_of(seed: u64, site: V3) -> V3 {
+    let [x, y] = arrange(seed).1;
+    let (east, north) = tangent_frame(site);
+    east * x + north * y
+}
+
+/// Where the group stands.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct IslandSite {
+    pub dir: V3,
+    /// The distance from the massif and the badlands it keeps (`APART_M`).
+    pub apart_m: f64,
+}
+
 #[derive(Debug)]
 pub struct Island {
     /// The model's file under `content/islands/`, without ending.
     pub model: &'static str,
+    /// Its place in the group, and how much the model is scaled.
+    pub index: usize,
+    pub scale: f64,
     /// The model's origin (planet space), on the level landing place.
     pub origin: V3,
     /// The model's x, y and z axes in planet space.
@@ -77,8 +257,12 @@ pub struct Island {
 }
 
 impl Island {
-    fn new(model: &'static str, mesh: &str, origin: V3, axes: [V3; 3]) -> Island {
-        let mesh: Mesh = serde_json::from_str(mesh).expect("an island's collision mesh");
+    fn new(spec: &Spec, index: usize, origin: V3, axes: [V3; 3]) -> Island {
+        let (model, scale) = (MODELS[spec.model].name, spec.scale);
+        let mut mesh = meshes()[spec.model].clone();
+        for v in &mut mesh.verts {
+            *v = v.map(|c| c * scale);
+        }
         let half_m = mesh.verts.iter().map(|v| v[0].abs().max(v[2].abs())).fold(0.0, f64::max) + 1.0;
         let side = (2.0 * half_m / CELL_M).ceil() as usize;
         let mut cells = vec![Vec::new(); side * side];
@@ -93,7 +277,12 @@ impl Island {
                 }
             }
         }
-        Island { model, origin, axes, mesh, half_m, cells, side }
+        Island { model, index, scale, origin, axes, mesh, half_m, cells, side }
+    }
+
+    /// Half width of the level place about the origin (m).
+    pub fn level_m(&self) -> f64 {
+        MODELS.iter().find(|m| m.name == self.model).map_or(0.0, |m| m.level_m * self.scale)
     }
 
     /// The model's lowest point under its origin (m, negative).
@@ -149,28 +338,118 @@ impl Island {
 }
 
 impl Planet {
-    /// Places the islands over the finished ground (switch `islands`).
-    pub(crate) fn lay_islands(&self) -> Vec<Island> {
+    /// The group's middle (switch `islands`), chosen on the ground as it is before the
+    /// drainage: dry or mixed land, a level horizon, far from the massif and the badlands, and
+    /// never over a hand-placed place. The dune seas keep away from it in turn.
+    pub(crate) fn choose_island_site(&self) -> Option<IslandSite> {
         if !self.recipe.pieces.islands {
-            return Vec::new();
+            return None;
         }
+        let this = self;
+        let key = hash(this.recipe.seed as u32, 9, 0x7369, 0x7465, 0);
         let pole = v3(0.0, 1.0, 0.0);
-        let (e0, n0) = tangent_frame(pole);
-        let [east_m, north_m] = MAIN_AT_M;
-        let m = (east_m * east_m + north_m * north_m).sqrt();
-        let up = walk(pole, (e0 * east_m + n0 * north_m) * (1.0 / m), m, self.radius);
-        let (east, north) = tangent_frame(up);
-        let mut island = Island::new("island_main", MAIN_MESH, up * self.radius, [east, up, -north]);
-        // Over the highest ground under it, the sea included.
-        let mut ground = self.sea;
-        for i in -10..=10 {
-            for j in -10..=10 {
-                let d = (up + (east * f64::from(i) + north * f64::from(j)) * (island.half_m / 10.0 / self.radius)).normalized();
-                ground = ground.max(self.height_at(d));
+        let ground = |d: V3| {
+            let face = face_of(d);
+            let (a, b) = sphere_to_face_ab(face, d);
+            let (h, f) = this.noise_height_ab(face, a, b);
+            (this.regional(this.regions.locate(d), h) - this.sea, f.moist)
+        };
+        let radius = this.radius;
+        let ring = move |d: V3, m: f64, points: usize| {
+            let (e, n) = tangent_frame(d);
+            (0..points).map(move |k| {
+                let a = k as f64 / points as f64 * std::f64::consts::TAU;
+                walk(d, e * a.cos() + n * a.sin(), m, radius)
+            })
+        };
+        let within = |d: V3, code: Code| this.regions.locate(d).is_some_and(|l| this.regions.weight_of(Some(l), code) > 0.0);
+        // Nothing of these codes within `m` of the middle.
+        let free = |d: V3, codes: &[Code], m: f64| {
+            let steps = (m / 500.0).ceil() as usize;
+            (0..=steps).all(|k| {
+                let r = m * k as f64 / steps.max(1) as f64;
+                ring(d, r, 1 + (r / 80.0).min(96.0) as usize).all(|p| codes.iter().all(|&c| !within(p, c)))
+            })
+        };
+        let candidates: Vec<V3> = (0..20_000u32)
+            .map(|i| {
+                let h = |salt: u32| f64::from(hash01(key, 4, i, 0, salt));
+                let (y, a) = (2.0 * h(0) - 1.0, h(1) * std::f64::consts::TAU);
+                let r = (1.0 - y * y).sqrt();
+                v3(r * a.cos(), y, r * a.sin())
+            })
+            .collect();
+        for apart_m in APART_M {
+            let mut best: Option<(f64, V3)> = None;
+            let mut found = 0;
+            for &d in &candidates {
+                if found == 24 {
+                    break;
+                }
+                if this.radius * d.dot(pole).clamp(-1.0, 1.0).acos() < START_M
+                    || this.places.iter().any(|p| (p.dir() - d).length() * this.radius < p.site(0.0, this.radius).reach_m + PLACE_M)
+                {
+                    continue;
+                }
+                let (over, moist) = ground(d);
+                if !(100.0..450.0).contains(&over) || moist > 0.15 {
+                    continue;
+                }
+                if !free(d, &[Code::Needles, Code::Basalt, Code::Mountains, Code::Badlands], 1200.0) || !free(d, &[Code::Mountains, Code::Badlands], apart_m) {
+                    continue;
+                }
+                // The horizon: how far the country round about rises over the middle.
+                let (mut rise, mut fall) = (0.0f64, 0.0f64);
+                for m in [700.0, 1500.0, 3000.0] {
+                    for p in ring(d, m, 12) {
+                        let h = ground(p).0;
+                        rise = rise.max(h - over);
+                        fall = fall.max(over - h);
+                    }
+                }
+                if rise > 150.0 {
+                    continue;
+                }
+                found += 1;
+                let score = -rise - 0.3 * fall;
+                if best.is_none_or(|b| score > b.0) {
+                    best = Some((score, d));
+                }
+            }
+            if let Some((_, dir)) = best {
+                return Some(IslandSite { dir, apart_m });
             }
         }
-        island.origin = up * (self.radius + ground + CLEAR_M - island.lowest_m());
-        vec![island]
+        None
+    }
+
+    /// Places the islands over the finished ground.
+    pub(crate) fn lay_islands(&self) -> Vec<Island> {
+        let Some(site) = self.island_site else { return Vec::new() };
+        let (east0, north0) = tangent_frame(site.dir);
+        let (group, _) = arrange(self.recipe.seed as u64);
+        group
+            .iter()
+            .enumerate()
+            .map(|(index, spec)| {
+                let [x, y] = spec.at;
+                let m = x.hypot(y);
+                let up = walk(site.dir, (east0 * x + north0 * y) * (1.0 / m.max(1e-9)), m, self.radius);
+                let (east, north) = tangent_frame(up);
+                let x_axis = east * spec.yaw.cos() + north * spec.yaw.sin();
+                let mut island = Island::new(spec, index, up * self.radius, [x_axis, up, x_axis.cross(up)]);
+                // Over the highest ground under it, the sea included.
+                let mut ground = self.sea;
+                for i in -8..=8 {
+                    for j in -8..=8 {
+                        let d = (up + (east * f64::from(i) + north * f64::from(j)) * (island.half_m / 8.0 / self.radius)).normalized();
+                        ground = ground.max(self.height_at(d));
+                    }
+                }
+                island.origin = up * (self.radius + ground + spec.under_m - island.lowest_m());
+                island
+            })
+            .collect()
     }
 
     /// The biome row of the ground under an island: its top takes its colours and plants.
@@ -198,7 +477,7 @@ impl Planet {
         }
         let below = island.origin.normalized();
         let place = self.regions.place_at(below, self.height_at(below));
-        let key = hash(self.recipe.seed as u32 ^ (storey as u32).wrapping_mul(0x632BE5AB), 6, 0, 0, 0);
+        let key = hash(self.recipe.seed as u32 ^ (storey as u32).wrapping_mul(0x632BE5AB), 6, island.index as u32, 0, 0);
         let n = (2.0 * island.half_m / st.spacing_m).ceil() as u32;
         let cell = 2.0 * island.half_m / f64::from(n);
         let up = island.axes[1];
@@ -230,7 +509,8 @@ impl Planet {
                 let i = mine[k];
                 let (e, spec) = (&self.scatter.entries[i], specs[i]);
                 let low = name == "ground";
-                if !low && x.abs().max(z.abs()) < LANDING_HALF_M {
+                let level = island.level_m();
+                if !low && level > 15.0 && x.abs().max(z.abs()) < level + 2.0 {
                     continue;
                 }
                 let edge = if low { 0.6 } else { BRINK_M };

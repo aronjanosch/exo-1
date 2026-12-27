@@ -45,6 +45,21 @@ fn stands_with(start: Option<&str>, pieces: &str, more: &[&str]) {
     if on_foot {
         assert!(over(at) > -0.3 && over(at) < 0.5, "{name}: player {} m over the ground", over(at));
     }
+    if pieces.ends_with("cinder") {
+        let w = app.world_mut();
+        let (at, rot) = w.query_filtered::<(&Position, &Rotation), bevy::prelude::With<Ship>>().iter(w).next().map(|(p, r)| (p.0, r.0.as_dquat())).unwrap();
+        let planet = w.resource::<PlanetRes>();
+        let c = planet.pgen.cinder.as_ref().expect("cinder");
+        let up = (at - planet.centre).normalize();
+        let v = |d: DVec3| planet_core::v3(d.x, d.y, d.z);
+        let (rim, nose) = (c.rim_distance(v(up)), rot * DVec3::NEG_Z);
+        // Three hundred metres along the nose the rim is that much nearer.
+        let ahead = (up + nose * (300.0 / planet.radius)).normalize();
+        let nearer = rim - c.rim_distance(v(ahead));
+        println!("{name}: rim {rim:.0} m away, {nearer:.0} m nearer 300 m along the nose");
+        assert!((3500.0..8500.0).contains(&rim), "{name}: {rim:.0} m from the rim");
+        assert!(nearer > 250.0, "{name}: the nose does not point at the rift");
+    }
     takes_off(&mut app, &name);
 }
 
@@ -108,7 +123,7 @@ fn the_play_start_with_the_islands_stands_under_heavy_handling() {
     stands_with(None, &format!("{PIECES},badlands,regions,coasts,dunes,borders,islands"), &["--trial=starter_ship", "--delivery", "--handling=heavy"]);
 }
 
-/// What `scripts/play cinder` starts: the ship on a salt pan of Cinder, without the delivery.
+/// What `scripts/play cinder` starts: the ship on a plain by Cinder's rift, without the delivery.
 #[test]
 fn the_cinder_start_stands_on_its_pan_and_takes_off() {
     stands_with(None, "cinder", &["--trial=starter_ship", "--handling=heavy", "--planet=cinder"]);

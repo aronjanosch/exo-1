@@ -2,7 +2,7 @@
 # Plays everything new at once: starter ship with the delivery, heavy flight, new terrain and look.
 #   scripts/play [cinematic|astra|plain|cinder] [more game options, e.g. --frame-meter --cold-start]
 # cinematic (default): warm light over Hearth; astra: the volcanic look; plain: no new look or terrain;
-# cinder: the dry planet, from a salt pan, flying and walking only (no delivery).
+# cinder: the dry planet, from a plain by the rift, flying and walking only (no delivery).
 set -euo pipefail
 cd "$(dirname "$0")/.."
 look="cinematic"

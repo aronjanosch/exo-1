@@ -126,6 +126,8 @@
     { "id": "cinder-dunes", "spot": "dunes", "height_m": 90.0, "pitch_deg": -12.0, "sun_elevation_deg": 20.0 },
     { "id": "cinder-horizon", "spot": "impact_horizon", "height_m": 12.0, "pitch_deg": -1.0, "sun_elevation_deg": 30.0 },
     { "id": "cinder-pan-3km", "spot": "pan", "height_m": 3000.0, "back_m": 3500.0, "pitch_deg": -32.0, "sun_elevation_deg": 30.0 },
+    { "id": "cinder-start", "spot": "cinder_start", "height_m": 1.7, "pitch_deg": 0.0, "sun_elevation_deg": 35.0 },
+    { "id": "cinder-start-200m", "spot": "cinder_start", "height_m": 200.0, "pitch_deg": -8.0, "sun_elevation_deg": 35.0 },
     { "id": "cinder-basin-peak", "spot": "impact_peak", "height_m": 12.0, "pitch_deg": -8.0, "sun_elevation_deg": 25.0 },
     { "id": "cinder-plain", "spot": "rift_plain", "height_m": 12.0, "pitch_deg": -2.0, "sun_elevation_deg": 30.0 },
     { "id": "site-crash", "spot": "site:crash", "height_m": 12.0, "pitch_deg": -20.0 },

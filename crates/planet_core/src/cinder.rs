@@ -752,7 +752,65 @@ impl Cinder {
             .unwrap_or(0.5 * self.rift.len)
     }
 
-    /// Viewpoints: `rift_high`, `rift_rim`, `rift_floor`, `rift_fly`, `impact_rim`,
+    /// Where `--planet=cinder` begins and the way to look there, at the rift: a level plain with
+    /// room to fly, 4 to 8 km from the rim and clear of the split ends; if the seed has none so,
+    /// the nearest distance that does. `ground` is the finished ground.
+    pub fn start(&self, ground: impl Fn(V3) -> f64) -> Option<(V3, V3)> {
+        let k = self.scale;
+        let show = self.showpiece();
+        // (The ends split into fingers from 7 km in.)
+        let (from, to) = (10_000.0 * k, self.rift.len - 10_000.0 * k);
+        const STEP_M: f64 = 250.0;
+        let (near, far) = (4000.0 * k, 8000.0 * k);
+        // Rings of rim distance, the range itself first, then ever further outside it.
+        let inside = (0..).map(|i| near + STEP_M * f64::from(i)).take_while(|&m| m <= far).map(|m| (0.0, m));
+        let outside = (1..48).flat_map(|i| {
+            let off = STEP_M * f64::from(i);
+            [(off, far + off), (off, near - off)]
+        });
+        let mut rings: Vec<(f64, f64)> = inside.chain(outside.filter(|&(_, m)| m > 500.0)).collect();
+        rings.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.total_cmp(&b.1)));
+        let mut alongs: Vec<f64> = (0..).map(|i| from + STEP_M * f64::from(i)).take_while(|&s| s <= to).collect();
+        // (By the deepest stretch first: its raised flanks show furthest.)
+        alongs.sort_by(|a, b| (a - show).abs().total_cmp(&(b - show).abs()));
+        let fits = |d: V3| {
+            if self.laid.sand(d, self.radius, self.spec.dunes.size, 0, [0.0; 2]).cover > 0.0 {
+                return false;
+            }
+            let (e, n) = tangent_frame(d);
+            let h = ground(d);
+            // Level under the ship and the cargo, a plain around it, and the ground rising at
+            // most 20 degrees out to 250 m, fading by 500 m, as at the landing places.
+            let ring = |m: f64, of: &dyn Fn(f64) -> bool| (0..16).all(|i| {
+                let (sin, cos) = (f64::from(i) * std::f64::consts::TAU / 16.0).sin_cos();
+                of(ground(crate::look::walk(d, e * cos + n * sin, m, self.radius)) - h)
+            });
+            [15.0, 30.0, 60.0].iter().all(|&m| ring(m, &|r| r.abs() < 1.5))
+                && [120.0, 250.0].iter().all(|&m| ring(m, &|r| r.abs() < 15.0))
+                && [350.0, 500.0].iter().all(|&m| ring(m, &|r| r < 250.0 * 20f64.to_radians().tan()))
+        };
+        for &(_, off) in &rings {
+            for &s in &alongs {
+                let half = self.section(s).0;
+                for side in [-1.0, 1.0] {
+                    let d = self.point(s, side * (half + off)).0;
+                    if fits(d) {
+                        let rim = self.point(s, side * half).0;
+                        return Some((d, (rim - d * d.dot(rim)).normalized()));
+                    }
+                }
+            }
+        }
+        None
+    }
+
+    /// Metres from `d` to the rift's rim, straight across.
+    pub fn rim_distance(&self, d: V3) -> f64 {
+        let (s, _) = self.frame(d);
+        self.rift_distance(d) - self.section(s.clamp(0.0, self.rift.len)).0
+    }
+
+    /// Viewpoints: `cinder_start`, `rift_high`, `rift_rim`, `rift_floor`, `rift_fly`, `impact_rim`,
     /// `impact_peak`, `rift_plain` (calm ground looking at the rift) and `rift_start` (where a
     /// flight along it begins).
     pub fn spot(&self, kind: &str, ground: impl Fn(V3) -> f64) -> Option<Spot> {
@@ -777,6 +835,10 @@ impl Cinder {
                 let (dir, way) = self.point(at, u);
                 let (next, _) = self.point(at + k * 2500.0, 0.0);
                 Spot { dir, facing: if kind == "rift_start" { way } else { towards(dir, next) } }
+            }
+            "cinder_start" => {
+                let (dir, facing) = self.start(&ground)?;
+                Spot { dir, facing }
             }
             "rift_rim" => {
                 // The brink that looks furthest down: nothing in front of it stands as high.

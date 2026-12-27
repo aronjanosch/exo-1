@@ -169,7 +169,7 @@ pub struct Options {
     pub delivery: bool,
     /// `--cold-start`: the starter-ship trial's reactor is off at the start (#394).
     pub cold_start: bool,
-    /// `--planet=cinder`: begin there, on a salt pan. Flying and walking only.
+    /// `--planet=cinder`: begin there, on a plain by the rift. Flying and walking only.
     pub cinder: bool,
 }
 
@@ -599,13 +599,13 @@ pub fn build_app(o: &Options) -> App {
         let lookout = planet.pgen.lookout(&s).filter(|_| kind != "start_chain").map(env::from_v3);
         (up, (ahead - up * ahead.dot(up)).normalize(), lookout)
     });
-    // On Cinder the largest salt pan: level, with room to fly. (Without the `cinder` piece it has
-    // none, and the start is the pole.)
-    let pan = planet.pgen.cinder.as_ref().filter(|_| o.cinder).and_then(|c| c.laid.pans.iter().max_by(|a, b| a.area_km2.total_cmp(&b.area_km2))).map(|p| env::from_v3(p.centre));
+    // On Cinder a level plain a few kilometres from the rift, nose to it (`Cinder::start`).
+    // (Without the `cinder` piece there is no rift, and the start is the pole.)
+    let by_rift = planet.pgen.cinder.as_ref().filter(|_| o.cinder).and_then(|c| c.start(|d| planet.pgen.height_at(d))).map(|(up, facing)| (env::from_v3(up), env::from_v3(facing)));
     // The start direction: the pole, or 15 m south of a place's main pad, so the ship (parked 15 m
     let start_up = match &o.start {
         _ if spike.is_some() => spike.map_or(DVec3::Y, |s| s.0),
-        None => pan.unwrap_or(DVec3::Y),
+        None => by_rift.map_or(DVec3::Y, |s| s.0),
         Some(place) => {
             let pad = planet.pgen.pad(place, "main").unwrap_or_else(|| panic!("--start: no place '{place}' with a pad 'main' on this planet"));
             (env::from_v3(pad.up) * planet.radius + DVec3::new(0.0, 0.0, 15.0)).normalize()
@@ -686,7 +686,7 @@ pub fn build_app(o: &Options) -> App {
     let starter = o.trial.as_deref() == Some(starter_ship::TRIAL);
     if starter {
         app.insert_resource(o.handling);
-        app.insert_resource(starter_ship::StartUp(start_up));
+        app.insert_resource(starter_ship::StartUp { up: start_up, facing: by_rift.map(|s| s.1) });
         app.add_plugins(starter_ship::StarterShipPlugin { airborne: o.airborne, heading_deg: starter_ship::scenario_heading(o.scenario.as_deref()), delivery: o.delivery, cold_start: o.cold_start });
     }
     if let Some(ls_mode) = o.living_ship_active() {

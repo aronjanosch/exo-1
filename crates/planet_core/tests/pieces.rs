@@ -4,12 +4,12 @@ use std::path::{Path, PathBuf};
 const HEARTH: &str = include_str!("../../../content/planet/hearth.json");
 const RADIUS_M: f64 = 30_000.0;
 const CEILING_M: f64 = 1000.0;
-const RELIEF: Pieces = Pieces { islands: false, relief: true, plates: false, rain: false, valleys: false, alpine: false, canyons: false, badlands: false, regions: false, farmap: false, coasts: false, dunes: false, borders: false };
-const PLATES: Pieces = Pieces { islands: false, relief: true, plates: true, rain: false, valleys: false, alpine: false, canyons: false, badlands: false, regions: false, farmap: false, coasts: false, dunes: false, borders: false };
-const RAIN: Pieces = Pieces { islands: false, relief: true, plates: true, rain: true, valleys: false, alpine: false, canyons: false, badlands: false, regions: false, farmap: false, coasts: false, dunes: false, borders: false };
-const VALLEYS: Pieces = Pieces { islands: false, relief: true, plates: true, rain: true, valleys: true, alpine: false, canyons: false, badlands: false, regions: false, farmap: false, coasts: false, dunes: false, borders: false };
-const COASTS: Pieces = Pieces { islands: false, relief: true, plates: true, rain: true, valleys: false, alpine: false, canyons: false, badlands: false, regions: false, farmap: false, coasts: true, dunes: false, borders: false };
-const CANYONS: Pieces = Pieces { islands: false, relief: true, plates: true, rain: true, valleys: true, alpine: true, canyons: true, badlands: false, regions: false, farmap: false, coasts: false, dunes: false, borders: false };
+const RELIEF: Pieces = Pieces { cinder: false, islands: false, relief: true, plates: false, rain: false, valleys: false, alpine: false, canyons: false, badlands: false, regions: false, farmap: false, coasts: false, dunes: false, borders: false };
+const PLATES: Pieces = Pieces { cinder: false, islands: false, relief: true, plates: true, rain: false, valleys: false, alpine: false, canyons: false, badlands: false, regions: false, farmap: false, coasts: false, dunes: false, borders: false };
+const RAIN: Pieces = Pieces { cinder: false, islands: false, relief: true, plates: true, rain: true, valleys: false, alpine: false, canyons: false, badlands: false, regions: false, farmap: false, coasts: false, dunes: false, borders: false };
+const VALLEYS: Pieces = Pieces { cinder: false, islands: false, relief: true, plates: true, rain: true, valleys: true, alpine: false, canyons: false, badlands: false, regions: false, farmap: false, coasts: false, dunes: false, borders: false };
+const COASTS: Pieces = Pieces { cinder: false, islands: false, relief: true, plates: true, rain: true, valleys: false, alpine: false, canyons: false, badlands: false, regions: false, farmap: false, coasts: true, dunes: false, borders: false };
+const CANYONS: Pieces = Pieces { cinder: false, islands: false, relief: true, plates: true, rain: true, valleys: true, alpine: true, canyons: true, badlands: false, regions: false, farmap: false, coasts: false, dunes: false, borders: false };
 
 fn baked(text: &str, pieces: Pieces, ceiling: f64, threads: usize, cache: Option<&Path>) -> (Planet, BakeStats) {
     let text = text.replace("\"resolution\": 512", "\"resolution\": 128");
@@ -205,4 +205,32 @@ fn canyon_floors_fall_to_their_mouths_with_the_river_on_them_and_no_site_on_them
     for s in p.sites.iter().filter(|s| s.kind.is_some()) {
         assert!(!p.canyons.touches(s.dir, s.footprint_m), "site {} on a canyon", s.id);
     }
+}
+
+#[test]
+fn the_cinder_switch_leaves_hearth_alone_and_makes_cinder_dry() {
+    let cinder = Pieces { cinder: true, ..Pieces::default() };
+    let (a, _) = baked(HEARTH, RELIEF, CEILING_M, 0, None);
+    let (b, _) = baked(HEARTH, Pieces { cinder: true, ..RELIEF }, CEILING_M, 0, None);
+    assert_eq!(a.coarse.hash(), b.coarse.hash());
+    assert_eq!(a.build_chunk(2, -0.3, 0.1, 0.0625).hash(), b.build_chunk(2, -0.3, 0.1, 0.0625).hash());
+
+    let text = include_str!("../../../content/planet/cinder.json");
+    let d = dir("cinder");
+    let (p, _) = baked(text, cinder, f64::INFINITY, 1, Some(&d));
+    let (q, st) = baked(text, cinder, f64::INFINITY, 0, Some(&d));
+    assert!(st.coarse_from_cache);
+    let c = p.cinder.as_ref().unwrap();
+    let mut below = 0;
+    for i in 0..60 {
+        let at = c.point(c.rift_len_m() * f64::from(i) / 60.0, f64::from(i % 7) * 100.0 - 300.0).0;
+        let h = p.height_at(at);
+        assert!(h.is_finite() && h == q.height_at(at), "{h} at {at:?}");
+        assert!(h >= p.height_range.0 && h <= p.height_range.1, "{h} outside {:?}", p.height_range);
+        below += u32::from(h < p.sea_m());
+        assert_eq!(p.sample(at).water_depth, 0.0, "water at {at:?}");
+        let s = p.surface_at(at);
+        assert!(s.wetness == 0.0 && s.above_water_m > 100.0, "near water at {at:?}: {s:?}");
+    }
+    assert!(below > 10, "the rift goes below the old sea level: {below} of 60");
 }

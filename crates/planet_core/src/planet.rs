@@ -227,6 +227,8 @@ impl MacroCell {
 
 pub struct Planet {
     pub recipe: Recipe,
+    /// Spike 17, piece 6: the large forms, on a planet with the `cinder` piece's data.
+    pub cinder: Option<crate::cinder::Cinder>,
     pub radius: f64,
     n_elev: Noise,
     n_moist: Noise,
@@ -518,6 +520,7 @@ impl Planet {
             palettes[b.id as usize] = b.palette.clone();
         }
         let mut p = Planet {
+            cinder: recipe.cinder.as_ref().map(|c| crate::cinder::Cinder::new(c, recipe.seed as u64, radius)),
             palettes,
             n_elev: make_noise(&m.elevation.noise, seed),
             n_moist: make_noise(&m.moisture.noise, seed),
@@ -909,7 +912,7 @@ impl Planet {
     /// `water_level_ab` and the lakes' share of it. `known` is the rivers' carve at this very
     /// point where the caller has it: the water does not depend on the ground it was given.
     pub(crate) fn water_ab(&self, face: usize, a: f64, b: f64, known: Option<Carved>) -> (Option<f64>, Option<f64>) {
-        if self.coarse.water.is_empty() {
+        if self.coarse.water.is_empty() || self.dry() {
             return (None, None);
         }
         let dir = cube_to_sphere(face, a, b);
@@ -928,7 +931,7 @@ impl Planet {
 
     /// The lakes' share of `water_level_ab`: the coarse water grid.
     pub(crate) fn lake_level_ab(&self, face: usize, a: f64, b: f64) -> Option<f64> {
-        if self.coarse.water.is_empty() {
+        if self.coarse.water.is_empty() || self.dry() {
             return None;
         }
         self.lake_at(face, a, b, cube_to_sphere(face, a, b))
@@ -948,7 +951,7 @@ impl Planet {
     /// The surface of a river's water at `dir` (m above the base radius), `None` outside every
     /// channel: the river's share of `water_level_ab`.
     pub fn river_surface(&self, dir: V3) -> Option<f64> {
-        if self.river_idx.is_empty() {
+        if self.river_idx.is_empty() || self.dry() {
             return None;
         }
         let d = dir.normalized();
@@ -1005,7 +1008,7 @@ impl Planet {
 
     pub fn water_depth_ab(&self, face: usize, a: f64, b: f64, h: f64) -> f64 {
         let lake = self.water_level_ab(face, a, b).unwrap_or(f64::MIN);
-        (lake.max(self.sea) - h).max(0.0)
+        (lake.max(self.water_sea()) - h).max(0.0)
     }
 
     /// THE height function: metres above the base radius, from face coordinates. The noise
@@ -1162,6 +1165,22 @@ impl Planet {
 
     /// The tallest terrain is planet data (ceilings first): above 70 % of `ceiling_m` the
     /// height bends towards it and never reaches it. Infinite = no ceiling.
+    /// No water anywhere. `sea` stays the level heights are measured from.
+    pub fn dry(&self) -> bool {
+        self.cinder.is_some()
+    }
+
+    /// The sea's surface; far below everything on a dry planet.
+    pub fn water_sea(&self) -> f64 {
+        if self.dry() { f64::NEG_INFINITY } else { self.sea }
+    }
+
+    /// The sea level for what draws the planet (shore shading, the air's inner edge): below the
+    /// lowest ground on a dry planet.
+    pub fn drawn_sea(&self) -> f64 {
+        if self.dry() { self.height_range.0.min(self.sea) - 20.0 } else { self.sea }
+    }
+
     pub fn sea_m(&self) -> f64 {
         self.sea
     }
@@ -1195,6 +1214,7 @@ impl Planet {
         let (hi, ridge_lo, aside) = if seamless { (hi, ridge_lo + ridge_hi, ridge_hi) } else { (hi + ridge_hi, ridge_lo, 0.0) };
         let massif = self.regions.weight_of(loc, crate::layout::Code::Mountains);
         let calm = self.regions.calm_of(loc, broad.map_or_else(|| self.regions.calm_noise(dir), |x| x.calm), plates.0);
+        let calm = self.cinder.as_ref().map_or(calm, |c| calm.max(c.calm(dir)));
         let hi = hi * (1.0 - 0.75 * calm);
         let aside = aside * (1.0 - 0.92 * calm);
         let base = self.shape_offset(&f);
@@ -1233,12 +1253,14 @@ impl Planet {
             None => (g, hi),
         };
         let (g, hi) = (g - aside, hi + aside);
+        // Cinder's large forms go on the finished ground: the water's bake never sees them.
+        let forms = self.cinder.as_ref().map_or(0.0, |c| c.height(dir));
         if self.river_idx.is_empty() {
-            return (self.fjords(g + hi + fine, dir) + sand.dune_m, f, floor, 1.0);
+            return (self.fjords(g + hi + fine, dir) + sand.dune_m + forms, f, floor, 1.0);
         }
         let c = self.river_idx.carve(self.rivers(), dir * self.radius, g);
         *river = Some(c);
-        (self.fjords(c.ground + (hi + fine) * c.relief, dir) + sand.dune_m, f, floor, c.relief)
+        (self.fjords(c.ground + (hi + fine) * c.relief, dir) + sand.dune_m + forms, f, floor, c.relief)
     }
 
     /// The fjords' cut on the finished ground `h`.
@@ -1463,6 +1485,7 @@ impl Planet {
     fn noise_ground(&self, dir: V3, f: Fields, chain: f64, ridge: f64, lo: f64, stamp: f64) -> (f64, Fields) {
         let loc = self.regions.locate(dir);
         let calm = self.regions.calm(loc, dir, chain);
+        let calm = self.cinder.as_ref().map_or(calm, |c| calm.max(c.calm(dir)));
         let base = self.shape_offset(&f);
         let g = self.calmed(base + ridge + stamp + lo, base + ridge * (1.0 - 0.92 * calm) + stamp + lo * (1.0 - 0.85 * calm));
         (self.basin(dir, self.regions.canyon_for_drainage(loc, self.regional(loc, g))), f)
@@ -1494,6 +1517,8 @@ impl Planet {
     }
 
     pub fn biome_pair(&self, h_above_sea: f64, f: &Fields, forced_landform: Option<f64>) -> BiomePair {
+        // Dry: ground below the reference level is ground like any other, no shore and no seabed.
+        let h_above_sea = if self.dry() { h_above_sea.max(0.2 * self.recipe.biome_space.height_scale_m * self.biome_scale) } else { h_above_sea };
         let temp = self.temperature_at(f, h_above_sea);
         let land = forced_landform.unwrap_or(f.land);
         let hs = (self.recipe.biome_space.height_scale_m * self.biome_scale).max(1e-6);
@@ -1674,6 +1699,7 @@ impl Planet {
         // (Not one of `bits`: its eight are taken, and the other planets keep their keys.)
         let key = if r.pieces.coasts { coarse::fnv(b"coasts", key) } else { key };
         let key = if r.pieces.dunes { coarse::fnv(b"dunes", key) } else { key };
+        let key = if r.cinder.is_some() { coarse::fnv(b"cinder", key) } else { key };
         if r.pieces.borders { coarse::fnv(b"borders", key) } else { key }
     }
 
@@ -1771,6 +1797,10 @@ impl Planet {
         }
         if !self.badlands.is_empty() {
             hr.1 = hr.1.max(self.badlands.top_m + 20.0);
+        }
+        if let Some(c) = &self.cinder {
+            let (deep, high) = c.range();
+            hr = (hr.0 + deep, hr.1 + high);
         }
         self.height_range = hr;
         if full_stats {

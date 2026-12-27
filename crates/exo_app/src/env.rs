@@ -76,7 +76,7 @@ impl PlanetRes {
         let (lo, hi) = p.height_range;
         let res = PlanetRes {
             radius: p.radius,
-            sea: p.sea,
+            sea: p.drawn_sea(),
             relief: lo.abs().max(hi.abs()),
             pgen: Arc::new(p),
             centre: def.centre(),

@@ -249,7 +249,7 @@ impl Planet {
         let rest = (1.0 - rock - scree).max(0.0);
         let shore = match at.fields.coast {
             Some((beach, _)) => beach * (1.0 - smooth(crate::coast::BEACH_HEIGHT_M - 2.0, crate::coast::BEACH_HEIGHT_M, above_sea)),
-            None => 1.0 - smooth(1.0, 3.0, above_sea),
+            None => 1.0 - smooth(1.0, 3.0, at.h - self.water_sea()),
         };
         let sand = rest * shore.max(smooth(-0.1, -0.45, at.fields.moist));
         // Snow: the biomes' cap over the snow height, and a mountain region's own line; none
@@ -274,7 +274,7 @@ impl Planet {
     pub fn surface(&self, at: &SurfaceAt) -> Surface {
         let rock = self.rock_weights(at);
         let above_sea = at.h - self.sea;
-        let water = at.water.unwrap_or(f64::MIN).max(self.sea);
+        let water = at.water.unwrap_or(f64::MIN).max(self.water_sea());
         let above = at.h - water;
         let [cold, hot] = TEMPERATURE_RANGE;
         Surface {

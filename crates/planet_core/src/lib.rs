@@ -3,6 +3,7 @@ pub mod badlands;
 pub mod canyons;
 pub mod ceilings;
 pub mod chunk;
+pub mod cinder;
 pub mod coast;
 mod coast_spots;
 pub mod coarse;

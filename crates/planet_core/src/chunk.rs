@@ -308,7 +308,7 @@ impl Planet {
         out.crests = fields.iter().filter(|f| f.sand >= 1.0).count() >= M;
         out.lattice_nodes = lattice.as_ref().map_or(0, |l| l.filled());
         morph_targets(&mut out, &parent, &dirs, centre, skirt_depth, smooth);
-        if (out.min_h as f64) < self.sea {
+        if (out.min_h as f64) < self.water_sea() {
             let mut w = Vec::with_capacity(M * M);
             for j in 0..M {
                 for i in 0..M {

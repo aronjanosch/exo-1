@@ -102,12 +102,12 @@ impl Planet {
             rock[c] = mix(to_linear(pa.rock[c]), to_linear(pb.rock[c]), t);
         }
         if let Some(c) = &self.cinder {
-            let paint = c.paint(s.dir, &c.zones(s.dir));
+            let paint = c.paint(s.dir, s.h, &c.zones(s.dir));
             let [from, to] = c.look().rock_slope_deg;
             let steep = smooth(from, to, slope);
             let sand = s.fields.sand as f32;
             return std::array::from_fn(|n| {
-                let ground = mix(to_linear(paint.ground[n]), to_linear(crate::dunes::SAND[n]), sand);
+                let ground = mix(to_linear(paint.ground[n]), to_linear(c.look().sand[n]), sand);
                 mix(ground, to_linear(paint.rock[n]), steep * (1.0 - sand))
             });
         }

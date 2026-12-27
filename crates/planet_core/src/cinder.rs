@@ -3,6 +3,7 @@
 //! finished ground. They depend on the seed and the radius only: no bake, the same everywhere.
 //! The planet with this piece is dry (no sea, lake or river surface) and mostly calm.
 
+use crate::cinder_ground::{Laid, PanSpec, SeaSpec, ValleySpec};
 use crate::look::{tangent_frame, Spot};
 use crate::math::{smoothstep, v3, V3};
 use crate::rivers::vnoise;
@@ -25,6 +26,9 @@ pub struct CinderSpec {
     pub basins: BasinSpec,
     pub craters: CraterSpec,
     pub look: LookSpec,
+    pub pans: PanSpec,
+    pub valleys: ValleySpec,
+    pub dunes: SeaSpec,
 }
 
 #[derive(Deserialize, Clone, Debug)]
@@ -37,6 +41,8 @@ pub struct LookSpec {
     pub floor: [f32; 3],
     pub dust: [f32; 3],
     pub rock: [f32; 3],
+    pub pan: [f32; 3],
+    pub sand: [f32; 3],
     /// Slopes over which the ground takes the rock's colour.
     pub rock_slope_deg: [f32; 2],
     pub beds: Vec<BedSpec>,
@@ -167,6 +173,8 @@ pub struct Cinder {
     pub basins: Vec<Basin>,
     craters: Vec<Crater>,
     bins: Vec<Vec<u16>>,
+    /// What the bake lays on the finished ground: empty until then.
+    pub laid: Laid,
 }
 
 /// Seeded numbers in order.
@@ -282,7 +290,7 @@ impl Cinder {
         let reach = scale * (r.meander_m * 1.3 + 0.5 * r.width_m[1] + 1400.0 + 11_000.0 * 55f64.to_radians().sin());
         let rift = Rift { pole, mid, along, len, cracks, reach_sin: (reach / radius).min(1.5).sin(), salt };
 
-        let mut c = Cinder { spec: spec.clone(), radius, scale, rift, basins: Vec::new(), craters: Vec::new(), bins: vec![Vec::new(); 6 * BINS * BINS] };
+        let mut c = Cinder { spec: spec.clone(), radius, scale, rift, basins: Vec::new(), craters: Vec::new(), bins: vec![Vec::new(); 6 * BINS * BINS], laid: Laid::default() };
 
         let b = &spec.basins;
         let count = b.count[0] + (dice.next() * (b.count[1] - b.count[0] + 1) as f64) as usize;
@@ -554,6 +562,30 @@ impl Cinder {
         h
     }
 
+    pub fn spec(&self) -> &CinderSpec {
+        &self.spec
+    }
+
+    /// Lengths are the data's times this.
+    pub fn scale(&self) -> f64 {
+        self.scale
+    }
+
+    /// The winds go round this pole, one way over the whole planet.
+    pub fn wind_pole(&self) -> V3 {
+        Dice(self.rift.salt.x.to_bits() ^ 0x77696e64).dir()
+    }
+
+    /// `h` with what the bake laid: valleys cut, pans filled.
+    pub fn finish(&self, dir: V3, h: f64) -> f64 {
+        self.laid.finish(dir, h, self.radius, &self.spec.valleys)
+    }
+
+    /// How much the ground is a pan's salt (0..1).
+    pub fn salt(&self, dir: V3, h: f64) -> f64 {
+        self.laid.salt(dir, h, self.radius)
+    }
+
     pub fn zones(&self, dir: V3) -> Zones {
         let mut z = Zones::default();
         let k = self.scale;
@@ -599,10 +631,13 @@ impl Cinder {
                 z.rubble = z.rubble.max((1.0 - c.worn / 0.4) * smoothstep(1.8, 1.1, rho) * smoothstep(0.6, 0.95, rho));
             }
         }
+        // A dry valley's bed is as dark as a floor.
+        z.floor = z.floor.max(0.8 * self.laid.bed(dir, self.radius, &self.spec.valleys));
         z
     }
 
-    pub fn paint(&self, dir: V3, z: &Zones) -> Paint {
+    /// The ground's and the bare rock's colour at `dir`, `h` above the base radius.
+    pub fn paint(&self, dir: V3, h: f64, z: &Zones) -> Paint {
         let l = &self.spec.look;
         let p = dir * (self.radius / self.scale);
         let salt = self.rift.salt;
@@ -616,6 +651,9 @@ impl Cinder {
         // tread drew every vertex of its edge.
         let ledge = mix(l.rock, l.floor, 0.6);
         let ground: [f32; 3] = mix(mix(plain, ledge, z.wall), floor, z.floor).map(|c| c * tone);
+        let salt_crust = self.salt(dir, h);
+        let pan = l.pan.map(|c| c * (1.0 + 0.4 * (tone - 1.0)));
+        let ground: [f32; 3] = mix(ground, pan, salt_crust);
         Paint { ground, rock: l.rock.map(|c| c * (1.0 + 0.5 * (tone - 1.0))) }
     }
 
@@ -722,6 +760,55 @@ impl Cinder {
                     let dir = (0..24).flat_map(|i| (0..10).map(move |j| (0.025 * f64::from(j), f64::from(i) * 0.262))).map(|(rho, th)| out(rho, th)).max_by(|&x, &y| ground(x).total_cmp(&ground(y)))?;
                     Spot { dir, facing: towards(dir, out(1.0, b.broken)) }
                 }
+            }
+            "pan" => {
+                // Near the shore of the largest pan, looking across it.
+                let p = self.laid.pans.iter().max_by(|a, b| a.area_km2.total_cmp(&b.area_km2))?;
+                let (e, _) = tangent_frame(p.centre);
+                let dir = (0..80).map(|i| crate::look::walk(p.centre, e * (f64::from(i) * 25.0), 1.0, self.radius)).take_while(|&d| ground(d) < p.level_m + 0.6).last().unwrap_or(p.centre);
+                Spot { dir, facing: towards(dir, p.centre) }
+            }
+            "dunes" => {
+                // On the flank of the first sea, looking across the wind.
+                let s = self.laid.seas.first()?;
+                let side = s.sea.centre.cross(s.sea.wind).normalized();
+                let dir = crate::look::walk(s.sea.centre, side * (-0.5 * s.radius_m), 1.0, self.radius);
+                Spot { dir, facing: towards(dir, s.sea.centre) }
+            }
+            "impact_horizon" => {
+                // Calm ground just outside a basin, from where its rim stands highest over
+                // everything between.
+                let out = |b: &Basin, rho: f64, th: f64| {
+                    let (e, n) = tangent_frame(b.centre);
+                    let a = rho * b.radius_m / self.radius;
+                    (b.centre * a.cos() + (e * th.cos() + n * th.sin()) * a.sin()).normalized()
+                };
+                let mut best: Option<(f64, V3, V3)> = None;
+                for b in &self.basins {
+                    for i in 0..48 {
+                        let th = f64::from(i) * std::f64::consts::TAU / 48.0;
+                        for rho in [1.5, 1.65, 1.8] {
+                            let at = out(b, rho, th);
+                            if self.calm(at) < 0.8 {
+                                continue;
+                            }
+                            let eye = ground(at) + 12.0;
+                            // The slope up to a point `r` out from the basin's centre.
+                            let up = |r: f64| {
+                                let d = (rho - r) * b.radius_m;
+                                (ground(out(b, r, th)) - eye - d * d / (2.0 * self.radius)) / d
+                            };
+                            let rim = [0.96, 1.0, 1.04].map(up).into_iter().fold(f64::MIN, f64::max);
+                            let before = (1..10).map(|j| up(rho - (rho - 1.1) * f64::from(j) / 10.0)).fold(f64::MIN, f64::max);
+                            let score = rim - before.max(0.0);
+                            if best.is_none_or(|x| score > x.0) {
+                                best = Some((score, at, b.centre));
+                            }
+                        }
+                    }
+                }
+                let (_, dir, to) = best?;
+                Spot { dir, facing: towards(dir, to) }
             }
             "rift_plain" => {
                 // The calmest ground a few radii out from the largest basin, looking at it.

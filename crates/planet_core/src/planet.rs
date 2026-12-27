@@ -1256,11 +1256,14 @@ impl Planet {
         // Cinder's large forms go on the finished ground: the water's bake never sees them.
         let forms = self.cinder.as_ref().map_or(0.0, |c| c.height(dir));
         if self.river_idx.is_empty() {
-            return (self.fjords(g + hi + fine, dir) + sand.dune_m + forms, f, floor, 1.0);
+            let h = self.fjords(g + hi + fine, dir) + sand.dune_m + forms;
+            // (Cinder's pans and dry valleys lie on top of all of it.)
+            return (self.cinder.as_ref().map_or(h, |c| c.finish(dir, h)), f, floor, 1.0);
         }
         let c = self.river_idx.carve(self.rivers(), dir * self.radius, g);
         *river = Some(c);
-        (self.fjords(c.ground + (hi + fine) * c.relief, dir) + sand.dune_m + forms, f, floor, c.relief)
+        let h = self.fjords(c.ground + (hi + fine) * c.relief, dir) + sand.dune_m + forms;
+        (self.cinder.as_ref().map_or(h, |x| x.finish(dir, h)), f, floor, c.relief)
     }
 
     /// The fjords' cut on the finished ground `h`.
@@ -1325,6 +1328,9 @@ impl Planet {
 
     /// The dune sea's sand at a point; nothing off the seas.
     fn sand(&self, face: usize, a: f64, b: f64, dir: V3, spacing: [f64; 2]) -> crate::dunes::Sand {
+        if let Some(c) = &self.cinder {
+            return c.laid.sand(dir, self.radius, c.spec().dunes.size, self.recipe.seed, spacing);
+        }
         match self.coarse.dunes.at(face, a, b) {
             Some((inside, sea)) => crate::dunes::Shape::new(self.recipe.seed).sand(sea, inside, dir, self.radius, spacing),
             None => Default::default(),
@@ -1743,6 +1749,16 @@ impl Planet {
                 self.coarse.lakes[i].depth_m = self.coarse.lakes[i].level_m - deep;
             }
         }
+        // Cinder's pans, valleys and dune seas go by the finished ground. (Not cached: the
+        // same from the same ground, and quick.)
+        if let Some(mut c) = self.cinder.take() {
+            let t = Instant::now();
+            c.laid = Default::default();
+            self.cinder = Some(c.clone());
+            c.laid = crate::cinder_ground::lay(&c, self.recipe.seed as u64, self.radius, threads, |d| self.base_height_at(d));
+            self.cinder = Some(c);
+            st.drainage_phases_ms.insert("9 cinder".into(), t.elapsed().as_secs_f64() * 1e3);
+        }
         st.coarse_ms = t0.elapsed().as_secs_f64() * 1e3;
         st.coarse_bytes = self.coarse.bytes();
         // Landing spots, levelled into the finished ground of the regions.
@@ -1800,6 +1816,8 @@ impl Planet {
         }
         if let Some(c) = &self.cinder {
             let (deep, high) = c.range();
+            // (Dunes on a crater's rim.)
+            let high = high + 150.0;
             hr = (hr.0 + deep, hr.1 + high);
         }
         self.height_range = hr;

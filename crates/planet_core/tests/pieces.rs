@@ -233,4 +233,44 @@ fn the_cinder_switch_leaves_hearth_alone_and_makes_cinder_dry() {
         assert!(s.wetness == 0.0 && s.above_water_m > 100.0, "near water at {at:?}: {s:?}");
     }
     assert!(below > 10, "the rift goes below the old sea level: {below} of 60");
+
+    // What the bake lays on the ground tears nothing, and a pan is level to land on.
+    let laid = &c.laid;
+    assert!(!laid.pans.is_empty() && !laid.valleys.is_empty() == (c.spec().valleys.per_pan > 0));
+    let radius = p.radius;
+    let walk = planet_core::look::walk;
+    let steps = |from: V3, way: V3, len: f64| {
+        let h = |m: f64| p.height_at(walk(from, way * m, 1.0, radius));
+        let mut last = h(0.0);
+        for i in 1..(len / 4.0) as usize {
+            let m = 4.0 * f64::from(i as u32);
+            let now = h(m);
+            // A steep face spreads over the step; a jump stays whole in a centimetre.
+            if (now - last).abs() > 3.0 {
+                let jump = (0..400).map(|k| (h(m - 4.0 + 0.01 * f64::from(k + 1)) - h(m - 4.0 + 0.01 * f64::from(k))).abs()).fold(0.0, f64::max);
+                assert!(jump < 0.5, "a step of {jump:.2} m at {m:.0} m from {from:?}");
+            }
+            last = now;
+        }
+    };
+    for pan in &laid.pans {
+        let (e, n) = planet_core::look::tangent_frame(pan.centre);
+        for way in [e, -e, n, -n] {
+            steps(pan.centre, way, pan.reach_m + 500.0);
+        }
+        // Somewhere in it, 500 m of ground within 1 m.
+        let level = |at: V3| (p.height_at(at) - pan.level_m).abs() <= 0.5;
+        let round = |at: V3| [125.0, 250.0].iter().all(|&r| (0..12).all(|k| {
+            let t = f64::from(k) * 0.5236;
+            level(walk(at, (e * t.cos() + n * t.sin()) * r, 1.0, radius))
+        }));
+        let found = (-12..=12).any(|i| (-12..=12).any(|j| round(walk(pan.centre, e * f64::from(i) + n * f64::from(j), 80.0, radius))));
+        assert!(found, "no 500 m of level ground in {pan:?}");
+    }
+    for v in &laid.valleys {
+        for w in v.line.windows(2).step_by(4) {
+            let side = w[0].cross(w[1]).normalized();
+            steps(walk(w[0], side * -300.0, 1.0, radius), side, 600.0);
+        }
+    }
 }

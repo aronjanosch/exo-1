@@ -184,7 +184,11 @@ impl Planet {
             }
         }
         // A dune sea is nearly bare: a few plants, on the flats between the dunes.
-        if !self.coarse.dunes.is_empty() && !self.bare_sand_allows(g.dir) {
+        if (!self.coarse.dunes.is_empty() || self.cinder.is_some()) && !self.bare_sand_allows(g.dir) {
+            return false;
+        }
+        // A salt pan is bare: the landing ground.
+        if self.cinder.as_ref().is_some_and(|c| c.salt(g.dir, g.h) > 0.2) {
             return false;
         }
         // Nothing grows in a dry canyon's bed: the water that would keep it clear is not there.

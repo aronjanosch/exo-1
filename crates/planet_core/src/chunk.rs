@@ -262,7 +262,7 @@ impl Planet {
                 }
                 // A dune's steep side is sand, not rock: the slope's rock takes the ground's colour.
                 let sand = fields[k].sand as f32;
-                if sand > 0.0 {
+                if sand > 0.0 && self.cinder.is_none() {
                     for c in 0..3 {
                         ga[c] += (crate::dunes::SAND[c] - ga[c]) * sand;
                         gb[c] += (crate::dunes::SAND[c] - gb[c]) * sand;
@@ -276,10 +276,10 @@ impl Planet {
                 // mark (4 + how much the beds show) that makes the shader draw its rock.
                 if let Some(c) = &self.cinder {
                     let z = c.zones(dirs[k]);
-                    let paint = c.paint(dirs[k], &z);
+                    let paint = c.paint(dirs[k], hs[k], &z);
                     let sand = fields[k].sand as f32;
                     for n in 0..3 {
-                        ga[n] = paint.ground[n] + (crate::dunes::SAND[n] - paint.ground[n]) * sand;
+                        ga[n] = paint.ground[n] + (c.look().sand[n] - paint.ground[n]) * sand;
                         gb[n] = ga[n];
                         rock[n] = paint.rock[n] + (ga[n] - paint.rock[n]) * sand;
                     }

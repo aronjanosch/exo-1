@@ -4,6 +4,7 @@ pub mod canyons;
 pub mod ceilings;
 pub mod chunk;
 pub mod cinder;
+pub mod cinder_ground;
 pub mod coast;
 mod coast_spots;
 pub mod coarse;

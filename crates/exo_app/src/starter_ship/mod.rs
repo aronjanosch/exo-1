@@ -150,8 +150,13 @@ pub(crate) fn on_ground(planet: &PlanetRes, pos: DVec3, rot: DQuat, p: DVec3, li
     planet.centre + dir * (planet.surface(dir) + lift)
 }
 
-pub fn spawn(mut commands: Commands, planet: Res<PlanetRes>, tuning: Res<crate::tuning::Tuning>, handling: Option<Res<handling::Handling>>, crates: Res<Crates>, mut trial: ResMut<StarterShip>) {
-    let up = DVec3::Y;
+/// Where on the planet the trial's plot lies (from its centre): the pole, or the start of
+/// `--planet=cinder`.
+#[derive(Resource)]
+pub struct StartUp(pub DVec3);
+
+pub fn spawn(mut commands: Commands, start: Option<Res<StartUp>>, planet: Res<PlanetRes>, tuning: Res<crate::tuning::Tuning>, handling: Option<Res<handling::Handling>>, crates: Res<Crates>, mut trial: ResMut<StarterShip>) {
+    let up = start.map_or(DVec3::Y, |s| s.0);
     let rot = basis_for_up(up) * DQuat::from_rotation_y(trial.heading_deg.to_radians());
     let geo = trial.geo.clone();
     // Support plane on the highest ground under the feet.

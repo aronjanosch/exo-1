@@ -169,6 +169,8 @@ pub struct Options {
     pub delivery: bool,
     /// `--cold-start`: the starter-ship trial's reactor is off at the start (#394).
     pub cold_start: bool,
+    /// `--planet=cinder`: begin there, on a salt pan. Flying and walking only.
+    pub cinder: bool,
 }
 
 impl Default for Options {
@@ -216,6 +218,7 @@ impl Default for Options {
             airborne: false,
             handling: Default::default(),
             delivery: false,
+            cinder: false,
             cold_start: false,
         }
     }
@@ -283,6 +286,10 @@ impl Options {
                 "--airborne" => o.airborne = true,
                 "--handling" => o.handling = starter_ship::handling::Handling::parse(v).unwrap_or_else(|| panic!("--handling: stock, freighter or heavy, not '{v}'")),
                 "--delivery" => o.delivery = true,
+                "--planet" => match v {
+                    "cinder" => o.cinder = true,
+                    _ => panic!("--planet: cinder, not '{v}' (without it the game begins on Hearth)"),
+                },
                 "--cold-start" => o.cold_start = true,
                 "--perf-baseline" => o.perf.get_or_insert_default().baseline = PathBuf::from(v),
                 "--perf-save-baseline" => o.perf.get_or_insert_default().save_baseline = true,
@@ -314,6 +321,9 @@ impl Options {
         o.delivery |= o.scenario.as_deref().is_some_and(|n| n.starts_with("starter_ship_delivery") || n.starts_with("starter_ship_crew_delivery"));
         if o.delivery && o.trial.as_deref() != Some(starter_ship::TRIAL) {
             panic!("--delivery: only with --trial={}", starter_ship::TRIAL);
+        }
+        if o.cinder && (o.delivery || o.start.is_some() || o.system_seed.is_some()) {
+            panic!("--planet=cinder: flying and walking only; drop --delivery, --start and --system-seed");
         }
         o.airborne |= matches!(o.scenario.as_deref(), Some("starter_ship_reactor_fall" | "starter_ship_reactor_shots"));
         o.cold_start |= o.scenario.as_deref().is_some_and(|n| n.starts_with("starter_ship_crew_reactor"));
@@ -482,6 +492,8 @@ pub fn save_dir(o: &Options, player_run: bool) -> std::path::PathBuf {
         None if spike_start(o).is_some() => base.join("spike15"),
         None => base,
     };
+    // (Another planet: its save is its own.)
+    let base = if o.cinder && player_run { base.join("cinder") } else { base };
     match o.trial.as_deref() {
         Some(t) => base.join(format!("trial-{t}{}", if o.delivery { "-delivery" } else { "" })),
         None => base,
@@ -543,6 +555,12 @@ pub fn build_app(o: &Options) -> App {
         }
     }
     // (obstruction and arrival radius) with it, or the warp checks refuse the planet.
+    // `--planet=cinder`: Cinder takes the home slot, and all that goes with it (`--radius`,
+    // `--atmosphere`, `--terrain-pieces`); Hearth takes its place in the system.
+    if o.cinder {
+        let at = sys.planets.iter().position(|p| p.recipe == "cinder").expect("system.json has Cinder");
+        sys.planets.swap(0, at);
+    }
     let n_planets = if o.all_planets { sys.planets.len() } else { 1 };
     for p in sys.planets.iter_mut().take(n_planets).filter(|_| o.radius.is_some() || o.atmosphere.is_some()) {
         let r = o.radius.unwrap_or(p.radius);
@@ -581,10 +599,13 @@ pub fn build_app(o: &Options) -> App {
         let lookout = planet.pgen.lookout(&s).filter(|_| kind != "start_chain").map(env::from_v3);
         (up, (ahead - up * ahead.dot(up)).normalize(), lookout)
     });
+    // On Cinder the largest salt pan: level, with room to fly. (Without the `cinder` piece it has
+    // none, and the start is the pole.)
+    let pan = planet.pgen.cinder.as_ref().filter(|_| o.cinder).and_then(|c| c.laid.pans.iter().max_by(|a, b| a.area_km2.total_cmp(&b.area_km2))).map(|p| env::from_v3(p.centre));
     // The start direction: the pole, or 15 m south of a place's main pad, so the ship (parked 15 m
     let start_up = match &o.start {
         _ if spike.is_some() => spike.map_or(DVec3::Y, |s| s.0),
-        None => DVec3::Y,
+        None => pan.unwrap_or(DVec3::Y),
         Some(place) => {
             let pad = planet.pgen.pad(place, "main").unwrap_or_else(|| panic!("--start: no place '{place}' with a pad 'main' on this planet"));
             (env::from_v3(pad.up) * planet.radius + DVec3::new(0.0, 0.0, 15.0)).normalize()
@@ -665,6 +686,7 @@ pub fn build_app(o: &Options) -> App {
     let starter = o.trial.as_deref() == Some(starter_ship::TRIAL);
     if starter {
         app.insert_resource(o.handling);
+        app.insert_resource(starter_ship::StartUp(start_up));
         app.add_plugins(starter_ship::StarterShipPlugin { airborne: o.airborne, heading_deg: starter_ship::scenario_heading(o.scenario.as_deref()), delivery: o.delivery, cold_start: o.cold_start });
     }
     if let Some(ls_mode) = o.living_ship_active() {
@@ -698,7 +720,7 @@ pub fn build_app(o: &Options) -> App {
     if o.scenario.is_none() && (o.terrain_pieces.is_some() || spike_start(o).is_some()) {
         app.add_systems(Startup, gameplay::grant_starting_licences);
     }
-    if spike_start(o).is_some() {
+    if spike_start(o).is_some() || o.cinder {
         app.add_systems(PostStartup, spike_morning);
     }
     if let Some(name) = &o.scenario {

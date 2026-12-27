@@ -14,7 +14,7 @@ fn stands(start: Option<&str>, pieces: &str) {
 
 /// `stands` with more of the game's own options.
 fn stands_with(start: Option<&str>, pieces: &str, more: &[&str]) {
-    let name = format!("spike-{}-{}", start.unwrap_or("default"), if pieces.is_empty() { "off" } else if pieces.ends_with("badlands") { "badlands" } else if pieces.ends_with("regions") { "regions" } else if pieces.ends_with("islands") { "islands" } else { "on" });
+    let name = format!("spike-{}-{}", start.unwrap_or("default"), if pieces.is_empty() { "off" } else if pieces.ends_with("cinder") { "cinder" } else if pieces.ends_with("badlands") { "badlands" } else if pieces.ends_with("regions") { "regions" } else if pieces.ends_with("islands") { "islands" } else { "on" });
     let dir = crate::common::out_dir(&name);
     let mut args = vec!["--headless".to_string(), "--radius=30000".into(), "--atmosphere=10000".into(), format!("--terrain-pieces={pieces}"), format!("--out={}", dir.display()), format!("--profile={}", dir.display())];
     args.extend(start.map(|s| format!("--start={s}")));
@@ -35,7 +35,7 @@ fn stands_with(start: Option<&str>, pieces: &str, more: &[&str]) {
     let over = |p: bevy::math::DVec3| (p - centre).length() - planet.surface((p - centre).normalize());
     let rescues = w.resource::<WalkStats>().rescues;
     let sun = w.resource::<exo_app::daynight::Sun>().elevation_deg;
-    if start.is_some() {
+    if start.is_some() || pieces.ends_with("cinder") {
         assert!(sun > 10.0, "{name}: the sun stands at {sun:.0} deg");
     }
     println!("{name} (pieces {pieces_on}): player on foot {on_foot} grounded {grounded} {:.2} m over the ground, ship {:.2} m, {:.0} m apart, rescues {rescues}, sun {sun:.0} deg", if on_foot { over(at) } else { 0.0 }, over(ship), if on_foot { (at - ship).length() } else { 0.0 });
@@ -106,4 +106,16 @@ fn the_spike_s_starts_stand_on_their_ground() {
 #[test]
 fn the_play_start_with_the_islands_stands_under_heavy_handling() {
     stands_with(None, &format!("{PIECES},badlands,regions,coasts,dunes,borders,islands"), &["--trial=starter_ship", "--delivery", "--handling=heavy"]);
+}
+
+/// What `scripts/play cinder` starts: the ship on a salt pan of Cinder, without the delivery.
+#[test]
+fn the_cinder_start_stands_on_its_pan_and_takes_off() {
+    stands_with(None, "cinder", &["--trial=starter_ship", "--handling=heavy", "--planet=cinder"]);
+}
+
+#[test]
+#[should_panic(expected = "drop --delivery")]
+fn cinder_refuses_the_delivery() {
+    Options::from_args(["--planet=cinder", "--trial=starter_ship", "--delivery"].map(String::from).into_iter());
 }

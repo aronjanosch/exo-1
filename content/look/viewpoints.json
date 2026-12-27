@@ -104,6 +104,8 @@
     { "id": "settlement-ground", "spot": "site:settlement", "height_m": 1.7 },
     { "id": "island-2km", "spot": "island", "height_m": 120.0, "back_m": 2000.0, "aim": true, "sun_elevation_deg": 30.0 },
     { "id": "island-group-5km", "spot": "group", "height_m": 150.0, "back_m": 5000.0, "turn_deg": 90.0, "aim": true, "sun_elevation_deg": 30.0 },
+    { "id": "island-group-basin", "spot": "group", "height_m": 1100.0, "back_m": 1900.0, "turn_deg": 60.0, "aim": true, "sun_elevation_deg": 25.0 },
+    { "id": "island-group-wall", "spot": "group_wall", "height_m": 25.0, "back_m": 450.0, "pitch_deg": 6.0, "sun_elevation_deg": 25.0 },
     { "id": "island-group-800", "spot": "group", "height_m": 120.0, "back_m": 1300.0, "turn_deg": 60.0, "aim": true, "sun_elevation_deg": 30.0 },
     { "id": "island-group-floor", "spot": "group", "height_m": 1.9, "back_m": 450.0, "turn_deg": 30.0, "aim": true, "sun_elevation_deg": 40.0 },
     { "id": "island-group-from", "spot": "group_from", "height_m": 1.9, "back_m": 9.0, "sun_elevation_deg": 30.0 },

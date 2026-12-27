@@ -79,6 +79,15 @@ pub const APART_M: [f64; 4] = [6000.0, 4000.0, 2000.0, 0.0];
 const PLACE_M: f64 = 1500.0;
 const START_M: f64 = 2500.0;
 
+/// The basin the group was torn out of: its mean radius and how deep it is cut (m, the depth by
+/// seed within this range, and nowhere outside `CUT_M`).
+const BASIN_M: f64 = 950.0;
+const DEPTH_M: [f64; 2] = [90.0, 125.0];
+const CUT_M: [f64; 2] = [60.0, 150.0];
+/// How wide its wall is, and how wide the one open side slopes down (m).
+const WALL_M: f64 = 80.0;
+const WAY_IN_M: f64 = 550.0;
+
 /// A collision mesh in the model's axes (glTF: +y up). The first `top` triangles are the ground
 /// on top.
 #[derive(Debug, Clone)]
@@ -237,6 +246,10 @@ pub struct IslandSite {
     pub dir: V3,
     /// The distance from the massif and the badlands it keeps (`APART_M`).
     pub apart_m: f64,
+    /// The ground at the middle before the basin was cut (m over the base radius).
+    pub base_m: f64,
+    /// The side the basin is open to (east, north).
+    pub open: [f64; 2],
 }
 
 #[derive(Debug)]
@@ -392,7 +405,7 @@ impl Planet {
                     continue;
                 }
                 let (over, moist) = ground(d);
-                if !(100.0..450.0).contains(&over) || moist > 0.15 {
+                if !(150.0..450.0).contains(&over) || moist > 0.15 {
                     continue;
                 }
                 if !free(d, &[Code::Needles, Code::Basalt, Code::Mountains, Code::Badlands], 1200.0) || !free(d, &[Code::Mountains, Code::Badlands], apart_m) {
@@ -417,10 +430,72 @@ impl Planet {
                 }
             }
             if let Some((_, dir)) = best {
-                return Some(IslandSite { dir, apart_m });
+                // The basin opens towards the lowest country round it.
+                let bearing = |k: usize| k as f64 / 16.0 * std::f64::consts::TAU;
+                let (east, north) = tangent_frame(dir);
+                let out = |k: usize| {
+                    let towards = east * bearing(k).cos() + north * bearing(k).sin();
+                    [1.2, 1.7, 2.3].iter().map(|m| ground(walk(dir, towards, m * BASIN_M, radius)).0).sum::<f64>()
+                };
+                let lowest = (0..16).map(|k| (out(k), k)).min_by(|a, b| a.0.total_cmp(&b.0)).map_or(0, |v| v.1);
+                return Some(IslandSite { dir, apart_m, base_m: ground(dir).0 + this.sea, open: [bearing(lowest).cos(), bearing(lowest).sin()] });
             }
         }
         None
+    }
+
+    /// Where `dir` lies in the basin: the metres inside its torn outline (negative outside),
+    /// the wall's width there, how far into the open side it is (0..1) and the distance from
+    /// the middle. `None` far from it.
+    fn basin_at(&self, dir: V3) -> Option<(f64, f64, f64, f64)> {
+        let site = self.island_site?;
+        if dir.dot(site.dir) < (2.2 * BASIN_M / self.radius).cos() {
+            return None;
+        }
+        let (east, north) = tangent_frame(site.dir);
+        let (x, y) = (dir.dot(east) * self.radius, dir.dot(north) * self.radius);
+        let salt = f64::from(self.recipe.seed % 1000) * 17.31;
+        let noise = |x: f64, y: f64, wave: f64, k: f64| crate::rivers::vnoise(v3(x / wave + salt + k, y / wave - k, k * 1.7));
+        // Bent before it is measured, so that the outline doubles back in places.
+        let (wx, wy) = (x + 90.0 * noise(x, y, 260.0, 1.0) + 22.0 * noise(x, y, 60.0, 2.0), y + 90.0 * noise(x, y, 260.0, 5.0) + 22.0 * noise(x, y, 60.0, 6.0));
+        let r = wx.hypot(wy);
+        let (c, s) = (wx / r.max(1e-6), wy / r.max(1e-6));
+        let edge = BASIN_M * (1.0 + 0.24 * crate::rivers::vnoise(v3(c * 1.6 + salt, s * 1.6, 3.1)) + 0.11 * crate::rivers::vnoise(v3(c * 4.5, s * 4.5 + salt, 9.2)));
+        let open = smoothstep(0.64, 0.97, c * site.open[0] + s * site.open[1]);
+        let inside = edge - r + 30.0 * noise(x, y, 90.0, 3.0) + 11.0 * noise(x, y, 28.0, 4.0) + 250.0 * open;
+        Some((inside, WALL_M + (WAY_IN_M - WALL_M) * open, open, r))
+    }
+
+    /// The ground `g` with the basin cut into it: a torn hole with ledges in its walls, thrown
+    /// up edges on the rim, one side open. Part of the ground before the drainage.
+    pub(crate) fn basin(&self, dir: V3, g: f64) -> f64 {
+        let (Some(site), Some((inside, wall, open, r))) = (self.island_site, self.basin_at(dir)) else { return g };
+        let p = dir * self.radius;
+        let noise = |wave: f64| crate::rivers::vnoise(p * (1.0 / wave));
+        // Upthrown slabs just outside the break.
+        let lip = 16.0 * smoothstep(-80.0, -35.0, inside) * (1.0 - smoothstep(-35.0, 0.0, inside)) * noise(65.0).max(0.0) * (1.0 - open);
+        if inside <= 0.0 {
+            return g + lip;
+        }
+        let t = (inside / wall).min(1.0);
+        // Three ledges down the wall.
+        let ledged = t - 0.8 * (t * 6.0 * std::f64::consts::PI).sin() / (6.0 * std::f64::consts::PI);
+        let mask = ledged + (t - ledged) * open;
+        let depth = DEPTH_M[0] + (DEPTH_M[1] - DEPTH_M[0]) * f64::from(hash01(self.recipe.seed as u32, 9, 0x6465, 0, 0));
+        // Partly level and partly as the ground lay, so the floor is no copy of it.
+        let cut = (depth + 0.6 * (g - site.base_m)).clamp(CUT_M[0], CUT_M[1]) + mask * (7.0 * noise(150.0) + 3.0 * noise(45.0) + 9.0 * smoothstep(0.5 * BASIN_M, 0.1 * BASIN_M, r));
+        (g - cut * mask).max(g.min(self.sea + 6.0))
+    }
+
+    /// How much `dir` lies in the basin, its rim included (0..1).
+    pub(crate) fn basin_floor(&self, dir: V3) -> f64 {
+        self.basin_at(dir).map_or(0.0, |(inside, ..)| smoothstep(-200.0, -60.0, inside))
+    }
+
+    /// How much `dir` lies on the basin's wall (0..1): there the islands' rock shows.
+    pub(crate) fn basin_wall(&self, dir: V3) -> f64 {
+        let Some((inside, wall, open, _)) = self.basin_at(dir) else { return 0.0 };
+        smoothstep(-40.0, 0.0, inside) * (1.0 - smoothstep(wall, wall + 60.0, inside)) * (1.0 - 0.7 * open)
     }
 
     /// Places the islands over the finished ground.

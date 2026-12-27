@@ -1194,6 +1194,7 @@ impl Planet {
         let g = self.calmed(base + ridge_lo + stamp_m + lo, base + ridge_lo * (1.0 - 0.92 * calm) + stamp_m + lo * (1.0 - 0.85 * calm));
         let (g, keep, side, shore) = self.shore_ground(face, a, b, dir, loc, plates.0, Some((&f, plates)), self.regional(loc, g));
         let g = g + self.foot_rise(face, a, b, loc, g);
+        let g = self.basin(dir, g);
         let mut f = f;
         f.coast = shore.map_or_else(|| self.coast_cover(face, a, b, dir), |x| Some(Self::cover_of(x.0, &x.1)));
         // Under a dune sea the fine ground is buried: the flats between the dunes are firm and even.
@@ -1456,7 +1457,7 @@ impl Planet {
         let calm = self.regions.calm(loc, dir, chain);
         let base = self.shape_offset(&f);
         let g = self.calmed(base + ridge + stamp + lo, base + ridge * (1.0 - 0.92 * calm) + stamp + lo * (1.0 - 0.85 * calm));
-        (self.regions.canyon_for_drainage(loc, self.regional(loc, g)), f)
+        (self.basin(dir, self.regions.canyon_for_drainage(loc, self.regional(loc, g))), f)
     }
 
     pub fn base_height_at(&self, dir: V3) -> f64 {
@@ -1688,13 +1689,13 @@ impl Planet {
             self.sea = c.sea;
             self.coarse = c;
             self.index_rivers();
+            self.island_site = None;
             self.island_site = self.choose_island_site();
             st.coarse_from_cache = true;
             st.sea_level_m = self.sea;
         } else {
             self.bake_coarse(threads, &mut st);
             self.index_rivers();
-            self.island_site = self.choose_island_site();
             if self.recipe.pieces.dunes {
                 let t = Instant::now();
                 self.lay_dunes(threads);
@@ -2225,6 +2226,9 @@ impl Planet {
             st.drainage_phases_ms.insert("0 regions".into(), t0.elapsed().as_secs_f64() * 1e3);
         }
         self.coarse.rain = rain;
+        // The island group's basin is part of the ground the rivers find.
+        self.island_site = None;
+        self.island_site = self.choose_island_site();
         // rivers and lakes: cut into the noise ground before the sites look for space
         let t0 = Instant::now();
         if let Some(spec) = self.recipe.drainage.clone() {
@@ -2345,7 +2349,10 @@ impl Planet {
             let c = grid.canon(k);
             // The grid keeps the erosion and the lakes; the rivers' cross-sections are polylines.
             let valley = cut.as_ref().map_or(0.0, |h| h[c] - h0[c]);
-            self.coarse.carve[k] = coarse::quantize_carve(d.erosion[c] + valley);
+            // The island basin keeps its own floor: the erosion of the coarse grid would cut
+            // it into blocks. Rivers and lakes still find it.
+            let keep = if self.island_site.is_some() && grid.is_node(c) { 1.0 - self.basin_floor(grid.dir(c)) as f32 } else { 1.0 };
+            self.coarse.carve[k] = coarse::quantize_carve((d.erosion[c] + valley) * keep);
             self.coarse.water[k] = coarse::quantize_water(d.lake_water[c]);
         }
         if self.recipe.pieces.regions {

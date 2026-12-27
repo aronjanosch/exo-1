@@ -82,7 +82,8 @@ pub fn camera_pose(planet: &PlanetRes, vp: &Viewpoint) -> Option<(DVec3, DQuat, 
 /// The views of the island group. `group`: `back_m` from its middle against the bearing
 /// `turn_deg` off the line through it, `height_m` over the ground there (`aim`: at the islands'
 /// mean height) or over that mean height (else: looking level). `group_from`: on the large
-/// island, `back_m` inside the brink that faces the others, looking at them.
+/// island, `back_m` inside the brink that faces the others, looking at them. `group_wall`: in
+/// the basin, `back_m` from its middle towards the wall across from the open side, facing it.
 fn group_view(planet: &PlanetRes, vp: &planet_core::Viewpoint) -> Option<(DVec3, DQuat, DVec3)> {
     let site = planet.pgen.island_site?;
     let islands = &planet.pgen.islands;
@@ -100,6 +101,13 @@ fn group_view(planet: &PlanetRes, vp: &planet_core::Viewpoint) -> Option<(DVec3,
         let r = edge - vp.back_m;
         let top = main.top_at(x * r, z * r)?;
         (planet.centre + from_v3(main.point([x * r, top + vp.height_m, z * r])), planet.centre + others)
+    } else if vp.spot == "group_wall" {
+        let (east, north) = planet_core::look::tangent_frame(site.dir);
+        let away = -from_v3(east * site.open[0] + north * site.open[1]);
+        let cam = from_v3(walk(site.dir, crate::env::to_v3(away), vp.back_m, planet.radius));
+        let pos = planet.centre + cam * (planet.surface(cam) + vp.height_m);
+        let pitch = vp.pitch_deg.to_radians();
+        (pos, pos + (away - cam * away.dot(cam)).normalize() * pitch.cos() + cam * pitch.sin())
     } else {
         let line = from_v3(planet_core::islands::line_of(planet.pgen.recipe.seed as u64, site.dir));
         let line = DQuat::from_axis_angle(dir, -vp.turn_deg.to_radians()) * line;

@@ -214,6 +214,10 @@ impl Planet {
         if let Some(t) = self.timber(at.dir, at.h, at.fields.moist, at.sunny, || (at.soil_slope_deg, 0.0), at.place.weight.max(at.fields.sand), at.place.region) {
             towards(&mut w, rock::SEDIMENT, f64::from(t.green));
         }
+        // The islands' rock, half beds and half cut faces, in the walls of their basin.
+        let wall = self.basin_wall(at.dir);
+        towards(&mut w, rock::SEDIMENT, wall);
+        towards(&mut w, rock::SLATE, 0.5 * wall);
         w
     }
 

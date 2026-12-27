@@ -286,7 +286,7 @@ fn slider(c: &mut ChildSpawnerCommands, name: &str, setting: FirstPersonSetting,
 }
 
 #[allow(clippy::too_many_arguments)]
-fn rebuild(mut commands: Commands, menu: Res<Menu>, settings: Res<Settings>, bindings: Res<Bindings>, root: Query<Entity, With<MenuRoot>>, mut vis: Query<&mut Visibility, With<MenuRoot>>) {
+fn rebuild(mut commands: Commands, ridge: Option<Res<crate::ridge::Defense>>, menu: Res<Menu>, settings: Res<Settings>, bindings: Res<Bindings>, root: Query<Entity, With<MenuRoot>>, mut vis: Query<&mut Visibility, With<MenuRoot>>) {
     if !menu.is_changed() && !bindings.is_changed() {
         return;
     }
@@ -302,6 +302,9 @@ fn rebuild(mut commands: Commands, menu: Res<Menu>, settings: Res<Settings>, bin
         match menu.screen {
             Screen::Main => {
                 label(c, "EXO-1", 40.0);
+                if ridge.is_some() {
+                    button(c, "Solo  /  Ridge Run", Action::Resume, 260.0);
+                }
                 button(c, "Host", Action::Host, 260.0);
                 button(c, "Join", Action::JoinScreen, 260.0);
                 button(c, "Settings", Action::Settings, 260.0);

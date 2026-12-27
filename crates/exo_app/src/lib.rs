@@ -70,6 +70,7 @@ pub mod terrain;
 pub mod terrain_material;
 pub mod ship_showcase;
 pub mod starter_ship;
+mod ridge;
 pub mod stream;
 pub mod town;
 pub mod tuning;
@@ -765,6 +766,9 @@ pub fn build_app(o: &Options) -> App {
         }
         if starter {
             app.add_plugins(starter_ship::window_plugin);
+            if o.delivery && o.net.is_none() && matches!(o.scenario.as_deref(), None | Some("starter_ship_delivery_ridge_shots")) {
+                app.add_plugins(ridge::plugin);
+            }
         }
         if o.living_ship_active().is_some() {
             app.add_plugins(living_ship::window_plugin);

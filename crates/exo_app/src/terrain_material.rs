@@ -93,7 +93,7 @@ pub struct RockUniform {
     pub east: Vec4,
     pub north: Vec4,
     pub faults: [Vec4; 2],
-    /// x planet radius in metres, y surface relief, z volcanic palette, w atmosphere height in metres.
+    /// x badlands radius or Cinder datum in metres, y surface relief, z volcanic palette, w atmosphere height in metres.
     pub shape: Vec4,
     /// With the `regions` piece, the faces of granite, basalt and slate: light colour (w 1),
     /// dark colour.
@@ -197,6 +197,21 @@ fn rock_uniform(planet: &PlanetRes) -> RockUniform {
             out.paint[i * 2] = lin(rock.color);
             out.paint[i * 2 + 1] = lin(rock.dark);
         }
+        // Tells the shader about `borders`: gullies and ledges for slate, bands on sediment only.
+        out.paint[1].w = f32::from(planet.pgen.recipe.pieces.borders);
+    }
+    // Cinder's beds take the layers' place, two entries each: colour, and bottom then top.
+    if let Some(c) = &planet.pgen.cinder {
+        let l = c.look();
+        for (to, b) in out.layers.chunks_exact_mut(2).zip(&l.beds) {
+            let colour = lin(l.rock.map(|v| (v * b.tone).min(1.0)));
+            to[0] = colour.truncate().extend((b.top_m - b.thick_m) as f32);
+            to[1] = colour.truncate().extend(b.top_m as f32);
+        }
+        out.talus.w = l.beds.len().min(16) as f32;
+        // The beds are counted from the true datum: `PlanetRes::sea` lies under all ground here.
+        out.shape.x = planet.pgen.sea as f32;
+        return out;
     }
     let region = &planet.pgen.badlands;
     let Some(spec) = planet.pgen.recipe.piece_data.badlands.as_ref().filter(|_| !region.is_empty()) else { return out };
@@ -259,9 +274,10 @@ pub fn look_uniform(planet: &PlanetRes, centre_render: Vec3) -> TerrainLookUnifo
     let s = |i: usize| lin(m.strata_colors[i.min(m.strata_colors.len() - 1)]);
     // The recipe's metres are for the radius it was tuned on; a taller relief stretches them.
     let k = planet.pgen.look_scale() as f32;
+    let rock_slope = planet.pgen.cinder.as_ref().map_or(m.rock_slope_deg, |c| c.look().rock_slope_deg);
     TerrainLookUniform {
         centre: centre_render.extend(planet.radius as f32),
-        shape: Vec4::new(planet.sea as f32, m.rock_slope_deg[0], m.rock_slope_deg[1], m.strata_band_m * k),
+        shape: Vec4::new(planet.sea as f32, rock_slope[0], rock_slope[1], m.strata_band_m * k),
         strata0: s(0),
         strata1: s(1),
         strata2: s(2),

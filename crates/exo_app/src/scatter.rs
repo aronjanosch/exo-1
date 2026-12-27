@@ -31,7 +31,7 @@ pub const SHADOW_ONLY_LAYER: usize = 29;
 const FADE_FROM: f32 = 0.9;
 /// With the `regions` piece the outer third thins out cell by cell, so there is no ring where
 /// the forest stops. TODO(initiator): value.
-const FADE_FROM_REGIONS: f32 = 0.65;
+pub(crate) const FADE_FROM_REGIONS: f32 = 0.65;
 const WALK_MOVE_M: f64 = 6.0;
 /// A cell is dropped only beyond this share of its range (no flicker at the edge).
 const KEEP_FACTOR: f64 = 1.15;
@@ -98,6 +98,17 @@ struct CellOut {
     shadow: Option<Mesh>,
 }
 
+/// A cell of an island's plants: its centre (planet space) and its instances about it. Cells
+/// have the storey's size on the planet, and from here on are treated as the planet's own.
+struct IslandCell {
+    centre: DVec3,
+    edge: f64,
+    instances: Arc<Vec<Instance>>,
+}
+
+/// Cube faces are 0 to 5; a key's face from here on is an island.
+const ISLAND_FACE: u8 = 6;
+
 enum Cell {
     Building(Task<CellOut>),
     Shown { entities: Vec<Entity>, instances: usize },
@@ -123,6 +134,9 @@ pub struct ScatterView {
     props: Arc<Vec<(String, Option<String>)>>,
     placeholder: bool,
     fade_from: f32,
+    island_cells: HashMap<Key, IslandCell>,
+    /// Per storey the range of the island cells at the last walk (m).
+    island_range: Vec<f64>,
     pub instances: usize,
     pub shown_cells: usize,
     pub entities: usize,
@@ -180,6 +194,30 @@ impl ScatterView {
             }
         }
         self.props = Arc::new(props);
+        self.island_cells = island_cells(planet, &self.storeys);
+    }
+
+    // Island crowns may arrive before the first scatter cell. Both need the same alpha mask.
+    fn shared_material(&mut self, mats: &mut Assets<RockMaterial>, images: Option<&mut Assets<Image>>) -> Handle<RockMaterial> {
+        self
+            .material
+            .get_or_insert_with(|| {
+                let mut material = new_rock(Color::WHITE, 0.92, false);
+                if let Some(images) = images {
+                    material.base.base_color_texture = Some(images.add(crate::terrain_material::canopy_image()));
+                    material.base.alpha_mode = AlphaMode::Mask(0.40);
+                }
+                mats.add(material)
+            })
+            .clone()
+    }
+
+    /// The shared material of the merged props, once this planet's meshes are read.
+    pub(crate) fn material(&mut self, planet: warp_core::PlanetId, mats: &mut Assets<RockMaterial>, images: Option<&mut Assets<Image>>) -> Option<Handle<RockMaterial>> {
+        if self.for_planet != Some(planet) || self.geoms.is_none() {
+            return None;
+        }
+        Some(self.shared_material(mats, images))
     }
 
     /// Reads the vertex data of every prop once all their meshes are loaded.
@@ -353,6 +391,30 @@ fn build_cell(geoms: &HashMap<String, PropGeom>, props: &[(String, Option<String
     CellOut { center, instances: instances.len(), parts, shadow }
 }
 
+fn island_cells(planet: &PlanetRes, storeys: &[(u32, f64, f64)]) -> HashMap<Key, IslandCell> {
+    let mut out = HashMap::new();
+    for (i, island) in planet.pgen.islands.iter().enumerate() {
+        for (storey, &(depth, ..)) in storeys.iter().enumerate() {
+            let edge = edge_at(planet.radius, depth);
+            let mut cells: HashMap<(i32, i32), Vec<Instance>> = HashMap::new();
+            for inst in planet.pgen.island_scatter(island, storey).instances {
+                let l = island.local(island.origin + planet_core::v3(f64::from(inst.pos[0]), f64::from(inst.pos[1]), f64::from(inst.pos[2])));
+                cells.entry(((l[0] / edge).floor() as i32, (l[2] / edge).floor() as i32)).or_default().push(inst);
+            }
+            for ((x, z), mut instances) in cells {
+                let centre = island.point([(f64::from(x) + 0.5) * edge, 0.0, (f64::from(z) + 0.5) * edge]);
+                for inst in &mut instances {
+                    let p = island.origin - centre;
+                    inst.pos = [inst.pos[0] + p.x as f32, inst.pos[1] + p.y as f32, inst.pos[2] + p.z as f32];
+                }
+                let key = (storey as u8, ISLAND_FACE + i as u8, (x + 512) as u32, (z + 512) as u32, false);
+                out.insert(key, IslandCell { centre: DVec3::new(centre.x, centre.y, centre.z), edge, instances: Arc::new(instances) });
+            }
+        }
+    }
+    out
+}
+
 fn visit(planet: &PlanetRes, cam: DVec3, face: usize, a0: f64, b0: f64, size: f64, depth: u32, target: u32, range: f64, out: &mut Vec<(usize, f64, f64, f64)>) {
     let r = planet.radius;
     let c = |a: f64, b: f64| {
@@ -400,11 +462,12 @@ pub fn update_scatter(
     }
     view.collect_geoms(&meshes, &assets);
     let cam = origin.view - planet.centre;
-    let agl = planet.above_ground(origin.view).max(0.0);
+    // Over the planet's own ground, not an island's top: its plants are the ground's.
+    let agl = (cam.length() - planet.radius - planet.pgen.height_at(crate::env::to_v3(cam.normalize_or_zero()))).max(0.0);
     let walk = view.walked.is_none_or(|(p, h)| p.distance(cam) > WALK_MOVE_M || (h - agl).abs() > WALK_MOVE_M);
     if walk {
         view.walked = Some((cam, agl));
-        walk_cells(&mut commands, view, &planet, cam, agl);
+        walk_cells(&mut commands, view, &planet, cam, agl, planet.above_ground(origin.view).max(0.0));
     }
     if let Some(geoms) = view.geoms.clone() {
         let mut building = view.cells.values().filter(|c| matches!(c, Cell::Building(_))).count();
@@ -416,9 +479,16 @@ pub fn update_scatter(
             let props = view.props.clone();
             let geoms = geoms.clone();
             let (storey, far) = (key.0 as usize, key.4);
+            let island = view.island_cells.get(&(key.0, key.1, key.2, key.3, false)).map(|c| (c.centre.to_array(), c.instances.clone()));
             let task = stream::spawn(stream::Kind::Plants, async move {
-                let out = pgen.build_scatter(face, a0, b0, size, storey);
-                build_cell(&geoms, &props, out.center, &out.instances, far, far && storey == TREES)
+                let far_trees = far && storey == TREES;
+                match island {
+                    Some((centre, instances)) => build_cell(&geoms, &props, centre, &instances, far, far_trees),
+                    None => {
+                        let out = pgen.build_scatter(face, a0, b0, size, storey);
+                        build_cell(&geoms, &props, out.center, &out.instances, far, far_trees)
+                    }
+                }
             });
             view.cells.insert(key, Cell::Building(task));
             building += 1;
@@ -436,19 +506,10 @@ pub fn update_scatter(
             continue;
         }
         let out = block_on(future::poll_once(task)).unwrap();
-        let mat = view
-            .material
-            .get_or_insert_with(|| {
-                let mut material = new_rock(Color::WHITE, 0.92, false);
-                if let Some(images) = images.as_mut() {
-                    material.base.base_color_texture = Some(images.add(crate::terrain_material::canopy_image()));
-                    material.base.alpha_mode = AlphaMode::Mask(0.40);
-                }
-                mats.add(material)
-            })
-            .clone();
+        let mat = view.shared_material(&mut mats, images.as_deref_mut());
         // The range it was asked for, measured to the mesh's origin (the middle of its bounds).
-        let range = view.range_now.get(key.0 as usize).copied().unwrap_or(f64::MAX) as f32;
+        let ranges = if key.1 >= ISLAND_FACE { &view.island_range } else { &view.range_now };
+        let range = ranges.get(key.0 as usize).copied().unwrap_or(f64::MAX) as f32;
         let fade = VisibilityRange { start_margin: 0.0..0.0, end_margin: range * view.fade_from..range, use_aabb: false };
         let mut entities = Vec::with_capacity(out.parts.len());
         let aabbs: Vec<Aabb> = out.parts.iter().map(|p| p.1).collect();
@@ -507,7 +568,10 @@ fn twin(k: Key) -> Key {
     (k.0, k.1, k.2, k.3, !k.4)
 }
 
-fn walk_cells(commands: &mut Commands, view: &mut ScatterView, planet: &PlanetRes, cam: DVec3, agl: f64) {
+/// `island_agl` is the height over whatever is under the camera, an island's top included: it
+/// lifts the islands' ranges as `agl` lifts the planet's.
+fn walk_cells(commands: &mut Commands, view: &mut ScatterView, planet: &PlanetRes, cam: DVec3, agl: f64, island_agl: f64) {
+    let eye = cam;
     // Distances on the base sphere, from the point under the camera; its height over the ground
     // is `agl`, which lifts the ranges and switches storeys off.
     let cam = cam.normalize_or_zero() * planet.radius;
@@ -535,6 +599,20 @@ fn walk_cells(commands: &mut Commands, view: &mut ScatterView, planet: &PlanetRe
             wanted.insert(key, c);
         }
     }
+    // Islands: the same ranges and the same change to far models, by the distance in space.
+    let island_lift = (island_agl / ELEVATED_AT_M).clamp(0.0, 1.0);
+    view.island_range = view.storeys.iter().map(|&(_, near, far)| near + (far - near) * island_lift).collect();
+    for (&base, cell) in &view.island_cells {
+        let (_, near, _) = view.storeys[base.0 as usize];
+        let (range, d) = (view.island_range[base.0 as usize], eye.distance(cell.centre));
+        if d - 0.71 * cell.edge > range {
+            continue;
+        }
+        let mut key = base;
+        let near_m = (NEAR_SHARE * near).max(0.7 * cell.edge + 30.0) * if view.cells.contains_key(&key) { NEAR_KEEP } else { 1.0 };
+        key.4 = near > 100.0 && d > near_m;
+        wanted.insert(key, (key.1 as usize, 0.0, 0.0, 0.0));
+    }
     let mut drop = Vec::new();
     for key in view.cells.keys() {
         if wanted.contains_key(key) {
@@ -543,6 +621,13 @@ fn walk_cells(commands: &mut Commands, view: &mut ScatterView, planet: &PlanetRe
         if wanted.contains_key(&twin(*key)) {
             // Replaced when the wanted version is up; a build that came too late goes.
             if matches!(view.cells.get(key), Some(Cell::Building(_))) || matches!(view.cells.get(&twin(*key)), Some(Cell::Shown { .. })) {
+                drop.push(*key);
+            }
+            continue;
+        }
+        if key.1 >= ISLAND_FACE {
+            let cell = view.island_cells.get(&(key.0, key.1, key.2, key.3, false));
+            if cell.is_none_or(|c| eye.distance(c.centre) - c.edge > view.island_range[key.0 as usize] * KEEP_FACTOR) {
                 drop.push(*key);
             }
             continue;
@@ -566,7 +651,13 @@ fn walk_cells(commands: &mut Commands, view: &mut ScatterView, planet: &PlanetRe
     let mut todo: Vec<(f64, Key, CellSpec)> = wanted
         .into_iter()
         .filter(|(k, _)| !view.cells.contains_key(k))
-        .map(|(k, c)| (cam.distance(cell_centre(planet.radius, c.0, c.1, c.2, c.3)), k, c))
+        .map(|(k, c)| {
+            let d = match view.island_cells.get(&(k.0, k.1, k.2, k.3, false)) {
+                Some(cell) => eye.distance(cell.centre),
+                None => cam.distance(cell_centre(planet.radius, c.0, c.1, c.2, c.3)),
+            };
+            (d, k, c)
+        })
         .collect();
     todo.sort_by(|a, b| a.0.total_cmp(&b.0));
     view.todo = todo.into_iter().map(|(_, k, c)| (k, c)).collect();

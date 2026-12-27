@@ -116,7 +116,7 @@ impl Planet {
         &self.scatter.storeys
     }
 
-    fn mask_weight(&self, mask: Option<usize>, p: [f32; 3]) -> f32 {
+    pub(crate) fn mask_weight(&self, mask: Option<usize>, p: [f32; 3]) -> f32 {
         let Some(m) = mask else { return 1.0 };
         let (n, thr, edge) = &self.scatter.masks[m];
         let v = nz(n, p);
@@ -159,9 +159,14 @@ impl Planet {
         // Trees hold on steeper ground in the mountains, as a mountain forest does.
         let mut steepest = e.cos_slope[0];
         if c < steepest && self.recipe.pieces.regions && self.scatter.storeys[e.storey].0 == "tree" && self.regions.place_at(g.dir, g.h).is_some_and(|p| p.kind == crate::regions::Kind::Mountains && p.weight > 0.5) {
-            steepest = steepest.min(40f64.to_radians().cos());
+            steepest = steepest.min(if self.recipe.pieces.borders { 46f64 } else { 40.0 }.to_radians().cos());
         }
-        if ha < spec.height_above_sea_m[0] || ha > spec.height_above_sea_m[1] || c < steepest - 1e-9 || c > e.cos_slope[1] + 1e-9 {
+        if self.recipe.pieces.borders && self.scatter.storeys[e.storey].0 == "tree" {
+            steepest = steepest.min(38f64.to_radians().cos());
+        }
+        // With `borders` the tree line says how high trees stand (`vegetation.rs`).
+        let highest = if self.recipe.pieces.borders && self.scatter.storeys[e.storey].0 == "tree" { f64::INFINITY } else { spec.height_above_sea_m[1] };
+        if ha < spec.height_above_sea_m[0] || ha > highest || c < steepest - 1e-9 || c > e.cos_slope[1] + 1e-9 {
             return false;
         }
         // Badlands: rock on the floors and talus; plants only where it is damp, on the floor and
@@ -177,6 +182,14 @@ impl Planet {
             if !rock && !((place.bed > 0.3 || place.from_floor > -18.0) && place.from_floor < 30.0 && damp(g.dir, self.radius)) {
                 return false;
             }
+        }
+        // A dune sea is nearly bare: a few plants, on the flats between the dunes.
+        if (!self.coarse.dunes.is_empty() || self.cinder.is_some()) && !self.bare_sand_allows(g.dir) {
+            return false;
+        }
+        // A salt pan is bare: the landing ground.
+        if self.cinder.as_ref().is_some_and(|c| c.salt(g.dir, g.h) > 0.2) {
+            return false;
         }
         // Nothing grows in a dry canyon's bed: the water that would keep it clear is not there.
         if self.dry_bed(g.dir).0 > 0.5 {
@@ -270,6 +283,22 @@ impl Planet {
                         }
                     }
                 }
+                // Cinder: little loose rock in the open, heaps at the foot of walls and round young
+                // craters. Plants stand in odd patches with long empty stretches between, the
+                // umbrellas among them rare.
+                if let Some(c) = &self.cinder {
+                    let heap = if mine.iter().any(|&i| is_rock(specs[i])) { 0.04 + 1.6 * c.zones(dir).rubble } else { 0.0 };
+                    let patch = smoothstep(0.12, 0.34, crate::rivers::vnoise(dir * (self.radius / 700.0)));
+                    total = 0.0;
+                    for (k, &i) in mine.iter().enumerate() {
+                        if is_rock(specs[i]) {
+                            w[k] *= heap as f32;
+                        } else {
+                            w[k] *= (patch * if specs[i].mesh == "tree_a" { 0.15 } else { 1.0 }) as f32;
+                        }
+                        total += w[k];
+                    }
+                }
                 // With the `regions` piece loose rock lies in clumps, and most under cliffs.
                 let mut below = 0.0;
                 if self.recipe.pieces.regions && mine.iter().any(|&i| is_rock(specs[i])) {
@@ -357,16 +386,20 @@ impl Planet {
                     {
                         let row = self.recipe.biomes.iter().find(|b| b.id == g.biome).map_or("", |b| b.name.as_str());
                         let place = self.regions.place_at(g.dir, g.h);
-                        let line = match place {
-                            Some(p) if p.kind == crate::regions::Kind::Mountains && p.weight > 0.5 => p.base + 380.0,
+                        // With `borders` trees grow full up to the tree line and stand as
+                        // dwarfs for 80 m over it.
+                        let line = match (place, here.as_ref().filter(|_| self.recipe.pieces.borders)) {
+                            (_, Some(at)) => at.line + 80.0,
+                            (Some(p), _) if p.kind == crate::regions::Kind::Mountains && p.weight > 0.5 => p.base + 380.0,
                             _ => self.sea + (self.recipe.material.cap_height_m + self.recipe.material.cap_fade_m) as f64 * self.look_scale(),
                         };
-                        if (row == "snow" && place.is_none_or(|p| p.kind != crate::regions::Kind::Mountains)) || g.h > line {
+                        let snowed = row == "snow" && !self.recipe.pieces.borders && place.is_none_or(|p| p.kind != crate::regions::Kind::Mountains);
+                        if snowed || g.h > line {
                             continue;
                         }
                         let damp = row == "forest" || place.is_some_and(|p| p.kind == crate::regions::Kind::Needles);
                         // Dwarfed more and more over the last 180 m under the line.
-                        let dwarfed = smoothstep(line - 180.0, line - 20.0, g.h);
+                        let dwarfed = if self.recipe.pieces.borders { smoothstep(line - 100.0, line - 70.0, g.h) } else { smoothstep(line - 180.0, line - 20.0, g.h) };
                         let grown = if damp && (hm(6) as f64) < sizes.giant_share { sizes.giant_m } else { sizes.normal_m };
                         let range = [0, 1].map(|k| grown[k] + (sizes.dwarf_m[k] - grown[k]) * dwarfed);
                         sc = ((range[0] + (range[1] - range[0]) * hm(2) as f64) / model) as f32;

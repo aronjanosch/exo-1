@@ -28,6 +28,8 @@ struct Node {
     basalt: f64,
     /// The height trees end at.
     line: f64,
+    /// Where on the sphere, for the slope's side.
+    dir: V3,
 }
 
 /// The habitat at one spot.
@@ -93,6 +95,16 @@ impl Cell {
         let (l, r, d, up) = (get(ni - 1, nj).h, get(ni + 1, nj).h, get(ni, nj - 1).h, get(ni, nj + 1).h);
         let slope = ((r - l).hypot(up - d) / (2.0 * self.step_m)).atan().to_degrees();
         let rise = get(ni, nj).h - (l + r + d + up) / 4.0;
+        // With `borders` the line also goes by the side the slope faces (`treeline.rs`).
+        let line = if planet.recipe.pieces.borders {
+            let along = (get(ni + 1, nj).dir - get(ni - 1, nj).dir).normalized() * (r - l) + (get(ni, nj + 1).dir - get(ni, nj - 1).dir).normalized() * (up - d);
+            let here = get(ni, nj).dir;
+            let nrm = (here - along * (1.0 / (2.0 * self.step_m))).normalized();
+            let h = mix(|n| n.h);
+            planet.tree_line(cube_to_sphere(self.face, a, b), mix(|n| n.moist), crate::treeline::sunny(here, nrm), planet.massif_at(cube_to_sphere(self.face, a, b), h).as_ref())
+        } else {
+            mix(|n| n.line)
+        };
         // A biome border is frayed: the row of a place some metres off.
         let dir = cube_to_sphere(self.face, a, b) * (planet.radius / 23.0);
         let fray = |p: V3| if vnoise(p) > 0.0 { 1 } else { 0 };
@@ -104,7 +116,7 @@ impl Cell {
         let wet = (moist + 0.45 * smoothstep(0.3, 4.0, -rise) - 0.25 * smoothstep(0.5, 5.0, rise) + 0.5 * bank).clamp(-1.0, 1.0);
         Habitat {
             h,
-            line: mix(|n| n.line),
+            line,
             biome,
             wet,
             warm: mix(|n| n.temp) - planet.recipe.macro_.temperature.lapse_per_m / planet.biome_scale * (h - planet.sea).max(0.0),
@@ -148,6 +160,7 @@ impl Planet {
             }
         }
         n.line = line;
+        n.dir = dir;
         n
     }
 
@@ -171,7 +184,10 @@ impl Planet {
     /// The chance of a plant of entry `id` (its group entry in the recipe) at a spot of this
     /// habitat, per spot of its storey; `p` is the spot in metres.
     pub(crate) fn plant_weight(&self, id: &str, at: &Habitat, p: V3) -> f64 {
-        if at.biome == SEABED || (at.biome == SNOW && at.massif < 0.5) || at.above < 0.15 {
+        // (With `borders` the tree line says where trees end, not the snow biome, which begins
+        // under it on high ground.)
+        let timbered = self.recipe.pieces.borders && at.h < at.line + 80.0;
+        if at.biome == SEABED || (at.biome == SNOW && at.massif < 0.5 && !timbered) || at.above < 0.15 {
             return 0.0;
         }
         // Winding paths a few metres wide through trees and bushes: a walker finds a way and
@@ -180,7 +196,14 @@ impl Planet {
         // (Full openness from a mixed zone's middle on.)
         let needles = smoothstep(0.05, 0.4, at.needles);
         // Trees thin out over the last 150 m under their line.
-        let alive = 1.0 - smoothstep(at.line - 150.0, at.line + 10.0, at.h + 25.0 * vnoise(p * (1.0 / 90.0)));
+        // (With `borders` the line wavers by itself: forest closed up to 70 m under it, then
+        // dwarfs, and none on sharp crests.)
+        // (With `borders` dense up to the line; over it only single dwarfs, below.)
+        let alive = if self.recipe.pieces.borders {
+            (1.0 - smoothstep(at.line - 8.0, at.line + 8.0, at.h)) * (1.0 - 0.9 * smoothstep(1.5, 4.0, at.rise) * smoothstep(at.line - 250.0, at.line - 150.0, at.h))
+        } else {
+            1.0 - smoothstep(at.line - 150.0, at.line + 10.0, at.h + 25.0 * vnoise(p * (1.0 / 90.0)))
+        };
         // Forest where it is damp: cores some hundred metres wide, soft edges, glades inside.
         let patch = vnoise(p * (1.0 / 260.0)) + 0.45 * vnoise(p * (1.0 / 95.0) + v3(3.0, 11.0, 7.0));
         let lush = at.wet + match at.biome {
@@ -195,16 +218,35 @@ impl Planet {
         // (More and wider glades among the needles: the towers stay in sight.)
         let glade = smoothstep(0.28 - 0.3 * needles, 0.45 - 0.3 * needles, vnoise(p * (1.0 / 55.0) + v3(13.0, 2.0, 29.0)));
         let forest = cover * (1.0 - glade);
+        // Under the tree line forest closes wherever there is water for it.
+        let forest = if self.recipe.pieces.borders {
+            let watered = smoothstep(-0.45, -0.1, at.wet).max(at.massif);
+            forest.max(watered * (1.0 - 0.3 * glade) * smoothstep(at.line - 150.0, at.line - 80.0, at.h))
+        } else {
+            forest
+        };
         // Along water trees stand even where the country is dry.
         let gallery = if at.biome == DESERT { 0.15 } else { 0.7 } * at.bank * smoothstep(0.5, 1.5, at.above) * smoothstep(-0.5, 0.1, patch + 0.2);
         // Bare rock and scree carry no forest, lava hardly.
         // (Mountain forest holds on steeper slopes.)
-        let soil = 1.0 - smoothstep(24.0 + 10.0 * at.massif, 34.0 + 10.0 * at.massif, at.slope_deg);
+        // (With `borders` forest holds up to about 35 degrees anywhere, more on a massif.)
+        let soil = if self.recipe.pieces.borders {
+            1.0 - smoothstep(36.0 + 2.0 * at.massif, 42.0 + 6.0 * at.massif, at.slope_deg)
+        } else {
+            1.0 - smoothstep(24.0 + 10.0 * at.massif, 34.0 + 10.0 * at.massif, at.slope_deg)
+        };
         // (Half as close among the needles: a walker sees the towers between the trunks.)
         let stand = (forest.max(gallery) * soil * (1.0 - 0.85 * at.basalt) * (1.0 - 0.55 * needles)) * alive * path * if needles > 0.0 { self.sight_lane(p) } else { 1.0 };
         // Single trees in the dry steppe's hollows.
         // (A few on lava too, and on the desert's damp floors, which `scatter.rs` picks.)
         let lone = (if at.wet < 0.1 && at.rise < -0.6 && at.biome != DESERT { 0.06 } else { 0.0 } + 0.02 * at.basalt + if at.biome == DESERT { 0.02 } else { 0.0 }) * alive * path * soil;
+
+        // Single dwarfs over the line, thinning out over 80 m.
+        let lone = lone + if self.recipe.pieces.borders {
+            0.05 * smoothstep(at.line - 8.0, at.line + 8.0, at.h) * (1.0 - smoothstep(at.line + 30.0, at.line + 80.0, at.h)) * soil * path
+        } else {
+            0.0
+        };
 
         // Which trees: round ones where it is warm and damp, conifers where it is cold and high,
         // crooked ones where it is dry and windy.

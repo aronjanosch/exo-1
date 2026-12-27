@@ -4,6 +4,7 @@
 //! bays and capes of a few kilometres) before the drainage runs on it, and the ground near the
 //! shore gets a clear slope through sea level.
 
+use crate::planet::{par_map, par_rows};
 use crate::drainage::{MacroGrid, Mesh, RadixHeap};
 use crate::math::*;
 use crate::rivers::vnoise;
@@ -527,9 +528,9 @@ pub trait Land: Sync {
 }
 
 /// Signed distance (m) from the zero crossing of `s` over the mesh, and the nearest shore node.
-fn distance(grid: &MacroGrid, s: &[f32]) -> (Vec<f32>, Vec<u32>) {
+pub(crate) fn distance(grid: &MacroGrid, s: &[f32], reach_m: f64) -> (Vec<f32>, Vec<u32>) {
     let n = grid.len();
-    let mut dist = vec![REACH_M as f32; n];
+    let mut dist = vec![reach_m as f32; n];
     let mut from = vec![u32::MAX; n];
     let mut heap = RadixHeap::new();
     let key = |d: f32, v: usize| ((crate::drainage::key(d) as u64) << 32) | v as u64;
@@ -584,25 +585,31 @@ fn distance(grid: &MacroGrid, s: &[f32]) -> (Vec<f32>, Vec<u32>) {
     (dist, from)
 }
 
-/// One pass of averaging with the neighbours, on the nodes `of`.
-fn soften<const C: usize>(grid: &MacroGrid, value: &mut Vec<[f32; C]>, of: impl Fn(usize) -> bool) {
-    let mut next = value.clone();
-    let mut nb = Vec::with_capacity(16);
-    for v in 0..grid.len() {
-        if !grid.is_node(v) || !of(v) {
-            continue;
-        }
-        grid.neighbours(v, &mut nb);
-        let (mut sum, mut count) = (value[v].map(|x| x * 2.0), 2.0);
-        for &u in nb.iter().filter(|&&u| of(u)) {
-            for c in 0..C {
-                sum[c] += value[u][c];
+/// One pass of averaging with the neighbours, on the nodes `of`. Every node reads the pass
+/// before only, so the threads change no bit.
+pub(crate) fn soften<const C: usize>(grid: &MacroGrid, value: &mut Vec<[f32; C]>, of: impl Fn(usize) -> bool + Sync) {
+    let old = &*value;
+    let threads = std::thread::available_parallelism().map_or(1, |t| t.get());
+    let next = par_rows(grid.len(), threads, |r0, r1| {
+        let mut nb = Vec::with_capacity(16);
+        let mut out = old[r0..r1].to_vec();
+        for v in r0..r1 {
+            if !grid.is_node(v) || !of(v) {
+                continue;
             }
-            count += 1.0;
+            grid.neighbours(v, &mut nb);
+            let (mut sum, mut count) = (old[v].map(|x| x * 2.0), 2.0);
+            for &u in nb.iter().filter(|&&u| of(u)) {
+                for c in 0..C {
+                    sum[c] += old[u][c];
+                }
+                count += 1.0;
+            }
+            out[v - r0] = sum.map(|x| x / count);
         }
-        next[v] = sum.map(|x| x / count);
-    }
-    *value = next;
+        out
+    });
+    *value = next.concat();
 }
 
 /// Connected areas of one side (`land`) of `s`, with their size (m²).
@@ -726,14 +733,15 @@ pub fn lay(grid: &MacroGrid, h: &[f32], sea: f64, radius: f64, seed: i32, land: 
 
     // The raw shore, smoothed.
     let raw: Vec<f32> = (0..n).map(|v| h[v] - sea as f32).collect();
-    let (d0, _) = distance(grid, &raw);
+    let (d0, _) = distance(grid, &raw, REACH_M);
     let mut s: Vec<[f32; 1]> = d0.iter().map(|&d| [d]).collect();
     for _ in 0..SMOOTH_PASSES {
         soften(grid, &mut s, |_| true);
     }
 
     // Archipelagos: where a chain drops into the sea.
-    let mut shore: Vec<(f64, usize)> = nodes.iter().filter(|&&v| d0[v].abs() < 120.0).map(|&v| (land.chain_hard_fjord(grid.dir(v), 0.0).0 + 0.15 * vnoise(grid.dir(v) * 7.0 + v3(seed, 2.0, 5.0)), v)).collect();
+    let near: Vec<usize> = nodes.iter().copied().filter(|&v| d0[v].abs() < 120.0).collect();
+    let mut shore: Vec<(f64, usize)> = par_map(near.len(), |k| (land.chain_hard_fjord(grid.dir(near[k]), 0.0).0 + 0.15 * vnoise(grid.dir(near[k]) * 7.0 + v3(seed, 2.0, 5.0)), near[k]));
     shore.sort_by(|a, b| b.0.total_cmp(&a.0).then(a.1.cmp(&b.1)));
     let mut arch: Vec<V3> = Vec::new();
     for &(_, v) in &shore {
@@ -758,23 +766,21 @@ pub fn lay(grid: &MacroGrid, h: &[f32], sea: f64, radius: f64, seed: i32, land: 
     let in_arch = |d: V3| arch.iter().map(|&c| 1.0 - smoothstep(0.7 * ARCH_RADIUS_M, ARCH_RADIUS_M, radius * d.dot(c).clamp(-1.0, 1.0).acos())).fold(0.0, f64::max);
 
     // Bays and capes, and the archipelagos' islands.
-    let swung: Vec<f32> = (0..n)
-        .map(|v| {
-            let p = grid.dir(v) * radius;
-            let own = s[v][0] as f64;
-            let mut out = own + BAYS.iter().map(|&(wave, amp)| amp * vnoise(p * (1.0 / wave) + v3(seed, 11.0, 3.0))).sum::<f64>();
-            let w = in_arch(grid.dir(v));
-            if w > 0.0 && out < 0.0 && out > -2600.0 {
-                let d = grid.dir(v);
-                let t = along.iter().zip(&arch).max_by(|a, b| d.dot(*a.1).total_cmp(&d.dot(*b.1))).map_or(v3(1.0, 0.0, 0.0), |x| *x.0);
-                let q = p - t * (p.dot(t) * 0.65);
-                let blob = vnoise(q * (1.0 / 520.0) + v3(3.0, seed, 19.0)) + 0.4 * vnoise(p * (1.0 / 320.0) + v3(29.0, 7.0, seed));
-                let island = (blob - 0.38) * 520.0;
-                out = out.max(out + (island - out) * w * f64::from(u8::from(island > 0.0)));
-            }
-            out as f32
-        })
-        .collect();
+    let swung: Vec<f32> = par_map(n, |v| {
+        let p = grid.dir(v) * radius;
+        let own = s[v][0] as f64;
+        let mut out = own + BAYS.iter().map(|&(wave, amp)| amp * vnoise(p * (1.0 / wave) + v3(seed, 11.0, 3.0))).sum::<f64>();
+        let w = in_arch(grid.dir(v));
+        if w > 0.0 && out < 0.0 && out > -2600.0 {
+            let d = grid.dir(v);
+            let t = along.iter().zip(&arch).max_by(|a, b| d.dot(*a.1).total_cmp(&d.dot(*b.1))).map_or(v3(1.0, 0.0, 0.0), |x| *x.0);
+            let q = p - t * (p.dot(t) * 0.65);
+            let blob = vnoise(q * (1.0 / 520.0) + v3(3.0, seed, 19.0)) + 0.4 * vnoise(p * (1.0 / 320.0) + v3(29.0, 7.0, seed));
+            let island = (blob - 0.38) * 520.0;
+            out = out.max(out + (island - out) * w * f64::from(u8::from(island > 0.0)));
+        }
+        out as f32
+    });
 
     // The same share of land as before: shift the whole shore until it fits.
     let share = |shift: f32| nodes.iter().filter(|&&v| swung[v] + shift > 0.0).map(|&v| grid.area_m2(v)).sum::<f64>() / total;
@@ -804,7 +810,7 @@ pub fn lay(grid: &MacroGrid, h: &[f32], sea: f64, radius: f64, seed: i32, land: 
         s[v] = s[grid.canon(v)];
     }
 
-    let (mut dist, from) = distance(grid, &s);
+    let (mut dist, from) = distance(grid, &s, REACH_M);
     // Away from the waterline the grid's own metric shows as straight contours: rounded off.
     let mut soft: Vec<[f32; 1]> = dist.iter().map(|&d| [d]).collect();
     for _ in 0..8 {
@@ -844,8 +850,9 @@ pub fn lay(grid: &MacroGrid, h: &[f32], sea: f64, radius: f64, seed: i32, land: 
         grid.canon((face * (cells + 1) + at(b)) * (cells + 1) + at(a))
     };
     let mut kind = vec![[0.0f32; 5]; n];
-    let mut scores = Vec::with_capacity(shore.len());
-    for &v in &shore {
+    let found = par_map(shore.len(), |k| {
+        let v = shore[k];
+        let mut nb = Vec::with_capacity(16);
         let d = grid.dir(v);
         // Open sea upwind.
         let wind = land.wind(d);
@@ -876,9 +883,12 @@ pub fn lay(grid: &MacroGrid, h: &[f32], sea: f64, radius: f64, seed: i32, land: 
         let cliff = 0.9 * smoothstep(15.0, 110.0, behind) + 0.5 * open + 0.4 * hard + 0.7 * stretch(1.0);
         let beach = 0.7 * (1.0 - open) + 0.7 * (1.0 - hard) - 0.6 * smoothstep(20.0, 80.0, behind) + 0.8 * stretch(9.0);
         let fjord = f64::from(u8::from(chain > 0.15 && cold_wet > 0.35 && behind > 60.0));
-        let w = grid.area_m2(v) as f32;
-        kind[v] = [0.0, 0.0, fjord as f32, open as f32, behind as f32];
-        scores.push((v, beach as f32, cliff as f32, w));
+        ((v, beach as f32, cliff as f32, grid.area_m2(v) as f32), [0.0, 0.0, fjord as f32, open as f32, behind as f32])
+    });
+    let mut scores = Vec::with_capacity(shore.len());
+    for (score, k) in found {
+        kind[score.0] = k;
+        scores.push(score);
     }
     let cliff_cut = cut_for(&mut scores.iter().map(|x| (x.2, x.3)).collect::<Vec<_>>(), CLIFF_SHARE);
     for &(v, _, cliff, _) in &scores {

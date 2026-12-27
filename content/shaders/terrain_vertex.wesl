@@ -44,6 +44,8 @@ struct Out {
     @location(9) exposure: vec4<f32>,
     // Sunlight left under the clouds. Their shadows span hundreds of metres, a triangle far less.
     @location(10) sunlit: vec3<f32>,
+    // How far the rock's beds are moved (m).
+    @location(11) bed: f32,
 }
 
 struct MorphParams {
@@ -118,6 +120,8 @@ fn vertex(v: TerrainVertex) -> Out {
     out.exposure = vec4(unpack4x8unorm(v.surface.y).xy, unpack4x8unorm(v.surface.z).zw);
     @if(!PREPASS_PIPELINE)
     out.sunlit = cloud_light(out.world_position.xyz - look.centre.xyz, sky.xyz, badlands.clouds);
+    @if(!PREPASS_PIPELINE)
+    out.bed = (f32(v.surface.w >> 24u) - 128.0) * 2.0;
     @if(VERTEX_NORMALS && PREPASS_PIPELINE && NORMAL_PREPASS_OR_DEFERRED_PREPASS)
     out.world_normal = mesh_functions::mesh_normal_local_to_world(normalize(mix(v.normal, v.morph_normal.xyz, m)), v.instance_index);
     @if(VERTEX_NORMALS && !PREPASS_PIPELINE)

@@ -76,6 +76,7 @@ mod space;
 mod starter_ship;
 mod starter_ship_access;
 mod starter_ship_desk;
+mod starter_ship_island;
 mod starter_ship_helm;
 mod starter_ship_cargo;
 mod starter_ship_delivery;
@@ -627,7 +628,7 @@ pub(crate) fn fly_to_space_and_back() -> Vec<Step> {
 }
 
 /// `swap_rounds`: planet swaps by warp in the `swap` scenario (at least 3).
-pub fn build(name: &str, out_dir: &std::path::Path, windowed: bool, swap_rounds: usize) -> Vec<Step> {
+pub fn build(name: &str, out_dir: &std::path::Path, windowed: bool, swap_rounds: usize, system: &warp_core::System) -> Vec<Step> {
     let dir = out_dir.to_path_buf();
     let shot_step = move |tag: &'static str| -> Step {
         let dir = dir.clone();
@@ -647,6 +648,7 @@ pub fn build(name: &str, out_dir: &std::path::Path, windowed: bool, swap_rounds:
             starter_ship::walk_steps(&mut s);
             starter_ship::flight_steps(&mut s);
         }
+        "starter_ship_island" => starter_ship_island::steps(&mut s),
         "starter_ship_access" => starter_ship_access::access_steps(&mut s),
         "starter_ship_map" => starter_ship_map::steps(&mut s, out_dir, windowed),
         "starter_ship_helm" => starter_ship_helm::steps(&mut s, out_dir, windowed),
@@ -768,7 +770,7 @@ pub fn build(name: &str, out_dir: &std::path::Path, windowed: bool, swap_rounds:
         "savefile" => savefile::savefile_steps(&mut s),
         "licence" => licence::licence_steps(&mut s),
         "map" => mapview::map_steps(&mut s, out_dir, windowed),
-        "planet-look" => crate::look::steps(&mut s, out_dir, windowed),
+        "planet-look" => crate::look::steps(&mut s, out_dir, windowed, system),
         "site-walk" => crate::look::site_walk_steps(&mut s),
         "home_run_look" => crate::home_run::look::steps(&mut s, out_dir, windowed),
         "daynight" => crate::daynight::scenario_steps(&mut s),

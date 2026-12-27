@@ -11,6 +11,9 @@ import bevy_pbr::render::{
     pbr_functions::alpha_discard,
     mesh_view_bindings::{globals, lights, view},
 };
+// (The floating islands change to their far meshes; chunks have no such range.)
+@if(VISIBILITY_RANGE_DITHER)
+import bevy_pbr::render::pbr_functions::visibility_range_dither;
 @if(PREPASS_PIPELINE)
 import bevy_pbr::{
     prepass::io::{VertexOutput, FragmentOutput},
@@ -58,7 +61,7 @@ struct Rock {
     north: vec4<f32>,
     // two faults: normal (east, north), distance along it, step (m)
     faults: array<vec4<f32>, 2>,
-    // x the planet's radius (m), y enables surface relief, z the astra look, w atmosphere height (m)
+    // x badlands radius or Cinder datum (m), y enables surface relief, z the astra look, w atmosphere height (m)
     shape: vec4<f32>,
     // per painted rock (granite, basalt, slate): rgb light, w 1 to paint; rgb dark
     paint: array<vec4<f32>, 6>,
@@ -132,6 +135,27 @@ fn badlands_rock(rel: vec3<f32>, h: f32, slope: f32, px: f32) -> vec3<f32> {
     return mix(c, badlands.talus.rgb, scree * 0.6);
 }
 
+// Cinder's wall: dark rock, nearly uniform, a few beds of unequal thickness where they show
+// (`badlands.layers`, two entries a bed: colour, bottom then top; `talus.w` of them).
+fn cinder_rock(rel: vec3<f32>, above: f32, offset: f32, show: f32, rock: vec3<f32>) -> vec3<f32> {
+    let px = fwidth(above);
+    let across = rel - normalize(rel) * above;
+    let z = above + offset + (value_noise(rel * 0.008) - 0.5) * 22.0;
+    var c = rock;
+    for (var i = 0; i < i32(badlands.talus.w); i++) {
+        let lo = badlands.layers[i * 2];
+        let hi = badlands.layers[i * 2 + 1];
+        let soft = max(px, 1.5);
+        let inside = smoothstep(lo.w - soft, lo.w + soft, z) * (1.0 - smoothstep(hi.w - soft, hi.w + soft, z));
+        c = mix(c, lo.rgb, inside * show);
+    }
+    // Broad faces of their own shade, dark streaks running down, and grain close by.
+    c *= 0.88 + 0.24 * value_noise(across * 0.012 + vec3(above * 0.002));
+    c *= 1.0 - 0.25 * smoothstep(0.55, 0.8, value_noise(across * 0.06)) * (1.0 - smoothstep(3.0, 14.0, px));
+    c *= mix(1.0, 0.86 + 0.28 * value_noise(rel * 0.21), 1.0 - smoothstep(0.8, 3.5, px));
+    return c;
+}
+
 struct Far {
     // x, y: camera distance where the far maps start and are all (m; y 0 = none), z normal
     // exaggeration, w occlusion strength
@@ -145,7 +169,7 @@ struct Far {
 @group(constants::MATERIAL_BIND_GROUP) @binding(105) var far_normal: texture_cube<f32>;
 
 // Equal-angle cube map, as planet_core::farmap::cube_dir bakes it.
-// A rock face at `rel` (height `h`): 1 granite, 2 basalt, 3 slate.
+// A rock face at `rel` (height `h`): 1 granite, 2 basalt, 3 slate, 4 slate cut by gullies.
 fn region_rock(rel: vec3<f32>, h: f32, kind: f32, light: vec3<f32>, dark: vec3<f32>) -> vec3<f32> {
     // `across` hardly changes with height: what is drawn from it runs upright.
     let across = rel - normalize(rel) * h;
@@ -172,6 +196,31 @@ fn region_rock(rel: vec3<f32>, h: f32, kind: f32, light: vec3<f32>, dark: vec3<f
         let cell = across * 0.42;
         let column = value_noise(floor(cell) * 7.31 + 0.5);
         c = mix(dark, light, mix(0.5, column, 1.0 - smoothstep(0.8, 3.0, px)));
+    } else if kind > 3.5 {
+        // Gullies run down, wide ones far apart and narrow ones between, none of one width.
+        c = mix(dark, light, 0.6) * (0.8 + 0.4 * value_noise(across * 0.022 + vec3(h * 0.003)));
+        let bend = vec3(value_noise(rel * 0.012), value_noise(rel * 0.012 + 3.0), value_noise(rel * 0.012 + 7.0)) * 2.2;
+        let wide = value_noise(across * 0.028 + bend + vec3(h * 0.002));
+        let narrow = value_noise(across * 0.09 + bend * 1.7 + vec3(h * 0.004));
+        c = mix(c, dark, 0.6 * smoothstep(0.56, 0.76, wide));
+        c = mix(c, dark, 0.45 * smoothstep(0.62, 0.78, narrow) * (1.0 - smoothstep(1.5, 6.0, px)));
+        // Ledges: few broad shelves at uneven heights, lit on top and shaded under, each broken
+        // off, so that no line runs over the face, and gone with distance before they read as
+        // wrinkles.
+        let lift = h + 30.0 * value_noise(across * 0.008) + 3.0 * value_noise(rel * 0.05);
+        for (var j = 0; j < 2; j++) {
+            let size = select(24.0, 55.0, j == 1);
+            let z = lift / size + f32(j) * 0.37;
+            let cell = floor(z);
+            let here = smoothstep(0.66, 0.78, value_noise(across * (1.2 / size) + vec3(cell * 7.7)));
+            let at = fract(z);
+            let top = smoothstep(0.70, 0.78, at) * (1.0 - smoothstep(0.86, 0.9, at));
+            let shade = smoothstep(0.52, 0.66, at) * (1.0 - smoothstep(0.68, 0.72, at));
+            let seen = here * (1.0 - smoothstep(0.012 * size, 0.05 * size, px));
+            c = mix(c, light * 1.25, 0.35 * top * seen);
+            c = mix(c, dark * 0.7, 0.45 * shade * seen);
+        }
+        c *= mix(1.0, 0.86 + 0.28 * value_noise(rel * 0.5), near);
     } else {
         // Slate and gneiss: a tilted, folded grain.
         let z = h * 0.55 + rel.x * 0.6 + rel.z * 0.3 + value_noise(rel * 0.004) * 30.0 + value_noise(rel * 0.03) * 7.0;
@@ -285,7 +334,10 @@ fn lava(rel: vec3<f32>, px: f32) -> vec3<f32> {
 @fragment
 fn fragment(in: VertexOutput, @if(!PREPASS_PIPELINE) @location(8) rocks: vec4<f32>,
     @if(!PREPASS_PIPELINE) @location(9) exposure: vec4<f32>,
-    @if(!PREPASS_PIPELINE) @location(10) sunlit: vec3<f32>, @builtin(front_facing) is_front: bool) -> FragmentOutput {
+    @if(!PREPASS_PIPELINE) @location(10) sunlit: vec3<f32>,
+    @if(!PREPASS_PIPELINE) @location(11) bed: f32, @builtin(front_facing) is_front: bool) -> FragmentOutput {
+@if(VISIBILITY_RANGE_DITHER)
+    visibility_range_dither(in.position, in.visibility_range_dither);
     var pbr_input = pbr_input_from_standard_material(in, is_front);
 
     let rel = in.world_position.xyz - look.centre.xyz;
@@ -323,6 +375,16 @@ fn fragment(in: VertexOutput, @if(!PREPASS_PIPELINE) @location(8) rocks: vec4<f3
     strata_share = in.uv_b.y;
 }
 
+    // Cinder marks its ground with 4 + how much the beds show: its own rock, no strata bands
+    // and no water.
+    let cinder = strata_share > 3.5;
+    var bed_show = 0.0;
+    if cinder {
+        bed_show = clamp(strata_share - 4.0, 0.0, 1.0);
+        strata_share = 0.0;
+        inland = 1.0;
+    }
+
     // Rock on steep faces; a little noise so the line between them is not a contour.
     let wobble = (value_noise(rel * 0.08) - 0.5) * 8.0;
     let rock_t = smoothstep(look.shape.y, look.shape.z, slope + wobble);
@@ -332,6 +394,11 @@ fn fragment(in: VertexOutput, @if(!PREPASS_PIPELINE) @location(8) rocks: vec4<f3
     // bands over a whole hillside read as contour lines (playtest #236). TODO(initiator): the
     // slopes (30 to 45 degrees), the wander and the strength (0.6).
     let strata_steep = smoothstep(30.0, 45.0, slope + wobble);
+    var bedded = 1.0;
+    @if(!PREPASS_PIPELINE)
+    if badlands.paint[1].w > 0.5 && strata_share <= 1.5 {
+        bedded = smoothstep(0.25, 0.75, rocks.x);
+    }
     var rock_col = rock;
     if strata_share * strata_steep * rock_t * look.counts.z > 0.0 {
         let wander = (value_noise(rel * 0.003) - 0.5) * 8.0 * look.shape.w;
@@ -353,10 +420,14 @@ fn fragment(in: VertexOutput, @if(!PREPASS_PIPELINE) @location(8) rocks: vec4<f3
         let mean = (look.strata0.rgb + look.strata1.rgb + look.strata2.rgb + look.strata3.rgb) * 0.25;
         let resolved = 1.0 - smoothstep(0.25, 0.75, fwidth(h) / max(look.shape.w, 0.1));
         let layer = mix(mean, mix(strata_color(k - 1), strata_color(k), edge), resolved);
-        rock_col = mix(rock, layer * (rock / max(max(rock.r, max(rock.g, rock.b)), 0.05) * 0.35 + 0.65), strata_share * strata_steep * broken * look.counts.z);
+        rock_col = mix(rock, layer * (rock / max(max(rock.r, max(rock.g, rock.b)), 0.05) * 0.35 + 0.65), strata_share * strata_steep * broken * bedded * look.counts.z);
     }
 
     var col = mix(ground, rock_col, rock_t);
+    @if(!PREPASS_PIPELINE)
+    if cinder {
+        col = mix(ground, cinder_rock(rel, h - badlands.shape.x, bed, bed_show, rock), rock_t);
+    }
     let above_sea = h - look.shape.x;
     var basalt = 0.0;
     @if(!PREPASS_PIPELINE)
@@ -404,7 +475,9 @@ fn fragment(in: VertexOutput, @if(!PREPASS_PIPELINE) @location(8) rocks: vec4<f3
         for (var i = 0; i < 3; i++) {
             let w = smoothstep(0.25, 0.75, rocks[i + 1]);
             if steep * w > 0.0 && !(i == 1 && basalt > 0.999) {
-                col = mix(col, region_rock(rel, h, f32(i + 1), badlands.paint[i * 2].rgb, badlands.paint[i * 2 + 1].rgb), steep * w);
+                // (4: slate with `borders`.)
+                let face = f32(i + 1) + select(0.0, 1.0, i == 2 && badlands.paint[1].w > 0.5);
+                col = mix(col, region_rock(rel, h, face, badlands.paint[i * 2].rgb, badlands.paint[i * 2 + 1].rgb), steep * w);
                 painted += w;
             }
         }

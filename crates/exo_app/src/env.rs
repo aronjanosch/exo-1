@@ -76,7 +76,7 @@ impl PlanetRes {
         let (lo, hi) = p.height_range;
         let res = PlanetRes {
             radius: p.radius,
-            sea: p.sea,
+            sea: p.drawn_sea(),
             relief: lo.abs().max(hi.abs()),
             pgen: Arc::new(p),
             centre: def.centre(),
@@ -104,7 +104,7 @@ impl PlanetRes {
     }
     pub fn above_ground(&self, world: DVec3) -> f64 {
         let p = world - self.centre;
-        p.length() - self.surface(p)
+        p.length() - self.radius - self.pgen.ground_under(to_v3(p))
     }
 }
 
@@ -114,6 +114,9 @@ impl PlanetEnv for PlanetRes {
     }
     fn radius(&self) -> f64 {
         self.radius
+    }
+    fn ground_under(&self, p: DVec3) -> f64 {
+        self.pgen.ground_under(to_v3(p))
     }
     fn height_at(&self, dir: DVec3) -> f64 {
         self.pgen.height_at(to_v3(dir.normalize()))

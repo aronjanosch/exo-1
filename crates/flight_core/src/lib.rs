@@ -70,6 +70,11 @@ pub trait PlanetEnv {
     fn radius(&self) -> f64;
     /// Terrain height above the base radius along a unit direction.
     fn height_at(&self, dir: DVec3) -> f64;
+    /// The ground under a planet-space point, as a height above the base radius: the terrain,
+    /// or something standing over it that the point is above.
+    fn ground_under(&self, p: DVec3) -> f64 {
+        self.height_at(p.normalize())
+    }
     fn field(&self) -> &Field;
 
     fn field_strength_at(&self, world: DVec3) -> f64 {

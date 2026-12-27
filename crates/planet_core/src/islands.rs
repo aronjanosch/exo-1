@@ -280,7 +280,9 @@ impl Planet {
             let spec = specs[i];
             for (k, (a, b, inner)) in island.brink().into_iter().enumerate() {
                 let h = |salt: u32| hash01(key, 1, k as u32, 0, salt);
-                if h(0) > 0.4 {
+                // One to about every ten metres of the break, however finely it is cut.
+                let length = (0..3).map(|c| (b[c] - a[c]).powi(2)).sum::<f64>().sqrt();
+                if f64::from(h(0)) > length / 10.0 {
                     continue;
                 }
                 // Between the break's two points, a step inwards.
@@ -288,8 +290,8 @@ impl Planet {
                 let edge: [f64; 3] = std::array::from_fn(|c| a[c] + (b[c] - a[c]) * t);
                 let inward: [f64; 3] = std::array::from_fn(|c| inner[c] - edge[c]);
                 let far = inward.iter().map(|v| v * v).sum::<f64>().sqrt().max(1e-6);
-                let size = 0.35 + 1.1 * f64::from(h(2)).powi(2);
-                let back = ((0.4 + 1.2 * f64::from(h(3))) / far).min(1.0);
+                let size = 0.3 + 0.8 * f64::from(h(2)).powi(2);
+                let back = (0.8 + 1.5 * f64::from(h(3))) / far.max(1.0);
                 let at: [f64; 3] = std::array::from_fn(|c| edge[c] + inward[c] * back);
                 let yaw = f64::from(h(4)) * std::f64::consts::TAU;
                 let bx = island.axes[0] * yaw.cos() + island.axes[2] * yaw.sin();

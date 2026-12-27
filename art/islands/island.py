@@ -225,6 +225,20 @@ def ledges(shape, obj):
         moves.append((v, flat * out * under))
     for v, d in moves:
         v.co += d
+    for v in bm.verts:
+        p = v.co
+        # Hard shelves: under each the rock stands back at once, deeper on one flank than the other.
+        for level, deep, turn in ((-0.20, 11.0, 0.4), (-0.42, 9.0, 2.9), (-0.66, 8.0, 5.0)):
+            z0 = level * shape.depth + 0.07 * p.x - 0.05 * p.y
+            below = z0 - p.z
+            if 0.0 < below < 16.0:
+                side = 0.5 + 0.5 * math.cos(math.atan2(p.y - shape.tip.y * -level, p.x - shape.tip.x * -level) - turn)
+                flat = Vector((v.normal.x, v.normal.y, 0.0))
+                p -= flat * (deep * side * (1.0 - below / 16.0))
+        # The keel ends in a break, not in a knob.
+        floor = max(-0.90 * shape.depth + 0.55 * (p.x - shape.tip.x), -0.93 * shape.depth - 0.45 * (p.y - shape.tip.y))
+        if p.z < floor:
+            p.z = floor + 2.5 * shape.n(p.x, p.y, 61.0, 7.0)
     bm.to_mesh(obj.data)
     bm.free()
 
@@ -255,7 +269,12 @@ def build(shape, kind):
     ledges(shape, obj)
     remesh(obj, voxel)
     snap_top(shape, obj, voxel)
+    if kind == "seen":
+        refine_brink(shape, obj)
+        ragged(shape, obj)
     break_brink(shape, obj)
+    if kind == "seen":
+        notch(shape, obj)
     return obj
 
 
@@ -270,6 +289,117 @@ def brink_points(shape, obj):
     for p in mesh.polygons:
         (ground if is_top(shape, mesh, p) else other).update(p.vertices)
     return ground & other
+
+
+def refine_brink(shape, obj):
+    """Finer faces within a few metres of the break."""
+    brink = brink_points(shape, obj)
+    near = kdtree.KDTree(len(brink))
+    for i in brink:
+        near.insert(obj.data.vertices[i].co, i)
+    near.balance()
+    bm = bmesh.new()
+    bm.from_mesh(obj.data)
+    edges = [e for e in bm.edges if near.find((e.verts[0].co + e.verts[1].co) / 2.0)[2] < 7.0]
+    bmesh.ops.subdivide_edges(bm, edges=edges, cuts=2, use_grid_fill=True)
+    bmesh.ops.triangulate(bm, faces=bm.faces)
+    bm.to_mesh(obj.data)
+    bm.free()
+
+
+def ragged(shape, obj):
+    """Pushes the break in and out by some metres, the ground with it."""
+    mesh = obj.data
+    brink = brink_points(shape, obj)
+    near = kdtree.KDTree(len(brink))
+    for i in brink:
+        near.insert(mesh.vertices[i].co, i)
+    near.balance()
+    moves = []
+    for v in mesh.vertices:
+        p = v.co
+        below = shape.top(p.x, p.y) - p.z
+        if below > 14.0:
+            continue
+        d = near.find(p)[2]
+        if d > 9.0:
+            continue
+        # Outwards from the island's middle: two sizes of bite, a few metres each.
+        push = 4.6 * shape.n(p.x, p.y, 71.0, 6.5) + 2.2 * shape.n(p.x, p.y, 73.0, 2.8)
+        fade = (1.0 - d / 9.0) * (1.0 - max(0.0, below - 4.0) / 10.0)
+        out = Vector((p.x, p.y, 0.0)).normalized()
+        moves.append((v.index, out * (max(-4.0, min(4.0, push)) * fade)))
+    for i, d in moves:
+        mesh.vertices[i].co += d
+    mesh.update()
+
+
+def straight_runs(shape, obj):
+    """The stretches of the break that stay within 0.6 m of a straight line, as (length, its
+    middle vertex), and the break's whole length."""
+    mesh = obj.data
+    ground = [p for p in mesh.polygons if is_top(shape, mesh, p)]
+    count = {}
+    for p in ground:
+        for a, b in p.edge_keys:
+            count[(a, b)] = count.get((a, b), 0) + 1
+    links = {}
+    for (a, b), n in count.items():
+        if n == 1:
+            links.setdefault(a, []).append(b)
+            links.setdefault(b, []).append(a)
+    # Every stretch along those edges, walked without jumps.
+    seen, runs, total = set(), [], 0.0
+    for start in sorted(links, key=lambda v: len(links[v])):
+        if start in seen:
+            continue
+        walk, at = [start], start
+        seen.add(start)
+        while True:
+            step = [n for n in links[at] if n not in seen]
+            if not step:
+                break
+            at = step[0]
+            seen.add(at)
+            walk.append(at)
+        pts = [mesh.vertices[i].co.xy for i in walk]
+        total += sum((b - a).length for a, b in zip(pts, pts[1:]))
+        for i in range(len(pts)):
+            for j in range(i + 1, len(pts)):
+                a, b = pts[i], pts[j]
+                line = b - a
+                if line.length < 1e-6:
+                    break
+                if any(abs(line.cross(pts[k] - a)) / line.length > 0.6 for k in range(i + 1, j)):
+                    break
+                runs.append((line.length, walk[(i + j) // 2]))
+    return runs, total
+
+
+def longest_straight(shape, obj):
+    runs, total = straight_runs(shape, obj)
+    return max(length for length, _ in runs), total
+
+
+def notch(shape, obj, longest=7.5):
+    """Bites or bulges the middle of every run of the break that is still too straight."""
+    mesh = obj.data
+    for _ in range(8):
+        runs = sorted((r for r in straight_runs(shape, obj)[0] if r[0] > longest), reverse=True)
+        if not runs:
+            return
+        done = []
+        for _, middle in runs:
+            at = mesh.vertices[middle].co.copy()
+            if any((at - d).length < 5.0 for d in done):
+                continue
+            done.append(at)
+            out = Vector((at.x, at.y, 0.0)).normalized() * (1.7 if shape.n(at.x, at.y, 79.0, 3.0) > 0.0 else -1.7)
+            for v in mesh.vertices:
+                d = (v.co - at).length
+                if d < 3.2:
+                    v.co += out * (1.0 - d / 3.2)
+        mesh.update()
 
 
 def break_brink(shape, obj):
@@ -342,9 +472,11 @@ def main():
         lowest = min(v.co.z for v in seen.data.vertices)
         wide = max(v.co.x for v in seen.data.vertices) - min(v.co.x for v in seen.data.vertices)
         print(f"{name}: seen {len(seen.data.polygons)} triangles ({slivers(seen.data)} slivers), far {len(far.data.polygons)}, "
-              f"{sum(1 for _, top in tris if top)} of them ground; {wide:.0f} m wide, keel {-lowest:.0f} m ({-lowest / wide:.2f} of the width)")
+              f"{sum(1 for _, top in tris if top)} of them ground; longest straight brink {longest_straight(shape, seen)[0]:.1f} m of {longest_straight(shape, seen)[1]:.0f} m; {wide:.0f} m wide, keel {-lowest:.0f} m ({-lowest / wide:.2f} of the width)")
         if len(far.data.polygons) > 5000:
             print(f"PROBLEM {name}: far mesh has {len(far.data.polygons)} triangles")
+        if longest_straight(shape, seen)[0] > 8.0:
+            print(f"PROBLEM {name}: the brink runs straight for {longest_straight(shape, seen)[0]:.1f} m")
         export(seen, os.path.join(out, f"{name}.glb"))
         export(far, os.path.join(out, f"{name}_far.glb"))
         # glTF axes: Blender (x, y, z) is (x, z, -y). The top's triangles come first.

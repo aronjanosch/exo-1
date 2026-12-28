@@ -66,6 +66,8 @@ impl ScreenNotices {
 }
 
 #[derive(Component)]
+struct NoticeStack;
+#[derive(Component)]
 struct BannerText;
 #[derive(Component)]
 struct ToastText;
@@ -98,29 +100,67 @@ fn spawn(mut commands: Commands) {
         TextLayout::justify(Justify::Center),
     ));
     commands.spawn((
-        BannerText,
-        Text::new(""),
-        TextFont { font_size: FontSize::Px(34.0), ..default() },
-        TextColor(crate::ui_theme::GOLD),
-        TextShadow { offset: Vec2::splat(2.5), color: crate::ui_theme::SHADOW },
-        Node { position_type: PositionType::Absolute, top: percent(14), width: percent(100), justify_content: JustifyContent::Center, ..default() },
-        TextLayout::justify(Justify::Center),
-    ));
-    commands.spawn((
-        ToastText,
-        Text::new(""),
-        TextFont { font_size: FontSize::Px(18.0), ..default() },
-        TextColor(crate::ui_theme::INK),
-        TextShadow { offset: Vec2::splat(1.5), color: crate::ui_theme::SHADOW },
-        Node { position_type: PositionType::Absolute, top: percent(24), width: percent(100), justify_content: JustifyContent::Center, ..default() },
-        TextLayout::justify(Justify::Center),
-    ));
+        NoticeStack,
+        Node {
+            position_type: PositionType::Absolute,
+            width: percent(100),
+            flex_direction: FlexDirection::Column,
+            align_items: AlignItems::Center,
+            row_gap: px(4),
+            ..default()
+        },
+    )).with_children(|stack| {
+        stack.spawn((
+            BannerText,
+            Text::new(""),
+            TextFont { font_size: FontSize::Px(34.0), ..default() },
+            TextColor(crate::ui_theme::GOLD),
+            TextShadow { offset: Vec2::splat(2.5), color: crate::ui_theme::SHADOW },
+            TextLayout::justify(Justify::Center),
+        ));
+        stack.spawn((
+            ToastText,
+            Text::new(""),
+            TextFont { font_size: FontSize::Px(18.0), ..default() },
+            TextColor(crate::ui_theme::INK),
+            TextShadow { offset: Vec2::splat(1.5), color: crate::ui_theme::SHADOW },
+            TextLayout::justify(Justify::Center),
+        ));
+    });
 }
 
-fn update(gp: Res<Gameplay>, time: Res<Time>, mut screen: ResMut<ScreenNotices>, mut banner: Query<&mut Text, (With<BannerText>, Without<ToastText>)>, mut toasts: Query<&mut Text, (With<ToastText>, Without<BannerText>)>) {
+fn update(
+    gp: Res<Gameplay>,
+    time: Res<Time>,
+    hud: Res<crate::crew_hud::CrewHud>,
+    look: Res<crate::displays::DisplayLook>,
+    mut screen: ResMut<ScreenNotices>,
+    mut stack: Query<&mut Node, (With<NoticeStack>, Without<BannerText>)>,
+    mut banner: Query<(&mut Text, &mut Node), (With<BannerText>, Without<ToastText>)>,
+    mut toasts: Query<&mut Text, (With<ToastText>, Without<BannerText>)>,
+) {
     let now = time.elapsed_secs_f64();
     screen.absorb(&gp.shown, now);
-    if let Ok(mut t) = banner.single_mut() {
+    // The compass and course line have fixed logical heights, including on Retina.
+    // Percentage-only offsets put the first toast over the route on smaller viewports.
+    if let Ok(mut node) = stack.single_mut() {
+        let top = if hud.compass {
+            let c = &look.0.hud.compass;
+            px((c.top + c.height) as f32 + if hud.nav.is_some() { 30.0 } else { 8.0 })
+        } else if screen.banner.is_some() {
+            percent(14)
+        } else {
+            percent(24)
+        };
+        if node.top != top {
+            node.top = top;
+        }
+    }
+    if let Ok((mut t, mut node)) = banner.single_mut() {
+        let display = if screen.banner.is_some() { Display::Flex } else { Display::None };
+        if node.display != display {
+            node.display = display;
+        }
         let s = screen.banner_text(now).unwrap_or_default();
         if **t != s {
             **t = s;

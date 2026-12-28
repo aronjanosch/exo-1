@@ -934,6 +934,7 @@ pub fn add_remote_walker_visuals(
 
 pub fn update_name_tags(
     mut commands: Commands,
+    active: Res<crate::displays::ActiveDisplay>,
     cam: Query<(&Camera, &GlobalTransform), With<MainCamera>>,
     walkers: Query<&GlobalTransform, With<crate::net_live::RemoteWalker>>,
     mut tags: Query<(Entity, &NameTag, &mut Node, &mut Visibility, &ComputedNode)>,
@@ -944,6 +945,12 @@ pub fn update_name_tags(
             commands.entity(tag).despawn();
             continue;
         };
+        // A crewmate behind an instrument should not be labelled over its buttons.
+        // Status warnings are drawn independently and remain visible.
+        if active.using().is_some() {
+            *vis = Visibility::Hidden;
+            continue;
+        }
         let head = gt.translation() + gt.up() * 2.5;
         let far = head.distance(cam_gt.translation()) > 150.0;
         match camera.world_to_viewport(cam_gt, head) {

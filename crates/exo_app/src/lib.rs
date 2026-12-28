@@ -14,6 +14,7 @@ pub mod dev;
 pub mod dev_area;
 pub mod effects;
 pub mod displays;
+pub mod discovery;
 pub mod env;
 pub mod farmap;
 pub mod flight_events;
@@ -706,6 +707,7 @@ pub fn build_app(o: &Options) -> App {
     }
     if ridge {
         starter_ship::wreck::plugin(&mut app);
+        discovery::plugin(&mut app);
     }
     if let Some(ls_mode) = o.living_ship_active() {
         let src = if o.scenario.is_some() {

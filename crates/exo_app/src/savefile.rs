@@ -151,6 +151,9 @@ pub fn save_now(world: &mut World) -> Result<(), String> {
     if let Some(p) = world.get_resource::<crate::dev_area::sniffer::PocketHost>() {
         crate::dev_area::sniffer::save_section(p, &mut env);
     }
+    if let Some(map) = world.get_resource::<crate::discovery::CrewMap>() {
+        env.put("crew_map", 1, &map.chart());
+    }
     let dir = world.resource::<SaveDir>().0.clone();
     write_slot(&dir, SLOT, &env.to_json()).map_err(|e| format!("save: {}: {e}", dir.display()))?;
     world.resource_mut::<Gameplay>().save_wanted = false;
@@ -198,6 +201,7 @@ fn apply_pending_load(world: &mut World) {
 
 pub fn load(world: &mut World, env: &Envelope) -> Result<(), SaveError> {
     // Read first: a refused section changes nothing. No section (an older save) keeps the start state.
+    let chart = env.get::<item_core::discovery_wire::Chart>("crew_map", 1)?;
     let engine = EngineSave::load(env)?;
     let tubs = crate::ore_tub::read_section(env)?;
     let dispatch = crate::dev_area::dispatch::read_section(env)?;
@@ -205,6 +209,9 @@ pub fn load(world: &mut World, env: &Envelope) -> Result<(), SaveError> {
     let pockets = crate::dev_area::sniffer::read_section(env)?;
     let saved = WorldSave::load(env)?.unwrap_or_default();
     world.resource_mut::<Gameplay>().restore(env, saved.next_crate)?;
+    if let Some(mut map) = world.get_resource_mut::<crate::discovery::CrewMap>() {
+        map.restore(chart.unwrap_or_default());
+    }
     if let (Some(sec), Some(cfg)) = (engine, world.get_resource::<ReactorConfig>().map(|c| c.0.clone())) {
         if world.contains_resource::<ReactorSim>() && world.contains_resource::<ShipAir>() {
             world.resource_scope(|world, mut sim: bevy::ecs::change_detection::Mut<ReactorSim>| {

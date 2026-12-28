@@ -44,6 +44,7 @@ pub enum ToHost {
     Machine(crate::machine_wire::MachineAsk),
     /// A crewmate at the junction box in the hold (#395): the host decides.
     Box(crate::box_wire::BoxAsk),
+    Discovery(crate::discovery_wire::Ask),
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -84,6 +85,7 @@ pub enum ToClient {
     Box(crate::box_wire::BoxNews),
     /// The fire in the hold as the host has it (#395).
     Hold(crate::hold_wire::HoldNews),
+    Discovery(crate::discovery_wire::Report),
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]

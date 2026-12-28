@@ -7,6 +7,7 @@ pub mod cabin_light;
 pub mod camera;
 pub mod exterior;
 pub mod gear;
+pub mod discovery;
 pub mod ground;
 pub mod hud;
 pub mod landing_aid;

@@ -34,6 +34,8 @@ pub struct ShipLink {
     /// The delivery order's messages: the host's asks of this tick, the client's untaken news.
     pub order_asks: Vec<(u32, OrderAsk)>,
     pub order_news: Vec<OrderNews>,
+    pub map_asks: Vec<item_core::discovery_wire::Ask>,
+    pub map_news: Vec<item_core::discovery_wire::Report>,
     /// The reactor's messages (#394), the same way.
     pub machine_asks: Vec<(u32, MachineAsk)>,
     pub machine_news: Vec<MachineNews>,
@@ -131,6 +133,7 @@ pub fn items_net_in(mut commands: Commands, time: Res<Time>, mut net: ResMut<Net
         Role::Host => {
             ship.asks.clear();
             ship.order_asks.clear();
+            ship.map_asks.clear();
             ship.machine_asks.clear();
             ship.box_asks.clear();
             ship.new_peers.clear();
@@ -212,6 +215,12 @@ pub fn items_net_in(mut commands: Commands, time: Res<Time>, mut net: ResMut<Net
                         crate_net.asks.push((slot, a));
                         true
                     }
+                    Some(ToHost::Discovery(a)) => {
+                        if ship.map_asks.len() < SHIP_NEWS_CAP {
+                            ship.map_asks.push(a);
+                        }
+                        true
+                    }
                     Some(ToHost::Order(a)) => {
                         ship.order_asks.push((slot, a));
                         true
@@ -286,6 +295,12 @@ pub fn items_net_in(mut commands: Commands, time: Res<Time>, mut net: ResMut<Net
                     Some(ToClient::Fab(n)) => items.fab.news = Some(n),
                     Some(ToClient::Crate(n)) => crate_net.news.push(n),
                     Some(ToClient::Dispatch(n)) => items.dispatch.news = Some(n),
+                    Some(ToClient::Discovery(n)) => {
+                        if ship.map_news.len() >= SHIP_NEWS_CAP {
+                            ship.map_news.remove(0);
+                        }
+                        ship.map_news.push(n);
+                    }
                     Some(ToClient::Order(n)) => {
                         if ship.order_news.len() >= SHIP_NEWS_CAP {
                             ship.order_news.remove(0);

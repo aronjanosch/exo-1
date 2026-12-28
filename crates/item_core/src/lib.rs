@@ -5,6 +5,7 @@ pub mod box_wire;
 pub mod hold_wire;
 pub mod container;
 pub mod defs;
+pub mod discovery_wire;
 pub mod inventory;
 pub mod supply;
 pub mod cargo_wire;

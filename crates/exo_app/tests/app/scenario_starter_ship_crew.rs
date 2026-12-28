@@ -239,3 +239,63 @@ fn free_site_late_guest_contests_the_same_find() {
         }
     }
 }
+
+#[test]
+fn discovery_chart_survives_rejoin_and_host_restart() {
+    use exo_app::{discovery::{CrewMap, MapAction, Sensors}, net_live::Net, savefile};
+    use gameplay_core::save::Envelope;
+    let port = 25000 + std::process::id() % 400;
+    let host_args = [("--net-host", String::new()), ("--port", port.to_string())];
+    let join = || app("", &[("--net-connect", format!("127.0.0.1:{port}")), ("--slot", "2".into())], &common::out_dir("discovery-guest"));
+    let mut host = app("", &host_args, &common::out_dir("discovery-host"));
+    let mut guest = join();
+    let until = |h: &mut bevy::app::App, g: &mut bevy::app::App, ready: fn(&bevy::app::App) -> bool| {
+        for _ in 0..240 {
+            h.update();
+            g.update();
+            if ready(g) { return }
+            std::thread::sleep(Duration::from_millis(17));
+        }
+        panic!("guest chart: {:?}", g.world().resource::<CrewMap>());
+    };
+    until(&mut host, &mut guest, |g| !g.world().resource::<Sensors>().returns.is_empty());
+    let returns = &guest.world().resource::<Sensors>().returns;
+    println!("Passive returns on the apron: {returns:?}");
+    let id = *returns.keys().next().unwrap();
+    assert!(guest.world().resource::<CrewMap>().contacts.is_empty());
+    for action in [
+        MapAction::Mark(99), MapAction::SetDestination(Some(99)), MapAction::Mark(id),
+        MapAction::Rename(id, "Moss kettle".into()), MapAction::SetDestination(Some(id)),
+        MapAction::Scan, MapAction::Scan,
+    ] {
+        guest.world_mut().write_message(action);
+    }
+    until(&mut host, &mut guest, |g| g.world().resource::<CrewMap>().destination.is_some() && g.world().resource::<Sensors>().blank_s > 0.);
+    let chart = host.world().resource::<CrewMap>().clone();
+    assert_eq!(chart.contacts.len(), 1);
+    assert_eq!(chart.destination, Some(id));
+    assert_eq!(chart.contacts[&id].name, "Moss kettle");
+    assert_eq!(guest.world().resource::<CrewMap>(), &chart);
+    guest.world_mut().resource_mut::<Net>().say_bye();
+    drop(guest);
+    host.update();
+    let mut guest = join();
+    until(&mut host, &mut guest, |g| g.world().resource::<CrewMap>().destination.is_some());
+    assert_eq!(guest.world().resource::<CrewMap>(), &chart);
+    savefile::save_now(host.world_mut()).unwrap();
+    let dir = &host.world().resource::<savefile::SaveDir>().0;
+    let text = savefile::read_slot(dir, savefile::SLOT).unwrap().unwrap();
+    drop(guest);
+    drop(host);
+    let mut restart = app("", &[("--net-host", String::new()), ("--port", "0".into())], &common::out_dir("discovery-restart"));
+    restart.world_mut().insert_resource(savefile::PendingLoad(Envelope::from_json(&text).unwrap()));
+    for _ in 0..120 {
+        restart.update();
+        if !restart.world().contains_resource::<savefile::PendingLoad>() { break }
+        std::thread::sleep(Duration::from_millis(17));
+    }
+    let map = restart.world().resource::<CrewMap>();
+    assert_eq!(map.destination, Some(id));
+    assert_eq!(map.contacts[&id].name, "Moss kettle");
+    assert_eq!(map.contacts[&id].stale, !chart.contacts[&id].confirmed);
+}

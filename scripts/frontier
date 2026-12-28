@@ -1,0 +1,10 @@
+#!/bin/sh
+# Spike: builds the frontier example once, then runs it: scripts/frontier <command> [--key=value]
+# FRONTIER_NO_BUILD=1 skips the build, for several runs side by side.
+cd "$(dirname "$0")/.." || exit 1
+[ -f ~/.cache/exo-buildenv/env.sh ] && . ~/.cache/exo-buildenv/env.sh
+bin=${CARGO_TARGET_DIR:-target}/debug/examples/frontier
+if [ -z "$FRONTIER_NO_BUILD" ]; then
+  mise exec -- cargo build -q -p frontier_core --example frontier 2>target/frontier-build.log || { cat target/frontier-build.log; exit 1; }
+fi
+[ $# -eq 0 ] || exec "$bin" "$@"

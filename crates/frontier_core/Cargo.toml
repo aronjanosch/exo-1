@@ -1,0 +1,13 @@
+[package]
+name = "frontier_core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+campaign_core = { workspace = true }
+content_core = { workspace = true }
+glam = { workspace = true }
+planet_core = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }

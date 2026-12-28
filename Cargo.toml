@@ -17,6 +17,7 @@ bevy_metal_timestamps = { version = "=0.1.2", features = ["stages"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 planet_core = { path = "crates/planet_core" }
+frontier_core = { path = "crates/frontier_core" }
 flight_core = { path = "crates/flight_core" }
 walker_core = { path = "crates/walker_core" }
 net_core = { path = "crates/net_core" }
@@ -82,3 +83,7 @@ inherits = "release"
 lto = false
 codegen-units = 16
 incremental = true
+
+# Spike: thousands of layouts and town years per run.
+[profile.dev.package.frontier_core]
+opt-level = 3

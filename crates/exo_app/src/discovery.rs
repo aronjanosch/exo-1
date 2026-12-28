@@ -112,7 +112,7 @@ fn label(id: u32, confirmed: bool) -> &'static str {
     let (sound, site) = match id {
         1 => ("Broken distress", "Freighter wreck"),
         2 => ("Slow chirp", "Emergency beacon"),
-        3 => ("Repeating sweep", "Dormant radar"),
+        3 => ("Repeating sweep", "Radar mast"),
         4 => ("Navigation call", "Ridge Relay"),
         5 => ("Clipped telemetry", "Survey station"),
         _ => ("Uneven noise", "Unknown anomaly"),
@@ -124,7 +124,7 @@ fn fragment(id: u32) -> &'static str {
     match id {
         1 => "…lost the port engine… smoke…",
         2 => "Chirp… chirp… recovery transmitter.",
-        3 => "Sweep repeating. Battery offline.",
+        3 => "Sweep repeating. Power unknown.",
         4 => "Ridge Relay calling. Receiving bay open.",
         5 => "…sample sixteen… do not thaw…",
         _ => "Static… three notes, then four.",

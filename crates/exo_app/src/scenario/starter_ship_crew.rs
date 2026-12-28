@@ -789,7 +789,7 @@ pub(super) fn free_views(s: &mut Vec<Step>, shot: &dyn Fn(&'static str) -> Step,
         s.push(wait(0.7));
     };
     s.push(until("joined at apron", 90., move |w, _| {
-        world_of(w, if host { GUEST } else { HOST }).is_some() && delivery::cargo_count(w) == 4
+        world_of(w, if host { GUEST } else { HOST }).is_some() && delivery::cargo_count(w) == 5
     }));
     s.push(Box::new(move |w, c| {
         let f = ship_frame_of(w);
@@ -826,7 +826,8 @@ pub(super) fn free_views(s: &mut Vec<Step>, shot: &dyn Fn(&'static str) -> Step,
         s.push(Box::new(|w, c| {
             let f = ship_frame_of(w);
             let at = delivery::ramp_out(w);
-            let (id, mut k) = w.query_filtered::<(&CrateId, &mut Crate), With<Salvage>>().iter_mut(w).next().unwrap();
+            let (id, mut k, _) = w.query::<(&CrateId, &mut Crate, &Salvage)>().iter_mut(w)
+                .find(|(_, _, flag)| flag.0.as_str() == "salvage:ridge:left").unwrap();
             c.v.insert("find", id.0 as f64);
             k.body.pos = f.to_world(at + DVec3::Y * 0.5);
             k.body.wake();
@@ -887,6 +888,6 @@ pub(super) fn free_views(s: &mut Vec<Step>, shot: &dyn Fn(&'static str) -> Step,
         s.push(wait(1.));
         s.push(Box::new(|w, _| { tap(w, KeyCode::KeyF); true }));
     }
-    s.push(until("guest sold find", 10., |w, c| delivery::wallet(w) > c.v["start"] as i64 && delivery::cargo_count(w) == 3));
+    s.push(until("guest sold find", 10., |w, c| delivery::wallet(w) > c.v["start"] as i64 && delivery::cargo_count(w) == 4));
     record(s, "sale");
 }

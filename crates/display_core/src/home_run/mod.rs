@@ -145,8 +145,8 @@ pub struct OrderState {
     pub job: Option<u64>,
     pub desk: DeskAction,
     pub bay: Bay,
-    pub finds: [bool; 2],
-    pub sold: [bool; 2],
+    pub finds: [bool; 3],
+    pub sold: [bool; 3],
     pub wallet: i64,
     /// The map shows the way to the receiver.
     pub route: bool,

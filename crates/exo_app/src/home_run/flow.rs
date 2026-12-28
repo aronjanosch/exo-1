@@ -38,9 +38,9 @@ pub struct TrialCase {
 #[derive(Component)]
 pub struct Salvage(pub gameplay_core::Flag);
 
-pub(crate) const RIDGE_FINDS: [&str; 2] = ["salvage:ridge:left", "salvage:ridge:right"];
+pub(crate) const RIDGE_FINDS: [&str; 3] = ["salvage:ridge:left", "salvage:ridge:right", "salvage:ridge:beacon"];
 
-fn available_finds(bay: &[BayItem]) -> [bool; 2] {
+fn available_finds(bay: &[BayItem]) -> [bool; 3] {
     RIDGE_FINDS.map(|key| {
         let flag = gameplay_core::Flag::new(key);
         bay.iter().any(|it| it.verdict.is_ok() && it.salvage.as_ref() == Some(&flag))
@@ -76,7 +76,7 @@ pub struct Flow {
     pub refused: HashMap<CrateId, RejectReason>,
     pub desk: DeskAction,
     pub bay: Bay,
-    pub finds: [bool; 2],
+    pub finds: [bool; 3],
     pub(crate) sale_until: f64,
     /// Where F works (world space), once the places exist on this planet.
     pub desk_at: Option<DVec3>,

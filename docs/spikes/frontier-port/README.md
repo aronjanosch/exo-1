@@ -56,15 +56,15 @@ places on the ways). Pictures: `scripts/frontier-shots OUTDIR`.
 - **Reading the ground pays off on slopes, not on plains.** One drawn plan on a levelled plot holds on
   26 % of the sites (Hearth) and moves 280,000 m³ of earth. A street found by slope holds on 60 % at the
   first try and moves 2,000 m³. On plains all four do well.
-- **A port that checks itself** and plans again up to 8 times holds on 82 to 87 % of the sites. Shores
-  (42 %) and steep ground (62 %) stay weak on Hearth: choose another site there.
+- **A port that checks itself** and plans again up to 8 times holds on 82 to 87 % of the sites. Steep
+  ground stays weak everywhere (25 to 62 %), shores on the small Hearth (42 %): choose another site there.
 - **A site and a seed are not a port.** Moving the site by one nanometre gave the same plan on only 8 of
   28 sites. Keep the finished plan, not the seed.
 - **The game had to dig.** Ways laid on top as boxes held the walker fast. `Edit::Ways` in `planet_core`
   cuts and fills them. With it the game's walker reached 77 of 80 places in ten ports; the other
   three hang at sharp forks.
 - **Distance alone does not split a clue between two players.** Everything lies within about a minute's
-  walk. See `visits.txt`.
+  walk, and most bots find out everything alone. See `visits.txt`.
 - **Costs are small.** About 0.1 s to plan a port, under 0.1 ms per night for 200 people, on an Intel
   i3-N305, one thread, dev build with this crate at opt-level 3. No statement about rendering.
 

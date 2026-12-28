@@ -79,6 +79,18 @@ pub(super) fn steps(s: &mut Vec<Step>, shot_step: &dyn Fn(&'static str) -> Step)
         true
     }));
     picture(s, "parked");
+    for (land, name) in [(false, "port assists"), (true, "starboard assists"), (true, "starboard approach"), (true, "starboard drive")] {
+        s.push(reach(name, Switch::Display { land }, true));
+        s.push(wait(0.2));
+    }
+    s.push(Box::new(|w, c| {
+        use display_core::helm::Page;
+        let pages = w.resource::<Hands>().pages;
+        check(c, pages == [Page::Assists, Page::Drive], format!("independent helm pages: {pages:?}"));
+        keys(w, &[KeyCode::AltLeft], false);
+        true
+    }));
+    picture(s, "flight-computer");
     s.push(press(KeyCode::KeyR));
     s.push(wait(0.3));
     picture(s, "drive-off");

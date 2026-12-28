@@ -17,7 +17,7 @@ use display_core::PanelId;
 
 pub const DRIVE: PanelId = PanelId::new("helm_drive");
 pub const LAND: PanelId = PanelId::new("helm_land");
-const PANE: DVec2 = DVec2::new(0.56, 0.308);
+pub(super) const PANE: DVec2 = DVec2::new(0.56, 0.308);
 /// The numbers are drawn this often (s): a redraw builds the whole picture again.
 const REDRAW_S: f64 = 0.1;
 
@@ -32,7 +32,7 @@ fn part(at: Vec3) -> Transform {
     Transform::from_translation(at).with_rotation(Quat::from_rotation_x(std::f32::consts::FRAC_PI_2))
 }
 
-fn pane(land: bool) -> Transform {
+pub(super) fn pane(land: bool) -> Transform {
     let k = if land { 1.0 } else { -1.0 };
     plate(Vec3::new(k * 0.575, 0.925, -1.12), -20.0 * k, 20.0)
 }
@@ -73,7 +73,7 @@ fn spawn(mut commands: Commands, trial: Res<StarterShip>) {
     }
 }
 
-fn write(time: Res<Time>, trial: Res<StarterShip>, (support, machines, bindings): (Res<ShipSupport>, Res<ShipMachines>, Res<Bindings>), ships: Query<(&Ship, &TerrainTable)>, mut panels: ResMut<Panels>, mut next: Local<f64>) {
+fn write(hands: Res<super::hands::Hands>, time: Res<Time>, trial: Res<StarterShip>, (support, machines, bindings): (Res<ShipSupport>, Res<ShipMachines>, Res<Bindings>), ships: Query<(&Ship, &TerrainTable)>, mut panels: ResMut<Panels>, mut next: Local<f64>) {
     let now = time.elapsed_secs_f64();
     let Some((ship, t)) = trial.ship.and_then(|e| ships.get(e).ok()) else { return };
     if now < *next {
@@ -108,6 +108,18 @@ fn write(time: Res<Time>, trial: Res<StarterShip>, (support, machines, bindings)
         gear,
         key: key_cap(&bindings, Tap::Gear),
     };
-    panels.set(DRIVE, helm::drive_panel(&drive));
-    panels.set(LAND, helm::land_panel(&land));
+    let modes = &ship.sc.modes;
+    let computer = t.cap.map(|_| helm::Computer {
+        gravity: modes.grav_comp,
+        g_safe: modes.g_safe,
+        comstab: modes.comstab,
+        proximity: modes.proximity,
+        wind: modes.wind_comp,
+        landing: modes.landing,
+        charge: (ship.sc.tuning.drive.boost_capacitor.drain_time > 0.0).then_some(ship.sc.drive.boost.charge),
+        boosting: ship.boost_active(),
+        braking: ship.sc.status.braking,
+    });
+    panels.set(DRIVE, helm::drive_panel(&drive, hands.pages[0], computer));
+    panels.set(LAND, helm::land_panel(&land, hands.pages[1], computer));
 }

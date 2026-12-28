@@ -24,6 +24,7 @@ const BACK_S: f64 = 0.10;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Switch {
     Start,
+    Display { land: bool },
     /// 1 ASSIST, 2 GEAR, 3 HOVER.
     Rocker(u8),
 }
@@ -31,18 +32,20 @@ pub enum Switch {
 impl Switch {
     pub const ALL: [Switch; 4] = [Switch::Start, Switch::Rocker(1), Switch::Rocker(2), Switch::Rocker(3)];
 
-    fn tap(self) -> Tap {
-        match self {
+    fn tap(self) -> Option<Tap> {
+        Some(match self {
+            Switch::Display { .. } => return None,
             Switch::Start => Tap::DriveStart,
             Switch::Rocker(1) => Tap::Decoupled,
             Switch::Rocker(2) => Tap::Gear,
             Switch::Rocker(_) => Tap::HoverAssist,
-        }
+        })
     }
 
     /// Centre in seat space (m).
     pub fn at(self) -> DVec3 {
         match self {
+            Switch::Display { land } => desk::pane(land),
             Switch::Start => desk::start_cap(false),
             Switch::Rocker(i) => desk::rocker(i, true),
         }
@@ -50,9 +53,10 @@ impl Switch {
         .as_dvec3()
     }
 
-    fn label(self, ship: &Ship) -> String {
+    fn label(self, ship: &Ship, hands: &Hands) -> String {
         let on = |on: bool| if on { "ON" } else { "OFF" };
         match self {
+            Switch::Display { land } => format!("PAGE   >   {}", hands.pages[usize::from(land)].next().name()),
             Switch::Start => format!("DRIVE  {}", if ship.drive.on { "ON" } else { "START" }),
             Switch::Rocker(1) => format!("ASSIST  {}", on(ship.sc.modes.coupled)),
             Switch::Rocker(2) => format!("GEAR  {}", if ship.gear.down { "DOWN" } else { "UP" }),
@@ -64,6 +68,7 @@ impl Switch {
 #[derive(Resource, Clone, Copy, Debug, Default)]
 pub struct Hands {
     pub looking: bool,
+    pub pages: [display_core::helm::Page; 2],
     /// Where the mouse asks the head to look, and where it is (x pitch, y yaw to port, rad).
     want: DVec2,
     pub head: DVec2,
@@ -86,7 +91,20 @@ pub fn pick(view: &HelmView, seat: DVec3, head: DVec2) -> Option<Switch> {
     let (eye, rot) = view.local_pose(DVec2::ZERO, head);
     let ahead = rot * DVec3::NEG_Z;
     let off = |s: Switch| ahead.angle_between(seat + s.at() - eye);
-    Switch::ALL.into_iter().min_by(|a, b| off(*a).total_cmp(&off(*b))).filter(|s| off(*s) < NEAR)
+    let physical = Switch::ALL.into_iter().min_by(|a, b| off(*a).total_cmp(&off(*b))).filter(|s| off(*s) < NEAR);
+    physical.or_else(|| {
+        [false, true].into_iter().find_map(|land| {
+            let pane = desk::pane(land);
+            let inv = pane.rotation.as_dquat().normalize().inverse();
+            let dir = inv * ahead;
+            let origin = inv * (eye - seat - pane.translation.as_dvec3());
+            if dir.z >= -1e-6 || origin.z <= 0.0 {
+                return None;
+            }
+            let hit = origin - dir * (origin.z / dir.z);
+            (hit.truncate().abs().cmple(desk::PANE * 0.5).all()).then_some(Switch::Display { land })
+        })
+    })
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -114,7 +132,12 @@ fn look(mut actions: ResMut<Actions>, mut controls: ResMut<Controls>, bindings: 
     if std::mem::take(&mut controls.click)
         && let Some(s) = hands.over
     {
-        actions.press(s.tap());
+        if let Switch::Display { land } = s {
+            let page = &mut hands.pages[usize::from(land)];
+            *page = page.next();
+        } else if let Some(tap) = s.tap() {
+            actions.press(tap);
+        }
     }
 }
 
@@ -149,7 +172,7 @@ fn label(hands: Res<Hands>, trial: Res<StarterShip>, ships: Query<&Ship>, mut la
     }
     let ship = trial.ship.and_then(|e| ships.get(e).ok());
     for (mut t, mut v) in &mut labels {
-        let text = hands.over.zip(ship).map(|(s, ship)| s.label(ship));
+        let text = hands.over.zip(ship).map(|(s, ship)| s.label(ship, &hands));
         v.set_if_neq(if text.is_some() { Visibility::Inherited } else { Visibility::Hidden });
         if let Some(s) = text
             && t.0 != s

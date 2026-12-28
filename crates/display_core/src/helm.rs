@@ -84,16 +84,92 @@ fn number(v: f64) -> String {
     if v < 9.95 { format!("{v:.1}") } else { format!("{v:.0}") }
 }
 
-/// Both panes: name and unit in the corners, the number between them, a word below.
-fn pane(name: &str, value: &str, unit: &str, word: Option<(String, Ink)>) -> Vec<Shape> {
+/// The primary readout and the warning strip stay on their own side on every page.
+#[derive(Default, Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Page {
+    #[default]
+    Main,
+    Assists,
+    Approach,
+    Drive,
+}
+
+impl Page {
+    pub fn next(self) -> Self {
+        match self {
+            Self::Main => Self::Assists,
+            Self::Assists => Self::Approach,
+            Self::Approach => Self::Drive,
+            Self::Drive => Self::Main,
+        }
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Main => "PRIMARY",
+            Self::Assists => "ASSISTS",
+            Self::Approach => "APPROACH",
+            Self::Drive => "DRIVE",
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+pub struct Computer {
+    pub gravity: bool,
+    pub g_safe: bool,
+    pub comstab: bool,
+    pub proximity: bool,
+    pub wind: bool,
+    pub landing: bool,
+    pub charge: Option<f64>,
+    pub boosting: bool,
+    pub braking: bool,
+}
+
+fn details(s: &mut Vec<Shape>, page: Page, data: Computer) {
+    let mut row = |i: usize, label: &str, value: &str| {
+        let y = 56.0 + i as f64 * 41.0;
+        s.push(left(213.0, y, 150.0, label, 29.0, TextFace::DisplayBold, LIGHT));
+        s.push(right(462.0, y, 100.0, value, 29.0, TextFace::DisplayBold, WHITE));
+    };
+    match page {
+        Page::Main => {}
+        Page::Approach => {
+            row(0, "PROX", if data.proximity { "ON" } else { "OFF" });
+            row(1, "WIND", if data.wind { "ON" } else { "OFF" });
+            row(2, "LAND", if data.landing { "ON" } else { "OFF" });
+        }
+        Page::Assists => {
+            for (i, (label, selected)) in [("GRAV", data.gravity), ("G-SAFE", data.g_safe), ("COMSTAB", data.comstab)].into_iter().enumerate() {
+                row(i, label, if selected { "ON" } else { "OFF" });
+            }
+        }
+        Page::Drive => {
+            let pct = data.charge.filter(|v| v.is_finite()).map_or_else(|| "--".into(), |v| format!("{:.0}%", v.clamp(0.0, 1.0) * 100.0));
+            row(0, "CAP", &pct);
+            row(1, "BOOST", if data.boosting { "BURN" } else { "IDLE" });
+            row(2, "BRAKE", if data.braking { "ON" } else { "OFF" });
+        }
+    }
+}
+
+fn pane(name: &str, value: &str, unit: &str, word: Option<(String, Ink)>, page: Page, computer: Option<Computer>) -> Vec<Shape> {
     let mut s = vec![
         rect(0.0, 0.0, W, H, Ink::Rgb([0x06, 0x10, 0x16])),
         rect(0.0, 0.0, W, 53.0, Ink::Rgb([0x10, 0x35, 0x42])),
         rect(0.0, 0.0, 7.0, 53.0, LIGHT),
         left(22.0, 5.0, 200.0, name, 36.0, TextFace::DisplayBold, WHITE),
-        left(18.0, 42.0, 360.0, value, 116.0, TextFace::Mono, WHITE),
-        right(W - 22.0, 122.0, 110.0, unit, 36.0, TextFace::Display, LIGHT),
     ];
+    if let Some(data) = computer.filter(|_| page != Page::Main) {
+        s.push(left(20.0, 65.0, 173.0, value, 54.0, TextFace::Mono, WHITE));
+        s.push(left(22.0, 131.0, 165.0, unit, 30.0, TextFace::Display, LIGHT));
+        s.push(rect(192.0, 65.0, 2.0, 105.0, LINE));
+        details(&mut s, page, data);
+    } else {
+        s.push(left(18.0, 42.0, 360.0, value, 116.0, TextFace::Mono, WHITE));
+        s.push(right(W - 22.0, 122.0, 110.0, unit, 36.0, TextFace::Display, LIGHT));
+    }
     if let Some((t, ink)) = word {
         s.push(left(22.0, 212.0, W - 44.0, &t, 34.0, TextFace::DisplayBold, ink));
     }
@@ -108,7 +184,7 @@ fn along(v: f64) -> f64 {
     (1.0 + fin(v).clamp(0.0, 800.0) / 5.0).ln() / 161f64.ln()
 }
 
-pub fn drive_panel(d: &DriveIn) -> Panel {
+pub fn drive_panel(d: &DriveIn, page: Page, computer: Option<Computer>) -> Panel {
     let word = match (d.mains, d.released) {
         (false, true) => Some(("ON BATTERY".to_string(), ACCENT)),
         (false, false) => Some(("REACTOR OFF".to_string(), ACCENT)),
@@ -117,7 +193,7 @@ pub fn drive_panel(d: &DriveIn) -> Panel {
         // The drive runs as it should: only its limit is left to say.
         (true, true) => d.cap.map(|c| (format!("MAX {:.0}", fin(c).clamp(0.0, 99_999.0)), LIGHT)),
     };
-    let mut s = pane("SPEED", &number(fin(d.speed).clamp(0.0, 99_999.0)), "m/s", word);
+    let mut s = pane("SPEED", &number(fin(d.speed).clamp(0.0, 99_999.0)), "m/s", word, page, computer);
     if let Some(m) = &d.modes {
         // Keep the whole footer free for a power or start instruction.
         if d.mains && d.released && m.limiter.is_finite() {
@@ -136,7 +212,7 @@ pub fn drive_panel(d: &DriveIn) -> Panel {
     panel(s)
 }
 
-pub fn land_panel(l: &LandIn) -> Panel {
+pub fn land_panel(l: &LandIn, page: Page, computer: Option<Computer>) -> Panel {
     let sink = fin(l.descent);
     // Red only on the way down: a climb with the gear up is how it should be.
     let low = l.height < GEAR_WARN_M && sink > 0.3;
@@ -149,7 +225,7 @@ pub fn land_panel(l: &LandIn) -> Panel {
         _ => None,
     };
     let height = if l.height.is_finite() && l.height < 9999.5 { number(l.height.max(0.0)) } else { "--".into() };
-    let mut s = pane("AGL", &height, "m", word);
+    let mut s = pane("AGL", &height, "m", word, page, computer);
     if l.landing_selected && (l.landed || matches!(l.gear, Gear::Down) || (l.gear == Gear::Up && !low)) {
         s.push(right(W - 22.0, 212.0, 194.0, "LAND MODE", 32.0, TextFace::DisplayBold, LIGHT));
     }
@@ -188,8 +264,8 @@ mod tests {
     #[test]
     fn broken_numbers_never_reach_a_shape() {
         for v in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY, -3.0, 1e12] {
-            let d = drive_panel(&DriveIn { modes: Some(FlightModes { nav: false, coupled: false, limiter: v }), speed: v, cap: Some(v), boost: false, mains: true, released: true, key: "R".into() });
-            let l = land_panel(&LandIn { height: v, descent: v, landing_selected: true, landed: false, gear: Gear::Up, key: "G".into() });
+            let d = drive_panel(&DriveIn { modes: Some(FlightModes { nav: false, coupled: false, limiter: v }), speed: v, cap: Some(v), boost: false, mains: true, released: true, key: "R".into() }, Page::Main, None);
+            let l = land_panel(&LandIn { height: v, descent: v, landing_selected: true, landed: false, gear: Gear::Up, key: "G".into() }, Page::Main, None);
             for p in [&d, &l] {
                 for s in shapes(p) {
                     let (a, b, c, e) = s.extent();

@@ -30,8 +30,16 @@ pub enum Gear {
 }
 
 #[derive(Clone, Debug, PartialEq)]
+pub struct FlightModes {
+    pub nav: bool,
+    pub coupled: bool,
+}
+
+#[derive(Clone, Debug, PartialEq)]
 pub struct DriveIn {
     pub speed: f64,
+    /// Selected modes. Remote snapshots have no flight computer settings.
+    pub modes: Option<FlightModes>,
     /// Where full stick takes the ship; None aboard somebody else's ship.
     pub cap: Option<f64>,
     pub boost: bool,
@@ -104,6 +112,13 @@ pub fn drive_panel(d: &DriveIn) -> Panel {
         (true, true) => d.cap.map(|c| (format!("MAX {:.0}", fin(c).clamp(0.0, 99_999.0)), LIGHT)),
     };
     let mut s = pane("SPEED", &number(fin(d.speed).clamp(0.0, 99_999.0)), "m/s", word);
+    if let Some(m) = &d.modes {
+        let master = if m.nav { "NAV" } else { "SCM" };
+        let coupling = if m.coupled { "CPL" } else { "DCPL" };
+        // Preserve contrast over bright terrain without darkening the whole pane.
+        s.push(rect(207.0, 3.0, 268.0, 49.0, Ink::Rgb([0x0b, 0x20, 0x25])));
+        s.push(right(W - 17.0, 5.0, 246.0, &format!("{master}  {coupling}"), 40.0, TextFace::DisplayBold, WHITE));
+    }
     s.push(rect(22.0, BAR_Y, BAR_W, 6.0, LINE));
     s.push(rect(22.0, BAR_Y - 2.0, (BAR_W * along(d.speed)).max(1.0), 10.0, WHITE));
     if let Some(c) = d.cap.filter(|_| d.released) {
@@ -161,7 +176,7 @@ mod tests {
     #[test]
     fn broken_numbers_never_reach_a_shape() {
         for v in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY, -3.0, 1e12] {
-            let d = drive_panel(&DriveIn { speed: v, cap: Some(v), boost: false, mains: true, released: true, key: "R".into() });
+            let d = drive_panel(&DriveIn { modes: Some(FlightModes { nav: false, coupled: false }), speed: v, cap: Some(v), boost: false, mains: true, released: true, key: "R".into() });
             let l = land_panel(&LandIn { height: v, descent: v, landed: false, gear: Gear::Up, key: "G".into() });
             for p in [&d, &l] {
                 for s in shapes(p) {

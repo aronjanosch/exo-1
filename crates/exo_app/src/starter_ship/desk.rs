@@ -88,6 +88,11 @@ fn write(time: Res<Time>, trial: Res<StarterShip>, (support, machines, bindings)
     };
     let drive = DriveIn {
         speed: t.speed,
+        // The table publishes a cap only for a locally simulated ship.
+        modes: t.cap.map(|_| helm::FlightModes {
+            nav: ship.sc.modes.master == flight_core::sc::Master::Nav,
+            coupled: ship.sc.modes.coupled,
+        }),
         cap: t.cap,
         boost: ship.boost_active(),
         mains: machines.mains == Mains::On,

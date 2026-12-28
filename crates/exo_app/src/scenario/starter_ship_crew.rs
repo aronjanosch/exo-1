@@ -758,3 +758,135 @@ pub(super) fn delivery_guest_steps(s: &mut Vec<Step>) {
     s.push(wait(1.0));
     s.push(final_line());
 }
+
+/// Paired --offscreen --perf review. Direct cuts replace the flights. Each process draws
+/// its own network state and the guest operates the receiver through the normal F action.
+pub(super) fn free_views(s: &mut Vec<Step>, shot: &dyn Fn(&'static str) -> Step, host: bool) {
+    use crate::home_run::{flow::Salvage, relay::RelayWorld};
+    use crate::starter_ship::wreck::wreck;
+    let record = |s: &mut Vec<Step>, name: &'static str| {
+        s.push(wait(2.0));
+        s.push(Box::new(move |w, c| {
+            use crate::frame_cost::{FrameSpikes, percentile};
+            if c.t == 0. {
+                begin(w, c, name);
+                let mut frames = w.resource_mut::<FrameSpikes>();
+                frames.all.clear();
+                frames.keep_all = true;
+            }
+            if c.t < 3. { return false }
+            let mut frames = w.resource_mut::<FrameSpikes>();
+            frames.keep_all = false;
+            let mut waits: Vec<_> = frames.all.iter().map(|f| f.cost.gpu_ms).filter(|ms| *ms > 0.).collect();
+            waits.sort_by(f64::total_cmp);
+            if !waits.is_empty() {
+                c.report.push(format!("{name}: GPU wait n {}, p50 {:.2}, p95 {:.2} ms", waits.len(), percentile(&waits, 0.5), percentile(&waits, 0.95)));
+            }
+            end(w, c, format!("wallet {}, prompt {:?}", delivery::wallet(w), prompt(w)));
+            true
+        }));
+        s.push(shot(name));
+        s.push(wait(0.7));
+    };
+    s.push(until("joined at apron", 90., move |w, _| {
+        world_of(w, if host { GUEST } else { HOST }).is_some() && delivery::cargo_count(w) == 4
+    }));
+    s.push(Box::new(move |w, c| {
+        let f = ship_frame_of(w);
+        if let Some(mut sun) = w.get_resource_mut::<crate::daynight::Sun>() {
+            sun.fixed = Some(f.rot * DVec3::new(-0.6, 0.7, 0.4).normalize());
+        }
+        if !host { place_walker(w, f.to_world(DVec3::new(-6., 0., 28.))); }
+        look_at(w, f.to_world(DVec3::new(0., 3., 12.)));
+        c.v.insert("start", delivery::wallet(w) as f64);
+        check(c, !matches!(w.resource::<Flow>().desk, DeskAction::Running { .. }), "no accepted order".into());
+        true
+    }));
+    record(s, "apron");
+    s.push(Box::new(move |w, c| {
+        let site = wreck(w.resource::<PlanetRes>()).expect("Ridge terrain");
+        let eye = site.pos + site.rot * DVec3::new(if host { 28. } else { 25. }, 33., 140.);
+        place_walker(w, eye);
+        let aim = site.pos + site.rot * DVec3::new(0., 20., -12.);
+        look_at(w, aim);
+        w.resource_mut::<ViewState>().look = Some((eye, walker_core::look_rot((aim - eye).normalize(), site.rot * DVec3::Y)));
+        c.report.push("DIRECT: approach camera, ship parked at home".into());
+        true
+    }));
+    record(s, "sighting");
+    s.push(Box::new(move |w, _| {
+        w.resource_mut::<ViewState>().look = None;
+        let f = ship_frame_of(w);
+        place_walker(w, f.to_world(DVec3::new(if host { 7. } else { -6. }, 0., 31.)));
+        true
+    }));
+    s.push(wait(1.));
+    if host {
+        lower_from_outside(s, "walk to stern control");
+        s.push(Box::new(|w, c| {
+            let f = ship_frame_of(w);
+            let at = delivery::ramp_out(w);
+            let (id, mut k) = w.query_filtered::<(&CrateId, &mut Crate), With<Salvage>>().iter_mut(w).next().unwrap();
+            c.v.insert("find", id.0 as f64);
+            k.body.pos = f.to_world(at + DVec3::Y * 0.5);
+            k.body.wake();
+            place_walker(w, f.to_world(at + DVec3::Z * 1.2));
+            c.report.push("DIRECT: one wreck case and carrier placed at ramp foot".into());
+            true
+        }));
+        s.push(wait(1.5));
+        s.push(Box::new(|w, c| {
+            let (_, k) = w.query::<(&CrateId, &Crate)>().iter(w).find(|(id, _)| id.0 as f64 == c.v["find"]).unwrap();
+            look_at(w, k.body.pos);
+            true
+        }));
+        s.push(wait(0.3));
+        s.push(Box::new(|w, _| { tap(w, KeyCode::KeyF); true }));
+        s.push(until("host carries the find", 3., |w, c| {
+            held(w).and_then(|e| w.get::<CrateId>(e)).is_some_and(|id| id.0 as f64 == c.v["find"])
+        }));
+        s.push(delivery::walk_ship("carry to ramp", delivery::ramp_foot, 0.5, 10.));
+        s.push(delivery::walk_ship("carry up ramp", delivery::ramp_head, 0.4, 10.));
+        s.push(Box::new(|w, _| { with_player(w, |p| p.pitch = -0.4); true }));
+    } else {
+        s.push(sees("watch ramp open", 60., Which::Ramp, Motion::Open));
+        s.push(Box::new(|w, _| {
+            let f = ship_frame_of(w);
+            super::cargo::walker_in_cabin(w, DVec3::new(2.2, 1.25, 10.4));
+            look_at(w, f.to_world(DVec3::new(0., 2.3, 12.9)));
+            true
+        }));
+        s.push(until("guest sees carrier board", 40., |w, _| {
+            world_of(w, HOST).is_some_and(|at| ship_frame_of(w).to_local(at).z < 14.)
+        }));
+    }
+    record(s, "loading");
+    if host {
+        s.push(wait(1.));
+        s.push(Box::new(|w, _| { tap(w, KeyCode::KeyF); true }));
+        s.push(until("released", 3., |w, _| held(w).is_none()));
+    }
+    s.push(Box::new(move |w, c| {
+        let relay = w.resource::<RelayWorld>();
+        let (intake, screen, desk) = (relay.receiver.pos, relay.screen.pos, relay.receiver_use);
+        if host {
+            let (_, mut k) = w.query::<(&CrateId, &mut Crate)>().iter_mut(w).find(|(id, _)| id.0 as f64 == c.v["find"]).unwrap();
+            k.ship = None;
+            k.body.pos = intake;
+            k.body.vel = DVec3::ZERO;
+            k.body.wake();
+        }
+        place_walker(w, desk.pos + desk.rot * if host { DVec3::new(2., 0., -2.6) } else { DVec3::ZERO });
+        look_at(w, if host { (intake + screen) * 0.5 } else { screen });
+        c.report.push("DIRECT: cut to relay, released find placed in receiver".into());
+        true
+    }));
+    s.push(until("offer visible", 40., |w, _| w.resource::<Flow>().salvage_offer() > 0));
+    record(s, "offer");
+    if !host {
+        s.push(wait(1.));
+        s.push(Box::new(|w, _| { tap(w, KeyCode::KeyF); true }));
+    }
+    s.push(until("guest sold find", 10., |w, c| delivery::wallet(w) > c.v["start"] as i64 && delivery::cargo_count(w) == 3));
+    record(s, "sale");
+}

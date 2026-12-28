@@ -1,4 +1,4 @@
-//! Two clearings for the solo delivery. The wreck has no pad, waypoint or map icon.
+//! Two clearings for the Ridge Run delivery. The wreck has no pad, waypoint or map icon.
 use crate::env::{PlanetRes, from_v3};
 use crate::home_run::anchors::{PlaceFrame, SitePose, WorldSpot};
 use crate::origin::WorldPos;
@@ -54,8 +54,8 @@ pub fn window_plugin(app: &mut App) {
     app.add_systems(Update, (draw.run_if(playing), drift));
 }
 
-fn playing(net: Option<Res<crate::net_live::Net>>, menu: Option<Res<crate::menu::Menu>>) -> bool {
-    net.is_none() && menu.is_none_or(|m| !m.open())
+fn playing(menu: Option<Res<crate::menu::Menu>>) -> bool {
+    menu.is_none_or(|m| !m.open())
 }
 
 // The freighter ran aground nose first, rolled onto its side and shed panels behind it.
@@ -76,11 +76,14 @@ fn panels() -> [(DVec3, DVec3, DQuat); 4] {
     ]
 }
 
-fn build(mut commands: Commands, p: Res<PlanetRes>, table: Res<crate::cargo::Crates>, gp: Res<crate::gameplay::Gameplay>, mut built: Local<bool>) {
+fn build(mut commands: Commands, p: Res<PlanetRes>, table: Res<crate::cargo::Crates>, gp: Res<crate::gameplay::Gameplay>, guest: Option<Res<crate::net_live::Net>>, mut built: Local<bool>) {
     if *built { return }
     *built = true;
     let Some(site) = wreck(&p) else { return };
-    super::delivery::spawn_salvage(&mut commands, &p, site, &table, &gp);
+    // Static scenery is local. CrateNet sends the host's remaining finds to each joiner.
+    if !super::order_net::crewmate(guest) {
+        super::delivery::spawn_salvage(&mut commands, &p, site, &table, &gp);
+    }
     let body = hulk(site);
     let mut block = |pos: DVec3, rot: DQuat, size: DVec3| {
         commands.spawn((RigidBody::Static, Collider::cuboid(size.x as f32, size.y as f32, size.z as f32),

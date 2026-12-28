@@ -1,5 +1,5 @@
 //! The helm's two light panes: speed to port, height to starboard. One big number each, one bar, and a
-//! word only when there is something to say. A dark header keeps the mode readable against bright terrain.
+//! word only when there is something to say.
 use crate::canvas::{Ink, Shape, TextFace};
 use crate::{canvas, Panel};
 
@@ -154,21 +154,27 @@ fn details(s: &mut Vec<Shape>, page: Page, data: Computer) {
     }
 }
 
-fn pane(name: &str, value: &str, unit: &str, word: Option<(String, Ink)>, page: Page, computer: Option<Computer>) -> Vec<Shape> {
-    let mut s = vec![
-        rect(0.0, 0.0, W, H, Ink::Rgb([0x06, 0x10, 0x16])),
-        rect(0.0, 0.0, W, 53.0, Ink::Rgb([0x10, 0x35, 0x42])),
-        rect(0.0, 0.0, 7.0, 53.0, LIGHT),
-        left(22.0, 5.0, 200.0, name, 36.0, TextFace::DisplayBold, WHITE),
-    ];
+fn pane(value: &str, unit: &str, word: Option<(String, Ink)>, page: Page, computer: Option<Computer>) -> Vec<Shape> {
+    let mut s = vec![rect(0.0, 0.0, W, H, Ink::Rgb([0x06, 0x10, 0x16]))];
+    // Reserve space for five digits at cruise without shrinking short approach readings.
     if let Some(data) = computer.filter(|_| page != Page::Main) {
-        s.push(left(20.0, 65.0, 173.0, value, 54.0, TextFace::Mono, WHITE));
-        s.push(left(22.0, 131.0, 165.0, unit, 30.0, TextFace::Display, LIGHT));
-        s.push(rect(192.0, 65.0, 2.0, 105.0, LINE));
+        let size = match value.len() {
+            0..=3 => 88.0,
+            4 => 66.0,
+            _ => 53.0,
+        };
+        s.push(left(18.0, 77.0 - size * 0.65, 170.0, value, size, TextFace::Mono, WHITE));
+        s.push(left(22.0, 132.0, 165.0, unit, 32.0, TextFace::Display, LIGHT));
+        s.push(rect(192.0, 16.0, 2.0, 155.0, LINE));
         details(&mut s, page, data);
     } else {
-        s.push(left(18.0, 42.0, 360.0, value, 116.0, TextFace::Mono, WHITE));
-        s.push(right(W - 22.0, 122.0, 110.0, unit, 36.0, TextFace::Display, LIGHT));
+        let (y, size) = match value.len() {
+            0..=3 => (6.0, 135.0),
+            4 => (38.0, 115.0),
+            _ => (45.0, 104.0),
+        };
+        s.push(left(18.0, y, 330.0, value, size, TextFace::Mono, WHITE));
+        s.push(right(W - 22.0, 117.0, 116.0, unit, 32.0, TextFace::Display, LIGHT));
     }
     if let Some((t, ink)) = word {
         s.push(left(22.0, 212.0, W - 44.0, &t, 34.0, TextFace::DisplayBold, ink));
@@ -193,7 +199,7 @@ pub fn drive_panel(d: &DriveIn, page: Page, computer: Option<Computer>) -> Panel
         // The drive runs as it should: only its limit is left to say.
         (true, true) => d.cap.map(|c| (format!("MAX {:.0}", fin(c).clamp(0.0, 99_999.0)), LIGHT)),
     };
-    let mut s = pane("SPEED", &number(fin(d.speed).clamp(0.0, 99_999.0)), "m/s", word, page, computer);
+    let mut s = pane(&number(fin(d.speed).clamp(0.0, 99_999.0)), "m/s", word, page, computer);
     if let Some(m) = &d.modes {
         // Keep the whole footer free for a power or start instruction.
         if d.mains && d.released && m.limiter.is_finite() {
@@ -225,7 +231,7 @@ pub fn land_panel(l: &LandIn, page: Page, computer: Option<Computer>) -> Panel {
         _ => None,
     };
     let height = if l.height.is_finite() && l.height < 9999.5 { number(l.height.max(0.0)) } else { "--".into() };
-    let mut s = pane("AGL", &height, "m", word, page, computer);
+    let mut s = pane(&height, "m AGL", word, page, computer);
     if l.landing_selected && (l.landed || matches!(l.gear, Gear::Down) || (l.gear == Gear::Up && !low)) {
         s.push(right(W - 22.0, 212.0, 194.0, "LAND MODE", 32.0, TextFace::DisplayBold, LIGHT));
     }
@@ -239,7 +245,7 @@ pub fn land_panel(l: &LandIn, page: Page, computer: Option<Computer>) -> Panel {
         }
         s.push(rect(mid - 2.0, BAR_Y - 10.0, 4.0, 26.0, WHITE));
         if sink.abs() >= 0.05 {
-            s.push(right(W - 22.0, 5.0, 337.0, &format!("{} {:.1} m/s", if sink > 0.0 { "DOWN" } else { "UP" }, sink.abs().min(999.0)), 36.0, TextFace::DisplayBold, if sink > 0.0 { ACCENT } else { LIGHT }));
+            s.push(right(W - 22.0, 6.0, 250.0, &format!("{} {:.1} m/s", if sink > 0.0 { "DOWN" } else { "UP" }, sink.abs().min(999.0)), 29.0, TextFace::DisplayBold, if sink > 0.0 { ACCENT } else { LIGHT }));
         }
     }
     panel(s)

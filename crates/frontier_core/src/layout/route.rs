@@ -10,6 +10,10 @@ const STEP: f64 = 4.0;
 const M: usize = (2.0 * HALF / STEP) as usize + 1;
 /// A flight of stairs, no steeper (33°).
 const MAX_RISE: f64 = 0.65;
+/// Steeper than this a door counts as behind a climb (`EASY_MAX_DEG`, with some room).
+const EASY_RISE: f64 = 0.40;
+/// Two ways this close at different heights need a wall between them.
+const BESIDE: f64 = 6.0;
 
 /// Every step (dx, dy) with coprime parts up to 3: 32 directions, so a street can keep to a
 /// contour that does not run along the grid.
@@ -30,6 +34,8 @@ pub struct Router {
     /// No way through: water, houses, the pad.
     blocked: Vec<bool>,
     used: Vec<bool>,
+    /// Level of the way that runs within `BESIDE` of this cell.
+    beside: Vec<Option<f64>>,
     z: Vec<f64>,
     mask: Vec<(i32, i32, f64)>,
 }
@@ -61,6 +67,7 @@ impl Router {
         Router {
             blocked: (0..M * M).map(|k| g.wet_within(at(k), 2.0)).collect(),
             used: vec![false; M * M],
+            beside: vec![None; M * M],
             z: (0..M * M).map(|k| g.height(at(k))).collect(),
             mask: mask(),
         }
@@ -82,6 +89,12 @@ impl Router {
     pub fn mark_used(&mut self, pts: &[DVec2]) {
         for &p in pts {
             self.used[index(p)] = true;
+            for k in (0..M * M).filter(|&k| at(k).distance(p) < BESIDE) {
+                let z = self.z[index(p)];
+                if self.beside[k].is_none_or(|b| (b - self.z[k]).abs() < (z - self.z[k]).abs()) {
+                    self.beside[k] = Some(z);
+                }
+            }
         }
     }
 
@@ -137,8 +150,13 @@ impl Router {
                 if rise > MAX_RISE {
                     continue;
                 }
-                let steep = rise / 0.15;
-                let mut c = len * (1.0 + slope_weight * steep * steep);
+                // In proportion to the climb, so a hairpin gains nothing over a flight of stairs
+                // straight up. (Squared, as in the paper, it does: half of all ports had the
+                // legs of hairpins stacked without room for a bank.)
+                let mut c = len * (1.0 + slope_weight * 1.3 * rise / 0.15 + 12.0 * (rise - EASY_RISE).max(0.0) / 0.1);
+                if !self.used[n] && self.beside[n].is_some_and(|z| (z - self.z[n]).abs() > 1.0) {
+                    c *= 4.0;
+                }
                 if self.used[n] && self.used[k] {
                     c *= 0.45;
                 }

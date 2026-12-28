@@ -180,13 +180,13 @@ pub fn alike(a: &Layout, b: &Layout) -> f64 {
         .fold(0.0, f64::max)
 }
 
-/// Plans until one holds: house by house first, street first in turn. The measures are the judge,
+/// Plans until one holds: along a street and house by house in turn. The measures are the judge,
 /// so a player never meets a port that failed them. Gives back the last one when none holds, and
 /// what was wrong with each that was thrown away.
 pub fn plan_sound(g: &Ground, prog: Programme, seed: u64, tries: u64) -> (Layout, Measures, Built, Vec<Vec<&'static str>>) {
     let mut thrown = Vec::new();
     for k in 0..tries.max(1) {
-        let l = plan(if k % 2 == 0 { Method::Grown } else { Method::Street }, g, prog, seed + 1000 * k);
+        let l = plan(if k % 2 == 0 { Method::Street } else { Method::Grown }, g, prog, seed + 1000 * k);
         let (m, b) = measure(g, &l);
         let broken = m.broken();
         if broken.is_empty() || k + 1 >= tries {

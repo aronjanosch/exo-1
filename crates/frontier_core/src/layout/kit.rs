@@ -111,6 +111,12 @@ impl<'a> Site<'a> {
                 }
             }
         }
+        // The lookout is level to its rim; a path that fell from its middle would leave a step there.
+        let look = self.out.lookout;
+        if look.r > 0.0 && pts[0].distance(look.at) < 0.1 {
+            let inside = pts.iter().take_while(|p| p.distance(look.at) < look.r - 0.5).count();
+            pts.drain(..inside.saturating_sub(1).min(pts.len() - 2));
+        }
         self.router.mark_used(&pts);
         let z = self.level(&pts);
         self.out.paths.push(Path { way, pts, z });
@@ -130,7 +136,7 @@ impl<'a> Site<'a> {
 
     /// What a new way meets here: the pad, the plaza, a way that is there, or the ground.
     pub fn level_at(&self, q: DVec2) -> f64 {
-        for d in [self.out.pad, self.out.plaza] {
+        for d in [self.out.pad, self.out.plaza, self.out.lookout] {
             if d.r > 0.0 && q.distance(d.at) < d.r + 0.5 {
                 return d.level;
             }

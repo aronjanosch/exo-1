@@ -49,8 +49,9 @@ fn main() {
         "port" => cmd_port(&a),
         "export" => cmd_export(&a),
         "ways" => cmd_ways(&a),
+        "fragile" => cmd_fragile(&a),
         _ => {
-            eprintln!("commands: sites, maps, compare, story, visits, returns, bench, port, export, ways");
+            eprintln!("commands: sites, maps, compare, story, visits, returns, bench, port, export, ways, fragile");
             std::process::exit(2);
         }
     }
@@ -426,7 +427,7 @@ fn cmd_export(a: &Args) {
     });
     std::fs::write(content().join("place/frontier_port.json"), serde_json::to_string(&v).expect("json") + "\n").expect("write place");
     std::fs::create_dir_all(content().join("frontier")).expect("folder");
-    let v = serde_json::json!({ "_comment": "Spike frontier-port: the site and the seed, written by `scripts/frontier export`.", "site": s.name(), "dir": s.dir.arr(), "seed": a.num("layout-seed", 1u64), "print": format!("{:016x}", l.print()) });
+    let v = serde_json::json!({ "_comment": "Spike frontier-port: the site and the seed, written by `scripts/frontier export`.", "site": s.name(), "dir": s.dir.arr().map(|v| v.to_string()), "seed": a.num("layout-seed", 1u64), "print": format!("{:016x}", l.print()) });
     std::fs::write(content().join("frontier/port.json"), serde_json::to_string_pretty(&v).expect("json") + "\n").expect("write port");
     println!("{} as {} seed {}, print {:016x}", s.name(), method_name(l.method), l.seed, l.print());
 }
@@ -456,5 +457,21 @@ fn cmd_ways(a: &Args) {
                 println!("   {:>6.1} {:>6.1}  way {z:>6.2}  ground {:>6.2}  slope there {:>3.0}°", q.x, q.y, s.ground.height(*q), s.ground.slope_deg(*q, 2.0));
             }
         }
+    }
+}
+
+/// Whether a site and a seed are enough to get the same port again: every site moved by a hair.
+fn cmd_fragile(a: &Args) {
+    let p = a.planet();
+    let (sites, _) = sites::find(&p, a.num("seed", 1), a.num("per-class", 4), 6000);
+    println!("| moved by | same print | mean likeness | least |\n|---|---|---|---|");
+    for (what, by) in [("nothing", 0.0), ("1 nm", 1e-9), ("1 mm", 1e-3), ("0.1 m", 0.1)] {
+        let v = each(&sites, |s| {
+            let (east, _) = planet_core::look::tangent_frame(s.dir);
+            let again = frontier_core::ground::Ground::from_planet(&p, (s.dir * p.radius + east * by).normalized());
+            let (one, two) = (plan(Method::Street, &s.ground, Programme::default(), 1), plan(Method::Street, &again, Programme::default(), 1));
+            (one.print() == two.print(), alike(&one, &two))
+        });
+        println!("| {what} | {} of {} | {:.2} | {:.2} |", v.iter().filter(|x| x.0).count(), v.len(), v.iter().map(|x| x.1).sum::<f64>() / v.len() as f64, v.iter().map(|x| x.1).fold(1.0, f64::min));
     }
 }

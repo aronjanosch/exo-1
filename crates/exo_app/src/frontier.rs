@@ -178,8 +178,9 @@ fn build(mut commands: Commands, planet: Res<PlanetRes>, meshes: Option<ResMut<A
     let path = format!("{}/frontier/port.json", crate::content_dir());
     let text = std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{path}: {e}"));
     let v: serde_json::Value = serde_json::from_str(&text).unwrap_or_else(|e| panic!("{path}: {e}"));
-    let num = |i: usize| v["dir"][i].as_f64().expect("port.json: dir");
-    let dir = DVec3::new(num(0), num(1), num(2)).normalize();
+    // As text: serde_json may read a number one bit off, and one bit is another port.
+    let num = |i: usize| -> f64 { v["dir"][i].as_str().expect("port.json: dir").parse().expect("port.json: dir") };
+    let dir = DVec3::new(num(0), num(1), num(2));
     // Planned on the ground the exporter saw: this planet without the port's own places.
     let before = frontier_core::sites::World::Hearth.bake(std::path::Path::new(&crate::content_dir()), None, None).unwrap_or_else(|e| panic!("frontier: {e}"));
     let g = Ground::from_planet(&before, to_v3(dir));

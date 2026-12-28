@@ -70,7 +70,7 @@ pub fn build(g: &Ground, l: &Layout) -> Built {
     for (k, (d, level)) in near.into_iter().enumerate() {
         if d < 2.5 {
             let q = Ground::at(k);
-            let kept = [l.pad, l.plaza].iter().any(|c| q.distance(c.at) < c.r);
+            let kept = [l.pad, l.plaza, l.lookout].iter().any(|c| q.distance(c.at) < c.r);
             if !kept {
                 z[k] += (level - z[k]) * (1.0 - smoothstep(d / 2.5));
             }

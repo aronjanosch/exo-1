@@ -41,6 +41,8 @@ pub fn from_v3(v: V3) -> DVec3 {
 #[derive(Resource, Clone)]
 pub struct PlanetRes {
     pub pgen: Arc<Planet>,
+    // Resolve terrain heights once per bake, shared between sensor sweeps.
+    pub(crate) ridge_sites: Arc<[crate::starter_ship::wreck::Site]>,
     /// World position of the centre (f64, never shifted: physics runs in f64 world space).
     pub centre: DVec3,
     pub radius: f64,
@@ -81,7 +83,8 @@ impl PlanetRes {
             eprintln!("content/planet/{}.json: {m}", def.recipe);
         }
         let (lo, hi) = p.height_range;
-        let res = PlanetRes {
+        let mut res = PlanetRes {
+            ridge_sites: Arc::default(),
             radius: p.radius,
             sea: p.drawn_sea(),
             relief: lo.abs().max(hi.abs()),
@@ -93,6 +96,9 @@ impl PlanetRes {
             bake_ms: st.bake_ms,
             id,
         };
+        if ridge {
+            res.ridge_sites = crate::starter_ship::wreck::resolve_sites(&res).into();
+        }
         (res, st)
     }
     pub fn surface(&self, dir: DVec3) -> f64 {

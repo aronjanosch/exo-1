@@ -133,7 +133,13 @@ fn free_site_late_guest_contests_the_same_find() {
     let w = host.world_mut();
     let finds: Vec<_> = w.query_filtered::<(&CrateId, &Crate), With<Salvage>>().iter(w)
         .map(|(id, c)| (*id, c.body.pos)).collect();
-    assert_eq!(finds.len(), 2);
+    assert_eq!(finds.len(), 3);
+    let planet = w.resource::<exo_app::env::PlanetRes>();
+    let beacon = exo_app::starter_ship::wreck::beacon(planet).unwrap();
+    assert_eq!(finds.iter().filter(|(_, at)| at.distance(beacon.pos) < 4.).count(), 1);
+    let mast = beacon.pos + beacon.rot * bevy::math::DVec3::Y * 4.;
+    assert!(exo_app::starter_ship::wreck::clear_sight(planet, mast, mast + planet.up(mast) * 100.));
+    assert!(!exo_app::starter_ship::wreck::clear_sight(planet, mast, 2. * planet.centre - mast));
     let (id, pos) = finds[0];
     let mut guest = app("", &[("--net-connect", format!("127.0.0.1:{port}")), ("--slot", "2".into())], &common::out_dir("free-site-guest"));
     let step = |h: &mut App, g: &mut App| {
@@ -176,7 +182,7 @@ fn free_site_late_guest_contests_the_same_find() {
     }
 
     // Skip the flight. Move the same released body to the intake, then use the real
-    // receiver and network. The first sale races both players, the next is guest-only.
+    // receiver and network. The first sale races both players, the others are guest-only.
     use exo_app::{gameplay::Gameplay, home_run::relay::RelayWorld, net_live::Net};
     use bevy::math::DVec3;
     let press = |a: &mut App| a.world_mut().resource_mut::<Controls>().taps.push(KeyCode::KeyF);
@@ -204,10 +210,19 @@ fn free_site_late_guest_contests_the_same_find() {
         c.body.pos = intake;
         c.body.vel = default();
         c.body.wake();
+        let mut ready = 0;
         for _ in 0..300 {
             step(&mut host, &mut guest);
-            if guest.world().resource::<Flow>().salvage_offer() > 0 { break }
+            // Direct placement skips the walk. The host must receive the new guest pose before F.
+            if guest.world().resource::<Flow>().salvage_offer() > 0
+                && host.world().resource::<Net>().walker_pose_of(2).is_some_and(|p| !p.aboard && p.pos.distance(desk) < 1.6)
+                && matches!(guest.world().resource::<exo_app::interact::Interaction>().target, Some(exo_app::interact::Target::Receiver))
+            {
+                ready += 1;
+                if ready >= 3 { break }
+            } else { ready = 0 }
         }
+        assert!(ready >= 3, "find {i}: guest prompt {:?}, offer {}, host offer {}", guest.world().resource::<exo_app::interact::Interaction>().prompt, guest.world().resource::<Flow>().salvage_offer(), host.world().resource::<Flow>().salvage_offer());
         let offer = guest.world().resource::<Flow>().salvage_offer();
         assert!(offer > 0);
         if i == 0 { press(&mut host); }
@@ -218,7 +233,7 @@ fn free_site_late_guest_contests_the_same_find() {
             if guest.world().resource::<Gameplay>().progress.wallet() == expected { break }
         }
         for a in [&host, &guest] {
-            assert_eq!(a.world().resource::<Gameplay>().progress.wallet(), expected);
+            assert_eq!(a.world().resource::<Gameplay>().progress.wallet(), expected, "find {i}, guest prompt {:?}, offer {}, host offer {}", guest.world().resource::<exo_app::interact::Interaction>().prompt, guest.world().resource::<Flow>().salvage_offer(), host.world().resource::<Flow>().salvage_offer());
         }
         guest.world_mut().resource_mut::<Net>().say_bye();
         drop(guest);

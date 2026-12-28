@@ -20,14 +20,14 @@ pub struct Site {
 }
 
 /// Vary the side trip without moving the original wreck, sentry or delivery.
-pub(super) fn clearings(seed: i32, end: DVec3) -> [(&'static str, DVec3, f64, f64); 3] {
+pub(super) fn clearings(seed: i32, end: DVec3) -> impl Iterator<Item = (&'static str, DVec3, f64, f64)> {
     let along = |t| DVec3::Y.lerp(end, t).normalize();
-    let n = seed.rem_euclid(7) as f64;
+    let mut rng = campaign_core::Rng::derive(seed as u64, 0x5249_4447); // RIDG
     [
-        (BEACON, along(0.30 + 0.045 * n), -420. - 45. * n, 45.),
-        (RESEARCH, along(0.73), 680., 55.),
-        (ANOMALY, along(0.18), 540., 50.),
-    ]
+        Some((BEACON, along(rng.range(0.30, 0.57)), -rng.range(420., 690.), 45.)),
+        (rng.unit() > 0.35).then_some((RESEARCH, along(0.73), 680., 55.)),
+        (rng.unit() > 0.35).then_some((ANOMALY, along(0.18), 540., 50.)),
+    ].into_iter().flatten()
 }
 
 pub fn beacon(p: &PlanetRes) -> Option<WorldSpot> { centre(p, BEACON) }
@@ -35,10 +35,14 @@ pub(super) fn research(p: &PlanetRes) -> Option<WorldSpot> { centre(p, RESEARCH)
 pub(super) fn anomaly(p: &PlanetRes) -> Option<WorldSpot> { centre(p, ANOMALY) }
 
 pub fn sites(p: &PlanetRes) -> Vec<Site> {
+    p.ridge_sites.to_vec()
+}
+
+pub(crate) fn resolve_sites(p: &PlanetRes) -> Vec<Site> {
     use SiteKind::*;
-    if wreck(p).is_none() { return Vec::new() }
+    let Some(hulk) = wreck(p) else { return Vec::new() };
     [
-        (1, Wreck, wreck(p), 6.),
+        (1, Wreck, Some(hulk), 6.),
         (2, Beacon, beacon(p), 4.),
         (3, Radar, tower(p), 34.),
         (4, Relay, centre(p, crate::home_run::RELAY_PLACE), 10.),

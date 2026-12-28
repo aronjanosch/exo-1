@@ -1,5 +1,7 @@
 //! Ridge Run landmarks. The wreck has no pad or permanent map icon.
 mod sites;
+mod landmarks;
+pub(crate) use sites::resolve_sites;
 pub use sites::{Site, SiteKind, beacon, clear_sight, sites};
 use crate::env::{PlanetRes, from_v3};
 use crate::home_run::anchors::{PlaceFrame, SitePose, WorldSpot};
@@ -86,6 +88,7 @@ fn build(mut commands: Commands, p: Res<PlanetRes>, table: Res<crate::cargo::Cra
     *built = true;
     let Some(site) = wreck(&p) else { return };
     // Static scenery is local. CrateNet sends the host's remaining finds to each joiner.
+    let multiplayer = guest.is_some();
     if !super::order_net::crewmate(guest) {
         super::delivery::spawn_salvage(&mut commands, &p, site, &table, &gp);
     }
@@ -94,6 +97,7 @@ fn build(mut commands: Commands, p: Res<PlanetRes>, table: Res<crate::cargo::Cra
         commands.spawn((RigidBody::Static, Collider::cuboid(size.x as f32, size.y as f32, size.z as f32),
             Position(pos), Rotation(rot.as_quat()), CollisionLayers::new(Layer::World, LayerMask::ALL), PlanetScene(p.id)));
     };
+    landmarks::parts(&p, multiplayer, |pos, rot, size, _| block(pos, rot, size));
     block(body.pos + body.rot * DVec3::Y * 4.1, body.rot, DVec3::new(7.6, 6.1, 28.5));
     block(body.pos + body.rot * DVec3::new(-5., 5.5, -5.5), body.rot, DVec3::new(3., 3., 6.4));
     for (at, size, rot) in panels() {
@@ -104,11 +108,12 @@ fn build(mut commands: Commands, p: Res<PlanetRes>, table: Res<crate::cargo::Cra
 #[derive(Component)]
 struct Plume(f32);
 
-fn draw(mut commands: Commands, p: Res<PlanetRes>, trial: Res<super::StarterShip>, assets: Res<AssetServer>,
+fn draw(mut commands: Commands, p: Res<PlanetRes>, net: Option<Res<crate::net_live::Net>>, trial: Res<super::StarterShip>, assets: Res<AssetServer>,
         mut meshes: ResMut<Assets<Mesh>>, mut mats: ResMut<Assets<StandardMaterial>>, mut built: Local<bool>) {
     if *built { return }
     *built = true;
     let Some(site) = wreck(&p) else { return };
+    landmarks::draw(&mut commands, &p, net.is_some(), &mut meshes, &mut mats);
     let body = hulk(site);
     let root = commands.spawn((Transform::from_rotation(body.rot.as_quat()), WorldPos(body.pos), Visibility::default(), PlanetScene(p.id))).id();
     super::hull::add_model(&mut commands, root, &trial.geo, &assets);

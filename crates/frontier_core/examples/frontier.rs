@@ -402,20 +402,29 @@ fn cmd_export(a: &Args) {
     let (l, m, ..) = plan_sound(&s.ground, Programme::default(), a.num("layout-seed", 1), 8);
     assert!(m.broken().is_empty(), "{:?}", m.broken());
     let (east, north) = planet_core::look::tangent_frame(s.dir);
-    let place = |id: &str, d: &frontier_core::layout::Disc, roll: f64, pad: bool| {
-        let dir = (s.dir * p.radius + east * d.at.x + north * d.at.y).normalized();
-        let v = serde_json::json!({
-            "_comment": "Spike frontier-port: written by `scripts/frontier export`, do not edit by hand.",
-            "id": id, "planet": "hearth",
-            "lat_deg": dir.y.asin().to_degrees(), "lon_deg": dir.z.atan2(dir.x).to_degrees(),
-            "edits": [{ "type": "flatten", "order": 0, "radius_m": d.r, "rolloff_m": roll }],
-            "pads": if pad { serde_json::json!([{ "id": "main", "at": [0.0, 0.0], "radius_m": d.r }]) } else { serde_json::json!([]) },
-        });
-        std::fs::write(content().join(format!("place/{id}.json")), serde_json::to_string_pretty(&v).expect("json") + "\n").expect("write place");
-    };
-    place("frontier_port", &l.pad, frontier_core::layout::PAD_ROLL, true);
-    place("frontier_port_plaza", &l.plaza, 4.0, false);
-    place("frontier_port_lookout", &l.lookout, 2.0, false);
+    // One place, the pad in its middle: everything the port does to the ground, by the same rule
+    // the measures use (`layout::built::build`).
+    let world = |q: glam::DVec2| (s.dir * p.radius + east * q.x + north * q.y).normalized();
+    let mid = world(l.pad.at);
+    let (e1, n1) = planet_core::look::tangent_frame(mid);
+    let local = |q: glam::DVec2| [p.radius * world(q).dot(e1).asin(), p.radius * world(q).dot(n1).asin()];
+    let mm = |v: f64| (v * 1000.0).round() / 1000.0;
+    let spots: Vec<[f64; 5]> = [(l.pad, frontier_core::layout::PAD_ROLL), (l.plaza, 4.0), (l.lookout, 2.0)]
+        .iter()
+        .map(|(d, roll)| { let q = local(d.at); [mm(q[0]), mm(q[1]), d.r, mm(d.level), *roll] })
+        .collect();
+    let ways: Vec<_> = l.paths.iter().map(|w| serde_json::json!({
+        "half_width_m": w.way.half_width(),
+        "pts": w.pts.iter().zip(&w.z).map(|(q, z)| { let q = local(*q); [mm(q[0]), mm(q[1]), mm(*z)] }).collect::<Vec<_>>(),
+    })).collect();
+    let v = serde_json::json!({
+        "_comment": "Spike frontier-port: written by `scripts/frontier export`, do not edit by hand.",
+        "id": "frontier_port", "planet": "hearth",
+        "lat_deg": mid.y.asin().to_degrees(), "lon_deg": mid.z.atan2(mid.x).to_degrees(),
+        "edits": [{ "type": "ways", "order": 0, "spots": spots, "ways": ways, "rolloff_m": 2.5 }],
+        "pads": [{ "id": "main", "at": [0.0, 0.0], "radius_m": l.pad.r }],
+    });
+    std::fs::write(content().join("place/frontier_port.json"), serde_json::to_string(&v).expect("json") + "\n").expect("write place");
     std::fs::create_dir_all(content().join("frontier")).expect("folder");
     let v = serde_json::json!({ "_comment": "Spike frontier-port: the site and the seed, written by `scripts/frontier export`.", "site": s.name(), "dir": s.dir.arr(), "seed": a.num("layout-seed", 1u64), "print": format!("{:016x}", l.print()) });
     std::fs::write(content().join("frontier/port.json"), serde_json::to_string_pretty(&v).expect("json") + "\n").expect("write port");
@@ -431,6 +440,13 @@ fn cmd_ways(a: &Args) {
     let s = sites.iter().find(|s| s.name() == want).expect("site");
     let (l, ..) = plan_sound(&s.ground, Programme::default(), a.num("layout-seed", 1), 8);
     let at: Option<Vec<f64>> = a.get("at").map(|v| v.split(',').map(|x| x.parse().expect("--at=x,y")).collect());
+    if let Some(a) = &at {
+        let q = glam::dvec2(a[0], a[1]);
+        for b in l.buildings.iter().filter(|b| b.distance(q) < 5.0) {
+            println!("{:?} {:.2} m away, floor {:.1}", b.role, b.distance(q), b.floor);
+        }
+        println!("pad edge {:.1} m, plaza edge {:.1} m", q.distance(l.pad.at) - l.pad.r, q.distance(l.plaza.at) - l.plaza.r);
+    }
     for (i, path) in l.paths.iter().enumerate() {
         let under = path.pts.iter().zip(&path.z).map(|(q, z)| s.ground.height(*q) - z);
         let deep = under.clone().fold(0.0, f64::max);

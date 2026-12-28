@@ -211,8 +211,10 @@ impl World {
         };
         let text = read(content.join(format!("planet/{recipe}.json")))?;
         let mut p = Planet::new(Recipe::for_planet_with(&text, planet_seed.unwrap_or(seed), radius, Pieces::parse(pieces)?)?);
-        let c = if self == World::HearthBig { Ceilings::with_atmosphere(radius, 10_000.0) } else { Ceilings::for_radius(radius) };
-        p.ceiling_m = p.recipe.terrain_ceiling(c.terrain_max);
+        // As the game does it: the 5 km planets of `system.json` have no ceiling.
+        if self == World::HearthBig {
+            p.ceiling_m = p.recipe.terrain_ceiling(Ceilings::with_atmosphere(radius, 10_000.0).terrain_max);
+        }
         let mut files: Vec<_> = std::fs::read_dir(content.join("place")).map_err(|e| e.to_string())?.flatten().map(|e| e.path()).collect();
         files.sort();
         let mut places: Vec<Place> = Vec::new();

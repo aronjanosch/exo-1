@@ -17,7 +17,8 @@ const PLACES: [(&str, Spot); 8] = [
     ("last home", Spot::Home(7)),
 ];
 
-/// Follows the way point by point with W held, like a player who looks where they go.
+/// Follows the way point by point with W held, like a player who looks where they go. Close at each
+/// point: cutting a hairpin ends at the bank between its two legs.
 fn go(name: &'static str, spot: Spot) -> Step {
     let mut way: Vec<DVec2> = Vec::new();
     let mut i = 0;
@@ -39,7 +40,7 @@ fn go(name: &'static str, spot: Spot) -> Step {
         let p = player_world(w);
         let port = w.resource::<Port>();
         let q = port.plan_at(p);
-        while i + 1 < way.len() && q.distance(way[i]) < 1.5 {
+        while i + 1 < way.len() && q.distance(way[i]) < 0.8 {
             i += 1;
         }
         let there = q.distance(*way.last().expect("way")) < 1.6;

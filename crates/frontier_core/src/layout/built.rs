@@ -11,6 +11,9 @@ use std::collections::BinaryHeap;
 pub const WALKER_MAX_DEG: f64 = 50.0;
 pub const EASY_MAX_DEG: f64 = 24.0;
 const EYE: f64 = 1.7;
+/// How much longer a stretch across country feels than one on a way. The patch's 2 m grid does not
+/// see every step in the natural ground; on five ports the game's walker got stuck only there.
+const OFF_WAY: f64 = 1.8;
 
 pub struct Built {
     pub ground: Ground,
@@ -144,17 +147,22 @@ impl Built {
 
     /// Distances on foot where no step is steeper than `max_deg`.
     pub fn reach(&self, from: DVec2, max_deg: f64) -> Reach {
-        self.reach_to(from, max_deg, None)
+        self.reach_to(from, max_deg, None, 1.0)
+    }
+
+    /// The same for people who know the place: across country counts for more than it is.
+    pub fn habits(&self, from: DVec2, max_deg: f64) -> Reach {
+        self.reach_to(from, max_deg, None, OFF_WAY)
     }
 
     /// One walk, without working out all the others.
     pub fn walk_to(&self, from: DVec2, to: DVec2, max_deg: f64) -> Option<Vec<DVec2>> {
         let goal = self.foot(to)?;
-        self.walk(&self.reach_to(from, max_deg, Some(goal)), to)
+        self.walk(&self.reach_to(from, max_deg, Some(goal), OFF_WAY), to)
     }
 
     /// Towards one cell only (A*, straight distance as the guess), or to all.
-    fn reach_to(&self, from: DVec2, max_deg: f64, goal: Option<usize>) -> Reach {
+    fn reach_to(&self, from: DVec2, max_deg: f64, goal: Option<usize>, off_way: f64) -> Reach {
         let guess = |k: usize| goal.map_or(0.0, |g| Ground::at(k).distance(Ground::at(g)));
         let limit = max_deg.to_radians().tan();
         let mut dist = vec![f64::MAX; self.wall.len()];
@@ -189,7 +197,7 @@ impl Built {
                     if rise > limit * len {
                         continue;
                     }
-                    let nd = d + len.hypot(rise);
+                    let nd = d + len.hypot(rise) * if self.way[n] { 1.0 } else { off_way };
                     if nd < dist[n] {
                         dist[n] = nd;
                         came[n] = k as u32;

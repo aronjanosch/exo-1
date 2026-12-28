@@ -104,10 +104,10 @@ impl<'a> Stage<'a> {
         let tap = *layout.pipe.iter().min_by(|a, b| a.distance(shed).total_cmp(&b.distance(shed)))?;
         let mut walks = BTreeMap::new();
         for (&a, &p) in &spots {
-            let easy: Reach = built.reach(p, EASY_MAX_DEG);
+            let easy: Reach = built.habits(p, EASY_MAX_DEG);
             let mut hard: Option<Reach> = None;
             for (&b, &q) in &spots {
-                let way = built.walk(&easy, q).or_else(|| built.walk(hard.get_or_insert_with(|| built.reach(p, WALKER_MAX_DEG)), q));
+                let way = built.walk(&easy, q).or_else(|| built.walk(hard.get_or_insert_with(|| built.habits(p, WALKER_MAX_DEG)), q));
                 walks.insert((a, b), way.unwrap_or_else(|| vec![p, q]));
             }
         }

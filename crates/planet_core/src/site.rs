@@ -11,6 +11,31 @@ pub(crate) enum EditRt {
     FlattenRect { hx: f64, hy: f64, roll: f64, dish: f64 },
     Smooth { r: f64, strength: f64 },
     Raise { r: f64, roll: f64, amount: f64, rim: f64, rim_w: f64 },
+    Ways { spots: Vec<[f64; 5]>, ways: Vec<WayRt>, roll: f64 },
+}
+
+/// A way with the box it touches, so ground away from it costs four comparisons.
+pub(crate) struct WayRt {
+    lo: [f64; 2],
+    hi: [f64; 2],
+    way: GroundWay,
+}
+
+/// How far outside the nearest way `(x, y)` is (m, negative on it) and that way's level there.
+fn nearest_way(ways: &[WayRt], roll: f64, x: f64, y: f64) -> Option<(f64, f64)> {
+    let mut best: Option<(f64, f64)> = None;
+    for w in ways.iter().filter(|w| x > w.lo[0] && x < w.hi[0] && y > w.lo[1] && y < w.hi[1]) {
+        for s in w.way.pts.windows(2) {
+            let ([ax, ay, az], [bx, by, bz]) = (s[0], s[1]);
+            let (dx, dy) = (bx - ax, by - ay);
+            let t = (((x - ax) * dx + (y - ay) * dy) / (dx * dx + dy * dy).max(1e-9)).clamp(0.0, 1.0);
+            let out = (x - ax - dx * t).hypot(y - ay - dy * t) - w.way.half_width_m;
+            if out < best.map_or(roll, |b| b.0) {
+                best = Some((out, az + (bz - az) * t));
+            }
+        }
+    }
+    best
 }
 
 #[derive(Clone)]
@@ -134,6 +159,18 @@ pub(crate) fn edit_rt(e: &Edit) -> (EditRt, f64) {
         Edit::Raise { radius_m, rolloff_m, amount_m, rim_m, rim_width_m, .. } => {
             (EditRt::Raise { r: radius_m, roll: rolloff_m, amount: amount_m, rim: rim_m, rim_w: rim_width_m }, radius_m + rolloff_m + rim_width_m * 3.0)
         }
+        Edit::Ways { ref spots, ref ways, rolloff_m, .. } => {
+            let spot = spots.iter().map(|s| s[0].hypot(s[1]) + s[2] + s[4]);
+            let reach = ways.iter().flat_map(|w| w.pts.iter().map(|p| p[0].hypot(p[1]) + w.half_width_m + rolloff_m)).chain(spot).fold(0.0, f64::max);
+            let ways = ways
+                .iter()
+                .map(|w| {
+                    let edge = |k: usize, sign: f64| sign * w.pts.iter().map(|p| sign * p[k]).fold(f64::MIN, f64::max) + sign * (w.half_width_m + rolloff_m);
+                    WayRt { lo: [edge(0, -1.0), edge(1, -1.0)], hi: [edge(0, 1.0), edge(1, 1.0)], way: w.clone() }
+                })
+                .collect();
+            (EditRt::Ways { spots: spots.clone(), ways, roll: rolloff_m }, reach)
+        }
     }
 }
 
@@ -184,6 +221,17 @@ impl Planet {
                 EditRt::Raise { r, roll, amount, rim, rim_w } => {
                     let w = 1.0 - smoothstep(r, r + roll.max(1e-6), d);
                     h += amount * w + rim * (-((d - r) / rim_w.max(1e-6)).powi(2)).exp();
+                }
+                EditRt::Ways { ref spots, ref ways, roll } => {
+                    let mut kept = false;
+                    for &[sx, sy, r, level, spot_roll] in spots {
+                        let out = (x - sx).hypot(y - sy) - r;
+                        h += (level - h) * (1.0 - smoothstep(0.0, spot_roll.max(1e-6), out));
+                        kept |= out < 0.0;
+                    }
+                    if !kept && let Some((out, level)) = nearest_way(ways, roll, x, y) {
+                        h += (level - h) * (1.0 - smoothstep(0.0, roll.max(1e-6), out));
+                    }
                 }
             }
         }

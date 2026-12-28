@@ -25,6 +25,9 @@ pub struct Measures {
     pub earth_m3: f64,
     /// See `Built::cliff_m`.
     pub cliff_m: f64,
+    /// Tallest bank between two ways side by side, steeper than a walker climbs (m): the legs of a
+    /// hairpin stacked too close. The 2 m grid does not see it, the game's walker hangs there.
+    pub stacked_m: f64,
     /// Steepest and typical slope along the ways (deg).
     pub way_max_deg: f64,
     pub way_mean_deg: f64,
@@ -60,6 +63,7 @@ impl Measures {
         on(self.plinth_max_m > 4.0, "floats on a tall plinth");
         on(self.buried_max_m > 3.5, "buried in the hill");
         on(self.cliff_m > 2.5, "cliff from earthworks");
+        on(self.stacked_m > 1.0, "ways stacked");
         on(self.approach_deg < 90.0, "pad boxed in");
         v
     }
@@ -67,7 +71,7 @@ impl Measures {
 
 pub fn measure(g: &Ground, l: &Layout) -> (Measures, Built) {
     let b = build(g, l);
-    let mut m = Measures { buildings: l.buildings.len(), earth_m3: b.earth_m3, cliff_m: b.cliff_m, faults: l.faults.len(), ..Default::default() };
+    let mut m = Measures { buildings: l.buildings.len(), earth_m3: b.earth_m3, cliff_m: b.cliff_m, stacked_m: stacked(l), faults: l.faults.len(), ..Default::default() };
     let (any, easy) = (b.reach(l.pad.at, WALKER_MAX_DEG), b.reach(l.pad.at, EASY_MAX_DEG));
     let mut detours = Vec::new();
     for (i, h) in l.buildings.iter().enumerate() {
@@ -109,6 +113,25 @@ pub fn measure(g: &Ground, l: &Layout) -> (Measures, Built) {
     let turn = l.homes().fold(DVec2::ZERO, |a, h| a + DVec2::from_angle(4.0 * h.face)) / l.homes().count().max(1) as f64;
     m.turn_spread = 1.0 - turn.length();
     (m, b)
+}
+
+fn stacked(l: &Layout) -> f64 {
+    let pts: Vec<(usize, usize, DVec2, f64, f64)> = l.paths.iter().enumerate().flat_map(|(i, p)| p.pts.iter().zip(&p.z).enumerate().map(move |(k, (q, z))| (i, k, *q, *z, p.way.half_width()))).collect();
+    // Where a way leaves another, the two are one slope.
+    let joint = |i: usize, q: DVec2| [l.paths[i].pts.first(), l.paths[i].pts.last()].into_iter().flatten().any(|e| e.distance(q) < 6.0);
+    let mut worst: f64 = 0.0;
+    for (n, a) in pts.iter().enumerate() {
+        for b in &pts[n + 1..] {
+            if a.2.distance_squared(b.2) > 64.0 || a.0 == b.0 && b.1 - a.1 < 4 || a.0 != b.0 && (joint(a.0, b.2) || joint(b.0, a.2)) {
+                continue;
+            }
+            let (gap, dz) = (a.2.distance(b.2) - a.4 - b.4, (a.3 - b.3).abs());
+            if dz > gap.max(0.0) {
+                worst = worst.max(dz);
+            }
+        }
+    }
+    worst
 }
 
 /// Widest run of directions in which nothing stands higher than 12° over the pad.

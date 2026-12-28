@@ -214,6 +214,9 @@ impl Town {
             Act::ShutTap if self.tap_open => {
                 self.tap_open = false;
                 self.saw(Job::Lamplighter, Fact::TapShut);
+                // The lamplighter keeps quiet; without a second pair of eyes nobody could ever
+                // name the crew's doing.
+                self.saw(Job::Mechanic, Fact::TapShut);
             }
             Act::OpenTap => self.tap_open = true,
             Act::WidenCatcher if !self.catcher_wide => {

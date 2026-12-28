@@ -154,11 +154,12 @@ fn blocks(p: &Port) -> Vec<Block> {
             let flat = p.turn(mid, run);
             let pitch = DQuat::from_rotation_x((z[1] - z[0]).atan2(run.length()));
             let rot = flat * pitch;
-            // Deep enough to reach the ground on its low side; a little long, so bends have no gap.
-            let deep = 2.0;
+            // The way itself is in the ground (`Edit::Ways`); this is its paint, a little long so
+            // that bends have no gap.
+            let deep = 0.3;
             let size = DVec3::new(2.0 * path.way.half_width(), deep, run.length().hypot(z[1] - z[0]) + 0.4);
             let c = if path.way == Way::Trail { Color::srgb(0.50, 0.40, 0.30) } else { Color::srgb(0.70, 0.60, 0.48) };
-            v.push(Block(p.world(mid, (z[0] + z[1]) / 2.0) - rot * DVec3::Y * (deep / 2.0), rot, size, c, false));
+            v.push(Block(p.world(mid, (z[0] + z[1]) / 2.0 + 0.04) - rot * DVec3::Y * (deep / 2.0), rot, size, c, false));
         }
     }
     for q in l.pipe.windows(2) {
@@ -173,37 +174,19 @@ fn blocks(p: &Port) -> Vec<Block> {
     v
 }
 
-/// The ground as measured, wherever the port raises it: ways with their banks. Boxes alone leave
-/// upright edges beside a way, and a walker who comes at one from the side hangs there.
-fn earthworks(p: &Port, bare: &Ground) -> (Vec<DVec3>, Vec<[u32; 3]>) {
-    use frontier_core::ground::N;
-    let z = &p.built().ground.z;
-    let verts = (0..N * N).map(|k| p.world(Ground::at(k), z[k]) - p.world(DVec2::ZERO, 0.0)).collect();
-    let mut tris = Vec::new();
-    for j in 0..N - 1 {
-        for i in 0..N - 1 {
-            let c = [j * N + i, j * N + i + 1, (j + 1) * N + i + 1, (j + 1) * N + i];
-            if c.iter().any(|&k| z[k] > bare.z[k] + 0.02) {
-                let [a, b, c, d] = c.map(|k| k as u32);
-                tris.extend([[a, b, c], [a, c, d]]);
-            }
-        }
-    }
-    (verts, tris)
-}
-
 fn build(mut commands: Commands, planet: Res<PlanetRes>, meshes: Option<ResMut<Assets<Mesh>>>, mats: Option<ResMut<Assets<StandardMaterial>>>) {
     let path = format!("{}/frontier/port.json", crate::content_dir());
     let text = std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{path}: {e}"));
     let v: serde_json::Value = serde_json::from_str(&text).unwrap_or_else(|e| panic!("{path}: {e}"));
     let num = |i: usize| v["dir"][i].as_f64().expect("port.json: dir");
     let dir = DVec3::new(num(0), num(1), num(2)).normalize();
-    let g = Ground::bare(&planet.pgen, to_v3(dir));
+    // Planned on the ground the exporter saw: this planet without the port's own places.
+    let before = frontier_core::sites::World::Hearth.bake(std::path::Path::new(&crate::content_dir()), None, None).unwrap_or_else(|e| panic!("frontier: {e}"));
+    let g = Ground::from_planet(&before, to_v3(dir));
     let (l, m, b, _) = plan_sound(&g, Programme::default(), v["seed"].as_u64().expect("port.json: seed"), 8);
     let print = format!("{:016x}", l.print());
-    if v["print"].as_str() != Some(&print) {
-        warn!("frontier: this port is not the exported one ({print}, port.json says {})", v["print"]);
-    }
+    // Another print is another port, and its pad would not be where the exported places are.
+    assert_eq!(v["print"].as_str(), Some(print.as_str()), "frontier: not the exported port, run `scripts/frontier export` again");
     let (east, north) = planet_core::look::tangent_frame(to_v3(dir));
     let (l, b): (&'static Layout, &'static Built) = (Box::leak(Box::new(l)), Box::leak(Box::new(b)));
     let stage = Stage::new(l, b, Clues::Beats).expect("an accepted port has every place the matter needs");
@@ -229,17 +212,6 @@ fn build(mut commands: Commands, planet: Res<PlanetRes>, meshes: Option<ResMut<A
             commands.spawn((Mesh3d(meshes.add(Cuboid::from_size(size.as_vec3()))), MeshMaterial3d(mats.add(StandardMaterial { base_color: colour, perceptual_roughness: 0.9, ..default() })), Transform::from_rotation(rot.as_quat()), WorldPos(at)));
         }
     }
-    let (verts, tris) = earthworks(&port, &g);
-    let at = port.world(DVec2::ZERO, 0.0);
-    if let Some((meshes, mats)) = &mut art {
-        use bevy::{asset::RenderAssetUsages, mesh::{Indices, PrimitiveTopology}};
-        // Own corners for every triangle, so each face is flat.
-        let flat: Vec<Vec3> = tris.iter().flatten().map(|&i| verts[i as usize].as_vec3()).collect();
-        let n = flat.len() as u32;
-        let mesh = Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::default()).with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, flat).with_inserted_indices(Indices::U32((0..n).collect())).with_duplicated_vertices().with_computed_flat_normals();
-        commands.spawn((Mesh3d(meshes.add(mesh)), MeshMaterial3d(mats.add(StandardMaterial { base_color: Color::srgb(0.52, 0.45, 0.34), perceptual_roughness: 1.0, ..default() })), Transform::default(), WorldPos(at)));
-    }
-    commands.spawn((RigidBody::Static, Collider::trimesh(verts, tris), Position(at), Rotation::default(), CollisionLayers::new(Layer::World, LayerMask::ALL)));
     if let Some((meshes, mats)) = &mut art {
         let body = meshes.add(Capsule3d::new(0.3, 1.1));
         for i in 0..port.town.people.len() {
@@ -262,6 +234,9 @@ fn build(mut commands: Commands, planet: Res<PlanetRes>, meshes: Option<ResMut<A
         }
     }
     println!("frontier: {} as {:?}, print {print}, {} boxes in the way, faults {:?}", v["site"], port.layout().method, port.walls, m.broken());
+    let ground = &port.built().ground;
+    let off = (0..ground.z.len()).filter(|&k| Ground::inside(Ground::at(k), 8.0)).map(|k| (planet.surface(port.up(Ground::at(k))) - planet.radius - ground.z[k]).abs()).fold(0.0, f64::max);
+    println!("frontier: the game's ground is at most {off:.2} m off the measured one");
     commands.insert_resource(port);
 }
 

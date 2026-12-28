@@ -36,18 +36,6 @@ impl Ground {
         Ground { z, water }
     }
 
-    /// The same patch without what places and sites have levelled: what a plan was made on, also
-    /// after its own pad is in the planet.
-    pub fn bare(p: &Planet, dir: V3) -> Ground {
-        let mut g = Self::from_planet(p, dir);
-        let (east, north) = tangent_frame(dir);
-        for (k, z) in g.z.iter_mut().enumerate() {
-            let q = Self::at(k);
-            *z = p.base_height_at((dir * p.radius + east * q.x + north * q.y).normalized());
-        }
-        g
-    }
-
     /// The place of sample `k`.
     pub fn at(k: usize) -> DVec2 {
         dvec2((k % N) as f64, (k / N) as f64) * CELL - HALF

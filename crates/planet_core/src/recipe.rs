@@ -1156,6 +1156,15 @@ pub struct ScatterSpec {
     pub groups: Vec<ScatterGroup>,
 }
 
+/// One way of `Edit::Ways`.
+#[derive(Clone, Debug, PartialEq, serde::Deserialize, serde::Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct GroundWay {
+    pub half_width_m: f64,
+    /// x, y, level.
+    pub pts: Vec<[f64; 3]>,
+}
+
 /// A ground edit under a site, applied after the noise in `order`. The height function
 /// includes it, so mesh, collision and scatter agree.
 #[derive(Deserialize, Clone, Debug)]
@@ -1187,6 +1196,16 @@ pub enum Edit {
         #[serde(default = "two")]
         rim_width_m: f64,
     },
+    /// Spike frontier-port: ways and level spots given by their own heights (m above the base
+    /// radius), so a planned way is dug and filled, not laid on top. x east, y north of the site.
+    Ways {
+        order: i32,
+        /// x, y, radius, level, rolloff. Levelled first, one after the other; no way changes them.
+        spots: Vec<[f64; 5]>,
+        ways: Vec<GroundWay>,
+        /// Width of the bank on either side.
+        rolloff_m: f64,
+    },
 }
 fn two() -> f64 {
     2.0
@@ -1195,7 +1214,7 @@ fn two() -> f64 {
 impl Edit {
     pub fn order(&self) -> i32 {
         match self {
-            Edit::Flatten { order, .. } | Edit::Smooth { order, .. } | Edit::Raise { order, .. } => *order,
+            Edit::Flatten { order, .. } | Edit::Smooth { order, .. } | Edit::Raise { order, .. } | Edit::Ways { order, .. } => *order,
         }
     }
 }

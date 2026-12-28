@@ -1215,7 +1215,7 @@ pub fn rules_steps(s: &mut Vec<Step>) {
     }));
 }
 
-/// Camera-only site inspection. The player's ship stays parked at home.
+/// Direct site inspection and beacon pickup. The ship stays parked at home.
 pub fn ridge_shots(s: &mut Vec<Step>, dir: &std::path::Path, windowed: bool) {
     use crate::starter_ship::wreck::{tower, wreck};
     let dir = dir.to_path_buf();
@@ -1246,4 +1246,61 @@ pub fn ridge_shots(s: &mut Vec<Step>, dir: &std::path::Path, windowed: bool) {
         let aim = spot.pos + spot.rot * DVec3::Y * 8.;
         w.resource_mut::<ViewState>().look = Some((eye, walker_core::look_rot((aim - eye).normalize(), spot.rot * DVec3::Y)));
     });
+    if !windowed { return }
+    use crate::starter_ship::wreck::{SiteKind, sites, beacon};
+    for (kind, name, range) in [
+        (SiteKind::Radar, "radar", 55.),
+        (SiteKind::Research, "research", 28.),
+        (SiteKind::Anomaly, "anomaly", 25.),
+        (SiteKind::Beacon, "beacon", 8.),
+    ] {
+        s.push(Box::new(move |w, c| {
+            let Some(site) = sites(w.resource::<PlanetRes>()).into_iter().find(|site| site.kind == kind) else { return true };
+            if c.t == 0. {
+                let planet = w.resource::<PlanetRes>();
+                let up = planet.up(site.position);
+                let foot = site.position - up * planet.above_ground(site.position);
+                let frame = crate::ship::basis_for_up(up);
+                let eye = foot + frame * DVec3::new(range * 0.35, range * 0.32, range);
+                let target = foot.midpoint(site.position);
+                c.report.push(format!("DIRECT: {name} at {foot:.1?}, {:.1} m above sea", foot.distance(planet.centre) - planet.radius - planet.sea));
+                place_walker(w, eye);
+                look_at(w, target);
+                w.resource_mut::<ViewState>().look = Some((eye, walker_core::look_rot((target - eye).normalize(), up)));
+            }
+            if c.t < 3. { return false }
+            let dir = w.resource::<Shots>().dir.clone();
+            shot(w, c, &dir, true, name);
+            true
+        }));
+        s.push(wait(0.5));
+    }
+    s.push(Box::new(|w, c| {
+        w.resource_mut::<ViewState>().look = None;
+        let at = beacon(w.resource::<PlanetRes>()).unwrap();
+        place_walker(w, at.pos + at.rot * DVec3::new(2.5, 0., 1.1));
+        c.report.push("DIRECT: beside the beacon case".into());
+        true
+    }));
+    s.push(wait(1.));
+    s.push(Box::new(|w, c| {
+        let (_, k, _) = w.query::<(Entity, &Crate, &crate::home_run::flow::Salvage)>().iter(w)
+            .find(|(_, _, flag)| flag.0.as_str() == "salvage:ridge:beacon").expect("beacon case");
+        let pos = k.body.pos;
+        let gap = w.resource::<PlanetRes>().above_ground(pos) - k.body.half.y;
+        c.report.push(format!("Beacon case floor gap {gap:.3} m"));
+        look_at(w, pos);
+        true
+    }));
+    s.push(wait(0.3));
+    s.push(Box::new(|w, _| { tap(w, KeyCode::KeyF); true }));
+    s.push(wait(0.8));
+    s.push(Box::new(|w, c| {
+        let grabbed = held(w).and_then(|e| w.get::<crate::home_run::flow::Salvage>(e)).is_some_and(|flag| flag.0.as_str() == "salvage:ridge:beacon");
+        check(c, grabbed, "F picks up the beacon case".into());
+        let dir = w.resource::<Shots>().dir.clone();
+        shot(w, c, &dir, true, "beacon_pickup");
+        true
+    }));
+    s.push(wait(0.7));
 }

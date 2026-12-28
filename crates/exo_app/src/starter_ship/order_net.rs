@@ -63,7 +63,7 @@ fn host_asks(
         let margin = reach_margin(age, tuning.walker.walk_speed);
         let near = |from: Option<DVec3>, to: Option<DVec3>, reach: f64| reaches(from.map(|p| p.to_array()), age, to.map_or([f64::NAN; 3], |p| p.to_array()), reach + margin);
         let result = match ask {
-            OrderAsk::HandIn { .. } => near(feet, flow.receiver_at, RECEIVER_REACH),
+            OrderAsk::HandIn { .. } | OrderAsk::Sell { .. } => near(feet, flow.receiver_at, RECEIVER_REACH),
             // At the counter, or close enough to the screen to have pressed its button.
             OrderAsk::Accept { .. } | OrderAsk::Next { .. } => near(feet, flow.desk_at, DESK_REACH)
                 .or_else(|_| near(feet.zip(pose).map(|(f, p)| f + p.up * EYE_HEIGHT), d.as_deref().map(|d| d.screen.pos), USE_RANGE)),
@@ -91,7 +91,8 @@ fn host_tell(net: Option<ResMut<Net>>, link: Option<Res<ShipLink>>, mut crew: Re
     {
         *distance_m = -1.0;
     }
-    let state = OrderState { job: flow::order_job(&gp, &flow), desk: flow.desk.clone(), bay: flow.bay, route: route.destination.is_some(), dispatch, receiver: receiver.clone() };
+    let sold = flow::RIDGE_FINDS.map(|key| gp.progress.has_flag(&gameplay_core::Flag::new(key)));
+    let state = OrderState { finds: flow.finds, sold, wallet: gp.progress.wallet(), job: flow::order_job(&gp, &flow), desk: flow.desk.clone(), bay: flow.bay, route: route.destination.is_some(), dispatch, receiver: receiver.clone() };
     let changed = told.0.as_ref() != Some(&state);
     let slots: Vec<u32> = net.peer_slots().into_iter().filter(|s| changed || link.new_peers.contains(s)).collect();
     if !slots.is_empty() {
@@ -128,6 +129,8 @@ fn guest(
                 Ok(s) => {
                     flow.desk = s.desk.clone();
                     flow.bay = s.bay;
+                    flow.finds = s.finds;
+                    gp.progress.mirror_sale(s.wallet, flow::RIDGE_FINDS.map(gameplay_core::Flag::new).into_iter().zip(s.sold));
                     flow.show(&mut panels, s.dispatch.clone(), s.receiver.clone());
                     order.0 = Some(s);
                 }
@@ -156,11 +159,14 @@ fn guest(
         DeskAction::Next if accept != Some(true) => s.job.map(|job| OrderAsk::Next { job }),
         _ => None,
     };
+    if presses.contains(&FlowRequest::Receiver) && s.finds.contains(&true) {
+        net.send_reliable(None, &wire::encode(&ToHost::Order(OrderAsk::Sell { finds: s.finds })));
+    }
     let asks = presses
         .into_iter()
         .filter_map(|r| match r {
             FlowRequest::Desk => desk(None),
-            FlowRequest::Receiver => s.job.filter(|_| s.bay.job).map(|job| OrderAsk::HandIn { job }),
+            FlowRequest::Receiver => s.job.filter(|_| s.bay.job && s.desk != DeskAction::Next).map(|job| OrderAsk::HandIn { job }),
         })
         .chain(buttons.into_iter().filter_map(|accept| desk(Some(accept))));
     for ask in asks {

@@ -11,6 +11,8 @@ pub enum OrderAsk {
     Next { job: u64 },
     /// Hand in what rests in the receiver bay for `job`.
     HandIn { job: u64 },
+    /// Only the finds seen in the bay at the time of the press.
+    Sell { finds: [bool; 2] },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -37,12 +39,20 @@ pub struct OnOffer {
     pub accept: Option<u64>,
     pub next: Option<u64>,
     pub hand_in: Option<u64>,
+    pub finds: [bool; 2],
 }
 
 impl OnOffer {
     /// Whether `ask` still stands; it is used up then.
     pub fn admit(&mut self, ask: OrderAsk) -> bool {
         let (slot, job) = match ask {
+            OrderAsk::Sell { finds } => {
+                if !finds.contains(&true) || finds != self.finds {
+                    return false;
+                }
+                self.finds = [false; 2];
+                return true;
+            }
             OrderAsk::Accept { job } => (&mut self.accept, job),
             OrderAsk::Next { job } => (&mut self.next, job),
             OrderAsk::HandIn { job } => (&mut self.hand_in, job),
@@ -75,6 +85,19 @@ mod tests {
         assert!(!paid.admit(OrderAsk::HandIn { job: 3 }), "paid already");
         assert!(!paid.admit(OrderAsk::Accept { job: 3 }));
         assert!(paid.admit(OrderAsk::Next { job: 3 }));
+    }
+
+    #[test]
+    fn salvage_sale_is_bound_to_the_actual_finds() {
+        let finds = [true, false];
+        let ask = OrderAsk::Sell { finds };
+        assert_eq!(decode::<ToHost>(&encode(&ToHost::Order(ask))), Some(ToHost::Order(ask)));
+        let mut bay = OnOffer { finds, ..Default::default() };
+        assert!(bay.admit(ask));
+        assert!(!bay.admit(ask));
+        bay.finds = [false, true];
+        assert!(!bay.admit(ask));
+        assert!(bay.admit(OrderAsk::Sell { finds: [false, true] }));
     }
 
     #[test]

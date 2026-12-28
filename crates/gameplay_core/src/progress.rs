@@ -51,6 +51,18 @@ impl Progress {
         self.crew.get(&TrackId::new(WALLET)).copied().unwrap_or(0)
     }
 
+    /// Guest view of the host's balance and site depletion. No local reward events.
+    pub fn mirror_sale(&mut self, wallet: i64, finds: impl IntoIterator<Item = (Flag, bool)>) {
+        self.crew.insert(TrackId::new(WALLET), wallet);
+        for (flag, sold) in finds {
+            if sold {
+                self.flags.insert(flag);
+            } else {
+                self.flags.remove(&flag);
+            }
+        }
+    }
+
     /// One physical find can be sold once per save, independent of freight jobs.
     pub fn sell_salvage(&mut self, content: &Content, sold: &Flag, price: i64) -> bool {
         if price <= 0 || self.has_flag(sold) || self.wallet().checked_add(price).is_none() {

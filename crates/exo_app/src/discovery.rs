@@ -302,3 +302,40 @@ fn receive(
         n.send_reliable(None, &wire::encode(&ToClient::Discovery(report)));
     }
 }
+
+#[test]
+#[ignore = "manual comparison of fixed receiver positions on the default Hearth terrain"]
+fn discovery_bearing_and_occlusion() {
+    let sys = crate::warp::build_system(&crate::Options::default());
+    let home = warp_core::PlanetId(0);
+    let (p, _) = PlanetRes::load_for_run(home, sys.planet(home), true);
+    let site = wreck::sites(&p).into_iter().find(|s| s.kind == SiteKind::Wreck).unwrap();
+    let target = site.position;
+    let apron = p.centre + DVec3::Y * (p.surface(DVec3::Y) + 8.);
+    let side = DVec3::Y.cross(target - apron).normalize();
+    // Use a pair of clear sight lines. A turn on the spot supplies no baseline.
+    let from = (1..=9).map(|step| target.lerp(apron, step as f64 / 10.) + p.up(target) * 230.)
+        .filter(|a| wreck::clear_sight(&p, *a, target) && wreck::clear_sight(&p, *a + side * 300., target))
+        .last().expect("two clear vantage points");
+    let mut rx = Receiver::default();
+    let mut sensors = Sensors::default();
+    let mut sample = |name: &str, at: DVec3, dir: Option<DVec3>| {
+        rx.sample(&mut sensors, &p, site, at, dir, 0.);
+        let c = &sensors.returns[&site.id];
+        let error = c.position.distance(target);
+        println!("COMPARE {name} range {:.1} m LOS {} error {:.1} m radius {:.1} m confirmed {}",
+            at.distance(target), wreck::clear_sight(&p, at, target), error, c.uncertainty_m, c.confirmed);
+        c.clone()
+    };
+    let coarse = sample("apron", apron, None);
+    assert_eq!(sample("directed behind terrain", apron, Some((target-apron).normalize())), coarse);
+    assert!(!coarse.confirmed);
+    let a = sample("clear passive", from, None);
+    assert_eq!(sample("stationary turn", from, None), a);
+    let across = from + side * 300.;
+    let b = sample("lateral 300 m", across, None);
+    assert!(b.position.distance(target) < a.position.distance(target));
+    assert_eq!(sample("out of cone", across, Some((across-target).normalize())), b);
+    let direct = sample("directed clear", across, Some((target-across).normalize()));
+    assert!(direct.confirmed && direct.position == target);
+}

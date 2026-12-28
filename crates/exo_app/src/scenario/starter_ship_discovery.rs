@@ -9,24 +9,30 @@ use super::starter_ship_crew::{GUEST, HOST, until, world_of};
 use super::*;
 use crate::discovery::{CrewMap, Sensors};
 use crate::displays::{ActiveDisplay, DisplayPanel, Panels, aim_at, world_point_of};
+use crate::starter_ship::bridge_furniture::{CHAIR, EXIT, EYE};
+use crate::starter_ship::command_chair::{CommandChair, HANDLE};
 use crate::starter_ship::discovery_bridge::{CHART, SCOPE};
 use crate::starter_ship::wreck::wreck;
 use display_core::PanelId;
 
 fn open(s: &mut Vec<Step>, id: PanelId) {
-    let x = if id == CHART { -2.70 } else { 2.70 };
+    let (standing, aim) = if id == CHART {
+        (EXIT, CHAIR + HANDLE)
+    } else {
+        (DVec3::new(2.36, 4.10, -10.75), DVec3::new(2.36, 5.45, -11.94))
+    };
     s.push(Box::new(move |w, c| {
-        let hatch = anchor(w, "bridge_portal");
-        walker_in_cabin(w, hatch + DVec3::new(x, 0.02, 1.50));
-        let target = ship_frame_of(w).to_world(hatch + DVec3::new(x, 1.50, 0.145));
+        walker_in_cabin(w, standing + DVec3::Y * 0.02);
+        let target = ship_frame_of(w).to_world(aim);
         look_at(w, target);
-        c.report.push(format!("DIRECT: walker at bridge x {x:.2}"));
+        c.report.push(format!("DIRECT: walker by station at {standing:?}"));
         true
     }));
     s.push(wait(0.5));
     s.push(interact());
     s.push(until("F opens the intended display", 3., move |w, _| {
-        w.resource::<ActiveDisplay>().using().and_then(|e| w.get::<DisplayPanel>(e)).is_some_and(|screen| screen.id == id)
+        let correct = w.resource::<ActiveDisplay>().using().and_then(|e| w.get::<DisplayPanel>(e)).is_some_and(|screen| screen.id == id);
+        correct && (id != CHART || (w.resource::<CommandChair>().occupied() && with_player(w, |p| !p.seated && (p.w.pos + DVec3::Y * crate::walker::EYE_HEIGHT).distance(EYE) < 0.01)))
     }));
 }
 
@@ -113,6 +119,15 @@ pub(super) fn steps(s: &mut Vec<Step>, shot: &dyn Fn(&'static str) -> Step, host
         ship_frame_of(w).origin.distance(site.pos) < 250.
             && w.resource::<Sensors>().returns.get(&1).is_some_and(|r| !r.stale && !r.confirmed)
     }));
+    s.push(Box::new(move |w, c| {
+        let side = if host { -1. } else { 1. };
+        walker_in_cabin(w, DVec3::new(side * 0.35, 4.12, -8.35));
+        let aim = ship_frame_of(w).to_world(DVec3::new(side * 0.20, 5.12, -10.9));
+        look_at(w, aim);
+        c.report.push("DIRECT: standing in the open bridge threshold".into());
+        true
+    }));
+    record(s, shot, "approach");
     open(s, if host { CHART } else { SCOPE });
     if !host {
         click(s, "select/1");
@@ -137,6 +152,10 @@ pub(super) fn steps(s: &mut Vec<Step>, shot: &dyn Fn(&'static str) -> Step, host
     s.push(until("fix replaced bearing and preserved name and course", 15., |w, _| named(w) && w.resource::<CrewMap>().contacts[&1].confirmed));
     record(s, shot, "fix");
     s.push(interact());
+    s.push(until("release workstation in the aisle", 3., move |w, _| {
+        w.resource::<ActiveDisplay>().using().is_none() && !w.resource::<CommandChair>().occupied() &&
+            with_player(w, |p| !p.seated && (!host || p.w.pos.distance(EXIT) < 0.18))
+    }));
     s.push(wait(0.3));
     if host {
         s.push(Box::new(|w, c| {
@@ -155,7 +174,26 @@ pub(super) fn steps(s: &mut Vec<Step>, shot: &dyn Fn(&'static str) -> Step, host
         s.push(Box::new(|w, _| { tap(w, KeyCode::KeyR); true }));
         s.push(until("captain course at helm", 3., |w, _| w.resource::<crate::crew_hud::CrewHud>().nav.as_ref().is_some_and(|n| n.label.contains("ASH"))));
     } else {
+        s.push(until("host has cleared the chair", 8., |w, _| {
+            world_of(w, HOST).is_some_and(|pos| ship_frame_of(w).to_local(pos).z < -10.25)
+        }));
         open(s, CHART);
     }
     record(s, shot, "handoff");
+    if host {
+        // Keep the pilot in the guest's view while command checks the shoulder and side instruments.
+        s.push(wait(5.5));
+    } else {
+        for (key, name) in [(KeyCode::AltLeft, "pilot"), (KeyCode::KeyA, "radio"), (KeyCode::KeyD, "systems")] {
+            s.push(Box::new(move |w, _| { keys(w, &[key], true); true }));
+            s.push(wait(0.65));
+            s.push(shot(name));
+            s.push(wait(0.5));
+            s.push(Box::new(move |w, _| { keys(w, &[key], false); true }));
+        }
+        s.push(Box::new(|w, _| { tap(w, KeyCode::Escape); true }));
+        s.push(until("guest leaves command with ESC", 3., |w, _| {
+            !w.resource::<CommandChair>().occupied() && with_player(w, |p| !p.seated && p.w.pos.distance(EXIT) < 0.18)
+        }));
+    }
 }

@@ -1,4 +1,4 @@
-//! Two wall instruments at the bridge threshold. The receiver only sees the ship's returns,
+//! The command chair and science bench. The receiver only sees the ship's returns,
 //! the chart only sees crew marks. Neither has access to the encounter catalogue.
 use super::StarterShip;
 use crate::discovery::{Contact, CrewMap, MapAction, Sensors};
@@ -24,6 +24,8 @@ struct Console {
 }
 
 pub fn plugin(app: &mut App) {
+    super::command_chair::plugin(app);
+    super::receiver_bench::plugin(app);
     app.init_resource::<Console>();
     app.add_systems(PostStartup, mount);
     app.add_systems(FixedUpdate, (operate, draw).chain().in_set(Fx::Effects));
@@ -31,13 +33,6 @@ pub fn plugin(app: &mut App) {
 
 fn mount(mut commands: Commands, trial: Res<StarterShip>) {
     let Some(ship) = trial.ship else { return };
-    let hatch = trial.geo.anchor("bridge_portal").at;
-    for (id, name, x) in [(CHART, "Captain / chart & radio", -2.70), (SCOPE, "Science / receiver", 2.70)] {
-        let at = hatch + DVec3::new(x, 1.50, 0.145);
-        let rot = DQuat::IDENTITY;
-        let panel = DisplayPanel { id, name: name.into(), size_m: DVec2::new(1.52, 0.95), centre: at, rot };
-        commands.spawn((panel, Aboard::new(ship, at, rot), Visibility::default(), ChildOf(ship)));
-    }
     // A narrow light strip between drive and landing. It leaves the glass above the desk clear.
     let at = trial.geo.anchor("seat").at + DVec3::new(0.0, 1.00, -1.12);
     let rot = DQuat::from_rotation_x(-0.19);
@@ -203,7 +198,7 @@ fn console(view: &Projection, sensor: &Sensors, chart: &CrewMap, selected: Optio
     }
     if items.is_empty() {
         let lines = if !science {
-            ["No marks yet", "Use the right-hand receiver", "and choose MARK."]
+            ["No marks yet", "Use the science bench", "and choose MARK."]
         } else if sensor.blank_s > 0.0 {
             ["Transmitting", "Passive receiver muted", "Your pulse can be heard."]
         } else {
@@ -236,10 +231,8 @@ fn console(view: &Projection, sensor: &Sensors, chart: &CrewMap, selected: Optio
     let note = if science {
         if sensor.blank_s > 0.0 { format!("PASSIVE MUTED   /   {:.1} S", sensor.blank_s) }
         else { "PULSE   /   EMITS A SIGNAL   /   3 S PASSIVE GAP".into() }
-    } else if sensor.radio.is_empty() {
-        "RADIO   /   Channel open".into()
     } else {
-        format!("RADIO   /   {}", short(&sensor.radio, 47))
+        "HOLD   A  RADIO    /    D  SYSTEMS    /    ALT  PILOT".into()
     };
     let panel = column(4.0, vec![display, label(detail).mono().fixed(24.0), label(note).mono().text_size(18.0).fixed(24.0), row(8.0, controls)]);
     let (title, tag) = if science { ("RECEIVER", "SCI") } else { ("CREW CHART", "CMD") };
@@ -251,6 +244,56 @@ fn console(view: &Projection, sensor: &Sensors, chart: &CrewMap, selected: Optio
     } else {
         screen.status(if contacts.len() == 1 { "1 MARK".into() } else { format!("{} MARKS", contacts.len()) }, Tone::Normal)
     }
+}
+
+fn radio(sensor: &Sensors, last: &mut String) -> Panel {
+    let live = !sensor.radio.is_empty();
+    if live && sensor.radio != *last { last.clone_from(&sensor.radio); }
+    let mut rows = Vec::new();
+    let mut line = String::new();
+    for word in last.split_whitespace() {
+        if line.chars().count() + word.chars().count() > 19 {
+            rows.push(label(std::mem::take(&mut line)).text_size(23.).mono().fixed(33.));
+        }
+        if !line.is_empty() { line.push(' '); }
+        line.push_str(word);
+    }
+    rows.push(label(if last.is_empty() { "Listening".into() } else { line }).text_size(23.).mono().fixed(33.));
+    let state = if live { "LIVE" } else if last.is_empty() { "OPEN" } else { "LAST" };
+    Panel::screen(Tier::S, "RADIO", "RX", column(3., rows)).status(state, if live { Tone::Good } else { Tone::Dim })
+}
+
+fn systems(
+    machines: &super::machines::ShipMachines,
+    junction: &super::junction_box::JunctionBox,
+    fire: &super::hold_fire::HoldBlaze,
+) -> Panel {
+    use super::machines::Mains;
+    let mains = match machines.mains { Mains::On => "ON", Mains::Off => "BATT", Mains::Starting => "BOOT" };
+    let battery = machines.readings.battery * 100.;
+    let power = format!("{:.0} KW  /  {:.0}% BAT", machines.readings.output_kw, battery);
+    let fault = junction.condition < 0.99 || !junction.engines_on;
+    let bus = if junction.engines_on { format!("ENG BUS    {:.0}%", 100. * junction.condition) } else { "ENG BUS    OFF".into() };
+    let (hold, tone) = if fire.burning() { ("HOLD    FIRE", Tone::Bad) } else if fire.smoke > 0.05 { ("HOLD   SMOKE", Tone::Warn) } else { ("HOLD   CLEAR", Tone::Good) };
+    let rows = vec![
+        label(power).mono().text_size(23.),
+        label(bus).mono().text_size(23.).tone(if fault { Tone::Warn } else { Tone::Good }),
+        label(hold).mono().text_size(23.).tone(tone),
+        display_core::bar(junction.heat, "BUS HEAT").thresholds(Some(0.5), Some(0.8)).fixed(40.),
+    ];
+    Panel::screen(Tier::S, "SHIP", "SYS", column(4., rows)).status(mains, if machines.mains == Mains::On { Tone::Good } else { Tone::Warn })
+}
+
+fn course(view: &Projection, chart: &CrewMap) -> Panel {
+    let contact = chart.destination.and_then(|id| chart.contacts.get(&id));
+    let (text, ink) = if let Some(c) = contact {
+        let range = if c.stale { "OLD".into() } else if c.confirmed { distance(c.position.distance(view.origin)) } else { "EST".into() };
+        (format!("{}  /  {}  /  {}", short(&c.name, 12), view.turn(c), range), if c.stale || !c.confirmed { AMBER } else { MINT })
+    } else {
+        ("NAV   /   FREE FLIGHT".into(), IVORY)
+    };
+    let text = Shape::Text { x: 4., y: 0., w: 472., h: 64., text, size: 24., face: TextFace::Mono, ink, centred: true };
+    Panel::new(480., 64., canvas(480., 64., vec![text], None)).with_padding(0.).with_ground(Ink::Rgb([10, 28, 34]))
 }
 
 fn watch(sensor: &Sensors) -> Panel {
@@ -276,6 +319,10 @@ fn draw(
     sensor: Res<Sensors>,
     mut panels: ResMut<Panels>,
     mut next: Local<f64>,
+    mut last_radio: Local<String>,
+    machines: Res<super::machines::ShipMachines>,
+    junction: Res<super::junction_box::JunctionBox>,
+    fire: Res<super::hold_fire::HoldBlaze>,
 ) {
     let now = time.elapsed_secs_f64();
     if now < *next && !ui.is_changed() && !chart.is_changed() {
@@ -295,4 +342,7 @@ fn draw(
     panels.set(SCOPE, console(&view, &sensor, &chart, ui.track, true));
     panels.set(CHART, if let Some((_, draft)) = &ui.draft { keyboard(draft) } else { console(&view, &sensor, &chart, ui.mark, false) });
     panels.set(WATCH, watch(&sensor));
+    panels.set(super::command_chair::RADIO, radio(&sensor, &mut last_radio));
+    panels.set(super::command_chair::STATUS, systems(&machines, &junction, &fire));
+    panels.set(super::command_chair::COURSE, course(&view, &chart));
 }

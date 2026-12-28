@@ -156,15 +156,19 @@ fn discovery_bridge_routes_physical_clicks() {
         app.update();
         app.update();
     };
-    for (id, x) in [(SCOPE, 2.7), (CHART, -2.7)] {
+    use exo_app::starter_ship::bridge_furniture::{CHAIR, EYE, EXIT};
+    use exo_app::starter_ship::command_chair::{CommandChair, HANDLE};
+    for (id, standing, target) in [
+        (SCOPE, DVec3::new(2.36, 4.1, -10.75), DVec3::new(2.36, 5.45, -11.94)),
+        (CHART, EXIT, CHAIR + HANDLE),
+    ] {
         let w = app.world_mut();
         let ship = w.resource::<StarterShip>().ship;
         let mut p = w.query::<&mut Player>().single_mut(w).unwrap();
         p.ship = ship;
-        p.w.pos = DVec3::new(x, 4.11, -7.05);
-        p.w.forward = DVec3::NEG_Z;
+        p.w.pos = standing + DVec3::Y * 0.02;
+        (p.w.forward, p.pitch) = walker_core::split_look(target - p.w.pos - DVec3::Y * exo_app::walker::EYE_HEIGHT, DVec3::Y, DVec3::NEG_Z);
         p.w.halt();
-        p.pitch = -0.12;
         app.update();
         tap(&mut app);
         let w = app.world();
@@ -175,6 +179,12 @@ fn discovery_bridge_routes_physical_clicks() {
             click(&mut app, "scan");
             assert!(matches!(cursor.read(app.world().resource::<Messages<MapAction>>()).next(), Some(MapAction::Scan)));
         } else {
+            assert!(w.resource::<CommandChair>().occupied());
+            assert!(!w.get::<exo_app::ship::Ship>(ship.unwrap()).unwrap().piloted);
+            let w = app.world_mut();
+            let p = w.query::<&Player>().single(w).unwrap();
+            assert!(!p.seated);
+            assert!((p.w.pos + DVec3::Y * exo_app::walker::EYE_HEIGHT).distance(EYE) < 1e-5);
             let contact = Contact { name: "OLD".into(), position: DVec3::NEG_Z, confirmed: false, uncertainty_m: 150.0, stale: true };
             app.world_mut().resource_mut::<CrewMap>().contacts.insert(1, contact);
             for _ in 0..18 {
@@ -190,5 +200,9 @@ fn discovery_bridge_routes_physical_clicks() {
         }
         tap(&mut app);
         assert_eq!(*app.world().resource::<ActiveDisplay>(), ActiveDisplay::Idle);
+        let w = app.world_mut();
+        assert!(!w.resource::<CommandChair>().occupied());
+        let p = w.query::<&Player>().single(w).unwrap();
+        assert!(p.w.pos.distance(standing) < 0.15, "back in the clear aisle at {:?}", p.w.pos);
     }
 }

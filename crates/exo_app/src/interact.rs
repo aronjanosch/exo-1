@@ -737,8 +737,8 @@ pub fn interaction(
                 Target::Receiver => {
                     set("Hand in", display_core::home_run::RECEIVER_TITLE.into());
                     if let Some(f) = flow.as_deref() {
-                        note = if f.salvage_offer > 0 {
-                            (format!("{} ready · salvage +{}", f.bay.valid, f.salvage_offer), Tone::Normal)
+                        note = if f.salvage_offer() > 0 {
+                            (format!("{} ready · salvage +{}", f.bay.valid, f.salvage_offer()), Tone::Normal)
                         } else if let Some(display_core::home_run::ReceiverView::Receipt(rv)) = f.receiver().filter(|_| !f.bay.job) {
                             // The paid receipt is still on the screen: say where to go next, not that nothing runs.
                             (format!("Return to {}", rv.return_to), Tone::Normal)

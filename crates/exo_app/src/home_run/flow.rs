@@ -38,6 +38,15 @@ pub struct TrialCase {
 #[derive(Component)]
 pub struct Salvage(pub gameplay_core::Flag);
 
+pub(crate) const RIDGE_FINDS: [&str; 2] = ["salvage:ridge:left", "salvage:ridge:right"];
+
+fn available_finds(bay: &[BayItem]) -> [bool; 2] {
+    RIDGE_FINDS.map(|key| {
+        let flag = gameplay_core::Flag::new(key);
+        bay.iter().any(|it| it.verdict.is_ok() && it.salvage.as_ref() == Some(&flag))
+    })
+}
+
 const SALVAGE_PRICE: i64 = 300;
 
 /// A request from F (or from a screen button) for the flow.
@@ -67,7 +76,7 @@ pub struct Flow {
     pub refused: HashMap<CrateId, RejectReason>,
     pub desk: DeskAction,
     pub bay: Bay,
-    pub salvage_offer: i64,
+    pub finds: [bool; 2],
     /// Where F works (world space), once the places exist on this planet.
     pub desk_at: Option<DVec3>,
     pub receiver_at: Option<DVec3>,
@@ -84,6 +93,12 @@ pub struct Flow {
 pub const DESK_REACH: f64 = 3.0;
 /// F works within this distance of the receiver's use spot (m).
 pub const RECEIVER_REACH: f64 = 1.6;
+
+impl Flow {
+    pub fn salvage_offer(&self) -> i64 {
+        self.finds.iter().filter(|&&ready| ready).count() as i64 * SALVAGE_PRICE
+    }
+}
 
 pub fn plugin(app: &mut App) {
     use crate::gameplay::gameplay_step;
@@ -221,18 +236,11 @@ pub(crate) fn flow_requests(
     let mut own: Vec<FlowRequest> = requests.read().copied().collect();
     // The screen's buttons do what F does.
     own.extend(clicks.read().filter(|c| c.panel == DISPATCH_PANEL && (c.action == view::ACCEPT || c.action == view::NEXT)).map(|_| FlowRequest::Desk));
-    // An independent sale also works before accepting an order and after its receipt.
-    if own.contains(&FlowRequest::Receiver) && let Some(rw) = relay.as_deref() {
-        let gp = &mut *gp;
-        for it in bay_items(rw, gp, grab.held.map(|h| h.crate_e), crates.iter()) {
-            if let (Ok(()), Some(flag)) = (it.verdict, it.salvage)
-                && gp.progress.sell_salvage(&gp.kernel, &flag, SALVAGE_PRICE)
-            {
-                gp.save_wanted = true;
-                commands.entity(it.entity).despawn();
-            }
-        }
-    }
+    let own_sale = own.contains(&FlowRequest::Receiver);
+    let selling = own_sale
+        || crew.as_ref().is_some_and(|c| c.asks.iter().any(|(_, a)| matches!(a, OrderAsk::Sell { .. })));
+    let bay = relay.as_deref().filter(|_| selling)
+        .map(|rw| bay_items(rw, &gp, grab.held.map(|h| h.crate_e), crates.iter())).unwrap_or_default();
     let desk = desk_action(&gp, &flow);
     let paid = flow.paid.map(|j| j.0);
     let running = trial_active(&gp).map(|j| j.0);
@@ -243,6 +251,7 @@ pub(crate) fn flow_requests(
         },
         next: paid.filter(|_| desk == DeskAction::Next),
         hand_in: running,
+        finds: available_finds(&bay),
     };
     // This process's own presses come first, then the crewmates'.
     let mut asks: Vec<(Option<u32>, OrderAsk)> = own
@@ -253,6 +262,9 @@ pub(crate) fn flow_requests(
         })
         .map(|a| (None, a))
         .collect();
+    if own_sale && offer.finds.contains(&true) {
+        asks.push((None, OrderAsk::Sell { finds: offer.finds }));
+    }
     if let Some(c) = crew.as_mut() {
         asks.extend(std::mem::take(&mut c.asks).into_iter().map(|(slot, a)| (Some(slot), a)));
     }
@@ -269,6 +281,17 @@ pub(crate) fn flow_requests(
                 gp.push_job(HOST, JobEvent::OfferAccepted { job: JobId(job) });
             }
             OrderAsk::Next { .. } => flow.paid = None,
+            OrderAsk::Sell { .. } => {
+                let gp = &mut *gp;
+                for it in &bay {
+                    if let (Ok(()), Some(flag)) = (&it.verdict, &it.salvage)
+                        && gp.progress.sell_salvage(&gp.kernel, flag, SALVAGE_PRICE)
+                    {
+                        gp.save_wanted = true;
+                        commands.entity(it.entity).despawn();
+                    }
+                }
+            }
             OrderAsk::HandIn { .. } => {
                 let Some(rw) = relay.as_deref() else { continue };
                 let held = grab.held.map(|h| h.crate_e);
@@ -379,8 +402,8 @@ pub(crate) fn flow_views(
     let held = grab.held.map(|h| h.crate_e);
     let bay = relay.as_deref().map(|rw| bay_items(rw, &gp, held, crates.iter())).unwrap_or_default();
     let active = trial_active(&gp);
-    flow.salvage_offer = bay.iter().filter(|b| b.salvage.is_some() && b.verdict.is_ok()).count() as i64 * SALVAGE_PRICE;
-    flow.bay = Bay { valid: bay.iter().filter(|b| b.verdict.is_ok()).count(), rejected: bay.iter().filter(|b| b.verdict.is_err()).count(), job: active.is_some() || flow.salvage_offer > 0 };
+    flow.finds = available_finds(&bay);
+    flow.bay = Bay { valid: bay.iter().filter(|b| b.verdict.is_ok()).count(), rejected: bay.iter().filter(|b| b.verdict.is_err()).count(), job: active.is_some() || flow.salvage_offer() > 0 };
 
     // The physical state of one manifest row.
     let row = |id: CrateId, commodity: &CommodityId, fragile: bool, mark: CrateMark| -> CaseRow {

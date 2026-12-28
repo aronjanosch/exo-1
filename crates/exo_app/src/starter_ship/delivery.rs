@@ -79,7 +79,7 @@ pub fn plugin(app: &mut App) {
 /// Load only unsold finds when the wreck enters play.
 pub(super) fn spawn_salvage(commands: &mut Commands, planet: &PlanetRes, spot: WorldSpot, table: &Crates, gp: &Gameplay) {
     let half = table.0.get("small").expect("crate size").extents[1] * 0.5;
-    for (x, key) in [(-1.5, "salvage:ridge:left"), (1.5, "salvage:ridge:right")] {
+    for (x, key) in [-1.5, 1.5].into_iter().zip(flow::RIDGE_FINDS) {
         let sold = gameplay_core::Flag::new(key);
         if gp.progress.has_flag(&sold) {
             continue;

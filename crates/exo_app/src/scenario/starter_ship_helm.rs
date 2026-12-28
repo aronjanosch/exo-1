@@ -382,7 +382,7 @@ pub(super) fn steps(s: &mut Vec<Step>, out_dir: &std::path::Path, windowed: bool
         let spots = crate::starter_ship::helm::exit_candidates(helm.seat, helm.stand, helm.forward);
         let table = w.resource::<crate::cargo::Crates>().0.clone();
         // A case on the stand spot (re-pinned every tick: the cargo step's cabin clamp still
-        // knows only the old Kackfass-1 box), fixed boxes on the other spots.
+        // knows only the old Rustbucket box), fixed boxes on the other spots.
         let b = w.spawn(crate::cargo::crate_bundle(&table, "medium", Some(e), spots[0] + DVec3::Y * 0.52, helm.forward)).id();
         w.entity_mut(b).insert(HelmBlocker);
         for p in &spots[1..] {

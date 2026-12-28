@@ -42,7 +42,7 @@ pub fn cargo_hull(geo: &Geometry) -> CargoHull {
     let h = geo.anchor("ramp_hinge");
     let drop = geo.anchor("ramp_lowered_deg").at.x.to_radians();
     let (w, len) = (h.size.x, h.size.y);
-    // The stern ramp runs aft (+z, README); the box starts 1 m inside the bay as the Kackfass-1's did.
+    // The stern ramp runs aft (+z, README); the box starts 1 m inside the bay as the Rustbucket's did.
     let foot_z = h.at.z + len * drop.cos();
     CargoHull { ramp_min: DVec3::new(h.at.x - w * 0.5, -1.5, h.at.z - 1.0), ramp_max: DVec3::new(h.at.x + w * 0.5, h.at.y + 2.3, foot_z), stern_z: h.at.z, hold: geo.anchor("cargo_bay").at }
 }

@@ -1,5 +1,5 @@
 //! #381: the same manoeuvres, keys and start pose for whichever ship the run spawns, so the
-//! Kackfass-1 (`--scenario=flight_compare`) and the starter-ship trial's freighter
+//! original Rustbucket box hull (`--scenario=flight_compare`) and the starter-ship trial's freighter
 //! (`--trial=starter_ship --scenario=flight_compare`) can be compared number by number.
 //!
 //! Every manoeuvre is driven through `Controls` (keys, the pad's right stick for turns, F for the

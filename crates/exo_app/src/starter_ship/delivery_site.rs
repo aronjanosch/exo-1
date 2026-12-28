@@ -1,4 +1,4 @@
-//! Where the Kackfass may stand at the relay (#384): the landing options of the delivery variant
+//! Where the Rustbucket may stand at the relay (#384): the landing options of the delivery variant
 //! and the clearance check that chose them. Pure geometry in the relay's place frame (x east,
 //! y north, z up; heading h faces (sin h, -cos h), the layout's convention), so it runs without
 //! a window or physics.

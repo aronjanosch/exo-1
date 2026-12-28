@@ -1,4 +1,4 @@
-//! The starter-ship trial (#365): the Kackfass-1 as a walkable two-deck freighter, parked on the
+//! The starter-ship trial (#365): the Rustbucket as a walkable two-deck freighter, parked on the
 //! Hearth pole plot. `--trial=starter_ship` registers this plugin; a normal start never touches it.
 //! Geometry and anchors come from `content/ship/starter_trial/geometry.json` (ship body frame,
 //! README there).

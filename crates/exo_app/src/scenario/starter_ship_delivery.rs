@@ -1,4 +1,4 @@
-//! The Kackfass delivery (#384), driven through `Controls`.
+//! The Rustbucket delivery (#384), driven through `Controls`.
 //!
 //! `starter_ship_delivery_secured` and `starter_ship_delivery_loose`: from the spawn on foot to the
 //! shed's counter, F takes the order; lower the ramp from the stern panel, carry both apron cases

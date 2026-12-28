@@ -1,6 +1,6 @@
 //! #381: the trial's handling profile, switchable per run for A/B (`--handling=stock|freighter|heavy`).
 //!
-//! `stock` flies the freighter with the Kackfass-1 type's values unchanged (the prototype's 2 t
+//! `stock` flies the freighter with the Rustbucket type's values unchanged (the prototype's 2 t
 //! body, its inertia, thrust, torque and control laws). `freighter` keeps all of that and swaps
 //! only the rotation law for `content/ship/starter_trial/handling/sc_angular.json`: the pilot sits
 //! about 10 m ahead of this hull's centre of mass (2.9 m in the prototype), so the prototype's

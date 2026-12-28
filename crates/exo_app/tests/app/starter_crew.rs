@@ -176,7 +176,7 @@ fn a_guest_in_the_mess_is_aboard_the_hosts_cabin() {
     let seen = c.host.world().resource::<Net>().cabin_pose_of(2).unwrap().pos;
     let cabin = shape(&c.host);
     assert!(in_cabin(Some(&cabin), seen, 0.0), "{seen:?}");
-    assert!(!cabin_contains(seen, 0.3), "the mess is outside the Kackfass-1 box");
+    assert!(!cabin_contains(seen, 0.3), "the mess is outside the Rustbucket box");
     assert_eq!(player(&mut c.guest, |p| p.ship), Some(ship), "and the guest stays aboard");
 }
 

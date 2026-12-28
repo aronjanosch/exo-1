@@ -1,6 +1,8 @@
 # Ship types
 
-`kackfass_1/` defines **Kackfass-1**, the former prototype, with unchanged flight values and hull.
+`kackfass_1/` defines the original box-hull prototype of **Rustbucket**. The walkable starter freighter uses the same name and lives in `starter_trial/`.
+
+Use English ship names throughout the project. Keep display names separate from stable asset, save and network identifiers.
 
 - `type.json`: stable type ID, display name, and hull layout key.
 - `sc_ship.json`: empty mass (kg), inertia (kg m²), total thruster force per direction (N), torque (N m), and cargo mass anchor.
@@ -15,10 +17,10 @@ Hull key `kackfass_1` selects the existing procedural visual, collision, cabin a
 
 In development, edits to this type's flight files and display name hot-reload. Changing the ID or hull requires a restart. `--tuning-dir` now takes a content-root-shaped directory, containing `tuning/` and `ship/kackfass_1/`; absent files retain their loaded values.
 
-Kackfass-1 is the only starting ship type for now; there is no ship selection, purchase, upgrade system or network type negotiation in this slice.
+Rustbucket is the only starting ship type for now; there is no ship selection, purchase, upgrade system or network type negotiation in this slice.
 
 ## Decoupled flight
 
 Decoupling immediately releases velocity control; the existing `decouple_time` field (4 s) now only controls the gradual return to coupled control. In vacuum, rotating without thrust leaves world velocity unchanged. Gravity compensation remains separately switchable, and explicit spacebrake still brakes.
 
-Kackfass-1 has weak atmospheric drag in both modes (`drag`: x 0.000008, y 0.000002, z 0.000001 per metre). Decoupled lets that drag slow the ship naturally; it does not automatically match speed to the nose or limiter. Aerodynamic lift remains enabled, and the flight computer opposes it as far as thrust and G-safe permit. At high speed, strong lift can exceed the available counter-thrust, especially because strafe taper further weakens the maneuvering thrusters above cruise speed; exact vector preservation is then physically unavailable.
+Rustbucket has weak atmospheric drag in both modes (`drag`: x 0.000008, y 0.000002, z 0.000001 per metre). Decoupled lets that drag slow the ship naturally; it does not automatically match speed to the nose or limiter. Aerodynamic lift remains enabled, and the flight computer opposes it as far as thrust and G-safe permit. At high speed, strong lift can exceed the available counter-thrust, especially because strafe taper further weakens the maneuvering thrusters above cruise speed; exact vector preservation is then physically unavailable.

@@ -47,7 +47,7 @@ fn draw_aboard(fixed: Res<Time<Fixed>>, ships: Query<(&Position, &Rotation, Opti
     }
 }
 
-/// The hull of this session's ship, set by a trial with its own ship; without it the Kackfass-1.
+/// The hull of this session's ship, set by a trial with its own ship; without it the original Rustbucket box hull.
 #[derive(Resource, Clone, Copy, Debug)]
 pub struct SessionHull(pub HullId);
 

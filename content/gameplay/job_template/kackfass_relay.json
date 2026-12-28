@@ -1,5 +1,5 @@
 {
-  "_comment": "Kackfass delivery (#384): the apron's two cases, an instrument (fragile, the small case) and bolts (the medium case), from the home plot to the Ridge Relay's receiver. The jobs model needs a pickup location with a pad; the cases are bound where they stand, so 'from' only names the region (the receipt says Home plot). Pays by trial_pay like the Home Run: 800 when both arrive, up to 200 more by the instrument's condition. Repeatable. Offered only while the flag trial_kackfass_delivery is raised. Numbers are TODO(initiator).",
+  "_comment": "Rustbucket delivery (#384): the apron's two cases, an instrument (fragile, the small case) and bolts (the medium case), from the home plot to the Ridge Relay's receiver. The jobs model needs a pickup location with a pad; the cases are bound where they stand, so 'from' only names the region (the receipt says Home plot). Pays by trial_pay like the Home Run: 800 when both arrive, up to 200 more by the instrument's condition. Repeatable. Offered only while the flag trial_kackfass_delivery is raised. Numbers are TODO(initiator).",
   "id": "kackfass_relay",
   "title": "job.kackfass_relay.title",
   "brief": "job.kackfass_relay.brief",

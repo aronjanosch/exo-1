@@ -1,4 +1,4 @@
-//! #384: the Kackfass delivery variant (`--trial=starter_ship --delivery`).
+//! #384: the Rustbucket delivery variant (`--trial=starter_ship --delivery`).
 use crate::common;
 use exo_app::Options;
 

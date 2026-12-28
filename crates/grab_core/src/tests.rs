@@ -384,7 +384,7 @@ mod restraint_tests {
     const NEAR: DVec3 = DVec3::new(-0.5, 0.9, 0.5);
 
     #[test]
-    fn on_floor_reproduces_the_kackfass_pocket() {
+    fn on_floor_reproduces_the_rustbucket_pocket() {
         let r = Restraint::on_floor(DVec3::new(-1.75, 0.3, 0.5), DVec3::new(2.0, 0.3, 0.0), [0.25; 3]);
         assert!((r.pose - R.pose).length() < 1e-12);
         assert_eq!(r.forward, DVec3::X);

@@ -1,5 +1,5 @@
 {
-  "_comment": "Giver of the Kackfass delivery variant (#384): the dispatch counter on the home plot's apron. Offered only while the flag trial_kackfass_delivery is raised, which only `--trial=starter_ship --delivery` does. loss 0: no standing lost when a trial run fails. Name and voice are TODO(initiator).",
+  "_comment": "Giver of the Rustbucket delivery variant (#384): the dispatch counter on the home plot's apron. Offered only while the flag trial_kackfass_delivery is raised, which only `--trial=starter_ship --delivery` does. loss 0: no standing lost when a trial run fails. Name and voice are TODO(initiator).",
   "id": "plot_shed",
   "name": "giver.plot_shed.name",
   "kind": "legal",

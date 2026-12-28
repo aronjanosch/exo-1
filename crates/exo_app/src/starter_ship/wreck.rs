@@ -1,4 +1,6 @@
-//! Two clearings for the Ridge Run delivery. The wreck has no pad, waypoint or map icon.
+//! Ridge Run landmarks. The wreck has no pad or permanent map icon.
+mod sites;
+pub use sites::{Site, SiteKind, beacon, clear_sight, sites};
 use crate::env::{PlanetRes, from_v3};
 use crate::home_run::anchors::{PlaceFrame, SitePose, WorldSpot};
 use crate::origin::WorldPos;
@@ -19,8 +21,11 @@ pub fn place_sites(p: &mut Planet) {
     let end = from_v3(relay.dir());
     let mid = (DVec3::Y + end).normalize();
     let side = mid.cross(end).normalize();
-    for (id, offset, radius) in [(TOWER, 55.0, 22.0), (WRECK, 240.0, 65.0)] {
-        let dir = (mid * p.radius + side * offset).normalize();
+    for (id, centre, offset, radius) in [
+        (TOWER, mid, 55.0, 22.0),
+        (WRECK, mid, 240.0, 65.0),
+    ].into_iter().chain(sites::clearings(p.recipe.seed, end)) {
+        let dir = (centre * p.radius + side * offset).normalize();
         p.places.push(Place {
             id: id.into(),
             planet: "hearth".into(),

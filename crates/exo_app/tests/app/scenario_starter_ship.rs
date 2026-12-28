@@ -122,3 +122,73 @@ fn starter_ship_approach_to_the_pad_and_touchdown() {
 fn starter_ship_move_trace_route_and_first_f_after_landing() {
     let _ = common::run_scenario(&starter("starter_ship_move", "starter-ship-move"));
 }
+
+/// Two distinct working positions. Walkers should be able to use both through the cabin ray
+/// without sitting in the helm or sending their local draft as the crew's destination.
+#[test]
+fn discovery_bridge_routes_physical_clicks() {
+    use bevy::math::DVec3;
+    use bevy::prelude::*;
+    use exo_app::controls::Controls;
+    use exo_app::discovery::{Contact, CrewMap, MapAction};
+    use exo_app::displays::{self, ActiveDisplay, DisplayPanel, Panels};
+    use exo_app::starter_ship::discovery_bridge::{CHART, SCOPE};
+    use exo_app::starter_ship::StarterShip;
+    use exo_app::walker::Player;
+
+    let mut app = exo_app::build_app(&Options { trial: Some("starter_ship".into()), delivery: true, headless: true, out_dir: common::out_dir("discovery-bridge"), ..Default::default() });
+    app.finish();
+    app.cleanup();
+    app.update();
+    app.update();
+    let mut cursor = app.world().resource::<Messages<MapAction>>().get_cursor_current();
+    let tap = |app: &mut App| {
+        app.world_mut().resource_mut::<Controls>().taps.push(KeyCode::KeyF);
+        app.update();
+    };
+    let click = |app: &mut App, key: &str| {
+        let w = app.world_mut();
+        let e = w.resource::<ActiveDisplay>().using().unwrap();
+        let panel = w.get::<DisplayPanel>(e).unwrap();
+        let point = displays::world_point_of(w, panel, key, None).expect("visible action");
+        displays::aim_at(w, point);
+        w.resource_mut::<Controls>().click = true;
+        app.update();
+        app.update();
+    };
+    for (id, x) in [(SCOPE, 2.7), (CHART, -2.7)] {
+        let w = app.world_mut();
+        let ship = w.resource::<StarterShip>().ship;
+        let mut p = w.query::<&mut Player>().single_mut(w).unwrap();
+        p.ship = ship;
+        p.w.pos = DVec3::new(x, 4.11, -7.05);
+        p.w.forward = DVec3::NEG_Z;
+        p.w.halt();
+        p.pitch = -0.12;
+        app.update();
+        tap(&mut app);
+        let w = app.world();
+        let e = w.resource::<ActiveDisplay>().using().expect("F activates a screen");
+        assert_eq!(w.get::<DisplayPanel>(e).unwrap().id, id);
+        assert!(w.resource::<Panels>().get(&id).unwrap().overflowing().is_empty());
+        if id == SCOPE {
+            click(&mut app, "scan");
+            assert!(matches!(cursor.read(app.world().resource::<Messages<MapAction>>()).next(), Some(MapAction::Scan)));
+        } else {
+            let contact = Contact { name: "OLD".into(), position: DVec3::NEG_Z, confirmed: false, uncertainty_m: 150.0, stale: true };
+            app.world_mut().resource_mut::<CrewMap>().contacts.insert(1, contact);
+            for _ in 0..18 {
+                app.update();
+            }
+            click(&mut app, "select/1");
+            click(&mut app, "name");
+            click(&mut app, "key/A");
+            click(&mut app, "save");
+            assert!(matches!(cursor.read(app.world().resource::<Messages<MapAction>>()).next(), Some(MapAction::Rename(1, name)) if name == "A"));
+            click(&mut app, "course");
+            assert!(matches!(cursor.read(app.world().resource::<Messages<MapAction>>()).next(), Some(MapAction::SetDestination(Some(1)))));
+        }
+        tap(&mut app);
+        assert_eq!(*app.world().resource::<ActiveDisplay>(), ActiveDisplay::Idle);
+    }
+}

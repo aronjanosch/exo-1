@@ -8,6 +8,7 @@ pub mod crew;
 pub mod delivery;
 pub mod delivery_site;
 pub mod desk;
+pub mod discovery_bridge;
 mod order_net;
 pub mod dressing;
 pub mod gear;

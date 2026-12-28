@@ -73,6 +73,7 @@ pub mod ship_showcase;
 pub mod starter_ship;
 pub mod stream;
 pub mod town;
+pub mod frontier;
 pub mod tuning;
 pub mod ui_theme;
 pub mod view;
@@ -687,6 +688,12 @@ pub fn build_app(o: &Options) -> App {
     app.add_plugins(ore_tub::plugin);
     app.add_plugins(crate_net::plugin);
     app.add_plugins((gameplay::plugin, town::plugin, displays::plugin, items::plugin, container_window::plugin, crew_hud::plugin, items_net::plugin, health::plugin, repair::plugin, public_status::plugin, health_view::plugin, gameover::plugin, hand_lamp::plugin));
+    if o.start.as_deref() == Some(frontier::PLACE) {
+        app.add_plugins(frontier::plugin);
+        if !o.headless {
+            app.add_plugins(frontier::window_plugin);
+        }
+    }
     if o.warm_reactor {
         app.insert_resource(dev_area::ship::WarmAtCreation);
     }

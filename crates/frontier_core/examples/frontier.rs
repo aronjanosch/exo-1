@@ -1,6 +1,6 @@
 //! The spike's one command line. `cargo run -p frontier_core --example frontier -- <command>`.
 use frontier_core::layout::{METHODS, Method, Programme, plan};
-use frontier_core::measure::{Measures, alike, measure};
+use frontier_core::measure::{Measures, alike, measure, plan_sound};
 use frontier_core::sites::{self, Site, World};
 use frontier_core::explore::{self, CHATTER, Notes, STROLLER, TINKERER};
 use frontier_core::story::{CLUES, Clues, Stage, Tells};
@@ -46,8 +46,11 @@ fn main() {
         "visits" => cmd_visits(&a),
         "returns" => cmd_returns(&a),
         "bench" => cmd_bench(&a),
+        "port" => cmd_port(&a),
+        "export" => cmd_export(&a),
+        "ways" => cmd_ways(&a),
         _ => {
-            eprintln!("commands: sites, maps, compare, story, visits, returns, bench");
+            eprintln!("commands: sites, maps, compare, story, visits, returns, bench, port, export, ways");
             std::process::exit(2);
         }
     }
@@ -146,6 +149,21 @@ fn cmd_compare(a: &Args) {
             );
         }
     }
+    println!("\nPlanned again until it holds (at most 8 tries), share sound after 1 / 2 / 4 / 8 tries:");
+    let jobs2: Vec<(usize, u64)> = (0..sites.len()).flat_map(|i| (1..=seeds).map(move |s| (i, s))).collect();
+    let tries: Vec<(usize, Option<usize>, Vec<&str>)> = each(&jobs2, |&(i, s)| {
+        let (_, m, _, thrown) = plan_sound(&sites[i].ground, Programme { homes }, s, 8);
+        (i, m.broken().is_empty().then_some(thrown.len() + 1), m.broken())
+    });
+    for c in std::iter::once(None).chain(sites::CLASSES.map(Some)) {
+        let v: Vec<_> = tries.iter().filter(|t| c.is_none_or(|c| sites[t.0].class == c)).collect();
+        let by = |n: usize| 100.0 * v.iter().filter(|t| t.1.is_some_and(|k| k <= n)).count() as f64 / v.len().max(1) as f64;
+        println!("  {:<9} {:>3.0} % {:>3.0} % {:>3.0} % {:>3.0} %", c.map_or("all".into(), |c| format!("{c:?}").to_lowercase()), by(1), by(2), by(4), by(8));
+    }
+    let mut never: Vec<String> = tries.iter().filter(|t| t.1.is_none()).map(|t| format!("{} ({})", sites[t.0].name(), t.2.join(", "))).collect();
+    never.sort();
+    never.dedup_by_key(|n| n.split(' ').next().expect("name").to_string());
+    println!("  never: {}", never.join("; "));
     println!("\nWhat breaks (share of layouts):");
     for m in METHODS {
         let v: Vec<&Row> = rows.iter().filter(|r| r.0 == m).collect();
@@ -353,4 +371,74 @@ fn cmd_bench(a: &Args) {
         row(&format!("where everyone is and what shows, {n} people"), (0..50).map(|i| time(&mut || { std::hint::black_box(stage.sights(&t, i as f64 * 0.45)); })).collect());
     }
     row("away for 365 days, 10 people", (0..20).map(|k| time(&mut || Town::new(k, 10, 8).advance(365))).collect());
+}
+
+/// The port the planner itself accepts, one map per site: `port --out=DIR [--world=] [--per-class=]`.
+fn cmd_port(a: &Args) {
+    let out = PathBuf::from(a.get("out").expect("--out=DIR"));
+    std::fs::create_dir_all(&out).expect("out folder");
+    let p = a.planet();
+    let (sites, _) = sites::find(&p, a.num("seed", 1), a.num("per-class", 1), 6000);
+    let world = a.get("world").unwrap_or_else(|| "hearth".into());
+    let seed = a.num("layout-seed", 1);
+    for line in each(&sites, |s| {
+        let (l, m, b, thrown) = plan_sound(&s.ground, Programme { homes: a.num("homes", 8) }, seed, 8);
+        let title = format!("{} · {world} · {} · seed {}, {} thrown away before", s.name(), method_name(l.method), l.seed, thrown.len());
+        std::fs::write(out.join(format!("{world}-{}.svg", s.name())), draw::map(&title, &l, &m, &b)).expect("write map");
+        format!("{:<12} {} thrown {thrown:?}", s.name(), if m.broken().is_empty() { "sound" } else { "NEVER" })
+    }) {
+        println!("{line}");
+    }
+}
+
+/// Puts one port into the game: `export --site=ridge-0`. Writes `content/frontier/port.json` (the
+/// site and the seed; the game plans it again) and level ground for the pad, the plaza and the
+/// lookout as places in `content/place/`.
+fn cmd_export(a: &Args) {
+    let p = a.planet();
+    let want = a.get("site").expect("--site=");
+    let (sites, _) = sites::find(&p, a.num("seed", 1), a.num("per-class", 1), 6000);
+    let s = sites.iter().find(|s| s.name() == want).expect("site");
+    let (l, m, ..) = plan_sound(&s.ground, Programme::default(), a.num("layout-seed", 1), 8);
+    assert!(m.broken().is_empty(), "{:?}", m.broken());
+    let (east, north) = planet_core::look::tangent_frame(s.dir);
+    let place = |id: &str, d: &frontier_core::layout::Disc, roll: f64, pad: bool| {
+        let dir = (s.dir * p.radius + east * d.at.x + north * d.at.y).normalized();
+        let v = serde_json::json!({
+            "_comment": "Spike frontier-port: written by `scripts/frontier export`, do not edit by hand.",
+            "id": id, "planet": "hearth",
+            "lat_deg": dir.y.asin().to_degrees(), "lon_deg": dir.z.atan2(dir.x).to_degrees(),
+            "edits": [{ "type": "flatten", "order": 0, "radius_m": d.r, "rolloff_m": roll }],
+            "pads": if pad { serde_json::json!([{ "id": "main", "at": [0.0, 0.0], "radius_m": d.r }]) } else { serde_json::json!([]) },
+        });
+        std::fs::write(content().join(format!("place/{id}.json")), serde_json::to_string_pretty(&v).expect("json") + "\n").expect("write place");
+    };
+    place("frontier_port", &l.pad, frontier_core::layout::PAD_ROLL, true);
+    place("frontier_port_plaza", &l.plaza, 4.0, false);
+    place("frontier_port_lookout", &l.lookout, 2.0, false);
+    std::fs::create_dir_all(content().join("frontier")).expect("folder");
+    let v = serde_json::json!({ "_comment": "Spike frontier-port: the site and the seed, written by `scripts/frontier export`.", "site": s.name(), "dir": s.dir.arr(), "seed": a.num("layout-seed", 1u64), "print": format!("{:016x}", l.print()) });
+    std::fs::write(content().join("frontier/port.json"), serde_json::to_string_pretty(&v).expect("json") + "\n").expect("write port");
+    println!("{} as {} seed {}, print {:016x}", s.name(), method_name(l.method), l.seed, l.print());
+}
+
+/// Where a way lies under the bare ground: a game that only adds boxes cannot dig it, and the
+/// walker meets the hill instead. `ways --site= [--at=x,y]` prints it for one port.
+fn cmd_ways(a: &Args) {
+    let p = a.planet();
+    let want = a.get("site").expect("--site=");
+    let (sites, _) = sites::find(&p, a.num("seed", 1), a.num("per-class", 1), 6000);
+    let s = sites.iter().find(|s| s.name() == want).expect("site");
+    let (l, ..) = plan_sound(&s.ground, Programme::default(), a.num("layout-seed", 1), 8);
+    let at: Option<Vec<f64>> = a.get("at").map(|v| v.split(',').map(|x| x.parse().expect("--at=x,y")).collect());
+    for (i, path) in l.paths.iter().enumerate() {
+        let under = path.pts.iter().zip(&path.z).map(|(q, z)| s.ground.height(*q) - z);
+        let deep = under.clone().fold(0.0, f64::max);
+        println!("way {i} {:?}: {} points, up to {deep:.1} m under the ground, {:.0} % more than 0.3 m under", path.way, path.pts.len(), 100.0 * under.filter(|u| *u > 0.3).count() as f64 / path.pts.len() as f64);
+        for (q, z) in path.pts.iter().zip(&path.z) {
+            if at.as_ref().is_some_and(|a| q.distance(glam::dvec2(a[0], a[1])) < 9.0) {
+                println!("   {:>6.1} {:>6.1}  way {z:>6.2}  ground {:>6.2}  slope there {:>3.0}°", q.x, q.y, s.ground.height(*q), s.ground.slope_deg(*q, 2.0));
+            }
+        }
+    }
 }

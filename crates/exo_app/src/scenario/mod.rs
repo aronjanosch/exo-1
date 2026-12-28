@@ -101,6 +101,7 @@ mod swap;
 mod container;
 mod equipment;
 mod town;
+mod frontier;
 mod warp;
 
 pub use self::{cargo::*, net::*, swap::*};
@@ -726,6 +727,8 @@ pub fn build(name: &str, out_dir: &std::path::Path, windowed: bool, swap_rounds:
         "restraint" => restraint::restraint_steps(&mut s),
         "home_run" => home_run::home_run_steps(&mut s, out_dir, windowed),
         "town" => town::town_steps(&mut s),
+        "frontier" => frontier::walk_steps(&mut s),
+        "frontier_shots" => frontier::shot_steps(&mut s, &shot_step),
         "dev_area" => dev_area::dev_area_steps(&mut s, &shot_step),
         "items" => items::items_steps(&mut s, &shot_step),
         "container" => container::container_steps(&mut s, &shot_step),

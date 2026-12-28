@@ -1,0 +1,9 @@
+#!/bin/sh
+# Spike: pictures of the port in the game, without a screen: scripts/frontier-shots OUTDIR [scenario]
+# Needs the dynamic build (cargo build --workspace --features exo_app/dynamic --bin exo_app).
+cd "$(dirname "$0")/.." || exit 1
+[ -f ~/.cache/exo-buildenv/env-gpu.sh ] && . ~/.cache/exo-buildenv/env-gpu.sh
+t=${CARGO_TARGET_DIR:-target}/debug
+std=$(rustc --print sysroot)/lib/rustlib/x86_64-unknown-linux-gnu/lib
+export LD_LIBRARY_PATH="$WIN_LD:$t/deps:$t:$std:$LD_LIBRARY_PATH"
+exec flock ~/.cache/exo-window.lock timeout 540 xvfb-run -a -s "-screen 0 1600x900x24" "$t/exo_app" --scenario="${2:-frontier_shots}" --start=frontier_port --mute --out="$1"

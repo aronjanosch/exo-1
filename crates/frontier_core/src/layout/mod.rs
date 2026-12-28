@@ -166,6 +166,18 @@ impl Layout {
     pub fn find(&self, role: Role) -> Option<&Building> {
         self.buildings.iter().find(|b| b.role == role)
     }
+    /// A number that differs when the plan does (to the millimetre).
+    pub fn print(&self) -> u64 {
+        let mut h = 0xcbf2_9ce4_8422_2325u64;
+        let mut eat = |v: f64| h = (h ^ (v * 1000.0).round() as i64 as u64).wrapping_mul(0x100_0000_01b3);
+        for b in &self.buildings {
+            [b.at.x, b.at.y, b.floor, b.face].into_iter().for_each(&mut eat);
+        }
+        for (q, z) in self.paths.iter().flat_map(|p| p.pts.iter().zip(&p.z)) {
+            [q.x, q.y, *z].into_iter().for_each(&mut eat);
+        }
+        h
+    }
     pub fn homes(&self) -> impl Iterator<Item = &Building> {
         self.buildings.iter().filter(|b| b.role == Role::Home)
     }

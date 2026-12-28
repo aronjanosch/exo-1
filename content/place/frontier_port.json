@@ -1,0 +1,25 @@
+{
+  "_comment": "Spike frontier-port: written by `scripts/frontier export`, do not edit by hand.",
+  "edits": [
+    {
+      "order": 0,
+      "radius_m": 14.0,
+      "rolloff_m": 14.0,
+      "type": "flatten"
+    }
+  ],
+  "id": "frontier_port",
+  "lat_deg": -20.535020535454674,
+  "lon_deg": -67.2385228747536,
+  "pads": [
+    {
+      "at": [
+        0.0,
+        0.0
+      ],
+      "id": "main",
+      "radius_m": 14.0
+    }
+  ],
+  "planet": "hearth"
+}

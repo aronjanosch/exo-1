@@ -2951,6 +2951,7 @@ dependencies = [
  "display_core",
  "fire_core",
  "flight_core",
+ "frontier_core",
  "gameplay_core",
  "grab_core",
  "health_core",

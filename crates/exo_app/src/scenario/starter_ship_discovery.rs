@@ -150,6 +150,8 @@ pub(super) fn steps(s: &mut Vec<Step>, shot: &dyn Fn(&'static str) -> Step, host
         }));
         s.push(wait(0.3));
         s.extend(tap_f("host takes the helm", true));
+        // The drive is already released. Its in-flight refusal exercises a real
+        // notification alongside the new course label in the handoff view.
         s.push(Box::new(|w, _| { tap(w, KeyCode::KeyR); true }));
         s.push(until("captain course at helm", 3., |w, _| w.resource::<crate::crew_hud::CrewHud>().nav.as_ref().is_some_and(|n| n.label.contains("ASH"))));
     } else {

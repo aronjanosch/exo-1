@@ -249,7 +249,7 @@ fn console(view: &Projection, sensor: &Sensors, chart: &CrewMap, selected: Optio
     } else if science {
         screen.status(if sensor.blank_s > 0.0 { "MUTED" } else { "PASSIVE" }, Tone::Normal)
     } else {
-        screen.status(format!("{} MARKS", contacts.len()), Tone::Normal)
+        screen.status(if contacts.len() == 1 { "1 MARK".into() } else { format!("{} MARKS", contacts.len()) }, Tone::Normal)
     }
 }
 

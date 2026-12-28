@@ -13,7 +13,7 @@ pub(crate) fn app(name: &str, args: &[(&str, String)], out: &Path) -> bevy::app:
     let args: Vec<(String, String)> = args.iter().map(|(k, v)| (k.to_string(), v.clone())).collect();
     let mut net = NetConfig::parse(&args).expect("net");
     net.headless = true;
-    let o = Options { scenario: Some(name.into()), trial: Some("starter_ship".into()), delivery: name.starts_with("starter_ship_crew_delivery"), cold_start: name.starts_with("starter_ship_crew_reactor"), headless: true, net: Some(net), out_dir: out.to_path_buf(), ..Default::default() };
+    let o = Options { scenario: (!name.is_empty()).then(|| name.into()), trial: Some("starter_ship".into()), delivery: name.is_empty() || name.starts_with("starter_ship_crew_delivery"), cold_start: name.starts_with("starter_ship_crew_reactor"), headless: true, net: Some(net), out_dir: out.to_path_buf(), ..Default::default() };
     let mut app = build_app(&o);
     app.finish();
     app.cleanup();
@@ -120,4 +120,58 @@ fn starter_ship_crew_two_instances_board_fly_and_leave() {
         }
     }
     assert!(standing_matching < 0.05, "the standing guest is drawn {standing_matching:.3} m off its spot");
+}
+
+#[test]
+fn free_site_late_guest_contests_the_same_find() {
+    use bevy::prelude::*;
+    use exo_app::{cargo::Crate, controls::Controls, crate_net::{CrateId, CrateNet}, grab::Grab,
+        home_run::flow::Salvage, restraint::Sturdy, walker::{Player, EYE_HEIGHT}};
+    let port = (27000 + std::process::id() % 400).to_string();
+    let mut host = app("", &[("--net-host", String::new()), ("--port", port.clone())], &common::out_dir("free-site-host"));
+    for _ in 0..30 { host.update(); }
+    let w = host.world_mut();
+    let finds: Vec<_> = w.query_filtered::<(&CrateId, &Crate), With<Salvage>>().iter(w)
+        .map(|(id, c)| (*id, c.body.pos)).collect();
+    assert_eq!(finds.len(), 2);
+    let (id, pos) = finds[0];
+    let mut guest = app("", &[("--net-connect", format!("127.0.0.1:{port}")), ("--slot", "2".into())], &common::out_dir("free-site-guest"));
+    let step = |h: &mut App, g: &mut App| {
+        h.update();
+        g.update();
+        std::thread::sleep(Duration::from_secs_f64(1.0 / 60.0));
+    };
+    for _ in 0..300 {
+        step(&mut host, &mut guest);
+        let w = guest.world_mut();
+        if w.query_filtered::<&CrateId, With<Sturdy>>().iter(w).any(|i| *i == id) { break }
+    }
+    let w = guest.world_mut();
+    assert_eq!(w.query::<&Salvage>().iter(w).count(), 0);
+    for (key, at) in &finds {
+        assert_eq!(w.query_filtered::<(&CrateId, &Crate), With<Sturdy>>().iter(w)
+            .filter(|(i, c)| **i == *key && c.body.pos.distance(*at) < 0.25).count(), 1);
+    }
+    let up = pos.normalize();
+    let side = up.cross(finds[1].1 - pos).normalize();
+    for (a, sign) in [(&mut host, 1.), (&mut guest, -1.)] {
+        let w = a.world_mut();
+        w.resource_mut::<Controls>().scripted = true;
+        let mut p = w.query::<&mut Player>().single_mut(w).unwrap();
+        p.ship = None;
+        p.w.pos = pos + side * sign * 1.1 - up * 0.2;
+        p.w.vel = default();
+        (p.w.forward, p.pitch) = walker_core::split_look(pos - p.w.pos - up * EYE_HEIGHT, up, side);
+    }
+    for _ in 0..40 { step(&mut host, &mut guest); }
+    for a in [&mut host, &mut guest] {
+        a.world_mut().resource_mut::<Controls>().taps.push(KeyCode::KeyF);
+    }
+    for _ in 0..40 { step(&mut host, &mut guest); }
+    let owner = host.world().resource::<CrateNet>().book.holder(id.0).unwrap();
+    assert_eq!(guest.world().resource::<CrateNet>().book.holder(id.0), Some(owner));
+    for (a, slot) in [(&host, 1), (&guest, 2)] {
+        let w = a.world();
+        assert_eq!(w.resource::<Grab>().held.map(|h| *w.get::<CrateId>(h.crate_e).unwrap()), (slot == owner).then_some(id));
+    }
 }

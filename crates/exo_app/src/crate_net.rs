@@ -811,8 +811,8 @@ pub fn crate_net_out(
                 at: pose(c),
                 by,
                 condition: c.condition,
-                // Only the starter trial's cargo: other modes' crates stay plain on a guest.
-                case: look.zip(name).map(|(l, n)| CaseInfo { class: if l.kind == CaseKind::Instrument { CaseClass::Instrument } else { CaseClass::Hardware }, fragile, name: n.0.into() }),
+                // Wreck cases have hardware markings but no apron anchor.
+                case: look.map(|l| CaseInfo { class: if l.kind == CaseKind::Instrument { CaseClass::Instrument } else { CaseClass::Hardware }, fragile, name: name.map_or("", |n| n.0).into() }),
             };
             // What each rail spot holds now, and where that case lies.
             let spots: Vec<(SpotWire, Option<CratePose>)> = rails.iter().next().map_or_else(Vec::new, |r| {

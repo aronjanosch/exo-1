@@ -704,7 +704,7 @@ pub fn build_app(o: &Options) -> App {
         app.insert_resource(starter_ship::StartUp { up: start_up, facing: by_rift.map(|s| s.1) });
         app.add_plugins(starter_ship::StarterShipPlugin { airborne: o.airborne, heading_deg: starter_ship::scenario_heading(o.scenario.as_deref()), delivery: o.delivery, cold_start: o.cold_start });
     }
-    if ridge && o.net.is_none() {
+    if ridge {
         starter_ship::wreck::plugin(&mut app);
     }
     if let Some(ls_mode) = o.living_ship_active() {

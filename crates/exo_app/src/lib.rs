@@ -708,6 +708,7 @@ pub fn build_app(o: &Options) -> App {
     if ridge {
         starter_ship::wreck::plugin(&mut app);
         discovery::plugin(&mut app);
+        starter_ship::discovery_bridge::plugin(&mut app);
     }
     if let Some(ls_mode) = o.living_ship_active() {
         let src = if o.scenario.is_some() {

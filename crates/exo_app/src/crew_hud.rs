@@ -90,6 +90,7 @@ pub fn plugin(app: &mut App) {
 }
 
 fn update_compass(
+    chart: Option<Res<crate::discovery::CrewMap>>,
     planet: Res<PlanetRes>,
     players: Query<&Player>,
     ships: Query<(&Ship, &Position, &Rotation)>,
@@ -98,11 +99,23 @@ fn update_compass(
     look_theme: Option<Res<DisplayLook>>,
     view: Option<Res<ViewState>>,
 ) {
-    let nav = gp.as_deref().and_then(|g| g.arrow.as_ref()).zip(look_theme.as_deref()).and_then(|(a, l)| Some(NavView { marker: nav_marker(a.bearing_deg, l.0.hud.compass.span_deg)?, label: nav_label(&a.name, a.dist_m) }));
+    let (Ok(pl), Some((ship, sp, sr))) = (players.single(), ships.iter().next()) else { return };
+    // A course explicitly shared by command takes precedence while flying. Clearing it
+    // restores the tracked job without changing that job or the walker’s own guidance.
+    let course = chart.as_deref().filter(|_| pl.seated).and_then(|map| {
+        let contact = map.contacts.get(&map.destination?)?;
+        let (angle, range) = crate::gameplay::bearing(sp.0, sr.0.wide() * DVec3::NEG_Z, contact.position, planet.up(sp.0));
+        let marker = nav_marker(angle, look_theme.as_ref()?.0.hud.compass.span_deg)?;
+        let prefix = if contact.stale { "OLD " } else if contact.confirmed { "" } else { "EST " };
+        let name = format!("{prefix}{}", contact.name.chars().take(20).collect::<String>());
+        let label = nav_label(&name, if contact.confirmed { range } else { f64::NAN });
+        Some(NavView { marker, label })
+    });
+    let job = gp.as_deref().and_then(|g| g.arrow.as_ref()).zip(look_theme.as_deref()).and_then(|(a, l)| Some(NavView { marker: nav_marker(a.bearing_deg, l.0.hud.compass.span_deg)?, label: nav_label(&a.name, a.dist_m) }));
+    let nav = course.or(job);
     if hud.nav != nav {
         hud.nav = nav;
     }
-    let (Ok(pl), Some((ship, sp, sr))) = (players.single(), ships.iter().next()) else { return };
     let frame = walker_core::Frame { origin: sp.0, rot: sr.0.wide() };
     let near = |p: DVec3| (p - planet.centre).length() < crate::sky::impostor_from(planet.radius, planet.field.atmosphere_height);
     let inside = pl.ship.is_some() || pl.seated;

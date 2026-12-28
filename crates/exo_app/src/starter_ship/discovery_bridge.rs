@@ -296,4 +296,3 @@ fn draw(
     panels.set(CHART, if let Some((_, draft)) = &ui.draft { keyboard(draft) } else { console(&view, &sensor, &chart, ui.mark, false) });
     panels.set(WATCH, watch(&sensor));
 }
-

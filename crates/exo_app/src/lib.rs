@@ -598,7 +598,7 @@ pub fn build_app(o: &Options) -> App {
         }
     }
     let home = warp_core::PlanetId(0);
-    let ridge = o.delivery && matches!(o.scenario.as_deref(), None | Some("starter_ship_delivery_ridge_shots" | "starter_ship_delivery_free_host" | "starter_ship_delivery_free_guest"));
+    let ridge = o.delivery && matches!(o.scenario.as_deref(), None | Some("starter_ship_delivery_ridge_shots" | "starter_ship_delivery_free_host" | "starter_ship_delivery_free_guest" | "starter_ship_delivery_discovery_host" | "starter_ship_delivery_discovery_guest"));
     let (planet, st) = env::PlanetRes::load_for_run(home, sys.planet(home), ridge);
     println!("planet: radius {} m, sea {:.2} m, bake {:.0} ms (coarse layer {:.0}{}, sites {:.0}, height range {:.0})", planet.radius, planet.sea, planet.bake_ms, st.coarse_ms, if st.coarse_from_cache { " cached" } else { "" }, st.sites_ms, st.stats_ms);
     // Spike 15: `--start=canyon|canyon_rim|chain` begins at a spot searched on the planet.

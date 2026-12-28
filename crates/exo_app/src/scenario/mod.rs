@@ -77,6 +77,7 @@ mod space;
 mod starter_ship;
 mod starter_ship_access;
 mod starter_ship_desk;
+mod starter_ship_discovery;
 mod starter_ship_island;
 mod starter_ship_helm;
 mod starter_ship_cargo;
@@ -659,6 +660,9 @@ pub fn build(name: &str, out_dir: &std::path::Path, windowed: bool, swap_rounds:
         "starter_ship_delivery_secured" => starter_ship_delivery::steps(&mut s, true),
         "starter_ship_delivery_loose" => starter_ship_delivery::steps(&mut s, false),
         "starter_ship_delivery_rules" => starter_ship_delivery::rules_steps(&mut s),
+        "starter_ship_delivery_discovery_host" | "starter_ship_delivery_discovery_guest" => {
+            starter_ship_discovery::steps(&mut s, &shot_step, name.ends_with("_host"));
+        }
         "starter_ship_delivery_free_host" | "starter_ship_delivery_free_guest" => {
             starter_ship_crew::free_views(&mut s, &shot_step, name.ends_with("_host"));
         }

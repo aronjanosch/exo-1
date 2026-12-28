@@ -99,6 +99,7 @@ impl Plugin for StarterShipPlugin {
         app.add_plugins(mechanisms::plugin);
         app.add_plugins(support::plugin);
         dressing::plugin(app);
+        bridge_furniture::plugin(app);
         machines::plugin(app, self.cold_start);
         gear::plugin(app, self.cold_start);
         desk::plugin(app);
@@ -132,6 +133,7 @@ pub fn window_plugin(app: &mut App) {
     cargo::window_plugin(app);
     mechanisms::window_plugin(app);
     dressing::window_plugin(app);
+    bridge_furniture::window_plugin(app);
     machines_view::window_plugin(app);
     helm_power::window_plugin(app);
     model_smoke::window_plugin(app);

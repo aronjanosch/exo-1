@@ -1,0 +1,9 @@
+bake 69 ms
+Back after 10 days, 90 s ashore, 14 sites x 4 layouts x 6 crews
+| branch | visits | from the air | news on foot | s to the first | pieces | someone tells |
+|---|---|---|---|---|---|---|
+| leave it | 324 | 100 % | 100 % | 0 | 4.2 | 86 % |
+| shut the tap | 324 | 100 % | 100 % | 0 | 6.3 | 93 % |
+| ask, then shut | 324 | 100 % | 100 % | 0 | 6.1 | 88 % |
+| widen the catcher | 324 | 100 % | 100 % | 0 | 6.4 | 86 % |
+| ask and widen | 324 | 100 % | 100 % | 0 | 6.7 | 91 % |

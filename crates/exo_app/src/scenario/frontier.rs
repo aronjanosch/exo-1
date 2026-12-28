@@ -76,25 +76,34 @@ pub fn walk_steps(s: &mut Vec<Step>) {
 }
 
 /// A free camera at plan point `from`, `up` metres over the ground, looking at `to`.
-fn camera(from: DVec2, up: f64, to: DVec2, to_up: f64) -> Step {
+fn camera(w: &mut World, from: DVec2, up: f64, to: DVec2, to_up: f64) {
+    let port = w.resource::<Port>();
+    let g = &port.built().ground;
+    let (eye, at) = (port.world(from, g.height(from) + up), port.world(to, g.height(to) + to_up));
+    let look = walker_core::look_rot((at - eye).normalize(), port.up(from));
+    w.resource_mut::<crate::view::ViewState>().look = Some((eye, look));
+}
+
+/// Coming in to land: `back` metres behind the pad, the plaza ahead.
+fn arrival(back: f64, up: f64) -> Step {
     Box::new(move |w, _| {
-        let port = w.resource::<Port>();
-        let g = &port.built().ground;
-        let (eye, at) = (port.world(from, g.height(from) + up), port.world(to, g.height(to) + to_up));
-        let look = walker_core::look_rot((at - eye).normalize(), port.up(from));
-        w.resource_mut::<crate::view::ViewState>().look = Some((eye, look));
+        let l = w.resource::<Port>().layout();
+        let ahead = (l.plaza.at - l.pad.at).normalize();
+        let from = (l.pad.at - ahead * back).clamp(DVec2::splat(-165.0), DVec2::splat(165.0));
+        camera(w, from, up, l.plaza.at, 6.0);
         true
     })
 }
 
 /// Standing `off` metres in front of a place's door, looking at it.
 fn before(spot: Spot, off: f64) -> Step {
-    Box::new(move |w, c| {
+    Box::new(move |w, _| {
         let port = w.resource::<Port>();
         let door = port.stage.spot(spot);
         let b = port.layout().buildings.iter().min_by(|a, b| a.at.distance(door).total_cmp(&b.at.distance(door))).expect("a building");
         let (from, to) = (door + b.axes().1 * off + b.axes().0 * off * 0.5, b.at);
-        camera(from, 1.7, to, 1.8)(w, c)
+        camera(w, from, 1.7, to, 1.8);
+        true
     })
 }
 
@@ -111,9 +120,6 @@ fn at_hour(hour: f64) -> Step {
 
 pub fn shot_steps(s: &mut Vec<Step>, shot_step: &dyn Fn(&'static str) -> Step) {
     s.push(Box::new(|w, c| c.t > 30.0 || w.contains_resource::<Port>()));
-    // The plan is the same in every run, so the views can be fixed points of it.
-    let far = DVec2::new(-10.0, -75.0);
-    let middle = DVec2::new(0.0, 30.0);
     let mut view = |cam: Step, tag: &'static str| {
         s.push(cam);
         s.push(wait(1.5));
@@ -121,8 +127,8 @@ pub fn shot_steps(s: &mut Vec<Step>, shot_step: &dyn Fn(&'static str) -> Step) {
         s.push(wait(0.7));
     };
     view(at_hour(12.0), "from-the-seat");
-    view(camera(far, 45.0, middle, 0.0), "arrival");
-    view(camera(DVec2::new(-95.0, 25.0), 22.0, middle, 0.0), "from-the-west");
+    view(arrival(70.0, 38.0), "arrival");
+    view(arrival(18.0, 9.0), "over-the-pad");
     view(before(Spot::Shed, 9.0), "shed-on-foot");
     let branches: [(&'static str, &'static str, &'static [Act]); 5] = [
         ("leave", "leave-night", &[]),
@@ -140,7 +146,7 @@ pub fn shot_steps(s: &mut Vec<Step>, shot_step: &dyn Fn(&'static str) -> Step) {
             port.leave_and_return();
             true
         }));
-        s.push(camera(far, 45.0, middle, 8.0));
+        s.push(arrival(70.0, 38.0));
         s.push(wait(1.5));
         s.push(Box::new(move |w, _| {
             println!("{day}: {}", crate::frontier::lump_report(w));
@@ -154,7 +160,7 @@ pub fn shot_steps(s: &mut Vec<Step>, shot_step: &dyn Fn(&'static str) -> Step) {
         s.push(wait(0.7));
         if matches!(day, "leave" | "lantern") {
             s.push(at_hour(if day == "leave" { 9.5 } else { 19.5 }));
-            s.push(before(if day == "leave" { Spot::Dock } else { Spot::Canteen }, 13.0));
+            s.push(before(if day == "leave" { Spot::Dock } else { Spot::Canteen }, 7.5));
             s.push(wait(1.5));
             s.push(shot_step(if day == "leave" { "leave-dock-queue" } else { "lantern-canteen" }));
             s.push(wait(0.7));

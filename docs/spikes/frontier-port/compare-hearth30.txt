@@ -1,0 +1,60 @@
+bake 638 ms
+42 sites, 4 layouts each, 8 homes
+
+| method | class | n | sound | easy doors | dock s | detour | way mean ° | stairs % | plinth m | buried m | earth m3 | dock seen | shed hidden | approach ° | turn | plan ms |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| stamp | all | 168 | 40 % | 98 % | 5.5 | 1.02 | 0.0 | 0 | 0.2 | 0.0 | 268848 | 100 % | 100 % | 265 | 0.00 | 37.2 |
+| stamp | plain | 24 | 88 % | 100 % | 5.5 | 1.04 | 0.0 | 0 | 0.2 | 0.0 | 33920 | 100 % | 100 % | 338 | 0.00 | 28.3 |
+| stamp | shore | 24 | 33 % | 83 % | 5.5 | 0.91 | 0.0 | 0 | 0.2 | 0.0 | 156865 | 100 % | 100 % | 292 | 0.00 | 24.8 |
+| stamp | hillside | 24 | 58 % | 100 % | 5.5 | 1.04 | 0.0 | 0 | 0.2 | 0.0 | 232710 | 100 % | 100 % | 254 | 0.00 | 31.5 |
+| stamp | ridge | 24 | 38 % | 100 % | 5.5 | 1.04 | 0.0 | 0 | 0.2 | 0.0 | 239866 | 100 % | 100 % | 308 | 0.00 | 31.5 |
+| stamp | valley | 24 | 4 % | 100 % | 5.5 | 1.04 | 0.0 | 0 | 0.2 | 0.0 | 294322 | 100 % | 100 % | 245 | 0.00 | 44.6 |
+| stamp | rough | 24 | 62 % | 100 % | 5.5 | 1.04 | 0.0 | 0 | 0.2 | 0.0 | 170487 | 100 % | 100 % | 304 | 0.00 | 46.9 |
+| stamp | steep | 24 | 0 % | 100 % | 5.5 | 1.04 | 0.0 | 0 | 0.1 | 0.0 | 753767 | 100 % | 100 % | 115 | 0.00 | 52.9 |
+| drape | all | 168 | 33 % | 92 % | 6.1 | 1.17 | 9.9 | 25 | 4.2 | 4.7 | 4443 | 89 % | 88 % | 283 | 0.00 | 43.0 |
+| drape | plain | 24 | 100 % | 100 % | 5.5 | 1.04 | 1.6 | 0 | 0.8 | 0.5 | 664 | 100 % | 100 % | 343 | 0.00 | 28.7 |
+| drape | shore | 24 | 29 % | 80 % | 5.6 | 0.97 | 6.2 | 17 | 2.3 | 2.5 | 2522 | 100 % | 88 % | 304 | 0.00 | 28.5 |
+| drape | hillside | 24 | 33 % | 99 % | 5.7 | 1.07 | 8.5 | 19 | 3.3 | 3.5 | 3903 | 100 % | 100 % | 304 | 0.00 | 32.6 |
+| drape | ridge | 24 | 21 % | 100 % | 6.6 | 1.13 | 10.7 | 33 | 4.8 | 3.6 | 4377 | 96 % | 96 % | 262 | 0.00 | 33.3 |
+| drape | valley | 24 | 17 % | 96 % | 6.9 | 1.44 | 12.0 | 33 | 4.5 | 5.0 | 4599 | 88 % | 71 % | 267 | 0.00 | 54.0 |
+| drape | rough | 24 | 33 % | 100 % | 5.6 | 1.05 | 7.3 | 13 | 2.9 | 2.7 | 2872 | 100 % | 96 % | 323 | 0.00 | 55.8 |
+| drape | steep | 24 | 0 % | 66 % | 8.2 | 1.47 | 23.3 | 61 | 11.0 | 14.9 | 12167 | 38 % | 67 % | 180 | 0.00 | 67.9 |
+| street | all | 168 | 73 % | 97 % | 5.6 | 1.11 | 6.3 | 18 | 2.3 | 1.7 | 2692 | 93 % | 67 % | 267 | 0.42 | 232.4 |
+| street | plain | 24 | 100 % | 100 % | 5.5 | 1.07 | 0.9 | 0 | 0.6 | 0.3 | 279 | 100 % | 75 % | 292 | 0.33 | 121.7 |
+| street | shore | 24 | 75 % | 100 % | 5.7 | 1.09 | 3.1 | 7 | 1.2 | 1.0 | 1127 | 100 % | 71 % | 275 | 0.41 | 116.7 |
+| street | hillside | 24 | 96 % | 100 % | 5.3 | 1.08 | 7.1 | 20 | 2.2 | 2.1 | 1597 | 100 % | 67 % | 295 | 0.36 | 192.8 |
+| street | ridge | 24 | 83 % | 99 % | 6.2 | 1.08 | 5.5 | 11 | 2.7 | 2.0 | 2199 | 100 % | 58 % | 296 | 0.48 | 174.3 |
+| street | valley | 24 | 54 % | 99 % | 5.9 | 1.20 | 8.8 | 33 | 2.6 | 2.2 | 1420 | 96 % | 50 % | 229 | 0.47 | 328.2 |
+| street | rough | 24 | 83 % | 100 % | 5.9 | 1.09 | 5.7 | 13 | 2.3 | 1.9 | 1284 | 100 % | 67 % | 313 | 0.42 | 301.0 |
+| street | steep | 24 | 21 % | 81 % | 4.9 | 1.19 | 12.8 | 42 | 4.7 | 2.7 | 10941 | 54 % | 79 % | 172 | 0.50 | 392.2 |
+| grown | all | 168 | 63 % | 97 % | 6.0 | 1.11 | 5.6 | 14 | 1.8 | 1.5 | 2803 | 96 % | 41 % | 278 | 0.66 | 203.1 |
+| grown | plain | 24 | 96 % | 100 % | 4.6 | 1.08 | 1.1 | 0 | 0.6 | 0.3 | 289 | 100 % | 38 % | 315 | 0.68 | 131.3 |
+| grown | shore | 24 | 71 % | 99 % | 6.9 | 1.11 | 3.2 | 8 | 1.0 | 0.8 | 1354 | 100 % | 21 % | 302 | 0.63 | 123.3 |
+| grown | hillside | 24 | 75 % | 100 % | 5.1 | 1.09 | 6.4 | 13 | 1.8 | 1.9 | 1582 | 100 % | 54 % | 301 | 0.59 | 164.4 |
+| grown | ridge | 24 | 62 % | 100 % | 5.4 | 1.09 | 5.1 | 7 | 2.1 | 1.7 | 2211 | 100 % | 42 % | 312 | 0.70 | 154.6 |
+| grown | valley | 24 | 58 % | 100 % | 4.9 | 1.09 | 6.9 | 21 | 1.8 | 2.0 | 1269 | 100 % | 42 % | 220 | 0.64 | 288.7 |
+| grown | rough | 24 | 71 % | 100 % | 5.2 | 1.08 | 4.9 | 8 | 1.7 | 1.5 | 1193 | 100 % | 58 % | 330 | 0.65 | 249.5 |
+| grown | steep | 24 | 8 % | 83 % | 9.8 | 1.24 | 12.1 | 39 | 3.3 | 2.4 | 11723 | 75 % | 33 % | 165 | 0.71 | 309.6 |
+
+Planned again until it holds (at most 8 tries), share sound after 1 / 2 / 4 / 8 tries:
+  all        73 %  79 %  85 %  87 %
+  plain     100 % 100 % 100 % 100 %
+  shore      75 %  83 %  83 %  83 %
+  hillside   96 % 100 % 100 % 100 %
+  ridge      83 %  88 % 100 % 100 %
+  valley     54 %  75 %  88 %  92 %
+  rough      83 %  88 %  96 % 100 %
+  steep      21 %  21 %  29 %  33 %
+  never: shore-2 (missing piece, cliff from earthworks, ways stacked); steep-0 (ways stacked); steep-1 (ways stacked); steep-2 (missing piece, cliff from earthworks, ways stacked); steep-4 (missing piece, door behind a climb, cliff from earthworks, ways stacked); steep-5 (floats on a tall plinth, cliff from earthworks, ways stacked); valley-1 (cliff from earthworks, ways stacked)
+
+What breaks (share of layouts):
+  stamp   cliff from earthworks 55 %, house in water 7 %, door behind a climb 6 %, door out of reach 6 %, pad boxed in 4 %
+  drape   ways stacked 54 %, buried in the hill 45 %, floats on a tall plinth 38 %, cliff from earthworks 32 %, door behind a climb 23 %, door out of reach 8 %, house in water 7 %, pad boxed in 1 %
+  street  ways stacked 21 %, missing piece 13 %, cliff from earthworks 12 %, NoRoom(Workshop) 9 %, door behind a climb 8 %, NoRoom(Canteen) 7 %, NoRoom(Dock) 6 %, floats on a tall plinth 5 %, NoPad 5 %, NoRoom(Home) 4 %, NoRoom(Store) 3 %, buried in the hill 1 %, door out of reach 1 %
+  grown   ways stacked 32 %, NoRoom(Home) 14 %, cliff from earthworks 12 %, missing piece 10 %, NoRoom(Canteen) 7 %, door behind a climb 6 %, NoPad 5 %, NoRoom(Workshop) 4 %, NoRoom(Dock) 2 %, door out of reach 2 %, floats on a tall plinth 2 %, NoRoom(Store) 1 %, house on a way 1 %, NoRoom(Shed) 1 %, NoWay(Home) 1 %, buried in the hill 1 %, pad boxed in 1 %
+
+Alike (1 = the same port), same site other seed / same seed other site:
+  stamp   0.98 / 1.00
+  drape   0.98 / 1.00
+  street  0.36 / 0.23
+  grown   0.20 / 0.15

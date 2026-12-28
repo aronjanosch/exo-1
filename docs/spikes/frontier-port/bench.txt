@@ -1,0 +1,24 @@
+bake 52 ms
+dev (this crate at opt-level 3) build, 28 sites
+| step | n | median ms | p95 ms | worst ms |
+|---|---|---|---|---|
+| ground patch, 171² samples | 28 | 225.353 | 237.483 | 278.425 |
+| plan stamp, 8 homes (worst: rough-1 seed 1) | 84 | 20.599 | 23.567 | 24.196 |
+| plan stamp, 20 homes (worst: plain-0 seed 3) | 84 | 20.276 | 23.751 | 25.140 |
+| plan drape, 8 homes (worst: steep-0 seed 3) | 84 | 21.781 | 24.553 | 25.297 |
+| plan drape, 20 homes (worst: plain-1 seed 2) | 84 | 20.200 | 22.951 | 24.475 |
+| plan street, 8 homes (worst: hillside-2 seed 1) | 84 | 107.319 | 145.836 | 158.971 |
+| plan street, 20 homes (worst: valley-2 seed 3) | 84 | 121.507 | 171.557 | 213.246 |
+| plan grown, 8 homes (worst: rough-3 seed 3) | 84 | 91.720 | 108.677 | 120.345 |
+| plan grown, 20 homes (worst: hillside-0 seed 3) | 84 | 134.555 | 156.380 | 172.160 |
+| measure | 20 | 18.317 | 19.630 | 20.026 |
+| stage (all walks between spots) | 5 | 119.650 | 121.060 | 123.577 |
+| one night, 10 people | 200 | 0.001 | 0.001 | 0.003 |
+| where everyone is and what shows, 10 people | 50 | 0.005 | 0.006 | 0.013 |
+| one night, 50 people | 200 | 0.005 | 0.005 | 0.009 |
+| where everyone is and what shows, 50 people | 50 | 0.018 | 0.022 | 0.028 |
+| one night, 200 people | 200 | 0.018 | 0.020 | 0.028 |
+| where everyone is and what shows, 200 people | 50 | 0.063 | 0.093 | 0.121 |
+| one night, 1000 people | 200 | 0.098 | 0.103 | 0.159 |
+| where everyone is and what shows, 1000 people | 50 | 0.319 | 0.925 | 1.013 |
+| away for 365 days, 10 people | 20 | 0.313 | 0.319 | 0.329 |

@@ -115,7 +115,7 @@ impl<'a> Site<'a> {
         let look = self.out.lookout;
         if look.r > 0.0 && pts[0].distance(look.at) < 0.1 {
             let inside = pts.iter().take_while(|p| p.distance(look.at) < look.r - 0.5).count();
-            pts.drain(..inside.saturating_sub(1).min(pts.len() - 2));
+            pts.drain(..inside.saturating_sub(1).min(pts.len().saturating_sub(2)));
         }
         self.router.mark_used(&pts);
         let z = self.level(&pts);

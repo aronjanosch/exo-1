@@ -1,11 +1,11 @@
 {
   "_comment": "Spike frontier-port: the site and the seed, written by `scripts/frontier export`.",
   "dir": [
-    "0.3059264974484382",
-    "0.8345821383861363",
-    "-0.45812840170170066"
+    "0.9016279293436562",
+    "0.2742689760017529",
+    "0.3344302705055582"
   ],
-  "print": "799dc2fe3b91c3b1",
+  "print": "27e910094bffe817",
   "seed": 1,
-  "site": "ridge-0"
+  "site": "rough-1"
 }

@@ -1,0 +1,114 @@
+bake 48 ms
+valley-0, start state 4f1e174e134e91f5
+
+First visit, 17.6 h:
+  [Read/Short] tank gauge under half; a pencil line for every evening, each a bit lower
+  [Read/Short] price board: top-up at 1.4 times the usual
+  [Read/Odd] a locked hatch in the shed's wall, right where the pipe goes by
+  [See/Nothing] the fog catcher's sails, half furled
+  [See/Why] through the gap in the door: something round and pale, bobbing on a leash
+  [Read/Odd] the store's blanket shelf is bare: 'ask O.'
+  [Hear/Odd] Sisk: "Ottla buys every blanket we get. And is never at supper."
+
+== leave it
+  day  3: tank 103, price 1.18, lump 1.14 InShed, short for 0 days, print 390deaf5079b9ec9
+  day 10: tank  35, price 1.91, lump 1.50 OverShed, short for 2 days, print a2fce59ff1477b59
+        tank gauge on the red pin, needle twitching
+        price board: top-up at 1.9 times the usual
+        dock shutter half down, chalked SOLD OUT BY NOON
+      ^ a pale lump the size of a hut floats on a rope over a shed with no roof
+        Bruk: "it took the roof with it. Nobody dares cut the rope."
+        Sisk: "it took the roof with it. Nobody dares cut the rope."
+  day 30: tank   8, price 2.72, lump 2.42 OverShed, short for 13 days, print c0f20050142fd6d4
+        tank gauge on the red pin, needle twitching
+        price board: top-up at 2.7 times the usual
+        dock shutter half down, chalked SOLD OUT BY NOON
+      ^ a pale lump the size of a hut floats on a rope over a shed with no roof
+        bottled fizz on the store's shelf, at a shameless price
+        Bruk: "it took the roof with it. Nobody dares cut the rope."
+  day 90: tank   0, price 2.85, lump 2.99 OverShed, short for 73 days, print 8adfaab42f133f0d
+
+== shut the tap
+  day  3: tank 213, price 0.84, lump 0.78 InShed, short for 0 days, print 9f0c11122d1f9b0f
+  day 10: tank 168, price 0.61, lump 0.43 Grounded, short for 0 days, print 3cddf0210b1fef5e
+        tank gauge near full
+        price board: top-up at 0.6 times the usual
+      ^ a banner over the dock: FIZZ CHEAP, TAKE TWO
+        the tap by the shed, shut
+        a slack grey thing under blankets in front of the shed
+        Bruk: "I heard from someone who heard: that crew shut the tap up there. Fizz is cheap now. Ottla isn't talking."
+        Ottla sits and looks at the blankets
+        Wim: "I heard from someone who heard: that crew shut the tap up there. Fizz is cheap now. Ottla isn't talking."
+  day 30: tank 158, price 0.66, lump 0.08 Grounded, short for 0 days, print cf8e01d9a00917a3
+        tank gauge near full
+        price board: top-up at 0.7 times the usual
+      ^ a banner over the dock: FIZZ CHEAP, TAKE TWO
+        the tap by the shed, shut
+        a slack grey thing under blankets in front of the shed
+        Dorrin: "that crew shut the tap up there. Fizz is cheap now. Ottla isn't talking."
+        Ottla sits and looks at the blankets
+  day 90: tank 138, price 0.77, lump 0.00 Grounded, short for 0 days, print b26914a1e9521cf8
+
+== ask, then shut
+  day  3: tank 213, price 0.84, lump 0.92 Gone, short for 0 days, print 2f9c93979f8c89b0
+  day 10: tank 168, price 0.61, lump 0.92 Gone, short for 0 days, print b754ace4570c8c9b
+        tank gauge near full
+        price board: top-up at 0.6 times the usual
+      ^ a banner over the dock: FIZZ CHEAP, TAKE TWO
+        the tap by the shed, shut
+        the shed stands open and empty, a leash on the nail
+      ^ far up over the lookout, a pale dot that does not move off
+        Bruk: "I heard from someone who heard: Ottla let it go from the lookout. It hummed all the way up."
+        Ottla sits and looks at the sky
+        Ottla: "Ottla let it go from the lookout. It hummed all the way up."
+  day 30: tank 158, price 0.66, lump 0.92 Gone, short for 0 days, print d3f9b2861387ca68
+        tank gauge near full
+        price board: top-up at 0.7 times the usual
+      ^ a banner over the dock: FIZZ CHEAP, TAKE TWO
+        the tap by the shed, shut
+        the shed stands open and empty, a leash on the nail
+      ^ far up over the lookout, a pale dot that does not move off
+        Dorrin: "They say Ottla let it go from the lookout. It hummed all the way up."
+        Ottla: "Ottla let it go from the lookout. It hummed all the way up."
+  day 90: tank 138, price 0.77, lump 0.92 Gone, short for 0 days, print f2f4310540bf6012
+
+== widen the catcher
+  day  3: tank 300, price 0.81, lump 1.14 InShed, short for 0 days, print bdd8316abe0705be
+  day 10: tank 256, price 0.61, lump 1.50 OverShed, short for 0 days, print 18087bb23a9cb1c3
+        tank gauge near full
+        price board: top-up at 0.6 times the usual
+      ^ a banner over the dock: FIZZ CHEAP, TAKE TWO
+      ^ the fog catcher's sails stand out wide
+      ^ a pale lump the size of a hut floats on a rope over a shed with no roof
+        Bruk: "it took the roof with it. Nobody dares cut the rope."
+  day 30: tank 162, price 0.64, lump 2.42 OverShed, short for 0 days, print f0968b8d21f20ee0
+        tank gauge near full
+        price board: top-up at 0.6 times the usual
+      ^ a banner over the dock: FIZZ CHEAP, TAKE TWO
+      ^ the fog catcher's sails stand out wide
+      ^ a pale lump the size of a hut floats on a rope over a shed with no roof
+        Dorrin: "it took the roof with it. Nobody dares cut the rope."
+  day 90: tank  97, price 1.02, lump 2.99 OverShed, short for 0 days, print 54e2b7f5477ff605
+
+== ask and widen
+  day  3: tank 300, price 0.81, lump 1.14 InShed, short for 0 days, print 315d5895c84ace3e
+  day 10: tank 256, price 0.61, lump 1.50 Lantern, short for 0 days, print cd94b8fd0db0ee2c
+        tank gauge near full
+        price board: top-up at 0.6 times the usual
+      ^ a banner over the dock: FIZZ CHEAP, TAKE TWO
+      ^ the fog catcher's sails stand out wide
+      ^ the lump floats over the plaza with the port's big lamp hung under it
+        Bruk: "I heard from someone who heard: best lamp we ever had, and it hums."
+        Ottla holds the rope and beams
+        Ottla: "best lamp we ever had, and it hums."
+        3 people stand with their heads back
+  day 30: tank 162, price 0.64, lump 2.42 Lantern, short for 0 days, print dee7eaa6c77bf889
+        tank gauge near full
+        price board: top-up at 0.6 times the usual
+      ^ a banner over the dock: FIZZ CHEAP, TAKE TWO
+      ^ the fog catcher's sails stand out wide
+      ^ the lump floats over the plaza with the port's big lamp hung under it
+        Dorrin: "They say best lamp we ever had, and it hums."
+        Ottla holds the rope and beams
+        Ottla: "best lamp we ever had, and it hums."
+  day 90: tank  97, price 1.02, lump 2.99 Lantern, short for 0 days, print 514dd858ef7ce9fc

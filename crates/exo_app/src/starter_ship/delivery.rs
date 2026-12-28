@@ -1,4 +1,4 @@
-//! The Kackfass delivery (#384): an opt-in variant of the starter trial
+//! The Rustbucket delivery (#384): an opt-in variant of the starter trial
 //! (`--trial=starter_ship --delivery`). A dispatch counter (the Home Run's counter piece) stands
 //! on the apron beside the parked ship; F there takes one freight order for the relay on the
 //! ridge. The order's cases are the apron's own two cases (the same entities the deck rails hold),

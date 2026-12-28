@@ -155,7 +155,7 @@ pub fn item_body_bundle(shape: &CrateSize, ship: Option<Entity>, pos: DVec3, vel
     )
 }
 
-/// Cargo numbers of a ship whose cabin is not the Kackfass-1 box (the starter-ship trial, from its
+/// Cargo numbers of a ship whose cabin is not the Rustbucket box (the starter-ship trial, from its
 /// manifest). A ship without it keeps the old cabin rules: the wall safety net, the ramp field at
 /// z 4 and the lock plates. With it, the hull's colliders alone hold crates (no box clamp, no plates).
 #[derive(Component, Clone, Copy, Debug, PartialEq)]
@@ -351,7 +351,7 @@ pub fn crate_step(
         *motion = ShipMotion::default();
         return;
     };
-    // The box clamp and the plates assume the Kackfass-1 cabin; another hull's colliders hold its crates.
+    // The box clamp and the plates assume the Rustbucket cabin; another hull's colliders hold its crates.
     let old_cabin = shape.is_none() && hull.is_none();
     let stern_z = hull.map_or(4.0, |h| h.stern_z);
     // The trial ship can settle a little above the ground without `landed` (#365 checkpoint 1):

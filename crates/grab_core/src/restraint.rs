@@ -1,7 +1,7 @@
 //! A restraint: a fixed pocket in the cabin that holds one case, in ship-local space. Pure rules
 //! for securing and releasing; the glue moves the body and the lock flag.
 //!
-//! Kackfass-1 pose: centre (-1.75, 0.55, 0.5), facing +x. The cabin's inner port wall is at
+//! Rustbucket pose: centre (-1.75, 0.55, 0.5), facing +x. The cabin's inner port wall is at
 //! x = -2.0 and the floor top at y = 0.3, so a 0.5 m case (half 0.25) sits flush on the wall
 //! and floor. The lock grid spans x -1.5..1.5, so the pocket lies just outside it; the helm
 //! seat is at z = -3 and the ramp starts at z = 4, so z = 0.5 is clear of both.
@@ -22,7 +22,7 @@ impl Restraint {
     pub const KACKFASS_1: Restraint = Restraint { pose: DVec3::new(-1.75, 0.55, 0.5), forward: DVec3::X, reach_m: 2.0, fit: [0.25, 0.25, 0.25] };
 
     /// A pocket for a case of half extents `fit` standing on the floor point `floor` (ship-local),
-    /// its front along `forward` (made horizontal). Same reach as the Kackfass-1's.
+    /// its front along `forward` (made horizontal). Same reach as the Rustbucket's.
     pub fn on_floor(floor: DVec3, forward: DVec3, fit: [f64; 3]) -> Restraint {
         let f = DVec3::new(forward.x, 0.0, forward.z).try_normalize().unwrap_or(DVec3::NEG_Z);
         Restraint { pose: floor + DVec3::Y * fit[1], forward: f, reach_m: Self::KACKFASS_1.reach_m, fit }

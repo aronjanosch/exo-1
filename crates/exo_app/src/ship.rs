@@ -72,7 +72,7 @@ pub struct ShipPart {
     pub color: Color,
 }
 
-/// The Kackfass-1 cabin box (ship space): ships without a `CabinShape` use it.
+/// The Rustbucket cabin box (ship space): ships without a `CabinShape` use it.
 pub fn cabin_contains(p: DVec3, margin: f64) -> bool {
     p.x.abs() < 1.95 + margin && p.y > -margin && p.y < 2.9 + margin && p.z.abs() < 4.0 + margin
 }
@@ -106,7 +106,7 @@ impl CabinVolume {
 }
 
 /// Where a ship's inside is, in ship space: a point is in the cabin when it is in any volume.
-/// A ship without this component has the Kackfass-1 box (`cabin_contains`).
+/// A ship without this component has the Rustbucket box (`cabin_contains`).
 #[derive(Component, Clone, Debug, PartialEq)]
 pub struct CabinShape {
     pub volumes: Vec<CabinVolume>,
@@ -141,7 +141,7 @@ pub fn in_cabin(shape: Option<&CabinShape>, p: DVec3, margin: f64) -> bool {
     }
 }
 
-/// Kackfass-1 floor top (ship space y): the floor box is 0.3 m thick from the origin.
+/// Rustbucket floor top (ship space y): the floor box is 0.3 m thick from the origin.
 pub const KACKFASS_1_FLOOR: f64 = 0.3;
 
 /// Deck floor under a ship-space point for a ship that may or may not carry a `CabinShape`.
@@ -654,7 +654,7 @@ mod tests {
     }
 
     #[test]
-    fn ships_without_a_shape_keep_the_kackfass_box() {
+    fn ships_without_a_shape_keep_the_rustbucket_box() {
         for p in [DVec3::new(0.0, 0.32, 0.0), DVec3::new(1.8, 2.0, -3.8), DVec3::new(-1.0, 0.5, 3.9)] {
             assert_eq!(in_cabin(None, p, 0.0), cabin_contains(p, 0.0));
             assert!(in_cabin(None, p, 0.0));

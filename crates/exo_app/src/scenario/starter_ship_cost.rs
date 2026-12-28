@@ -1,5 +1,5 @@
 //! `cabin_cost` (#372): the same short script on whatever ship the run has, so the original
-//! Kackfass-1 cabin (`--scenario=cabin_cost`, normal start) and the starter hull
+//! Rustbucket cabin (`--scenario=cabin_cost`, normal start) and the starter hull
 //! (`--scenario=cabin_cost --trial=starter_ship`) are measured alike: warm-up, then 20 s seated at
 //! rest, 20 s of forward flight on the controls, the return, 20 s at rest after it. Per leg it
 //! reports the fixed step and Avian's share of it (p50/p95, sample count) and the counts that a
@@ -86,7 +86,7 @@ pub(super) fn cost_steps(s: &mut Vec<Step>, windowed: bool) {
         c.p.insert("park", f.origin);
         c.p.insert("park_fwd", f.rot * DVec3::NEG_Z);
         let trial = w.get_resource::<crate::starter_ship::StarterShip>().is_some();
-        note(c, format!("COST ship: {} | build: debug, dynamic, {} | {}", if trial { "starter hull (--trial=starter_ship)" } else { "original Kackfass-1 cabin (normal start)" }, if windowed { "windowed, lavapipe software Vulkan (render cost not representative)" } else { "headless (no rendering)" }, counts(w)));
+        note(c, format!("COST ship: {} | build: debug, dynamic, {} | {}", if trial { "starter hull (--trial=starter_ship)" } else { "original Rustbucket cabin (normal start)" }, if windowed { "windowed, lavapipe software Vulkan (render cost not representative)" } else { "headless (no rendering)" }, counts(w)));
         true
     }));
     s.push(leg("cost: warm-up", if windowed { 20.0 } else { WARM_S }, |_, _| {}));

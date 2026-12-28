@@ -1,9 +1,9 @@
-//! #381: the same manoeuvres for the Kackfass-1 and the starter-ship freighter (`scenario/flight_compare.rs`).
+//! #381: the same manoeuvres for the original Rustbucket box hull and the walkable freighter (`scenario/flight_compare.rs`).
 use crate::common;
 use exo_app::Options;
 
 #[test]
-fn flight_compare_kackfass_1() {
+fn flight_compare_rustbucket_prototype() {
     let o = Options { scenario: Some("flight_compare".into()), headless: true, out_dir: common::out_dir("flight-compare-k1"), ..Default::default() };
     let _ = common::run_scenario(&o);
 }

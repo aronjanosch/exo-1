@@ -64,7 +64,7 @@ pub struct Flow {
     /// Where F works (world space), once the places exist on this planet.
     pub desk_at: Option<DVec3>,
     pub receiver_at: Option<DVec3>,
-    /// A desk without the port (#384, the Kackfass delivery's shed): where F works and the
+    /// A desk without the port (#384, the Rustbucket delivery's shed): where F works and the
     /// offer's distance is measured from. The port's desk wins when both exist.
     pub desk_spot: Option<DVec3>,
     /// The receipt's "return to" when the trip starts elsewhere than at the order's pickup place.

@@ -71,7 +71,7 @@ pub struct Pad {
 /// Flag only the home-run trial start raises; the trial's giver and template are gated on it.
 pub const TRIAL_FLAG: &str = "trial_home_run";
 
-/// Flag only the Kackfass delivery variant raises (#384); its giver and template are gated on it.
+/// Flag only the Rustbucket delivery variant raises (#384); its giver and template are gated on it.
 pub const DELIVERY_FLAG: &str = "trial_kackfass_delivery";
 
 /// A trial leg whose cases already stand in the world (#384): the trial binds them to these ids.
@@ -144,7 +144,7 @@ pub struct Gameplay {
     /// older jobs (courier, school, wholesale) are not part of it. Never saved: the licence track
     /// stays as it was, so no save carries a licence out of the trial.
     pub starter_trial: bool,
-    /// The Kackfass delivery variant of the starter trial (#384): its one trial order is the
+    /// The Rustbucket delivery variant of the starter trial (#384): its one trial order is the
     /// exception to "no jobs in the starter trial", and its cases are the apron's, not new ones.
     pub delivery_trial: bool,
     /// Legs of an accepted delivery order whose cases the trial still has to bind (#384).

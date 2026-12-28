@@ -7,7 +7,7 @@ use sc_common::*;
 const MODEL: &str = include_str!("../../../content/ship/kackfass_1/type.json");
 
 #[test]
-fn kackfass_1_has_a_valid_identity_hull_and_complete_profile() {
+fn rustbucket_has_a_valid_identity_hull_and_complete_profile() {
     let model = ShipModel::from_json(MODEL).unwrap();
     assert_eq!(model.id, "kackfass_1");
     assert_eq!(model.name, "Rustbucket");

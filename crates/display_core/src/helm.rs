@@ -1,5 +1,5 @@
 //! The helm's two light panes: speed to port, height to starboard. One big number each, one bar, and a
-//! word only when there is something to say. They float on glass, so everything is large and light.
+//! word only when there is something to say. A dark header keeps the mode readable against bright terrain.
 use crate::canvas::{Ink, Shape, TextFace};
 use crate::{canvas, Panel};
 
@@ -33,6 +33,7 @@ pub enum Gear {
 pub struct FlightModes {
     pub nav: bool,
     pub coupled: bool,
+    pub limiter: f64,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -56,6 +57,8 @@ pub struct LandIn {
     /// Sink rate, down positive (m/s).
     pub descent: f64,
     pub landed: bool,
+    /// Selection only. Flight assistance may be outside its height envelope.
+    pub landing_selected: bool,
     pub gear: Gear,
     /// The GEAR key's name.
     pub key: String,
@@ -84,8 +87,11 @@ fn number(v: f64) -> String {
 /// Both panes: name and unit in the corners, the number between them, a word below.
 fn pane(name: &str, value: &str, unit: &str, word: Option<(String, Ink)>) -> Vec<Shape> {
     let mut s = vec![
-        left(22.0, 10.0, 200.0, name, 32.0, TextFace::Display, LIGHT),
-        left(18.0, 34.0, 360.0, value, 128.0, TextFace::Mono, WHITE),
+        rect(0.0, 0.0, W, H, Ink::Rgb([0x06, 0x10, 0x16])),
+        rect(0.0, 0.0, W, 53.0, Ink::Rgb([0x10, 0x35, 0x42])),
+        rect(0.0, 0.0, 7.0, 53.0, LIGHT),
+        left(22.0, 5.0, 200.0, name, 36.0, TextFace::DisplayBold, WHITE),
+        left(18.0, 42.0, 360.0, value, 116.0, TextFace::Mono, WHITE),
         right(W - 22.0, 122.0, 110.0, unit, 36.0, TextFace::Display, LIGHT),
     ];
     if let Some((t, ink)) = word {
@@ -113,11 +119,14 @@ pub fn drive_panel(d: &DriveIn) -> Panel {
     };
     let mut s = pane("SPEED", &number(fin(d.speed).clamp(0.0, 99_999.0)), "m/s", word);
     if let Some(m) = &d.modes {
+        // Keep the whole footer free for a power or start instruction.
+        if d.mains && d.released && m.limiter.is_finite() {
+            let setting = format!("LIM {:.0}%", m.limiter.clamp(0.0, 1.0) * 100.0);
+            s.push(right(W - 22.0, 212.0, 198.0, &setting, 34.0, TextFace::DisplayBold, LIGHT));
+        }
         let master = if m.nav { "NAV" } else { "SCM" };
         let coupling = if m.coupled { "CPL" } else { "DCPL" };
-        // Preserve contrast over bright terrain without darkening the whole pane.
-        s.push(rect(207.0, 3.0, 268.0, 49.0, Ink::Rgb([0x0b, 0x20, 0x25])));
-        s.push(right(W - 17.0, 5.0, 246.0, &format!("{master}  {coupling}"), 40.0, TextFace::DisplayBold, WHITE));
+        s.push(right(W - 17.0, 5.0, 246.0, &format!("{master}  {coupling}"), 36.0, TextFace::DisplayBold, LIGHT));
     }
     s.push(rect(22.0, BAR_Y, BAR_W, 6.0, LINE));
     s.push(rect(22.0, BAR_Y - 2.0, (BAR_W * along(d.speed)).max(1.0), 10.0, WHITE));
@@ -140,7 +149,10 @@ pub fn land_panel(l: &LandIn) -> Panel {
         _ => None,
     };
     let height = if l.height.is_finite() && l.height < 9999.5 { number(l.height.max(0.0)) } else { "--".into() };
-    let mut s = pane("HEIGHT", &height, "m", word);
+    let mut s = pane("AGL", &height, "m", word);
+    if l.landing_selected && (l.landed || matches!(l.gear, Gear::Down) || (l.gear == Gear::Up && !low)) {
+        s.push(right(W - 22.0, 212.0, 194.0, "LAND MODE", 32.0, TextFace::DisplayBold, LIGHT));
+    }
     if l.height < NEAR_M && !l.landed {
         // The sink rate from the middle: to the left falling, to the right climbing.
         let mid = 22.0 + BAR_W * 0.5;
@@ -151,7 +163,7 @@ pub fn land_panel(l: &LandIn) -> Panel {
         }
         s.push(rect(mid - 2.0, BAR_Y - 10.0, 4.0, 26.0, WHITE));
         if sink.abs() >= 0.05 {
-            s.push(right(W - 22.0, 10.0, 240.0, &format!("{} {:.1}", if sink > 0.0 { "DOWN" } else { "UP" }, sink.abs().min(999.0)), 32.0, TextFace::Display, if sink > 0.0 { ACCENT } else { LIGHT }));
+            s.push(right(W - 22.0, 5.0, 337.0, &format!("{} {:.1} m/s", if sink > 0.0 { "DOWN" } else { "UP" }, sink.abs().min(999.0)), 36.0, TextFace::DisplayBold, if sink > 0.0 { ACCENT } else { LIGHT }));
         }
     }
     panel(s)
@@ -176,8 +188,8 @@ mod tests {
     #[test]
     fn broken_numbers_never_reach_a_shape() {
         for v in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY, -3.0, 1e12] {
-            let d = drive_panel(&DriveIn { modes: Some(FlightModes { nav: false, coupled: false }), speed: v, cap: Some(v), boost: false, mains: true, released: true, key: "R".into() });
-            let l = land_panel(&LandIn { height: v, descent: v, landed: false, gear: Gear::Up, key: "G".into() });
+            let d = drive_panel(&DriveIn { modes: Some(FlightModes { nav: false, coupled: false, limiter: v }), speed: v, cap: Some(v), boost: false, mains: true, released: true, key: "R".into() });
+            let l = land_panel(&LandIn { height: v, descent: v, landing_selected: true, landed: false, gear: Gear::Up, key: "G".into() });
             for p in [&d, &l] {
                 for s in shapes(p) {
                     let (a, b, c, e) = s.extent();

@@ -324,8 +324,8 @@ def seat_frame(x, y, z, yaw, lean):
 
 
 # The game has the same numbers (`desk.rs`). Side: -1 port (speed), 1 starboard (height).
-PANE_W, PANE_H = 0.40, 0.22
-PANES = {k: seat_frame(1.12, k * 0.44, 0.925, -20 * k, 20) for k in (-1, 1)}
+PANE_W, PANE_H = 0.56, 0.308
+PANES = {k: seat_frame(1.12, k * 0.575, 0.925, -20 * k, 20) for k in (-1, 1)}
 START = seat_frame(0.56, -0.43, 0.950, 38, 41)
 START_CAP = Vector((0.0, -0.008, 0.013))
 ROCKERS = seat_frame(0.524, 0.534, 0.994, -38, 38)
@@ -396,7 +396,14 @@ def raised_text(node, font, body, height, at, mat='ink', squeeze=1.0):
 
 
 def emitter(p):
-    """What the light pane stands on: a slim dark bar with one lit line."""
+    """A replaceable display cassette with two enamel clamps and a lower light strip."""
+    p.box('teal', (0, 0, -0.043), (PANE_W + 0.062, PANE_H + 0.058, 0.065), 0.012)
+    p.box('ink', (0, 0, -0.013), (PANE_W + 0.032, PANE_H + 0.032, 0.022), 0.006)
+    for side in (-1, 1):
+        x = side * (PANE_W / 2 + 0.024)
+        p.box('pale', (x, 0, -0.019), (0.021, PANE_H + 0.026, 0.048), 0.005)
+        for end in (-1, 1):
+            p.box('gasket', (x, end * 0.142, 0.006), (0.010, 0.010, 0.004))
     y = -PANE_H / 2 - 0.012
     p.box('gasket', (0, y, -0.006), (PANE_W * 0.92, 0.018, 0.030), 0.004)
     p.box('ice', (0, y + 0.0095, 0.0), (PANE_W * 0.80, 0.0016, 0.004))

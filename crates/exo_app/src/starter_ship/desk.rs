@@ -17,7 +17,7 @@ use display_core::PanelId;
 
 pub const DRIVE: PanelId = PanelId::new("helm_drive");
 pub const LAND: PanelId = PanelId::new("helm_land");
-const PANE: DVec2 = DVec2::new(0.40, 0.22);
+const PANE: DVec2 = DVec2::new(0.56, 0.308);
 /// The numbers are drawn this often (s): a redraw builds the whole picture again.
 const REDRAW_S: f64 = 0.1;
 
@@ -34,7 +34,7 @@ fn part(at: Vec3) -> Transform {
 
 fn pane(land: bool) -> Transform {
     let k = if land { 1.0 } else { -1.0 };
-    plate(Vec3::new(k * 0.44, 0.925, -1.12), -20.0 * k, 20.0)
+    plate(Vec3::new(k * 0.575, 0.925, -1.12), -20.0 * k, 20.0)
 }
 
 pub(super) fn start_cap(pressed: bool) -> Transform {
@@ -92,6 +92,7 @@ fn write(time: Res<Time>, trial: Res<StarterShip>, (support, machines, bindings)
         modes: t.cap.map(|_| helm::FlightModes {
             nav: ship.sc.modes.master == flight_core::sc::Master::Nav,
             coupled: ship.sc.modes.coupled,
+            limiter: ship.sc.modes.limiter,
         }),
         cap: t.cap,
         boost: ship.boost_active(),
@@ -101,6 +102,7 @@ fn write(time: Res<Time>, trial: Res<StarterShip>, (support, machines, bindings)
     };
     let land = LandIn {
         height: t.height,
+        landing_selected: t.cap.is_some() && ship.sc.modes.landing,
         descent: t.readout.as_ref().map_or(0.0, |r| r.descent),
         landed: support.landed(),
         gear,

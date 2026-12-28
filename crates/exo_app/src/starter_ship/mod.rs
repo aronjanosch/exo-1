@@ -3,6 +3,7 @@
 //! Geometry and anchors come from `content/ship/starter_trial/geometry.json` (ship body frame,
 //! README there).
 pub mod box_blows;
+pub mod bridge_furniture;
 pub mod cargo;
 pub mod crew;
 pub mod delivery;

@@ -2,7 +2,10 @@
 use frontier_core::layout::{METHODS, Method, Programme, plan};
 use frontier_core::measure::{Measures, alike, measure};
 use frontier_core::sites::{self, Site, World};
-use frontier_core::{draw, layout::Layout};
+use frontier_core::explore::{self, CHATTER, Notes, STROLLER, TINKERER};
+use frontier_core::story::{CLUES, Clues, Stage, Tells};
+use frontier_core::town::{Act, Town};
+use frontier_core::{Rng, draw, layout::Layout};
 use std::path::{Path, PathBuf};
 
 struct Args(Vec<String>);
@@ -39,8 +42,12 @@ fn main() {
         "sites" => cmd_sites(&a),
         "maps" => cmd_maps(&a),
         "compare" => cmd_compare(&a),
+        "story" => cmd_story(&a),
+        "visits" => cmd_visits(&a),
+        "returns" => cmd_returns(&a),
+        "bench" => cmd_bench(&a),
         _ => {
-            eprintln!("commands: sites, maps, compare");
+            eprintln!("commands: sites, maps, compare, story, visits, returns, bench");
             std::process::exit(2);
         }
     }
@@ -159,4 +166,191 @@ fn cmd_compare(a: &Args) {
         let avg = |f: &dyn Fn(&(f64, f64)) -> f64| r.iter().map(f).sum::<f64>() / r.len() as f64;
         println!("  {:<7} {:.2} / {:.2}", method_name(m), avg(&|x| x.0), avg(&|x| x.1));
     }
+}
+
+/// The ways the matter can go: what the crew does on the first evening.
+fn branches() -> Vec<(&'static str, Vec<Act>)> {
+    vec![
+        ("leave it", vec![]),
+        ("shut the tap", vec![Act::ShutTap]),
+        ("ask, then shut", vec![Act::AskLamplighter, Act::ShutTap]),
+        ("widen the catcher", vec![Act::WidenCatcher]),
+        ("ask and widen", vec![Act::AskLamplighter, Act::WidenCatcher]),
+    ]
+}
+
+/// One site's port, planned and built.
+fn one_port(a: &Args) -> (String, Site, Layout, frontier_core::layout::built::Built) {
+    let p = a.planet();
+    let want = a.get("site").unwrap_or_else(|| "valley-0".into());
+    let (sites, _) = sites::find(&p, a.num("seed", 1), a.num("per-class", 1), 4000);
+    let s = sites.into_iter().find(|s| s.name() == want).unwrap_or_else(|| panic!("--site={want}: not found"));
+    let m = METHODS.into_iter().find(|m| method_name(*m) == a.get("method").unwrap_or_else(|| "grown".into())).expect("--method");
+    let l = plan(m, &s.ground, Programme { homes: a.num("homes", 8) }, a.num("layout-seed", 1));
+    let (_, b) = measure(&s.ground, &l);
+    (want, s, l, b)
+}
+
+/// The same first evening, every branch, looked at again later: `story [--site=] [--people=]`.
+fn cmd_story(a: &Args) {
+    let (name, _, l, b) = one_port(a);
+    let stage = Stage::new(&l, &b, Clues::Split).expect("a port with all its places");
+    let start = Town::new(a.num("town-seed", 1), a.num("people", 10), stage.homes());
+    println!("{name}, start state {:016x}", start.print());
+    let hour = a.num("hour", 17.6);
+    let first = stage.sights(&start, hour);
+    println!("\nFirst visit, {hour:.1} h:");
+    for s in &first { println!("  [{:?}/{:?}] {}", s.sense, s.tells, s.text); }
+    for (what, acts) in branches() {
+        println!("\n== {what}");
+        for days in [3u32, 10, 30, 90] {
+            let mut t = start.clone();
+            acts.iter().for_each(|&x| t.act(x));
+            t.advance(days);
+            println!("  day {days:>2}: tank {:>3.0}, price {:.2}, lump {:.2} {:?}, short for {} days, print {:016x}", t.tank, t.price, t.lump, t.lump_at, t.short_days, t.print());
+            if days == 10 || days == 30 {
+                for s in stage.sights(&t, hour).iter().filter(|s| !first.iter().any(|f| f.key == s.key && f.text == s.text)) {
+                    println!("      {} {}", if stage.from_the_air(s) { "^" } else { " " }, s.text);
+                }
+            }
+        }
+    }
+}
+
+/// Crews of two bots on many ports, for each way the port gives the matter away: who finds out
+/// what, and whether talking would have helped.
+fn cmd_visits(a: &Args) {
+    let p = a.planet();
+    let (sites, _) = sites::find(&p, a.num("seed", 1), a.num("per-class", 2), 6000);
+    let (crews, limit) = (a.num("crews", 12u64), a.num("limit", 240.0));
+    let jobs: Vec<(usize, Method, u64)> = (0..sites.len()).flat_map(|i| METHODS.into_iter().flat_map(move |m| (1..=2u64).map(move |s| (i, m, s)))).collect();
+    let outs: Vec<Vec<(Method, Clues, Notes, Notes, Option<(f64, f64)>)>> = each(&jobs, |&(i, m, seed)| {
+        let l = plan(m, &sites[i].ground, Programme::default(), seed);
+        let (_, b) = measure(&sites[i].ground, &l);
+        let mut out = Vec::new();
+        for clues in CLUES {
+            let Some(stage) = Stage::new(&l, &b, clues) else { return out };
+            let start = Town::new(seed, 10, stage.homes());
+            for c in 0..crews {
+                let (hour, ta, tb, s1, s2) = crew(c, i, seed);
+                let (one, two) = (explore::visit(&stage, &start, hour, limit, &ta, s1), explore::visit(&stage, &start, hour, limit, &tb, s2));
+                let hunch = explore::on_a_hunch(&stage, hour, &one, &two);
+                out.push((m, clues, one, two, hunch));
+            }
+        }
+        out
+    });
+    println!("{} sites x 2 layouts, {crews} crews of two, {limit:.0} s ashore, landing between 7 and 19 h", sites.len());
+    println!("| clues | method | visits | short | leak | why | all of it alone | s | together | s | talking wins | by s | nothing |\n|---|---|---|---|---|---|---|---|---|---|---|---|---|");
+    for clues in CLUES {
+        for m in METHODS {
+            let v: Vec<_> = outs.iter().flatten().filter(|o| o.0 == m && o.1 == clues).map(|o| (&o.2, &o.3)).collect();
+            let n = v.len().max(1) as f64;
+            let pc = |t: Tells| 100.0 * v.iter().filter(|x| x.0.knows(t) || x.1.knows(t)).count() as f64 / n;
+            let mean = |x: &[f64]| x.iter().sum::<f64>() / x.len().max(1) as f64;
+            let alone: Vec<Option<f64>> = v.iter().map(|x| [x.0.solved(), x.1.solved()].into_iter().flatten().min_by(f64::total_cmp)).collect();
+            let both: Vec<Option<f64>> = v.iter().map(|x| explore::solved_together(x.0, x.1)).collect();
+            // Talking wins: together they had it 10 s before either alone, or neither ever did.
+            let gain: Vec<f64> = both.iter().zip(&alone).filter_map(|(b, a)| b.map(|b| a.unwrap_or(limit) - b)).filter(|g| *g > 10.0).collect();
+            let some = |x: &[Option<f64>]| x.iter().flatten().copied().collect::<Vec<f64>>();
+            println!(
+                "| {clues:?} | {} | {} | {:.0} % | {:.0} % | {:.0} % | {:.0} % | {:.0} | {:.0} % | {:.0} | {:.0} % | {:.0} | {:.0} % |",
+                method_name(m), v.len(), pc(Tells::Short), pc(Tells::Leak), pc(Tells::Why), 100.0 * some(&alone).len() as f64 / n, mean(&some(&alone)), 100.0 * some(&both).len() as f64 / n, mean(&some(&both)), 100.0 * gain.len() as f64 / n, mean(&gain),
+                100.0 * v.iter().filter(|x| [Tells::Leak, Tells::Why, Tells::Odd, Tells::Beat].iter().all(|&t| !x.0.knows(t) && !x.1.knows(t))).count() as f64 / n
+            );
+        }
+    }
+    let v: Vec<&(f64, f64)> = outs.iter().flatten().filter(|o| o.1 == Clues::Split && matches!(o.0, Method::Street | Method::Grown)).filter_map(|o| o.4.as_ref()).collect();
+    let all = outs.iter().flatten().filter(|o| o.1 == Clues::Split && matches!(o.0, Method::Street | Method::Grown)).count();
+    let mean = |f: &dyn Fn(&(f64, f64)) -> f64| v.iter().map(|x| f(x)).sum::<f64>() / v.len().max(1) as f64;
+    println!("\nSplit, acting on a hunch (street and grown): {} of {all} crews get that far; as two after {:.0} s, alone after {:.0} s", v.len(), mean(&|x| x.0), mean(&|x| x.1));
+}
+
+type Look = explore::Taste;
+/// Crew number `c`: landing hour, leanings, seeds.
+fn crew(c: u64, site: usize, seed: u64) -> (f64, Look, Look, u64, u64) {
+    let mut rng = Rng::derive(c * 1000 + site as u64, seed);
+    let tastes = [TINKERER, CHATTER, STROLLER];
+    (rng.range(7.0, 19.0), tastes[(c % 3) as usize], tastes[((c / 3 + c + 1) % 3) as usize], rng.next_u64(), rng.next_u64())
+}
+
+/// The same crews come back: what is new to them, in every branch.
+fn cmd_returns(a: &Args) {
+    let p = a.planet();
+    let (sites, _) = sites::find(&p, a.num("seed", 1), a.num("per-class", 2), 6000);
+    let (crews, days) = (a.num("crews", 6u64), a.num("days", 10u32));
+    let jobs: Vec<(usize, Method, u64)> = (0..sites.len()).flat_map(|i| [Method::Street, Method::Grown].into_iter().flat_map(move |m| (1..=2u64).map(move |s| (i, m, s)))).collect();
+    // (branch, news from the air, s to the first news ashore, pieces, someone names the cause)
+    let outs: Vec<Vec<(usize, bool, Option<f64>, usize, bool)>> = each(&jobs, |&(i, m, seed)| {
+        let l = plan(m, &sites[i].ground, Programme::default(), seed);
+        let (_, b) = measure(&sites[i].ground, &l);
+        let mut out = Vec::new();
+        let Some(stage) = Stage::new(&l, &b, Clues::Split) else { return out };
+        let start = Town::new(seed, 10, stage.homes());
+        for c in 0..crews {
+            let (hour, ta, tb, s1, s2) = crew(c, i, seed);
+            let one = explore::visit(&stage, &start, hour, 240.0, &ta, s1);
+            let two = explore::visit(&stage, &start, hour, 240.0, &tb, s2);
+            let again = Rng::derive(s1, 7).range(7.0, 19.0);
+            for (k, (_, acts)) in branches().iter().enumerate() {
+                let mut t = start.clone();
+                acts.iter().for_each(|&x| t.act(x));
+                t.advance(days);
+                let known = |key: &str, text: &str| [&one, &two].iter().any(|n| n.seen.get(key).is_some_and(|o| o.2 == text));
+                // Hour and habit change some sights by themselves: news is what the first day
+                // never showed.
+                let news = |key: &str, text: &str| !known(key, text) && !(0..24).any(|h| stage.sights(&start, h as f64).iter().any(|s| s.key == key && (s.text == text || key.starts_with("talk"))));
+                let air = stage.sights(&t, again).iter().any(|s| stage.from_the_air(s) && news(s.key, &s.text));
+                let n = explore::visit(&stage, &t, again, 90.0, &ta, s2 ^ k as u64);
+                let got: Vec<(&str, f64)> = n.seen.iter().filter(|(k, v)| news(k, &v.2)).map(|(k, v)| (*k, v.0)).collect();
+                let named = got.iter().any(|g| matches!(g.0, "talk-shut" | "talk-wide" | "talk-roof" | "talk-letgo" | "talk-lump" | "talk-dark"));
+                out.push((k, air, got.iter().map(|g| g.1).min_by(f64::total_cmp), got.len(), named));
+            }
+        }
+        out
+    });
+    println!("Back after {days} days, 90 s ashore, {} sites x 4 layouts x {crews} crews", sites.len());
+    println!("| branch | visits | from the air | news on foot | s to the first | pieces | someone tells |\n|---|---|---|---|---|---|---|");
+    for (k, (what, _)) in branches().iter().enumerate() {
+        let v: Vec<_> = outs.iter().flatten().filter(|b| b.0 == k).collect();
+        let n = v.len().max(1) as f64;
+        let got: Vec<f64> = v.iter().filter_map(|b| b.2).collect();
+        println!("| {what} | {} | {:.0} % | {:.0} % | {:.0} | {:.1} | {:.0} % |", v.len(), 100.0 * v.iter().filter(|b| b.1).count() as f64 / n, 100.0 * got.len() as f64 / n, got.iter().sum::<f64>() / got.len().max(1) as f64, v.iter().map(|b| b.3).sum::<usize>() as f64 / n, 100.0 * v.iter().filter(|b| b.4).count() as f64 / n);
+    }
+}
+
+/// Costs on this machine: `bench [--world=] [--per-class=]`. One thread, so numbers add up.
+fn cmd_bench(a: &Args) {
+    fn row(what: &str, mut ms: Vec<f64>) {
+        ms.sort_by(f64::total_cmp);
+        let at = |q: f64| ms[((ms.len() - 1) as f64 * q) as usize];
+        println!("| {what} | {} | {:.3} | {:.3} | {:.3} |", ms.len(), at(0.5), at(0.95), at(1.0));
+    }
+    let time = |f: &mut dyn FnMut()| { let t = std::time::Instant::now(); f(); t.elapsed().as_secs_f64() * 1e3 };
+    let p = a.planet();
+    let (sites, _) = sites::find(&p, a.num("seed", 1), a.num("per-class", 4), 6000);
+    println!("{} build, {} sites\n| step | n | median ms | p95 ms | worst ms |\n|---|---|---|---|---|", if cfg!(debug_assertions) { "dev (this crate at opt-level 3)" } else { "release" }, sites.len());
+    row("ground patch, 171² samples", sites.iter().map(|s| time(&mut || { std::hint::black_box(frontier_core::ground::Ground::from_planet(&p, s.dir)); })).collect());
+    for m in METHODS {
+        for homes in [8, 20] {
+            let mut worst = (0.0, String::new());
+            let v = sites.iter().flat_map(|s| (1..=3u64).map(move |k| (s, k))).map(|(s, k)| {
+                let t = time(&mut || { std::hint::black_box(plan(m, &s.ground, Programme { homes }, k)); });
+                if t > worst.0 { worst = (t, format!("{} seed {k}", s.name())); }
+                t
+            }).collect();
+            row(&format!("plan {}, {homes} homes (worst: {})", method_name(m), worst.1), v);
+        }
+    }
+    let l = plan(Method::Grown, &sites[0].ground, Programme::default(), 1);
+    row("measure", (0..20).map(|_| time(&mut || { std::hint::black_box(measure(&sites[0].ground, &l)); })).collect());
+    let (_, b) = measure(&sites[0].ground, &l);
+    row("stage (all walks between spots)", (0..5).map(|_| time(&mut || { std::hint::black_box(Stage::new(&l, &b, Clues::Split)); })).collect());
+    let stage = Stage::new(&l, &b, Clues::Split).expect("stage");
+    for n in [10, 50, 200, 1000] {
+        let mut t = Town::new(1, n, stage.homes());
+        row(&format!("one night, {n} people"), (0..200).map(|_| time(&mut || t.advance(1))).collect());
+        row(&format!("where everyone is and what shows, {n} people"), (0..50).map(|i| time(&mut || { std::hint::black_box(stage.sights(&t, i as f64 * 0.45)); })).collect());
+    }
+    row("away for 365 days, 10 people", (0..20).map(|k| time(&mut || Town::new(k, 10, 8).advance(365))).collect());
 }

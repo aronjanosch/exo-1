@@ -144,6 +144,18 @@ impl Built {
 
     /// Distances on foot where no step is steeper than `max_deg`.
     pub fn reach(&self, from: DVec2, max_deg: f64) -> Reach {
+        self.reach_to(from, max_deg, None)
+    }
+
+    /// One walk, without working out all the others.
+    pub fn walk_to(&self, from: DVec2, to: DVec2, max_deg: f64) -> Option<Vec<DVec2>> {
+        let goal = self.foot(to)?;
+        self.walk(&self.reach_to(from, max_deg, Some(goal)), to)
+    }
+
+    /// Towards one cell only (A*, straight distance as the guess), or to all.
+    fn reach_to(&self, from: DVec2, max_deg: f64, goal: Option<usize>) -> Reach {
+        let guess = |k: usize| goal.map_or(0.0, |g| Ground::at(k).distance(Ground::at(g)));
         let limit = max_deg.to_radians().tan();
         let mut dist = vec![f64::MAX; self.wall.len()];
         let mut came = vec![u32::MAX; self.wall.len()];
@@ -152,9 +164,13 @@ impl Built {
             dist[s] = 0.0;
             open.push(Open(0.0, s));
         }
-        while let Some(Open(d, k)) = open.pop() {
-            if d > dist[k] {
+        while let Some(Open(f, k)) = open.pop() {
+            let d = dist[k];
+            if f > d + guess(k) + 1e-9 {
                 continue;
+            }
+            if goal == Some(k) {
+                break;
             }
             let (x, y) = ((k % N) as i64, (k / N) as i64);
             for dy in -1i64..=1 {
@@ -177,7 +193,7 @@ impl Built {
                     if nd < dist[n] {
                         dist[n] = nd;
                         came[n] = k as u32;
-                        open.push(Open(nd, n));
+                        open.push(Open(nd + guess(n), n));
                     }
                 }
             }

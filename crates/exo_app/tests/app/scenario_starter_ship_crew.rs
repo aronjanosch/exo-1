@@ -174,4 +174,68 @@ fn free_site_late_guest_contests_the_same_find() {
         let w = a.world();
         assert_eq!(w.resource::<Grab>().held.map(|h| *w.get::<CrateId>(h.crate_e).unwrap()), (slot == owner).then_some(id));
     }
+
+    // Skip the flight. Move the same released body to the intake, then use the real
+    // receiver and network. The first sale races both players, the next is guest-only.
+    use exo_app::{gameplay::Gameplay, home_run::relay::RelayWorld, net_live::Net};
+    use bevy::math::DVec3;
+    let press = |a: &mut App| a.world_mut().resource_mut::<Controls>().taps.push(KeyCode::KeyF);
+    press(if owner == 1 { &mut host } else { &mut guest });
+    for _ in 0..30 { step(&mut host, &mut guest); }
+    let start = host.world().resource::<Gameplay>().progress.wallet();
+    let relay = host.world().resource::<RelayWorld>();
+    let intake = relay.receiver.pos;
+    let desk = relay.receiver_use.pos;
+    let ahead = relay.receiver_use.rot * DVec3::NEG_Z;
+    let mut sold = Vec::new();
+    for (i, (key, _)) in finds.iter().enumerate() {
+        for a in [&mut host, &mut guest] {
+            let w = a.world_mut();
+            let mut p = w.query::<&mut Player>().single_mut(w).unwrap();
+            p.w.pos = desk;
+            p.w.vel = default();
+            p.w.forward = ahead;
+            p.pitch = 0.;
+        }
+        let w = host.world_mut();
+        let (_, mut c, flag) = w.query::<(&CrateId, &mut Crate, &Salvage)>().iter_mut(w)
+            .find(|(k, ..)| *k == key).unwrap();
+        sold.push(flag.0.clone());
+        c.body.pos = intake;
+        c.body.vel = default();
+        c.body.wake();
+        for _ in 0..300 {
+            step(&mut host, &mut guest);
+            if guest.world().resource::<Flow>().salvage_offer() > 0 { break }
+        }
+        let offer = guest.world().resource::<Flow>().salvage_offer();
+        assert!(offer > 0);
+        if i == 0 { press(&mut host); }
+        press(&mut guest);
+        let expected = start + (i as i64 + 1) * offer;
+        for _ in 0..120 {
+            step(&mut host, &mut guest);
+            if guest.world().resource::<Gameplay>().progress.wallet() == expected { break }
+        }
+        for a in [&host, &guest] {
+            assert_eq!(a.world().resource::<Gameplay>().progress.wallet(), expected);
+        }
+        guest.world_mut().resource_mut::<Net>().say_bye();
+        drop(guest);
+        host.update();
+        guest = app("", &[("--net-connect", format!("127.0.0.1:{port}")), ("--slot", "2".into())], &common::out_dir("free-site-rejoin"));
+        for _ in 0..180 {
+            step(&mut host, &mut guest);
+            let w = guest.world_mut();
+            if w.resource::<Gameplay>().progress.wallet() == expected && w.query::<&CrateId>().iter(w).count() >= 2 { break }
+        }
+        let w = guest.world_mut();
+        let progress = &w.resource::<Gameplay>().progress;
+        assert_eq!(progress.wallet(), expected);
+        assert!(sold.iter().all(|flag| progress.has_flag(flag)));
+        let ids: Vec<_> = w.query::<&CrateId>().iter(w).copied().collect();
+        for (j, (id, _)) in finds.iter().enumerate() {
+            assert_eq!(ids.contains(id), j > i);
+        }
+    }
 }

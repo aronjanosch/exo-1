@@ -77,6 +77,7 @@ pub struct Flow {
     pub desk: DeskAction,
     pub bay: Bay,
     pub finds: [bool; 2],
+    pub(crate) sale_until: f64,
     /// Where F works (world space), once the places exist on this planet.
     pub desk_at: Option<DVec3>,
     pub receiver_at: Option<DVec3>,
@@ -95,6 +96,20 @@ pub const DESK_REACH: f64 = 3.0;
 pub const RECEIVER_REACH: f64 = 1.6;
 
 impl Flow {
+    pub(crate) fn confirm_sale(&mut self, gp: &mut Gameplay, count: usize) {
+        if count == 0 { return }
+        let at = gp.clock();
+        let seconds = 8.;
+        self.sale_until = at + seconds;
+        // Leave the banner free for an order that finishes on the same tick.
+        gp.shown.push(crate::gameplay::ShownLine {
+            kind: gameplay_core::notice::NoticeKind::Reward,
+            key: "ridge.salvage".into(),
+            text: format!("SALVAGE SOLD +{}  |  CREW {}", count as i64 * SALVAGE_PRICE, gp.progress.wallet()),
+            banner: false, seconds, money: None, at,
+        });
+    }
+
     pub fn salvage_offer(&self) -> i64 {
         self.finds.iter().filter(|&&ready| ready).count() as i64 * SALVAGE_PRICE
     }
@@ -283,14 +298,17 @@ pub(crate) fn flow_requests(
             OrderAsk::Next { .. } => flow.paid = None,
             OrderAsk::Sell { .. } => {
                 let gp = &mut *gp;
+                let mut sold = 0;
                 for it in &bay {
                     if let (Ok(()), Some(flag)) = (&it.verdict, &it.salvage)
                         && gp.progress.sell_salvage(&gp.kernel, flag, SALVAGE_PRICE)
                     {
                         gp.save_wanted = true;
+                        sold += 1;
                         commands.entity(it.entity).despawn();
                     }
                 }
+                flow.confirm_sale(gp, sold);
             }
             OrderAsk::HandIn { .. } => {
                 let Some(rw) = relay.as_deref() else { continue };

@@ -131,6 +131,11 @@ fn guest(
                     flow.bay = s.bay;
                     flow.finds = s.finds;
                     gp.progress.mirror_sale(s.wallet, flow::RIDGE_FINDS.map(gameplay_core::Flag::new).into_iter().zip(s.sold));
+                    // The first snapshot describes the save, including any finds sold before joining.
+                    if let Some(previous) = &order.0 {
+                        let sold = s.sold.into_iter().zip(previous.sold).filter(|&(now, was)| now && !was).count();
+                        flow.confirm_sale(&mut gp, sold);
+                    }
                     flow.show(&mut panels, s.dispatch.clone(), s.receiver.clone());
                     order.0 = Some(s);
                 }

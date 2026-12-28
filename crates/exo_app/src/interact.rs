@@ -322,7 +322,8 @@ pub fn interaction(
         crates.iter().any(|(e, c)| case_q.get(e).is_ok_and(|(l, ..)| l.is_some()) && in_cone(eye, look, crate_world(c, &frame).0, half, cfg.hand_range + c.body.half.max_element()).is_some())
     };
     let flow_target = flow.as_deref().filter(|_| on_foot && grab.held.is_none()).and_then(|f| {
-        if !aiming_at_case && f.receiver_at.is_some_and(|r| here.distance(r) <= RECEIVER_REACH) {
+        let just_sold = gp.clock() < f.sale_until && !f.bay.job && matches!(f.receiver(), Some(display_core::home_run::ReceiverView::Idle));
+        if !just_sold && !aiming_at_case && f.receiver_at.is_some_and(|r| here.distance(r) <= RECEIVER_REACH) {
             Some(Target::Receiver)
         } else {
             f.desk_at.filter(|d| here.distance(*d) <= DESK_REACH).map(|_| Target::Desk(f.desk.clone()))

@@ -30,8 +30,8 @@ pub fn plugin(app: &mut App) {
 /// A remote walker in a cabin, ship-local. Its world pose follows the ship as it is drawn.
 #[derive(Component)]
 pub(crate) struct Aboard {
-    ship: Entity,
-    pos: DVec3,
+    pub(crate) ship: Entity,
+    pub(crate) pos: DVec3,
     rot: DQuat,
 }
 

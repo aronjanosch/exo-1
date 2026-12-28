@@ -234,7 +234,7 @@ pub fn walker_step(
     remotes: Query<(Entity, &Position, &Rotation, &LinearVelocity, &RemoteShip)>,
     floors: Query<(&ChildOf, &Position, &Rotation, &ColliderTransform), With<CabinFloor>>,
     colliders: Query<(Entity, &ColliderOf)>,
-    (grab, mobility, shapes): (Res<crate::grab::Grab>, Res<crate::health::OwnMobility>, Query<&CabinShape>),
+    (grab, mobility, shapes, command): (Res<crate::grab::Grab>, Res<crate::health::OwnMobility>, Query<&CabinShape>, Option<Res<crate::starter_ship::command_chair::CommandChair>>),
     warp: Res<crate::warp::WarpDrive>,
 ) {
     let dt = time.delta_secs_f64();
@@ -255,7 +255,8 @@ pub fn walker_step(
     if pl.ship == Some(ship_e) && !remotes.contains(ship_e) && actions.take_tap(Tap::Lag) {
         ships.get_mut(ship_e).unwrap().1.lag.toggle();
     }
-    if actions.take_tap(Tap::DebugFly) && !pl.seated {
+    let at_command = command.is_some_and(|c| c.occupied());
+    if actions.take_tap(Tap::DebugFly) && !pl.seated && !at_command {
         pl.fly = !pl.fly;
         pl.w.halt();
     }
@@ -264,7 +265,7 @@ pub fn walker_step(
     if !warp.drive.phase.on_rails() {
         ring.anchors = vec![(world_pos, if pl.ship.is_some() { slv.0.wide() } else { pl.w.vel }), (sp.0, own_v.0.wide())];
     }
-    if pl.seated {
+    if pl.seated || at_command {
         return;
     }
 

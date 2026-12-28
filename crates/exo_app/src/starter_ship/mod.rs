@@ -10,6 +10,8 @@ pub mod delivery;
 pub mod delivery_site;
 pub mod desk;
 pub mod discovery_bridge;
+pub mod command_chair;
+pub mod receiver_bench;
 mod order_net;
 pub mod dressing;
 pub mod gear;
